@@ -489,6 +489,7 @@ impl LiveAccounts for LiveReads {
         Some(LiveInputs {
             ltp: prices.get(&key).map(|price| price.last),
             positions,
+            waiting: 0,
             used_margin: used,
             total_balance: books
                 .funds

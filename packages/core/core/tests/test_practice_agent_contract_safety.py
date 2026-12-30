@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 import threading
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
@@ -59,6 +60,50 @@ async def test_non_lot_quantity_refuses_before_laya(runtime, monkeypatch, quanti
     )
     assert result["code"] == "practice_lot_quantity_invalid"
     assert runtime.sandbox.get_orders() == []
+
+
+async def test_an_entry_over_the_ai_lot_limit_is_refused_and_an_exit_is_not(runtime, monkeypatch, tmp_path):
+    from flinttrade_core import practice_agent_adapter as adapter_module
+
+    runtime.context = _derivative(symbol=_FUTURE, lot_size=40)
+    runtime.app.config["TIME_SCHEDULER"] = SimpleNamespace(session_active=lambda *_args, **_kwargs: True)
+    monkeypatch.setattr("flinttrade_core.workspace.workspace_dir", lambda: tmp_path)
+    adapter = runtime.create()
+
+    async def send(action, quantity):
+        return await adapter.place_order(
+            symbol=_FUTURE, exchange="NFO", product="NRML", action=action, quantity=quantity,
+            admission_note="Exit below the prior range.",
+        )
+
+    # Nothing saved: one lot.
+    assert (await send("BUY", 80))["code"] == "practice_ai_lots_limit"
+    assert runtime.sandbox.get_orders() == []
+
+    # Raised to two, then lowered again: both lots can still be closed at once.
+    monkeypatch.setattr(adapter_module, "ai_lots_per_order", lambda: 2)
+    bought = await send("BUY", 80)
+    assert bought["status"] == "COMPLETE", bought
+    monkeypatch.setattr(adapter_module, "ai_lots_per_order", lambda: 1)
+    assert (await send("SELL", 80))["status"] == "COMPLETE"
+
+
+def test_the_saved_ai_lot_limit_is_read_and_a_damaged_one_refuses(monkeypatch, tmp_path):
+    from flinttrade_core.practice_agent_adapter import PracticeAgentError, ai_lots_per_order
+
+    monkeypatch.setattr("flinttrade_core.workspace.workspace_dir", lambda: tmp_path)
+    assert ai_lots_per_order() == 1
+    saved = tmp_path / "order_limits.sqlite"
+    saved.write_text("not a database" * 40)
+    with pytest.raises(PracticeAgentError, match="practice_ai_lots_limit_unavailable"):
+        ai_lots_per_order()
+    saved.unlink()
+    from flinttrade_native import safety_order_limits
+
+    safety_order_limits(saved)  # makes the tables
+    with sqlite3.connect(saved) as db:
+        db.execute("INSERT INTO limits_changes (limits, changed_ms) VALUES ('{\"ai_lots_per_order\": 3}', 1)")
+    assert ai_lots_per_order() == 3
 
 
 async def test_exact_lot_receipt_allows_canonical_sandbox_fill(runtime):

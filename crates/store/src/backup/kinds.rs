@@ -26,6 +26,7 @@ pub(super) const SAFETY: &[&[&str]] = &[
     &["emergency_intents.sqlite"],
     &["daily_pnl_state.sqlite"],
     &["order_limits.sqlite"],
+    &["live_attempts.sqlite"],
     &[
         "order-lifecycle.sqlite3",
         "order_exposure_reservations.sqlite",
@@ -207,6 +208,7 @@ mod tests {
     #[test]
     fn safety_records_are_grouped() {
         assert!(matches!(kind("emergency_intents.sqlite"), Kind::Safety(_)));
+        assert!(matches!(kind("live_attempts.sqlite"), Kind::Safety(_)));
         assert!(matches!(
             kind("archive/audit/audit_2026-12-28.jsonl"),
             Kind::Safety(_)

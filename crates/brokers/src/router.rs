@@ -7,8 +7,8 @@
 //! write's intent is written to it before the adapter is called, as the
 //! gateway's `_prepare_lifecycle` does. While an attempt's outcome is
 //! unknown, or a decision on one is not yet committed, or a fault this
-//! router saw is not cleared, no ordinary write starts
-//! (`lifecycle_faulted`, `lifecycle_outcome_unresolved`). An adapter error
+//! router saw is not cleared, no ordinary write but a cancel starts on its
+//! account (`lifecycle_faulted`, `lifecycle_outcome_unresolved`). An adapter error
 //! that proves nothing was sent, or the broker's own answer that it did not
 //! take the write (a 4xx other than its timeout), fails the attempt; any
 //! other error, or an acknowledgement the ledger cannot record, makes it
@@ -40,14 +40,17 @@
 //!    (`orders::rules`) and the broker's order budget and modification cap
 //!    (`safety::budget`).
 //! 8. **Exit cap**: an exit ticket is cut to the open position, read from
-//!    the broker just before the write; a flat or same-side position
-//!    refuses it.
+//!    the broker just before the write, less what orders already waiting
+//!    would close; a flat or same-side position refuses it.
 //! 9. **Algo tag** (`safety::algo_tag`): a broker whose surface takes a tag
 //!    and that has a configured id gets it, counted against its ceiling;
 //!    every other order goes untagged.
 //! 10. **Rate** (`safety::rate`): ten writes a second per broker and
 //!     exchange.
-//! 11. **Lifecycle ledger**: the attempt is written, then marked invoked.
+//! 11. **Lifecycle ledger**: the attempt is written, then marked invoked, and
+//!     kept on disk where the caller gave a record for it
+//!     ([`WriteRouter::keep_attempts`]). One that cannot be kept is not sent
+//!     (`attempt_not_kept`), unless it is a cancel.
 //! 12. **Write**, and its outcome recorded.
 //!
 //! An extended verb ([`WriteRouter::execute_gated`]) runs the latches, the
@@ -84,8 +87,8 @@ use flinttrade_core::safety::gate::{
 };
 use flinttrade_core::safety::kill::KillSwitch;
 use flinttrade_core::safety::lifecycle::{
-    Decision, DispatchIntent, FieldValue, LifecycleError, LifecycleLedger, ObservedOrder,
-    OrderIntent, Resolution, RouterClearReceipt,
+    AttemptRecord, Decision, DispatchIntent, FieldValue, LifecycleError, LifecycleLedger,
+    ObservedOrder, OrderIntent, Resolution, RouterClearReceipt,
 };
 use flinttrade_core::safety::mtm::{MtmLatches, MtmWriteRefusal};
 use flinttrade_core::safety::rate::{OrderRateExceeded, OrderRateLimiter};
@@ -190,6 +193,8 @@ pub enum RouterRefusal {
     /// A fault this router saw (an attempt whose outcome became unknown) is
     /// not yet cleared by a committed decision.
     LifecycleFaulted,
+    /// The attempt could not be kept on disk, so a restart would forget it.
+    AttemptNotKept,
     /// The lifecycle ledger refused: an unresolved outcome, a critical mark,
     /// or the intent could not be written.
     Lifecycle(LifecycleError),
@@ -223,6 +228,8 @@ pub enum RouterRefusal {
     Budget(BudgetRefusal),
     /// An exit ticket found no open position to reduce.
     ExitPositionClosed(Vec<RuleResult>),
+    /// Orders already waiting would close the whole position.
+    ExitAlreadyWaiting,
     /// The open position could not be read, so the exit was not sent.
     PositionUnreadable,
     /// The algo-tag guard refused the order.
@@ -244,6 +251,7 @@ impl RouterRefusal {
             Self::NotAuthorised { .. } => "account_not_authorised",
             Self::ReadOnlySession => "read_only_session",
             Self::LifecycleFaulted => "lifecycle_faulted",
+            Self::AttemptNotKept => "attempt_not_kept",
             Self::Lifecycle(error) => error.code(),
             Self::UnknownVerb => "unknown_write_verb",
             Self::VerbMismatch => "write_verb_mismatch",
@@ -258,6 +266,7 @@ impl RouterRefusal {
             Self::RulesUnreadable(_) => "order_not_readable",
             Self::Budget(refusal) => refusal.code(),
             Self::ExitPositionClosed(_) => "exit_position_closed",
+            Self::ExitAlreadyWaiting => "exit_already_waiting",
             Self::PositionUnreadable => "position_unreadable",
             Self::AlgoTag(refusal) => refusal.code(),
             Self::Rate(refusal) => refusal.code(),
@@ -311,6 +320,7 @@ pub struct WriteRouter {
     live_band: LiveBand,
     placed: VecDeque<((String, String, String), PlacedOrder)>,
     lifecycle: LifecycleLedger,
+    record: Option<Box<dyn AttemptRecord>>,
     faults: BTreeMap<String, String>,
     generation: String,
     clear_receipts: BTreeMap<String, RouterClearReceipt>,
@@ -328,6 +338,7 @@ impl WriteRouter {
             live_band,
             placed: VecDeque::new(),
             lifecycle: LifecycleLedger::new(),
+            record: None,
             faults: BTreeMap::new(),
             generation: format!("router-{}", NEXT_GENERATION.fetch_add(1, Ordering::Relaxed)),
             clear_receipts: BTreeMap::new(),
@@ -369,8 +380,9 @@ impl WriteRouter {
     }
 
     /// Writes the attempt to the ledger and marks it invoked, just before
-    /// the adapter is called. An ordinary write is refused while a fault is
-    /// held or the ledger is not ready; an emergency write goes on even when
+    /// the adapter is called. An ordinary write is refused while its account
+    /// has a fault or the ledger is not ready for it. A cancel goes on, since
+    /// it opens nothing and sending it twice does no harm; an emergency write goes on even when
     /// its intent cannot be written, as the gateway's does.
     fn begin(
         &mut self,
@@ -378,12 +390,20 @@ impl WriteRouter {
         emergency: bool,
         now: flinttrade_core::ist::IstDateTime,
     ) -> Result<Option<String>, RouterRefusal> {
-        if !emergency {
-            if !self.faults.is_empty() {
+        let opens = !emergency && !intent.operation.starts_with("cancel_");
+        if opens {
+            let selector = format!("{}:{}", intent.adapter_id, intent.account_id);
+            // An attempt the ledger no longer knows could be anyone's.
+            let here = |id: &String| {
+                self.lifecycle
+                    .attempt(id)
+                    .is_none_or(|attempt| attempt.selector() == selector)
+            };
+            if self.faults.keys().any(here) {
                 return Err(RouterRefusal::LifecycleFaulted);
             }
             self.lifecycle
-                .assert_write_ready()
+                .assert_write_ready(&selector)
                 .map_err(RouterRefusal::Lifecycle)?;
         }
         let attempt = match self.lifecycle.prepare_dispatch(intent, emergency, now) {
@@ -399,7 +419,31 @@ impl WriteRouter {
                 .mark_failed_before_invoke(&attempt, error.code(), now);
             return Err(RouterRefusal::Lifecycle(error));
         }
+        if !self.keep(&attempt) && opens {
+            let _ =
+                self.lifecycle
+                    .mark_not_sent(&attempt, RouterRefusal::AttemptNotKept.code(), now);
+            self.forget(&attempt);
+            return Err(RouterRefusal::AttemptNotKept);
+        }
         Ok(Some(attempt))
+    }
+
+    /// Keeps the attempt on disk as it stands; `false` when it could not be.
+    fn keep(&mut self, attempt: &str) -> bool {
+        match (&mut self.record, self.lifecycle.attempt(attempt)) {
+            (Some(record), Some(attempt)) => record.keep(attempt).is_ok(),
+            (None, _) => true,
+            (Some(_), None) => false,
+        }
+    }
+
+    /// Forgets an attempt that ended. One that stays on disk comes back as
+    /// unknown at a restart, which only holds orders back.
+    fn forget(&mut self, attempt: &str) {
+        if let Some(record) = &mut self.record {
+            let _ = record.forget(attempt);
+        }
     }
 
     /// Records how the adapter call ended.
@@ -416,6 +460,7 @@ impl WriteRouter {
         let unknown_kind = match outcome {
             Ok(order_ids) => {
                 if self.lifecycle.acknowledge(attempt, order_ids, now).is_ok() {
+                    self.forget(attempt);
                     return;
                 }
                 "acknowledgement_not_recorded"
@@ -428,6 +473,7 @@ impl WriteRouter {
                 {
                     self.lifecycle.mark_health_critical("not_sent_not_recorded");
                 }
+                self.forget(attempt);
                 return;
             }
             Err(error) => error.code(),
@@ -439,6 +485,8 @@ impl WriteRouter {
         {
             self.lifecycle.mark_health_critical(unknown_kind);
         }
+        // The copy kept before the call already says it was sent.
+        let _ = self.keep(attempt);
         if !emergency {
             self.faults
                 .insert(attempt.to_owned(), unknown_kind.to_owned());
@@ -867,6 +915,27 @@ impl WriteRouter {
                 .insert(attempt.attempt_id.clone(), kind.to_owned());
         }
         self.lifecycle = ledger;
+    }
+
+    /// Keeps every attempt in `record` from now on, so a restart remembers an
+    /// order that was sent and never answered.
+    pub fn keep_attempts(&mut self, record: Box<dyn AttemptRecord>) {
+        self.record = Some(record);
+    }
+
+    /// Marks the ledger critical: nothing but a cancel goes until a restart.
+    pub fn mark_lifecycle_critical(&mut self, reason: &str) {
+        self.lifecycle.mark_health_critical(reason);
+    }
+
+    /// Lets go of the attempts of earlier days
+    /// ([`LifecycleLedger::end_past_days`]), and of their faults.
+    pub fn end_past_days(&mut self, today: Date) {
+        for attempt in self.lifecycle.end_past_days(today) {
+            if self.faults.remove(&attempt).is_some() {
+                self.forget(&attempt);
+            }
+        }
     }
 
     /// Records a broker snapshot of one account's orders in the ledger.
@@ -1321,7 +1390,9 @@ fn admit_rules(input: &RuleInput, call: &WriteCall<'_>) -> Result<(), RouterRefu
 }
 
 /// The exit cap (`_cap_exit_order` and `exit_admission`): reads the net
-/// position and cuts the ticket to what it may still close.
+/// position and cuts the ticket to what it may still close once the exits
+/// already waiting have filled. The orders are read first, so one that fills
+/// in between is never missed.
 async fn cap_exit<B: Broker>(
     broker: &B,
     order: GatedPlace,
@@ -1333,11 +1404,20 @@ async fn cap_exit<B: Broker>(
     } else {
         &input.product
     };
+    let side = input.side().unwrap_or(Side::Buy);
+    let waiting = broker
+        .exiting_units(&input.symbol, &input.exchange, product, side)
+        .await
+        .map_err(|_| RouterRefusal::PositionUnreadable)?;
     let net = broker
         .net_position(&input.symbol, &input.exchange, product)
         .await
         .map_err(|_| RouterRefusal::PositionUnreadable)?;
-    let open = exit_open_quantity(net, input.side().unwrap_or(Side::Buy));
+    let held = exit_open_quantity(net, side);
+    let open = held.saturating_sub(waiting);
+    if held > 0 && open < 1 {
+        return Err(RouterRefusal::ExitAlreadyWaiting);
+    }
     let results = input
         .evaluate("all", call.today, None, Some(open))
         .map_err(|error| RouterRefusal::RulesUnreadable(error.code()))?;

@@ -68,6 +68,24 @@ def practice_entry_kill_code(app: Flask) -> str | None:
     return "practice_safety_unavailable"
 
 
+def ai_lots_per_order() -> int:
+    """Read the saved most lots in one AI order; one when no limit was ever changed."""
+    from .workspace import workspace_dir
+
+    path = workspace_dir() / "order_limits.sqlite"
+    if not path.exists():
+        return 1
+    try:
+        from flinttrade_native import safety_order_limits
+
+        lots = int(safety_order_limits(path)["ai_lots_per_order"])
+        if lots < 1:
+            raise ValueError
+    except Exception:
+        raise PracticeAgentError("practice_ai_lots_limit_unavailable") from None
+    return lots
+
+
 class PracticeAgentError(RuntimeError):
     """Safe, bounded refusal code without credentials or provider errors."""
 
@@ -434,6 +452,9 @@ class PracticeAgentAdapter:
         lot_size = self._lot_size(context, body["symbol"], body["exchange"])
         if lot_size is not None and body["quantity"] % lot_size:
             raise PracticeAgentError("practice_lot_quantity_invalid")
+        # The limit is on new exposure; closing any size is always allowed.
+        if lot_size is not None and body["quantity"] > lot_size * ai_lots_per_order() and not self._is_reduction(body):
+            raise PracticeAgentError("practice_ai_lots_limit")
 
     def _collect(self, symbol: str, exchange: str) -> BrokerAnalysisContext:
         from .ai_broker_context import collect_configured_broker_context

@@ -15,12 +15,27 @@
 //! orders or closes everything, how the emergency writes ended and whether a reset was
 //! confirmed with open exposure. It never holds a token, a token id or a
 //! broker credential.
+//!
+//! [`AuditedOrders`] records every Live order, change and cancel that may
+//! have reached the broker, whatever it answered. The record is written off
+//! the order's path, so a slow log never holds up the next order or the kill
+//! switch; what is waiting is written before the app closes.
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
+use flinttrade_core::Decimal;
+use flinttrade_core::ist::IST;
+use flinttrade_engine::Response;
 use flinttrade_engine::kill::{AuditAction, AuditEntry, KillAudit};
-use flinttrade_store::audit_chain::AuditChain;
+use flinttrade_engine::live::{OpenOrder, OrderBody};
+use flinttrade_engine::live_orders::{LiveOrders, LiveWrite};
+use flinttrade_store::audit_chain::{AuditChain, AuditError};
 use flinttrade_store::pyjson::Value;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 /// The reason a reset is recorded with, as the Python engine words it.
 const RESET_REASON: &str = "Manual reset via API";
@@ -94,6 +109,187 @@ impl KillAudit for ChainAudit {
         AuditChain::for_workspace(&self.workspace)
             .and_then(|chain| chain.append(event_type(entry), fields(entry)))
             .is_ok()
+    }
+}
+
+/// How often a record is tried when the log is busy, and the wait between.
+const TRIES: u32 = 3;
+const TRY_AGAIN: Duration = Duration::from_secs(1);
+
+type Record = (&'static str, Vec<(String, Value)>);
+
+/// Live orders sent by `T`, each recorded in the audit log once the broker
+/// has answered.
+#[derive(Debug)]
+pub struct AuditedOrders<T> {
+    orders: T,
+    /// `None` once this is being dropped, which ends the writer.
+    records: Option<Sender<Record>>,
+    writer: Option<JoinHandle<()>>,
+}
+
+impl<T> AuditedOrders<T> {
+    /// Records what `orders` sends in the log `chain` answers, which is
+    /// looked up for each record, as the settings can move it.
+    #[must_use]
+    pub fn new(
+        orders: T,
+        chain: impl Fn() -> Result<AuditChain, AuditError> + Send + 'static,
+    ) -> Self {
+        let (records, waiting) = channel();
+        Self {
+            orders,
+            records: Some(records),
+            writer: Some(std::thread::spawn(move || keep(&chain, &waiting))),
+        }
+    }
+
+    fn record(
+        &self,
+        write: &LiveWrite<'_>,
+        operation: &'static str,
+        order: Vec<(&str, String)>,
+        answer: &Response,
+    ) {
+        let Some(event) = order_event(operation, answer) else {
+            return;
+        };
+        let (adapter, account) = write.selector.split_once(':').unwrap_or_default();
+        let at = OffsetDateTime::now_utc().to_offset(IST);
+        let mut fields = vec![
+            ("adapter_id", adapter.to_owned()),
+            ("account_id", account.to_owned()),
+            ("actor_id", write.by.actor_id.clone()),
+            ("actor_type", write.by.actor_type.code().to_owned()),
+            ("operation", operation.to_owned()),
+            ("answered_at", at.format(&Rfc3339).unwrap_or_default()),
+            ("source", "rust_host".to_owned()),
+        ];
+        fields.extend(order);
+        if !answer.status.is_success() {
+            fields.push(("code", answer.code().to_owned()));
+        }
+        let fields = fields
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), Value::Str(value)))
+            .collect();
+        if let Some(records) = &self.records {
+            let _ = records.send((event, fields));
+        }
+    }
+}
+
+impl<T> Drop for AuditedOrders<T> {
+    fn drop(&mut self) {
+        self.records = None;
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
+        }
+    }
+}
+
+fn keep(chain: &dyn Fn() -> Result<AuditChain, AuditError>, waiting: &Receiver<Record>) {
+    for (event, fields) in waiting {
+        for attempt in 1..=TRIES {
+            match chain().and_then(|chain| chain.append(event, fields.clone())) {
+                Ok(_) => break,
+                Err(error) if attempt == TRIES => {
+                    eprintln!("flinttrade-host: {event} is not in the audit log: {error}");
+                }
+                Err(_) => std::thread::sleep(TRY_AGAIN),
+            }
+        }
+    }
+}
+
+/// What to record `answer` to an `operation` as; `None` when nothing left.
+fn order_event(operation: &str, answer: &Response) -> Option<&'static str> {
+    if answer.body["dispatch_outcome"] == "refused_before_dispatch" {
+        return None;
+    }
+    // Part of a cancel-all may have gone, so it is always recorded.
+    if operation == "cancel_all" {
+        return Some("ORDERS_CANCELLED_ALL");
+    }
+    if !answer.status.is_success() {
+        return Some(if answer.body["order_outcome"] == "rejected" {
+            "ORDER_REJECTED"
+        } else if answer.body["order_outcome"] == "unknown" {
+            "ORDER_OUTCOME_UNKNOWN"
+        } else {
+            return None;
+        });
+    }
+    Some(match operation {
+        "place" => "ORDER_PLACED",
+        "modify" => "ORDER_MODIFIED",
+        _ => "ORDER_CANCELLED",
+    })
+}
+
+fn order_fields(order: &OrderBody) -> Vec<(&'static str, String)> {
+    vec![
+        ("symbol", order.symbol.clone()),
+        ("exchange", order.exchange.clone()),
+        ("action", order.side.code().to_owned()),
+        ("quantity", order.quantity.to_string()),
+        ("price", order.price.normalize().to_string()),
+        ("trigger_price", order.trigger_price.normalize().to_string()),
+        ("pricetype", order.order_type.code().to_owned()),
+        ("product", order.product.code().to_owned()),
+        ("strategy", order.strategy.clone()),
+    ]
+}
+
+impl<T: LiveOrders> LiveOrders for AuditedOrders<T> {
+    fn place(&self, write: &LiveWrite<'_>, order: &OrderBody, last: Option<Decimal>) -> Response {
+        let answer = self.orders.place(write, order, last);
+        let mut fields = order_fields(order);
+        // An order over the freeze comes back as several numbers.
+        let ids: Vec<&str> = match answer.body["order_ids"].as_array() {
+            Some(ids) => ids.iter().filter_map(serde_json::Value::as_str).collect(),
+            None => answer.body["order_id"].as_str().into_iter().collect(),
+        };
+        fields.push(("orderid", ids.join(",")));
+        self.record(write, "place", fields, &answer);
+        answer
+    }
+
+    fn modify(
+        &self,
+        write: &LiveWrite<'_>,
+        current: &OpenOrder,
+        to: &OrderBody,
+        last: Option<Decimal>,
+    ) -> Response {
+        let answer = self.orders.modify(write, current, to, last);
+        let mut fields = order_fields(to);
+        fields.push(("orderid", current.order_id.clone()));
+        self.record(write, "modify", fields, &answer);
+        answer
+    }
+
+    fn cancel(&self, write: &LiveWrite<'_>, order_id: &str) -> Response {
+        let answer = self.orders.cancel(write, order_id);
+        let fields = vec![("orderid", order_id.to_owned())];
+        self.record(write, "cancel", fields, &answer);
+        answer
+    }
+
+    fn cancel_all(&self, write: &LiveWrite<'_>) -> Response {
+        let answer = self.orders.cancel_all(write);
+        let failed: Vec<&str> = answer.body["failed"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["order_id"].as_str())
+            .collect();
+        let fields = vec![
+            ("cancelled", answer.body["cancelled"].to_string()),
+            ("not_cancelled", failed.join(",")),
+        ];
+        self.record(write, "cancel_all", fields, &answer);
+        answer
     }
 }
 

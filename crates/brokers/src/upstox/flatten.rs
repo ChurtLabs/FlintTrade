@@ -35,7 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use flinttrade_core::brokers::OrderStatus;
 use flinttrade_core::brokers::upstox::from_upstox_order_status;
 use flinttrade_core::brokers::upstox_reads::{from_upstox_order, from_upstox_position};
-use flinttrade_core::codes::Exchange;
+use flinttrade_core::codes::{Exchange, Side};
 use flinttrade_core::safety::emergency::{
     EmergencyPlan, EmergencyPolicy, EmergencyWrite, MAX_PLAN_WRITES,
 };
@@ -312,6 +312,36 @@ pub fn open_units(positions: &Value, token: &str, product: &str) -> Result<i64, 
         .find(|row| row.contract.token == token && row.contract.product == product)
         .filter(|row| row.open())
         .map_or(0, |row| row.net))
+}
+
+/// The units that orders still waiting on `side` of one instrument and
+/// product may yet fill.
+///
+/// # Errors
+///
+/// [`WriteError::ReadInvalid`] when an order that may matter cannot be read.
+pub fn waiting_units(
+    orders: &Value,
+    token: &str,
+    product: &str,
+    side: Side,
+) -> Result<i64, WriteError> {
+    let mut waiting = 0_i64;
+    for row in rows(orders)? {
+        let order = match order(row) {
+            Ok(order) => order,
+            Err(_) if irrelevant_order(row) => continue,
+            Err(error) => return Err(error),
+        };
+        if order.live
+            && order.contract.token == token
+            && order.contract.product == product.to_uppercase()
+            && order.buys == (side == Side::Buy)
+        {
+            waiting = waiting.saturating_add(order.quantity.saturating_sub(order.filled).max(0));
+        }
+    }
+    Ok(waiting)
 }
 
 /// The start of every tag of an exit-all of one commodity segment.

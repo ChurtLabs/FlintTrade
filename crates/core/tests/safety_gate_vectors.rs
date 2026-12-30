@@ -514,6 +514,7 @@ fn admit_vectors() {
             selector: "dhan:main",
             ltp: Some(money(&state["ltp"])),
             positions: &[],
+            waiting: 0,
             used_margin: money(&state["used_margin"]),
             total_balance: money(&state["total_balance"]),
             net_delta: state["net_delta"].as_f64().expect("delta"),

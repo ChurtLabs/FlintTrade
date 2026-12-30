@@ -16,6 +16,7 @@ use flinttrade_brokers::transport::{Method, Request, Response, Transport, Transp
 use flinttrade_brokers::upstox::{InstrumentResolver, UpstoxAdapter, UpstoxSession};
 use flinttrade_brokers::{AccessToken, Broker, PlaceAck, WriteError};
 use flinttrade_core::brokers::{Broker as BrokerId, BrokerErrorKind, OrderStatus};
+use flinttrade_core::codes::Side;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::safety::algo_tag::AlgoTagGuard;
 use flinttrade_core::safety::gate::{
@@ -386,6 +387,15 @@ fn other_brokers_are_locked() {
         async fn cancel(&self, _: flinttrade_brokers::GatedCancel) -> Result<(), WriteError> {
             panic!("a locked broker wrote")
         }
+        async fn exiting_units(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: Side,
+        ) -> Result<i64, WriteError> {
+            Ok(0)
+        }
         async fn net_position(&self, _: &str, _: &str, _: &str) -> Result<i64, WriteError> {
             panic!("a locked broker read")
         }
@@ -492,10 +502,66 @@ fn exit_order(quantity: &str) -> GateOrder {
     order
 }
 
+/// The day's orders: one to sell, with `filled` of `quantity` done.
+fn waiting(product: &str, side: &str, status: &str, quantity: i64, filled: i64) -> Json {
+    json!({"status": "success", "data": [{
+        "order_id": "250101000000009", "instrument_token": "NSE_EQ|INE000A01011",
+        "trading_symbol": "RELIANCE", "exchange": "NSE", "product": product,
+        "transaction_type": side, "order_type": "SL", "status": status,
+        "quantity": quantity, "filled_quantity": filled, "price": 2300, "trigger_price": 2310
+    }]})
+}
+
+const ORDERS: &str = "/v2/order/retrieve-all";
+
+fn no_orders() -> Json {
+    json!({"status": "success", "data": []})
+}
+
+#[test]
+fn an_exit_leaves_room_for_the_exits_already_waiting() {
+    let sent_for = |orders: &Json, seed: u8| {
+        let mock = Mock::default();
+        mock.answer("/v3/order/place", 200, &ACK());
+        mock.answer(ORDERS, 200, orders);
+        mock.answer("/v2/portfolio/short-term-positions", 200, &positions(40));
+        let placed = place(
+            &mut router(),
+            &adapter(&mock, false),
+            &exit_order("40"),
+            &Call::live(),
+            seed,
+        );
+        placed.map(|_| body(mock.sent().last().unwrap())["quantity"].clone())
+    };
+    let part = waiting("I", "SELL", "trigger pending", 30, 5);
+    assert_eq!(sent_for(&part, 100).unwrap(), 15);
+    let whole = waiting("I", "SELL", "open", 40, 0);
+    assert_eq!(
+        sent_for(&whole, 101).map_err(|r| r.code()),
+        Err("exit_already_waiting")
+    );
+    // Not an exit of this position: over, the other way, or another product.
+    for (seed, other) in [
+        (102, waiting("I", "SELL", "cancelled", 40, 0)),
+        (103, waiting("I", "BUY", "open", 40, 0)),
+        (104, waiting("D", "SELL", "open", 40, 0)),
+    ] {
+        assert_eq!(sent_for(&other, seed).unwrap(), 40);
+    }
+    // Orders that can't be read prove nothing.
+    let unread = json!({"status": "error"});
+    assert_eq!(
+        sent_for(&unread, 105).map_err(|r| r.code()),
+        Err("position_unreadable")
+    );
+}
+
 #[test]
 fn an_exit_is_cut_to_the_open_position() {
     let mock = Mock::default();
     mock.answer("/v3/order/place", 200, &ACK());
+    mock.answer(ORDERS, 200, &no_orders());
     mock.answer("/v2/portfolio/short-term-positions", 200, &positions(40));
     let mut router = router();
     place(
@@ -507,10 +573,12 @@ fn an_exit_is_cut_to_the_open_position() {
     )
     .unwrap();
     let sent = mock.sent();
-    assert_eq!(sent[0].path, "/v2/portfolio/short-term-positions");
-    assert_eq!(body(&sent[1])["quantity"], 40);
-    assert_eq!(body(&sent[1])["slice"], true);
-    assert_eq!(body(&sent[1])["transaction_type"], "SELL");
+    // The orders first, so an exit that fills in between is never missed.
+    assert_eq!(sent[0].path, ORDERS);
+    assert_eq!(sent[1].path, "/v2/portfolio/short-term-positions");
+    assert_eq!(body(&sent[2])["quantity"], 40);
+    assert_eq!(body(&sent[2])["slice"], true);
+    assert_eq!(body(&sent[2])["transaction_type"], "SELL");
 }
 
 #[test]
@@ -518,6 +586,7 @@ fn a_protective_stop_placed_as_an_exit_can_be_moved() {
     let mock = Mock::default();
     mock.answer("/v3/order/place", 200, &ACK());
     mock.answer("/v3/order/modify", 200, &ACK());
+    mock.answer(ORDERS, 200, &no_orders());
     mock.answer("/v2/portfolio/short-term-positions", 200, &positions(40));
     let broker = adapter(&mock, false);
     let mut router = router();
@@ -566,6 +635,7 @@ fn an_exit_with_no_open_position_is_refused() {
     mock.answer("/v3/order/place", 200, &ACK());
     let mut router = router();
     for (seed, net) in [(41, 0), (42, -40)] {
+        mock.answer(ORDERS, 200, &no_orders());
         mock.answer("/v2/portfolio/short-term-positions", 200, &positions(net));
         let refused = place(
             &mut router,
@@ -598,6 +668,7 @@ fn an_options_exit_finds_its_position_by_upstoxs_key() {
         row("NSE_FO|43920", "NIFTY 24550 CE 29 DEC 26", 650),
         row("NSE_FO|43919", "NIFTY 24500 CE 29 DEC 26", 65),
     ]});
+    mock.answer(ORDERS, 200, &no_orders());
     mock.answer("/v2/portfolio/short-term-positions", 200, &both);
     let mut order = exit_order("130");
     order.symbol = "NIFTY29DEC2624500CE".into();
@@ -608,8 +679,8 @@ fn an_options_exit_finds_its_position_by_upstoxs_key() {
     call.last_price = Some(d("100"));
     place(&mut router(), &adapter(&mock, false), &order, &call, 44).unwrap();
     let sent = mock.sent();
-    assert_eq!(body(&sent[1])["quantity"], 65);
-    assert_eq!(body(&sent[1])["instrument_token"], "NSE_FO|43919");
+    assert_eq!(body(&sent[2])["quantity"], 65);
+    assert_eq!(body(&sent[2])["instrument_token"], "NSE_FO|43919");
 }
 
 #[test]
@@ -1034,7 +1105,9 @@ fn an_actor_not_listed_for_the_account_is_refused_before_the_gate() {
 // The lifecycle ledger and unknown outcomes
 // ---------------------------------------------------------------------------
 
-use flinttrade_core::safety::lifecycle::DispatchState;
+use flinttrade_core::safety::lifecycle::{
+    AttemptNotKept, AttemptRecord, DispatchAttempt, DispatchState, LifecycleLedger,
+};
 
 #[test]
 fn the_attempt_is_written_to_the_ledger_before_the_adapter_is_called() {
@@ -1079,7 +1152,7 @@ fn the_attempt_is_written_to_the_ledger_before_the_adapter_is_called() {
 }
 
 #[test]
-fn a_lost_acknowledgement_is_outcome_unknown_and_blocks_later_normal_writes() {
+fn a_lost_acknowledgement_is_outcome_unknown_and_blocks_the_accounts_later_orders() {
     let mock = Mock::default();
     mock.answer(
         "/v3/order/place",
@@ -1099,8 +1172,7 @@ fn a_lost_acknowledgement_is_outcome_unknown_and_blocks_later_normal_writes() {
     assert_eq!(unknown[0].error_kind, "ack_invalid");
     assert_eq!(router.lifecycle_faults().len(), 1);
 
-    // Every later ordinary write is refused, a cancel included, and nothing
-    // more is sent.
+    // Every later order on the account is refused and not sent. A cancel goes.
     let sent = mock.sent().len();
     mock.answer("/v3/order/place", 200, &ACK());
     let again = place(&mut router, &broker, &limit_order(), &call, 85);
@@ -1110,15 +1182,127 @@ fn a_lost_acknowledgement_is_outcome_unknown_and_blocks_later_normal_writes() {
         ("order_id", text("250101000000001")),
     ]);
     let context = mint(&cancel, &call.identity, "upstox", 86);
-    let refused = run(router.cancel(&broker, context, cancel, &call.write_call()));
-    assert_eq!(refused.map_err(|r| r.code()), Err("lifecycle_faulted"));
     assert_eq!(mock.sent().len(), sent);
+    run(router.cancel(&broker, context, cancel, &call.write_call())).unwrap();
+    assert_eq!(mock.sent().len(), sent + 1);
+    assert_eq!(router.lifecycle_faults().len(), 1, "it settles nothing");
 
     // A clean broker snapshot never clears it.
     let later = IstDateTime::from_offset(now().as_offset() + time::Duration::seconds(30));
     router.record_snapshot("upstox", "A1", &[], later).unwrap();
     let still = place(&mut router, &broker, &limit_order(), &call, 87);
     assert_eq!(still.map_err(|r| r.code()), Err("lifecycle_faulted"));
+}
+
+#[test]
+fn an_unknown_outcome_holds_back_only_its_own_account() {
+    let mock = Mock::default();
+    let broker = adapter(&mock, false);
+    let lost = json!({"status": "success", "data": {}});
+    mock.answer("/v3/order/place", 200, &lost);
+    let mut before = router();
+    let mut call = Call::live();
+    call.acls.set("upstox", "A2", ["agent-1"]);
+    assert!(place(&mut before, &broker, &limit_order(), &call, 60).is_err());
+    let mut after = router();
+    after.restore_lifecycle(before.lifecycle().clone(), now());
+
+    mock.answer("/v3/order/place", 200, &ACK());
+    for (seed, router) in [(61, &mut before), (63, &mut after)] {
+        let payload = limit_order().payload();
+        let secret = secret();
+        let minting = Minting {
+            secret: &secret,
+            backend_incarnation: Some(INCARNATION),
+            gate_bytes: [seed; 18],
+            now: now(),
+        };
+        let mut elsewhere = options();
+        elsewhere.account_id = "A2".into();
+        let context = gate_order(&payload, &call.identity, "upstox", &elsewhere, &minting).unwrap();
+        let mut other = call.write_call();
+        other.account_id = "A2";
+        run(router.place(&broker, context, payload, &other)).unwrap();
+        let here = place(router, &broker, &limit_order(), &call, seed + 1);
+        assert_eq!(here.map_err(|r| r.code()), Err("lifecycle_faulted"));
+    }
+}
+
+/// What is on disk: each attempt as it was last kept.
+#[derive(Debug, Default)]
+struct Disk {
+    kept: std::collections::BTreeMap<String, DispatchAttempt>,
+    full: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Record(std::sync::Arc<std::sync::Mutex<Disk>>);
+
+impl AttemptRecord for Record {
+    fn keep(&mut self, attempt: &DispatchAttempt) -> Result<(), AttemptNotKept> {
+        let mut disk = self.0.lock().unwrap();
+        if disk.full {
+            return Err(AttemptNotKept);
+        }
+        disk.kept
+            .insert(attempt.attempt_id.clone(), attempt.clone());
+        Ok(())
+    }
+
+    fn forget(&mut self, attempt_id: &str) -> Result<(), AttemptNotKept> {
+        self.0.lock().unwrap().kept.remove(attempt_id);
+        Ok(())
+    }
+}
+
+#[test]
+fn an_order_is_on_disk_before_it_is_sent_and_until_it_is_answered() {
+    let mock = Mock::default();
+    let broker = adapter(&mock, false);
+    let mut call = Call::live();
+    let record = Record::default();
+    let disk = std::sync::Arc::clone(&record.0);
+    let mut before = router();
+    before.keep_attempts(Box::new(record.clone()));
+
+    // A full disk: nothing opens, a cancel goes.
+    disk.lock().unwrap().full = true;
+    mock.answer("/v3/order/place", 200, &ACK());
+    let refused = place(&mut before, &broker, &limit_order(), &call, 91);
+    assert_eq!(refused.map_err(|r| r.code()), Err("attempt_not_kept"));
+    assert!(mock.sent().is_empty());
+    let cancel = op_payload(&[("_op", text("cancel")), ("order_id", text("7"))]);
+    let context = mint(&cancel, &call.identity, "upstox", 92);
+    let _ = run(before.cancel(&broker, context, cancel, &call.write_call()));
+    assert_eq!(mock.sent().len(), 1);
+    disk.lock().unwrap().full = false;
+
+    let mut before = router();
+    before.keep_attempts(Box::new(record.clone()));
+    place(&mut before, &broker, &limit_order(), &call, 93).unwrap();
+    assert!(disk.lock().unwrap().kept.is_empty(), "answered");
+    mock.answer("/v3/order/place", 200, &json!({"status": "success"}));
+    assert!(place(&mut before, &broker, &limit_order(), &call, 94).is_err());
+    let mut kept: Vec<_> = disk.lock().unwrap().kept.values().cloned().collect();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].state, DispatchState::OutcomeUnknown);
+
+    // The same after a crash while the broker had not answered yet.
+    kept[0].state = DispatchState::Invoked;
+    let mut after = router();
+    after.keep_attempts(Box::new(record));
+    after.restore_lifecycle(LifecycleLedger::of_kept(kept), now());
+    mock.answer("/v3/order/place", 200, &ACK());
+    let held = place(&mut after, &broker, &limit_order(), &call, 95);
+    assert_eq!(held.map_err(|r| r.code()), Err("lifecycle_faulted"));
+
+    // Not on the same day, but on the next one.
+    after.end_past_days(now().date());
+    assert_eq!(after.lifecycle_faults().len(), 1);
+    after.end_past_days(now().date().next_day().unwrap());
+    assert!(disk.lock().unwrap().kept.is_empty());
+    call.monotonic += Decimal::from(5);
+    place(&mut after, &broker, &limit_order(), &call, 96).unwrap();
 }
 
 #[test]
@@ -1218,6 +1402,9 @@ impl Broker for Extended {
                 errors: Vec::new(),
             })
         })
+    }
+    async fn exiting_units(&self, _: &str, _: &str, _: &str, _: Side) -> Result<i64, WriteError> {
+        Ok(0)
     }
     async fn net_position(&self, _: &str, _: &str, _: &str) -> Result<i64, WriteError> {
         Ok(0)

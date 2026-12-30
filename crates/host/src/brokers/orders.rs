@@ -14,6 +14,7 @@
 //! An answer never holds the broker's own words, which may name the account.
 
 use std::fmt;
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -29,10 +30,12 @@ use flinttrade_core::brokers::{Broker, BrokerErrorKind};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::rules::{RuleResult, blocking};
 use flinttrade_core::safety::algo_tag::{AlgoTagConfig, AlgoTagGuard};
+use flinttrade_core::safety::emergency::EMERGENCY_POLICY_VERBS;
 use flinttrade_core::safety::gate::{
     ActorType, Boundary, GATE_ID_BYTES, GateOptions, GateOrder, GateSecret, MIN_SECRET_LEN,
     Minting, Payload, SafetyContext, Value as Field, gate_order,
 };
+use flinttrade_core::safety::lifecycle::{LifecycleError, LifecycleLedger};
 use flinttrade_core::safety::mtm::MtmLatches;
 use flinttrade_core::safety::rate::OrderRateLimiter;
 use flinttrade_engine::contracts::LoadedListings;
@@ -40,7 +43,8 @@ use flinttrade_engine::live::{LiveAccounts as _, OpenOrder, OrderBody};
 use flinttrade_engine::live_orders::{LiveOrders, LiveWrite};
 use flinttrade_engine::practice::rate_refusal;
 use flinttrade_engine::{Response, words};
-use flinttrade_store::emergency_journal::{EmergencyJournal, EmergencySource};
+use flinttrade_store::LiveAttemptsDb;
+use flinttrade_store::emergency_journal::{EmergencyJournal, EmergencySource, IntentState};
 use http::StatusCode;
 use serde_json::{Value, json};
 use upstox_client::apis::configuration::Configuration;
@@ -109,6 +113,8 @@ enum Failed {
     NotConnected,
     /// The emergency journal could not be read.
     JournalUnavailable,
+    /// The daily loss exit is sending its own orders on the account.
+    Closing,
     /// The gate did not sign it, by its code.
     Unsigned(&'static str),
     /// The router or the broker.
@@ -308,12 +314,19 @@ fn router_answer(refusal: &RouterRefusal, action: &str) -> Response {
         RouterRefusal::ReadOnlySession => {
             "Not sent. This account is signed in for reading only. Sign in again to trade."
         }
+        RouterRefusal::AttemptNotKept
+        | RouterRefusal::Lifecycle(LifecycleError::HealthCritical(_)) => {
+            "Not sent. FlintTrade could not read or save its record of sent orders. Check that the disk is not full, then restart FlintTrade."
+        }
         RouterRefusal::LifecycleFaulted | RouterRefusal::Lifecycle(_) => {
             "Not sent. Upstox gave no clear answer about an earlier order. Check Orders first."
         }
         RouterRefusal::Live(_) => "Not sent. The price is too far from the market.",
         RouterRefusal::QuantityUnit { .. } => {
             "Not sent. FlintTrade does not send commodity orders to Upstox yet."
+        }
+        RouterRefusal::ExitAlreadyWaiting => {
+            "Not sent. An order to close this position is already waiting. Change or cancel that one first."
         }
         RouterRefusal::PositionUnreadable => {
             "Not sent. The position this closes could not be read. Try again in a moment."
@@ -335,6 +348,11 @@ fn answer(failed: &Failed, action: &str) -> Response {
             "emergency_journal_unavailable",
             "Not sent. FlintTrade could not read whether trading is stopped.",
         ),
+        Failed::Closing => not_sent(
+            StatusCode::CONFLICT,
+            "daily_loss_closing",
+            "Not sent. This account reached its daily loss limit and FlintTrade is closing it now. Check Orders and Positions when it has finished.",
+        ),
         Failed::Unsigned(code) => not_sent(
             StatusCode::FORBIDDEN,
             code,
@@ -346,7 +364,10 @@ fn answer(failed: &Failed, action: &str) -> Response {
 
 impl LiveWriter {
     /// A writer for the accounts `reads` reads, sending over
-    /// `configuration`'s address and HTTP client.
+    /// `configuration`'s address and HTTP client. Orders with no clear answer
+    /// are kept in the database at `attempts`, and those already there hold
+    /// back new orders on their account until the next day. When it cannot be
+    /// read, only cancels go.
     ///
     /// # Errors
     ///
@@ -355,6 +376,7 @@ impl LiveWriter {
         reads: Arc<LiveReads>,
         configuration: Configuration,
         journal: EmergencyJournal,
+        attempts: &Path,
     ) -> std::io::Result<Self> {
         let secret = GateSecret::new(&random::<MIN_SECRET_LEN>()?)
             .map_err(|_| std::io::Error::other("the gate secret is too short"))?;
@@ -365,6 +387,18 @@ impl LiveWriter {
             .collect();
         let no_tags: [(String, AlgoTagConfig); 0] = [];
         let no_rates: [(String, Option<Decimal>); 0] = [];
+        let mut router = WriteRouter::new(
+            AlgoTagGuard::new(no_tags),
+            OrderRateLimiter::new(no_rates),
+            LiveBand::l1_default(),
+        );
+        match LiveAttemptsDb::open(attempts).and_then(|db| Ok((db.kept()?, db))) {
+            Ok((kept, db)) => {
+                router.restore_lifecycle(LifecycleLedger::of_kept(kept), reads.now());
+                router.keep_attempts(Box::new(db));
+            }
+            Err(_) => router.mark_lifecycle_critical("attempts_unreadable"),
+        }
         Ok(Self {
             reads,
             transport: SdkTransport::new(configuration),
@@ -372,11 +406,7 @@ impl LiveWriter {
             secret,
             incarnation,
             started: Instant::now(),
-            router: Mutex::new(WriteRouter::new(
-                AlgoTagGuard::new(no_tags),
-                OrderRateLimiter::new(no_rates),
-                LiveBand::l1_default(),
-            )),
+            router: Mutex::new(router),
         })
     }
 
@@ -420,6 +450,27 @@ impl LiveWriter {
         acls
     }
 
+    /// Refuses while a closing order of the daily loss exit may be on its
+    /// way: a person's own could then close the position twice. One the
+    /// broker has taken is counted by the exit cap instead.
+    fn not_closing(&self, selector: &str) -> Result<(), Failed> {
+        let open = self
+            .journal
+            .unresolved(
+                selector,
+                &EMERGENCY_POLICY_VERBS,
+                Some(EmergencySource::Mtm),
+            )
+            .map_err(|_| Failed::JournalUnavailable)?;
+        if open
+            .iter()
+            .any(|intent| intent.state == IntentState::Reserved)
+        {
+            return Err(Failed::Closing);
+        }
+        Ok(())
+    }
+
     /// Sends one write and answers the broker's order numbers.
     fn send(
         &self,
@@ -442,9 +493,12 @@ impl LiveWriter {
         let account = desk.account.account.as_str();
         let acls = Self::allowed(write, account);
         let now = self.reads.now();
+        // Every order sent here is good for the day at most.
+        router.end_past_days(now.date());
         let context = self.sign(order, write, account, now)?;
         let mut mtm = MtmLatches::new();
         match self.journal.blocks(EmergencySource::Mtm, write.selector) {
+            Ok(true) if write.reduces => self.not_closing(write.selector)?,
             Ok(true) => mtm.latch(write.selector, None),
             Ok(false) => {}
             Err(_) => return Err(Failed::JournalUnavailable),
@@ -530,7 +584,10 @@ impl LiveWriter {
 
 impl LiveOrders for LiveWriter {
     fn place(&self, write: &LiveWrite<'_>, order: &OrderBody, last: Option<Decimal>) -> Response {
-        let signed = Order::Place(place_payload(order));
+        let mut order = order.clone();
+        // The door then cuts it to what is open.
+        order.exit_only |= write.reduces;
+        let signed = Order::Place(place_payload(&order));
         let priced = Priced {
             exchange: &order.exchange,
             symbol: &order.symbol,
