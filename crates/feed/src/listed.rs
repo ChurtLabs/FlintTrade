@@ -12,6 +12,7 @@ use std::str::FromStr as _;
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Exchange;
 use flinttrade_core::instrument::commodity::{commodity, in_tables};
+use flinttrade_core::instrument::index::resolve_index;
 use flinttrade_core::ist::IstDateTime;
 use serde::Deserialize;
 use serde_json::Value;
@@ -117,6 +118,8 @@ pub struct Listed {
     shares: Vec<Share>,
     by_symbol: HashMap<String, usize>,
     underlyings: HashMap<String, Underlying>,
+    /// The exchange's indices, by FlintTrade's code.
+    indices: HashMap<&'static str, InstrumentId>,
 }
 
 /// One row, with only the fields read here. Each is read on its own, so a
@@ -177,6 +180,15 @@ impl Row {
         })
     }
 
+    fn index(&self) -> Option<(&'static str, InstrumentId)> {
+        let instrument = self.id()?;
+        let index = [&self.trading_symbol, &self.name]
+            .into_iter()
+            .filter_map(Value::as_str)
+            .find_map(resolve_index)?;
+        (index.exchange == instrument.exchange()).then_some((index.code, instrument))
+    }
+
     fn expiry(&self) -> Option<Date> {
         IstDateTime::from_unix_millis(self.expiry.as_i64()?).map(IstDateTime::date)
     }
@@ -222,6 +234,11 @@ impl Listed {
                 }
                 Some("NSE_FO" | "BSE_FO" | "MCX_FO" | "NCD_FO") => {
                     let _ = listed.contract(row);
+                }
+                Some("NSE_INDEX" | "BSE_INDEX") => {
+                    if let Some((code, instrument)) = row.index() {
+                        listed.indices.entry(code).or_insert(instrument);
+                    }
                 }
                 _ => {}
             }
@@ -327,6 +344,12 @@ impl Listed {
         self.by_symbol
             .get(&symbol.trim().to_uppercase())
             .and_then(|at| self.shares.get(*at))
+    }
+
+    /// The exchange's index with FlintTrade's `code`: `NIFTYIT`.
+    #[must_use]
+    pub fn index(&self, code: &str) -> Option<&InstrumentId> {
+        self.indices.get(code)
     }
 
     /// The futures and options on `symbol`: an index's name (`BANKNIFTY`)
