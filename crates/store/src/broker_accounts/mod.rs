@@ -55,6 +55,16 @@ use settings::{Held, Patch};
 /// The audit log's name for a finished operation.
 const AUDIT_EVENT: &str = "BROKER_ACCOUNT_MUTATION_SETTLED";
 
+/// Gives a new workspace its settings, which every account change needs.
+/// Returns whether it had none. Python does this where it runs.
+///
+/// # Errors
+///
+/// [`BrokerAccountsError::Workspace`] if they cannot be written.
+pub fn begin_settings(lease: &WorkspaceLease) -> Result<bool> {
+    settings::begin(lease.workspace().root())
+}
+
 /// Why an account change was refused. [`BrokerAccountsError::code`] gives the
 /// stable code Python raises.
 #[derive(Debug, thiserror::Error)]

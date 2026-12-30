@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use flinttrade_store::audit_chain::AuditChain;
 use flinttrade_store::broker_accounts::{
-    Actor, Kind, Request, Settings, SignInOutcome, SignedIn, Stage,
+    Actor, Kind, Request, Settings, SignInOutcome, SignedIn, Stage, begin_settings,
 };
 use flinttrade_store::pyjson::{self, Style, Value};
 use flinttrade_store::vault::{BrokerSelector, Opened, Vault, VaultError};
@@ -630,4 +630,27 @@ fn a_new_account_whose_first_sign_in_got_no_answer_can_be_added_again() {
     change(&sample, &request(&sample, Kind::Connect, &account), false);
     assert!(sample.vault.account(&account).expect("read").is_some());
     assert_eq!(accounts.sign_in_outcome(&account).expect("read"), None);
+}
+
+#[test]
+fn a_new_workspace_gets_settings_that_accounts_can_be_added_to() {
+    let dir = tempfile::tempdir().expect("dir");
+    set_mode(dir.path(), 0o700);
+    let new = open(dir);
+    assert!(new.accounts().settings().is_err(), "there are none yet");
+    assert!(begin_settings(&new.lease).expect("written"));
+    let first = new.settings_text();
+    let accounts = new.accounts();
+    accounts.enrol().expect("the ledger");
+    let settings = accounts.settings().expect("settings");
+    assert_eq!(settings.revision().generation, 2, "marked for the ledger");
+    assert_eq!(settings.brokers_revision().generation, 1);
+
+    // Settings that are there stay, whatever they hold.
+    assert!(!begin_settings(&new.lease).expect("left"));
+    let path = new.dir.path().join("workspace.json");
+    fs::write(&path, "not settings").expect("write");
+    assert!(!begin_settings(&new.lease).expect("left"));
+    assert_eq!(fs::read_to_string(&path).expect("read"), "not settings");
+    assert!(first.contains("\"registered\": []"));
 }

@@ -117,6 +117,11 @@ fn a_new_user_finishes_setup_and_can_start_on_a_broker() {
     let (status, answer) = ask_as(&address, "POST /v1/auth/setup/complete", session, "{}");
     assert_eq!(status, 200, "{answer}");
 
+    // No broker account could be kept without the settings.
+    assert!(home.path().join("flinttrade/workspace.json").is_file());
+    let (status, answer) = ask_as(&address, "GET /api/v1/native/accounts", session, "");
+    assert_eq!(status, 200, "{answer}");
+
     // The broker accounts open the vault with it, without a restart.
     let account = r#"{"adapter_id":"upstox","account_id":"main","label":"Main","api_key":"some-key","api_secret":"some-secret"}"#;
     let (status, answer) = ask_as(

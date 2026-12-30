@@ -1060,3 +1060,11 @@ def test_retirement_scrubs_nested_bridge_authority_without_selecting_an_account(
     assert brokers["data"]["historical"] == "upstox:U1"
     assert brokers["account_acls"] == {"upstox:U1": ["operator"]}
     assert brokers["failover"]["order"] == ["upstox:U1"]
+
+
+def test_the_rust_host_starts_a_workspace_with_the_same_settings():
+    """The host writes this file itself where no Python runs."""
+    from flinttrade_core.workspace_migrations import default_workspace_config
+
+    recorded = Path(__file__).resolve().parents[4] / "crates" / "store" / "schemas" / "first_settings.json"
+    assert json.loads(recorded.read_text(encoding="utf-8")) == default_workspace_config(initialized=True)

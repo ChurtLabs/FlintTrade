@@ -48,6 +48,7 @@ use flinttrade_host::updates::{self, UpdateRoutes};
 use flinttrade_host::{Host, bind_loopback};
 use flinttrade_remote::{Gateway, GatewayConfig, PeerRule, RemoteAccess, RemoteDir};
 use flinttrade_report::{App, Reports};
+use flinttrade_store::broker_accounts::begin_settings;
 use flinttrade_store::{Workspace, WorkspaceLease};
 use tokio::sync::watch;
 
@@ -221,6 +222,10 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
             Arc::new(IndMoneyAccount::live()?),
         ];
         if alone {
+            // Without them no broker account can be kept.
+            if let Err(error) = begin_settings(lease) {
+                eprintln!("flinttrade-host: the first settings could not be written: {error}");
+            }
             // Flask signs in to these where it runs.
             signed_in_here.push(Arc::new(DhanAccount::live()?));
             signed_in_here.push(Arc::new(KotakNeoAccount::live()?));
