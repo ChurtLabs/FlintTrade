@@ -310,6 +310,46 @@ fn a_host_without_views_gets_the_top_bar_and_its_menus() {
         .unwrap();
 }
 
+/// A press is heard only by the button it began on, and the clock moves each
+/// second: it replaces no button and closes no menu.
+#[test]
+fn the_clock_replaces_no_button_and_closes_no_menu() {
+    let state = drawn_here();
+    let (mut app, _posts) = start_drawn_here(&state, 1200.0, 800.0);
+    let buttons = [
+        "id:brokers",
+        "id:menu-button-view",
+        "id:menu-button-widgets",
+        "id:layout-1",
+    ];
+    for button in buttons {
+        app.wait_for(button).unwrap();
+    }
+    let nodes = |app: &Headless| {
+        buttons.map(|b| {
+            let node = app.screen().press_target(b).expect(b);
+            assert!(node.is_some(), "{b} takes a press");
+            node
+        })
+    };
+    let before = nodes(&app);
+    let mut later = state;
+    let mut tick = |app: &mut Headless, clock: &str| {
+        later.chrome.clock = clock.into();
+        app.send_host_event(STATE_EVENT, serde_json::to_value(&later).unwrap())
+            .unwrap();
+        app.wait_for(&format!("text:{clock}")).unwrap();
+    };
+    tick(&mut app, "09:41:08");
+    assert_eq!(nodes(&app), before);
+
+    app.press("id:menu-button-view").unwrap();
+    app.wait_for("id:row-light").unwrap();
+    let row = app.screen().press_target("id:row-light").unwrap();
+    tick(&mut app, "09:41:09");
+    assert_eq!(app.screen().press_target("id:row-light").unwrap(), row);
+}
+
 #[test]
 fn a_layout_tab_tells_the_host_which() {
     let (mut app, posts) = start_drawn_here(&drawn_here(), 1200.0, 800.0);

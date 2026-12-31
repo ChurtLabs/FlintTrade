@@ -193,9 +193,44 @@ fn a_practice_order_takes_the_users_own_limit() {
     let sent = order(&future, practice, false, false).expect("an order");
     let ticket = order_gate::ticket_of(&live(), &sent, now()).expect("a ticket");
     assert_eq!((ticket.price, ticket.pricing), (d("26150"), Pricing::Limit));
-    // The next order starts at the market again.
+    // A second press asks for the same limit, not for the market.
     future.sent();
+    let v = view(&future, practice);
+    assert_eq!(
+        (v.order_type, v.price.as_str()),
+        (OrderType::Limit, "26150")
+    );
+    assert_eq!(
+        order(&future, practice, false, false).map(|o| (o.at_market, o.limit)),
+        Ok((false, Some(d("26150"))))
+    );
+    // Another instrument starts afresh.
+    assert!(future.pick(CALL) && future.pick(Instrument::NIFTY_FUT));
     assert_eq!(view(&future, practice).order_type, OrderType::Market);
+}
+
+/// A limit is the worst price the user takes, so it never moves past what
+/// they typed.
+#[test]
+fn a_limit_moves_to_the_step_on_the_users_side() {
+    let step = Some(d("0.1"));
+    let read = |side| read_limit("24250.07", side, step).map(|p| p.to_string());
+    assert_eq!(read(Side::Buy), Ok("24250.00".to_owned()));
+    assert_eq!(read(Side::Sell), Ok("24250.10".to_owned()));
+    // On a step already, it stays, and with no step known too.
+    for side in [Side::Buy, Side::Sell] {
+        assert_eq!(read_limit("24250.10", side, step), Ok(d("24250.1")));
+        assert_eq!(read_limit("24250.07", side, None), Ok(d("24250.07")));
+    }
+    // The field shows it so once left, and the gate's ticket agrees.
+    for (side, settled) in [(Side::Buy, "170.00"), (Side::Sell, "170.05")] {
+        let mut call = form(CALL, side, "1");
+        call.set_limit("170.03");
+        let sent = order(&call, Some(Mode::Practice), false, false).expect("an order");
+        let ticket = order_gate::ticket_of(&live(), &sent, now()).expect("a ticket");
+        assert!(call.settle(Some(d("0.05"))));
+        assert_eq!((call.limit.as_str(), ticket.price), (settled, d(settled)));
+    }
 }
 
 #[test]
@@ -404,9 +439,9 @@ fn once_live_is_open_the_ticket_sends_a_limit_to_the_picked_account() {
     let limit = |mode, open| order(&f, Some(mode), open, false).expect("order").limit;
     assert_eq!(limit(Mode::Live, true), Some(d("180.02")));
     assert_eq!(limit(Mode::Practice, true), Some(d("180.02")));
-    // A sent order takes its limit with it.
+    // It stays for the next press.
     f.sent();
-    assert!(f.limit.is_empty());
+    assert_eq!(f.limit, "180.02");
 }
 
 #[test]

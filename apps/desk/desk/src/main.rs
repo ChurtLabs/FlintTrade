@@ -138,6 +138,15 @@ fn main() {
                     "fonts: cannot register the bundled fonts ({e}); using the system's fonts"
                 )),
             }
+            // Before the component library, which asks for a family straight away.
+            match fonts::register_stand_in(cx) {
+                Ok(false) => {}
+                Ok(true) => logbook::note(&format!(
+                    "fonts: this computer has none of the usual fonts; {} stands in for one it lacks",
+                    fonts::STAND_IN.family
+                )),
+                Err(e) => logbook::note(&format!("fonts: cannot register the stand-in font ({e})")),
+            }
             gpui_kit::init(cx);
             Desk::start(options, guard, cx);
         });

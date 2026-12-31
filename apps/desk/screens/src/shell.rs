@@ -482,8 +482,11 @@ fn band(words: String) -> AnyElement {
 /// Widgets menus at its end. Where the window is too narrow for every tab,
 /// the tabs scroll sideways and the menus keep their place.
 fn layout_bar(shown: Signal<Shown>, said: Memo<Chrome>) -> AnyElement {
+    // Built again only when the layouts change, not with each price in the
+    // ticker: a press is heard only by the tab it began on.
+    let layouts = computed(move || shown.with(|Shown(s)| (s.layouts.clone(), s.active)));
     let tabs = dynamic(move || {
-        let (names, active) = shown.with(|Shown(s)| (s.layouts.clone(), s.active));
+        let (names, active) = layouts.get();
         names
             .into_iter()
             .enumerate()

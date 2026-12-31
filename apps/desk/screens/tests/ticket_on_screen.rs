@@ -486,3 +486,51 @@ fn the_note_goes_to_the_host_as_typed_and_empties_when_the_host_says_so() {
         ""
     );
 }
+
+/// A press is heard only by the button it began on, and a price can come
+/// between press and release: no button is replaced by one.
+#[test]
+fn a_price_replaces_no_button() {
+    let form = TicketForm {
+        products: vec!["MIS · Intraday".into(), "NRML · Carry forward".into()],
+        order_types: vec!["MARKET".into(), "LIMIT".into()],
+        ..practice_call()
+    };
+    let mut s = Screen::start(&form);
+    let buttons = [
+        "id:ticket-pick-1",
+        "id:ticket-buy",
+        "id:ticket-sell",
+        "id:ticket-product-1",
+        "label:MARKET",
+        "label:LIMIT",
+        "id:ticket-fewer",
+        "id:ticket-more",
+        "id:ticket-send",
+    ];
+    let nodes = |s: &Screen| {
+        buttons.map(|b| {
+            let node = s.app.screen().press_target(b).expect(b);
+            assert!(node.is_some(), "{b} takes a press");
+            node
+        })
+    };
+    let before = nodes(&s);
+    s.send(&TicketForm {
+        price: "182.05".into(),
+        live_price: "₹182.05 at 10:20:30 IST".into(),
+        value: "₹23,666.50".into(),
+        ..form.clone()
+    });
+    s.shows("₹182.05 at 10:20:30 IST");
+    assert_eq!(nodes(&s), before);
+
+    // What is chosen moves without replacing them either.
+    s.send(&TicketForm {
+        order_type: "MARKET".into(),
+        product: "NRML · Carry forward".into(),
+        ..form
+    });
+    s.shows("₹181.10 at 10:20:29 IST");
+    assert_eq!(nodes(&s), before);
+}

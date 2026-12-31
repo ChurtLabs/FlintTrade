@@ -1196,7 +1196,7 @@ gate read the live prices for Practice orders (see [Practice](#practice)).
 
 ## Typefaces
 
-The desk embeds seven font files in its binary (about 1 MB) and registers
+The desk embeds its font files in its binary (about 1.3 MB) and registers
 them with GPUI before the first window opens, so it looks the same on every
 computer whether or not the fonts are installed:
 
@@ -1206,6 +1206,8 @@ computer whether or not the fonts are installed:
   width, so columns of prices line up.
 - **Geist Mono** (Regular, Medium, Bold) for numbers when Settings >
   Appearance says so.
+- **IBM Plex Sans** (Regular) only where a Linux computer has none of the
+  usual fonts. GPUI needs one to fall back on, and ends the program without.
 
 Settings > Appearance can switch either one to the system's own font. The
 choice is the theme's font family and monospace family; the panels read the
@@ -1213,7 +1215,7 @@ numbers family through `flinttrade_ui::widgets::numbers_family`. If the
 fonts cannot be registered the log says so and the desk uses the system's
 fonts.
 
-The files are TrueType, unchanged from the upstream font projects, in
+The files are TrueType, from the upstream font projects, in
 `desk/assets/fonts` with [FONTS.md](desk/assets/fonts/FONTS.md) (each file's
 source, version and SHA-256) and the licence in
 [OFL.txt](desk/assets/fonts/OFL.txt). Roboto Flex is not shipped: it is a
@@ -1753,8 +1755,10 @@ screen runs headless in the tests, and later on the other platforms.
   best price. These are what the order gate's `ticket_of` builds, so what the
   ticket shows is what is sent.
 - **A limit of the user's own.** Picked as LIMIT, an order starts at the live
-  price and takes any price typed over it, moved to the contract's nearest
-  price step. It rests in the Practice account until a price reaches it. It is
+  price and takes any price typed over it, moved to a whole price
+  step that is never past theirs: down for a buy, up for a sell. It rests in
+  the Practice account until a price reaches it. LIMIT and the price stay once
+  the order has gone, so a second press never goes at the market. They are
   dropped when the ticket shows another instrument or the desk's mode changes.
 - **Lots** from 1 to 5, typed or with **−** and **+**: more than 5 is
   held to 5 and 0 to 1, and said so; a share takes a number of shares, up to
@@ -1781,7 +1785,7 @@ screen runs headless in the tests, and later on the other platforms.
   known), what it was, when, and the gate's or the engine's words.
 - **Live is laid out and locked.** If the desk were ever in Live, the
   ticket would lay out as every Live order will be: a LIMIT only, never
-  MARKET, typed and moved to the contract's nearest price step (kept as typed
+  MARKET, typed and moved to the contract's price step as above (kept as typed
   when the step is not known), within NSE's price
   range from the order-rules table (for an option 40% of the live price or
   ₹20, for the future 2% or 200 points, whichever is wider; only a buy above

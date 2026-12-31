@@ -49,7 +49,7 @@ use crate::{
     order_gate::{self, DeskOrder, Intent, Outcome, Refusal, Source},
     page::{Builder, button, column, tab},
     screen_host::{self, Mount, ScreenPanel},
-    ticket_view::{self, read_price},
+    ticket_view::{self, read_limit},
     widgets::WidgetKind,
 };
 
@@ -173,7 +173,7 @@ impl Typed {
             side: self.side,
             product: *ticket_view::products(shown).get(self.product)?,
             limit: if self.at_limit {
-                Some(read_price(&self.limit, step).ok()?)
+                Some(read_limit(&self.limit, self.side, step).ok()?)
             } else {
                 None
             },
@@ -653,7 +653,7 @@ fn form(b: &mut Builder, sight: &Sight<'_>) {
         typed.seconds().is_none().then(|| w::not_a_wait(MOST_WAIT)),
     )];
     if typed.at_limit {
-        let error = read_price(&typed.limit, sight.step).err();
+        let error = read_limit(&typed.limit, typed.side, sight.step).err();
         boxes.push(field(
             press::LIMIT,
             w::LIMIT,
