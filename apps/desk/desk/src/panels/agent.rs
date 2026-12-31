@@ -724,7 +724,7 @@ fn runs(b: &mut Builder, read: &Reading, picked: Option<&str>) {
             ]
         })
         .collect();
-    let mut result = column(w::RUN_RESULT, 90.0, false);
+    let mut result = column(w::RUN_RESULT, 140.0, false);
     result.end = true;
     result.numbers = true;
     b.table(
