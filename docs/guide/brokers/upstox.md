@@ -9,7 +9,7 @@ You can't connect Upstox in FlintTrade yet. It is planned for the first release.
 3. Fill in the form and choose **Continue**, then **Confirm plan**.
 4. Open **My apps** again for the API key and secret.
 
-The form asks for a redirect URL, the address Upstox sends you back to after signing in. It has to match FlintTrade's exactly. We'll add it here when the connection is ready, and you can edit the app then.
+The form asks for a redirect URL, the address Upstox sends you back to after signing in. It has to match FlintTrade's exactly. The [new app](../new-desk.md) uses `http://127.0.0.1:5100/api/v1/native/oauth/callback` today and shows it when you connect. Check it there before you save, because it can still change.
 
 Upstox says one person may have only one active API app since 1 April 2026.
 

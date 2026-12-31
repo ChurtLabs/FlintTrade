@@ -19,6 +19,8 @@ Checked on 29 December 2026. Prices and rules change, so look at the broker's ow
 
 **No connection has been tried with real money.** FlintTrade can't send Live orders at any broker today.
 
+The table is about the app you can use today. The [new app](../new-desk.md), which isn't released, has a sign-in for all eight. None of them has been tried with a real account.
+
 ## True at every broker
 
 - Orders from an app need a [registered internet address](../static-ip.md).
