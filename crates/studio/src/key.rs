@@ -26,7 +26,8 @@
 //! FlintTrade cannot make the order path load a model, train or change a
 //! setting. A `DecisionKey` is built only from Studio's own answer saying
 //! the key is inference-only ([`crate::client::read_created_key`]), never
-//! from the user's key, and only the Decision API takes it.
+//! from the user's key. Only the Decision API and the Practice agent's own
+//! question to a loaded chat model take it.
 //!
 //! An [`ApiKey`] never prints: its `Debug` says only its role, it has no
 //! `Display`, no `Serialize` and no way to read it back but [`ApiKey::bearer`],
@@ -120,7 +121,9 @@ impl ApiKey {
 }
 
 /// The order path's key: one Studio made inference-only, kept apart from
-/// the user's full key. Only [`crate::client::Client::decide`] takes it.
+/// the user's full key. Only [`crate::client::Client::decide`] and the
+/// agent's [`crate::client::Client::agent_models`] and
+/// [`crate::client::Client::agent_chat`] take it.
 pub struct DecisionKey {
     key: ApiKey,
     id: String,
@@ -158,7 +161,7 @@ impl DecisionKey {
         self.expires_at.as_deref()
     }
 
-    /// The key, for the one route that takes it.
+    /// The key, for the routes that take it.
     pub(crate) const fn api_key(&self) -> &ApiKey {
         &self.key
     }

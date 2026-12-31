@@ -23,6 +23,7 @@
 //! the PIN and sign-out ([`signin`]).
 
 pub mod address;
+pub mod agent_runs;
 pub mod arbitrage;
 pub mod backups;
 pub mod brief;
@@ -73,6 +74,7 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 use crate::address::AddressRoutes;
+use crate::agent_runs::AgentRuns;
 use crate::arbitrage::ArbitrageRoutes;
 use crate::backups::BackupRoutes;
 use crate::brief::BriefRoutes;
@@ -130,6 +132,7 @@ pub struct Host {
     brief: Option<BriefRoutes>,
     strategy_tests: Option<StrategyTests>,
     strategy_runs: Option<StrategyRuns>,
+    agent_runs: Option<AgentRuns>,
     overnight: Option<Overnight>,
     status: Option<Arc<StatusRoutes>>,
     journal: Option<Arc<JournalRoutes>>,
@@ -174,6 +177,7 @@ impl Host {
             brief: None,
             strategy_tests: None,
             strategy_runs: None,
+            agent_runs: None,
             overnight: None,
             status: None,
             journal: None,
@@ -355,6 +359,13 @@ impl Host {
         self
     }
 
+    /// Runs the Practice agent, which the backend would run otherwise.
+    #[must_use]
+    pub fn with_agent_runs(mut self, routes: AgentRuns) -> Self {
+        self.agent_runs = Some(routes);
+        self
+    }
+
     /// Starts and stops strategies on the Practice account.
     #[must_use]
     pub fn with_strategy_runs(mut self, routes: StrategyRuns) -> Self {
@@ -508,6 +519,11 @@ impl Host {
             && StrategyTests::serves(request.uri().path())
         {
             return tests.handle(request, peer).await;
+        }
+        if let Some(agent) = &self.agent_runs
+            && AgentRuns::serves(request.uri().path())
+        {
+            return agent.handle(request, peer).await;
         }
         if let Some(runs) = &self.strategy_runs
             && StrategyRuns::serves(request.uri().path())

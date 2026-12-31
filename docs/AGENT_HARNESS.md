@@ -11,6 +11,7 @@ admission and the real `SandboxEngine`. It does not place real-money orders.
 - [Run history and recovery](#run-history-and-recovery)
 - [API](#api)
 - [Live boundaries and evidence limits](#live-boundaries-and-evidence-limits)
+- [The agent of an install without Python](#the-agent-of-an-install-without-python)
 
 ## Before starting
 
@@ -197,3 +198,37 @@ they are not a real trading-day run, native-broker live acceptance, profitable
 strategy qualification, distribution signing, or funded-order authorisation.
 The separate native account-lifecycle, forecast, research-isolation and qualification
 backlog remains subject to its own implementation and evidence gates.
+
+## The agent of an install without Python
+
+An install without Python has its own agent, in Rust
+(`crates/host/src/agent_runs.rs`). It answers the same routes, writes the same
+`practice_agent_runs.sqlite` and is shown by the same **Agent** widget. With
+Python running, the Python agent above answers instead. What differs:
+
+- **It asks your model itself.** Once a minute it sends one question to a chat
+  model loaded in the Unsloth Studio you connected for AI orders: the last
+  price, the day's range, VWAP, RSI, averages, MACD and Supertrend of each
+  share, what it holds, and your plan. The model answers buy, sell or hold for
+  each share with a reason. A question goes to that Studio and nowhere else.
+  `model` in the start body picks one of the loaded models; without it, the
+  first one that is not the decision model is asked.
+- **The model picks a side and nothing more.** The size, the stop-loss, the
+  target, the entries a day and the day's loss are yours. A chosen order goes
+  through the engine's ordinary Practice route, with the decision model and
+  every check of other automation; the model's reason is the order's note.
+- **Exits don't wait for the model.** Between two questions it follows the
+  live price for its stop-loss and target. It closes everything at the day's
+  loss and three minutes before the Practice account's own square-off, and
+  goes on the next trading day.
+- **Start is the switch.** `ai.autonomous_agent.enabled` is not read. Nothing
+  starts it but a person, and it never starts again by itself: a run cut off
+  when the app closed ends as `failed`, and its position stays in the Practice
+  account without the agent's stop-loss.
+- **It needs** a Practice session, live prices, the decision model ready and a
+  chat model loaded in the same Studio. Other Practice positions may stay
+  open, but not in a share the agent is to trade.
+- **NSE and BSE shares within the day only.** No options, no Live.
+
+A run that could not close a position on being stopped, for want of a live
+price, ends as `failed` and names it in `stop_failure`.

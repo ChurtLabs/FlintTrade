@@ -271,3 +271,39 @@ fn a_fault_says_what_was_missing_and_never_shows_a_code() {
     assert_eq!(failed("data_unavailable"), w::FAULT_PRICE);
     assert_eq!(failed("cycle_started"), w::DID_FAIL_WHY);
 }
+
+/// The engine's own agent gives the model's reason, and the rule that closed
+/// a position.
+#[test]
+fn an_order_is_told_with_the_reason_it_was_given() {
+    let order = |seq, action: &str, by: &str, reason: &str| AgentEvent {
+        seq,
+        kind: "dispatch_result".to_owned(),
+        data: json!({
+            "order": {"symbol": "ITC", "action": action, "quantity": 5},
+            "response": {"status": "COMPLETE", "fill_price": "400.5"},
+            "by": by,
+            "reason": reason,
+        }),
+        created_at: "2026-12-18T05:00:00Z".to_owned(),
+    };
+    let gone = AgentEvent {
+        kind: "closed_elsewhere".to_owned(),
+        data: json!({"symbol": "ITC", "quantity": 5}),
+        ..order(3, "", "", "")
+    };
+    let told = deeds(&[
+        order(1, "BUY", "model", "It rose all morning."),
+        order(2, "SELL", "rule", "stop_loss"),
+        gone,
+    ]);
+    let whys: Vec<_> = told.iter().map(|deed| deed.why.as_str()).collect();
+    assert_eq!(
+        whys,
+        [
+            w::CLOSED_ELSEWHERE_WHY,
+            w::RULE_STOP,
+            "The AI model chose to buy. It said: It rose all morning.",
+        ]
+    );
+}

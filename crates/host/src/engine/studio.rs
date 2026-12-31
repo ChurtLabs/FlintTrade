@@ -38,8 +38,8 @@ use flinttrade_engine::decision::{DecisionHost, Standing, request_for};
 use flinttrade_engine::mode_switch::automation_caller;
 use flinttrade_engine::session::{Session, TokenVerifier, session};
 use flinttrade_studio::address::StudioAddress;
-use flinttrade_studio::api::CreatedKey;
-use flinttrade_studio::client::{Client, Method as StudioMethod};
+use flinttrade_studio::api::{ChatCompletion, ChatRequest, CreatedKey, FinishReason, ModelList};
+use flinttrade_studio::client::{Client, Method as StudioMethod, read};
 use flinttrade_studio::decision::{
     DecisionAnswer, DecisionFailure, DecisionRequest, DownReason, Transport, check_model_name,
     read_decision,
@@ -52,6 +52,7 @@ use tokio::runtime::Handle;
 use tokio::sync::Notify;
 
 use super::model_files::{self, Checked, Fault, LAYA, Pin};
+use crate::agent_runs::{ChatHost, Unanswered};
 
 /// Where the desk hands the connection over (`PUT`), reads how it stands
 /// (`GET`) and takes it back (`DELETE`).
@@ -267,7 +268,24 @@ impl StudioModel {
         if request.method != StudioMethod::Post {
             return Err(unsent());
         }
-        let mut call = self.http.post(&request.url).timeout(limit);
+        let (status, retry_after, body) = self.send(request, limit).await?;
+        read_decision(asked, status, retry_after, &body)
+    }
+
+    /// Sends `request` once: its status, how long Studio asks to wait and
+    /// the answer.
+    async fn send(
+        &self,
+        request: flinttrade_studio::client::Request,
+        limit: Duration,
+    ) -> Result<(u16, Option<u64>, Vec<u8>), DecisionFailure> {
+        let unsent = || DecisionFailure::Down(DownReason::Unreadable);
+        let mut call = match request.method {
+            StudioMethod::Post => self.http.post(&request.url),
+            StudioMethod::Get => self.http.get(&request.url),
+            _ => return Err(unsent()),
+        }
+        .timeout(limit);
         for (name, value) in &request.headers {
             let mut value = reqwest::header::HeaderValue::from_str(value).map_err(|_| unsent())?;
             value.set_sensitive(true);
@@ -291,7 +309,11 @@ impl StudioModel {
             }
             body.extend_from_slice(&chunk);
         }
-        read_decision(asked, status, retry_after, &body)
+        Ok((status, retry_after, body))
+    }
+
+    fn link(&self) -> Option<Arc<Link>> {
+        self.slot().link.clone()
     }
 
     /// Asks for a warm-up decision when a connected model is not ready.
@@ -468,6 +490,45 @@ struct HandOver {
 #[must_use]
 pub fn serves(method: &Method, path: &str) -> bool {
     path == STUDIO_PATH && matches!(*method, Method::GET | Method::PUT | Method::DELETE)
+}
+
+/// The agent's question goes to a chat model loaded in the same Studio, with
+/// the same inference-only key. The decision model itself is never asked it.
+impl ChatHost for StudioModel {
+    fn models(&self) -> Result<Vec<String>, Unanswered> {
+        let link = self.link().ok_or(Unanswered::NotConnected)?;
+        let request = link.client.agent_models(&link.key);
+        let request = request.map_err(|_| Unanswered::NoAnswer)?;
+        let asked = self.send(request, ORDER_LIMIT);
+        let (status, _, body) = self
+            .runtime
+            .block_on(asked)
+            .map_err(|_| Unanswered::NoAnswer)?;
+        let list: ModelList = read(status, &body).map_err(|_| Unanswered::NoAnswer)?;
+        Ok(list
+            .data
+            .into_iter()
+            .filter(|model| model.loaded && model.id != link.model)
+            .map(|model| model.id)
+            .collect())
+    }
+
+    fn chat(&self, asked: &ChatRequest, limit: Duration) -> Result<String, Unanswered> {
+        let link = self.link().ok_or(Unanswered::NotConnected)?;
+        let request = link.client.agent_chat(&link.key, asked);
+        let request = request.map_err(|_| Unanswered::NoAnswer)?;
+        let (status, _, body) = self
+            .runtime
+            .block_on(self.send(request, limit))
+            .map_err(|_| Unanswered::NoAnswer)?;
+        let answer: ChatCompletion = read(status, &body).map_err(|_| Unanswered::NoAnswer)?;
+        // Cut short, it is not the whole of what the model chose.
+        if answer.choices.first().map(|choice| choice.finish_reason) != Some(FinishReason::Stop) {
+            return Err(Unanswered::NoAnswer);
+        }
+        let text = answer.text().map(str::to_owned);
+        text.ok_or(Unanswered::NoAnswer)
+    }
 }
 
 impl DecisionHost for StudioModel {

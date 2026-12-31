@@ -209,6 +209,8 @@ The host's `/api/v1/strategy-tests` routes (`crates/host/src/strategy_tests.rs`,
 
 ### Strategies on the Practice account
 
+The host's `/api/v1/ai/agent` routes (`crates/host/src/agent_runs.rs`) run the Practice agent of an install without Python. `question.rs` turns candles into one question to a chat model in the user's Unsloth Studio and reads its strict JSON answer; `work.rs` decides everything else (limits, sizes, stops, the end of the day) and sends orders through the same `PracticeAccount` as a saved strategy, so no way in reaches Live. Each order is recorded in `practice_agent_runs.sqlite` (`flinttrade_store::agent_runs`) before and after it is sent.
+
 The host's `/api/v1/strategy-runs` routes (`crates/host/src/strategy_runs.rs`, `docs/API.md`) start and stop a saved strategy. `flinttrade_strategy::plain::PlainFiller`, which fills a test's orders on paper, is given a `Desk` that sends each trade as one order through `Engine::handle`, as `InProcess::PracticeStrategy`. `engine::orders` lets that caller place and cancel single Practice orders and nothing else, before any other rule is read, and treats it as automation. Nothing rests in the Practice book: the run watches the live price for its stops, targets and waiting entries. The desk's Strategies window calls these routes. A start with something the user should know first, as when no decision model is there to approve its entries, is refused until the request says that it was read. They were tried on a day of Upstox's real prices played back, with a stand-in broker, and never with a signed-in Upstox account.
 
 ### Storage

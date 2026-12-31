@@ -704,7 +704,9 @@ fn runs(b: &mut Builder, read: &Reading, picked: Option<&str>) {
                 Stage::Off => w::RUN_DONE,
                 _ => w::RUN_ON,
             };
-            let pnl = run.snapshot.daily_pnl.unwrap_or_default();
+            let snapshot = &run.snapshot;
+            let pnl = snapshot.closed_pnl.or(snapshot.daily_pnl);
+            let pnl = pnl.unwrap_or_default();
             vec![
                 Cell::press(began(run), format!("{}{}", press::RUN, run.run_id)),
                 Cell::plain(run.config.symbols.join(", ")),
@@ -722,7 +724,7 @@ fn runs(b: &mut Builder, read: &Reading, picked: Option<&str>) {
             ]
         })
         .collect();
-    let mut result = column(w::RUN_RESULT, 90.0, false);
+    let mut result = column(w::RUN_RESULT, 140.0, false);
     result.end = true;
     result.numbers = true;
     b.table(

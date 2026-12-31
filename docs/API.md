@@ -637,6 +637,21 @@ answer is not the JSON asked for or names something it was not given;
 `503 brief_unavailable` or `price_shares_unavailable`. The last 100 briefs are
 kept, in the workspace's `briefs` folder.
 
+### The Practice agent (`/api/v1/ai/agent`)
+
+In an install without Python the host answers these itself (see
+[AGENT_HARNESS.md](AGENT_HARNESS.md#the-agent-of-an-install-without-python)).
+All need a full session; a start needs a Practice one. Answers are
+`{ "status": "success", "data": … }`, refusals `{ "status": "error", "message": … }`.
+
+| Route | What it does |
+|---|---|
+| `ai/agent/status` (**GET**) | How the agent stands: `status`, `params`, `position_details`, `trade_counts`, `daily_pnl` (closed today, before charges), `closed_pnl` (the whole run), `model_usage`, and `error` or `stop_failure` when it went wrong. |
+| `ai/agent/start` (**POST**) | Start it: `202`. `symbols` (1 to 20), `exchange` (`NSE` or `BSE`), `max_position_size`, `stop_loss_pct`, `take_profit_pct`, `daily_stop_loss` (below zero), `max_trades_per_symbol`, `cycle_interval_sec` (15 to 3600), `entry_rationale`, `model_call_limit` (a day), `model_output_limit`, `model`. `400` for a bad plan, `409` when it can't start now. |
+| `ai/agent/stop` (**POST**) | Stop it and close what it holds. `404` when it is not running. |
+| `ai/agent/practice/runs` (**GET**) | Its runs, the newest first; `limit` up to 100. |
+| `ai/agent/practice/runs/{run_id}/events` (**GET**) | What one run did, the oldest first, after the entry `after`; `limit` up to 1000. |
+
 ### Strategy runs (`/api/v1/strategy-runs`)
 
 Source: `crates/host/src/strategy_runs.rs`. Starts and stops saved strategies on
