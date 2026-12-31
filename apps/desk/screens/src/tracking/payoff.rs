@@ -105,6 +105,10 @@ pub(super) fn draw(key: String, payoff: Memo<Payoff>) -> AnyElement {
         .into_element()
 }
 
+/// The least height of the plot with its axis. In a shorter widget the plot,
+/// its key and the figures scroll, rather than run over each other.
+const PLOT_H: f32 = 170.0;
+
 /// The plot and its key of `body`, over its figures or its Greeks,
 /// whichever is chosen, beside the premium.
 fn body_view(test_id: &'static str, body: Memo<PayoffBody>) -> AnyElement {
@@ -122,14 +126,14 @@ fn body_view(test_id: &'static str, body: Memo<PayoffBody>) -> AnyElement {
     let premium = computed(move || body.with(|b| b.premium.clone()));
     let key = computed(move || body.with(|b| b.key.clone()));
     let plot = computed(move || body.with(|b| Chart::Plot(Box::new(b.plot.clone()))));
-    view()
-        .flex_1()
-        .min_h_0()
+    let page = view()
+        .w_full()
+        .min_h(relative(1.0))
         .flex_col()
         .child(
             view()
                 .flex_1()
-                .min_h_0()
+                .min_h(px(PLOT_H))
                 .px_2()
                 .child(options::chart(test_id, plot)),
         )
@@ -156,8 +160,8 @@ fn body_view(test_id: &'static str, body: Memo<PayoffBody>) -> AnyElement {
                 .child(view().flex_1())
                 .child(dynamic(move || options::figure(premium.get()))),
         )
-        .child(options::figure_grid(shown))
-        .into_element()
+        .child(options::figure_grid(shown));
+    scroll().flex_1().min_h_0().child(page).into_element()
 }
 
 /// The strategy builder `strategy` holds, for the widget `key`.

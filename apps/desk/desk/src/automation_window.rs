@@ -768,7 +768,6 @@ fn later(b: &mut Builder) {
         w::LATER_JOBS,
         w::LATER_ALERTS,
         w::LATER_TRIGGERS,
-        w::LATER_PRICE_ALERTS,
         w::LATER_REPORT,
         w::LATER_SCHEDULES,
     ];

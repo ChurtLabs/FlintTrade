@@ -63,6 +63,8 @@ struct Terms {
     coin: String,
     name: String,
     coins: Decimal,
+    /// The step its prices move in, in dollars.
+    price_step: Option<Decimal>,
     initial_pct: Decimal,
     maintenance_pct: Decimal,
     /// The position worth, in dollars, above which more margin is asked for.
@@ -162,6 +164,7 @@ fn terms_of(product: &Value) -> Option<(String, Terms)> {
             name: named.unwrap_or(&coin).to_owned(),
             coin,
             coins: above_zero(product.get("contract_value"))?,
+            price_step: above_zero(product.get("tick_size")),
             initial_pct: above_zero(product.get("initial_margin"))?,
             maintenance_pct: above_zero(product.get("maintenance_margin"))?,
             margin_grows_above: above_zero(product.get("max_leverage_notional")),
@@ -319,6 +322,12 @@ impl Perpetuals {
         rate
     }
 
+    /// The mark price of `symbol` in dollars; `None` when it is not one that
+    /// trades, or the exchange cannot be read.
+    pub(crate) async fn mark(&self, symbol: &str) -> Option<Decimal> {
+        Some(self.take(FRESH).await?.now.get(symbol)?.mark)
+    }
+
     async fn one(&self, symbol: &str, fresh: Duration) -> Option<Perpetual> {
         let terms = self.terms().await?;
         let terms = terms.get(symbol)?;
@@ -328,6 +337,7 @@ impl Perpetuals {
             symbol: symbol.to_owned(),
             coins: terms.coins,
             mark: now.mark,
+            price_step: terms.price_step,
             initial_pct: terms.initial_pct,
             maintenance_pct: terms.maintenance_pct,
             funding_pct: self.funding(symbol, now).await,
@@ -363,6 +373,7 @@ impl Perpetuals {
                 "name": terms.name,
                 "coins": terms.coins,
                 "mark": now.mark,
+                "price_step": terms.price_step,
                 "last": now.last,
                 "change_percent": change(now),
                 "high": now.high,

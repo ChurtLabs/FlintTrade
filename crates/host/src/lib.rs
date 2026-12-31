@@ -44,6 +44,7 @@ pub mod nse_days;
 pub mod nse_lists;
 pub mod overnight;
 pub mod previous_close;
+pub mod price_alerts;
 pub mod prices;
 pub mod proxy;
 pub mod recorder;
@@ -87,6 +88,7 @@ use crate::link::{AccountRef, LINK_HEADER, is_private_path};
 use crate::listed::ListedRoutes;
 use crate::nse_days::DailyRoutes;
 use crate::overnight::Overnight;
+use crate::price_alerts::AlertRoutes;
 use crate::prices::PriceService;
 use crate::proxy::{Body, Upstream};
 use crate::recorder::RecorderRoutes;
@@ -124,6 +126,7 @@ pub struct Host {
     arbitrage: Option<ArbitrageRoutes>,
     flow: Option<FlowRoutes>,
     crypto: Option<CryptoRoutes>,
+    price_alerts: Option<Arc<AlertRoutes>>,
     brief: Option<BriefRoutes>,
     strategy_tests: Option<StrategyTests>,
     strategy_runs: Option<StrategyRuns>,
@@ -167,6 +170,7 @@ impl Host {
             arbitrage: None,
             flow: None,
             crypto: None,
+            price_alerts: None,
             brief: None,
             strategy_tests: None,
             strategy_runs: None,
@@ -313,6 +317,13 @@ impl Host {
     #[must_use]
     pub fn with_flow(mut self, routes: FlowRoutes) -> Self {
         self.flow = Some(routes);
+        self
+    }
+
+    /// Keeps the user's price alerts.
+    #[must_use]
+    pub fn with_price_alerts(mut self, routes: AlertRoutes) -> Self {
+        self.price_alerts = Some(Arc::new(routes));
         self
     }
 
@@ -482,6 +493,11 @@ impl Host {
             && FlowRoutes::serves(request.method(), request.uri().path())
         {
             return flow.handle(request, peer).await;
+        }
+        if let Some(alerts) = &self.price_alerts
+            && AlertRoutes::serves(request.uri().path())
+        {
+            return alerts.handle(request, peer).await;
         }
         if let Some(crypto) = &self.crypto
             && CryptoRoutes::serves(request.method(), request.uri().path())

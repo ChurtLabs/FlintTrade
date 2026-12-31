@@ -330,6 +330,8 @@ pub enum Refusal {
     CryptoInLive,
     /// A crypto order for no contracts.
     CryptoCount,
+    /// A crypto order that waits for no price.
+    CryptoPrice,
     /// The lots were outside [`MIN_LOTS`]..=[`max_lots`].
     Lots(u32),
     /// The shares were outside [`MIN_LOTS`]..=[`MOST_SHARES`].
@@ -470,6 +472,7 @@ impl Refusal {
             Self::PairInLive => live_words::NO_PAIR,
             Self::CryptoInLive => crypto_words::REFUSED_LIVE,
             Self::CryptoCount => crypto_words::REFUSED_COUNT,
+            Self::CryptoPrice => crypto_words::REFUSED_PRICE,
             Self::Lots(_) => desk::REFUSED_LOTS,
             Self::Shares(_) => desk::REFUSED_SHARES,
             Self::Halted(Halt::KillSwitch) => desk::REFUSED_KILL_SWITCH,
@@ -820,6 +823,9 @@ pub fn crypto_gate(
     if order.contracts == 0 {
         return Err(Refusal::CryptoCount);
     }
+    if !order.priced() {
+        return Err(Refusal::CryptoPrice);
+    }
     account.crypto_sent = true;
     Ok(())
 }
@@ -1094,7 +1100,9 @@ mod tests {
             side: Side::Buy,
             contracts: 5,
             leverage: Some(3),
+            kind: crate::crypto::Kind::Market,
             price: Decimal::ONE_HUNDRED,
+            coins: Decimal::ONE,
         };
         let close = CryptoOrder {
             leverage: None,
@@ -1131,6 +1139,15 @@ mod tests {
         assert_eq!(
             crypto_gate(&none, mode, Ok(()), &mut account),
             Err(Refusal::CryptoCount)
+        );
+        let priceless = CryptoOrder {
+            kind: crate::crypto::Kind::Limit,
+            price: Decimal::ZERO,
+            ..open.clone()
+        };
+        assert_eq!(
+            crypto_gate(&priceless, mode, Ok(()), &mut account),
+            Err(Refusal::CryptoPrice)
         );
         assert_eq!(crypto_gate(&open, mode, Ok(()), &mut account), Ok(()));
     }

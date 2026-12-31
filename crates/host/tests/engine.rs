@@ -22,6 +22,7 @@ use flinttrade_host::link::{
     LinkFuture, LinkRefusal, LinkSecret,
 };
 use flinttrade_host::nse_lists::NseLists;
+use flinttrade_host::price_alerts::PriceAlerts;
 use flinttrade_host::prices::hub::SystemClock;
 use flinttrade_host::prices::source::{EventSink, FeedConnection, FeedConnector, UpstoxConnector};
 use flinttrade_host::prices::{PriceService, ServiceConfig};
@@ -208,6 +209,7 @@ async fn host_with(rust_routes: bool, link: Option<Arc<dyn EngineLink>>) -> Runn
 
             daily: None,
             settle_every: Duration::from_millis(100),
+            alerts: PriceAlerts::open(dir.path(), Arc::new(SystemClock)),
             crypto: Perpetuals::new(
                 &format!("http://{flask_addr}"),
                 Arc::new(SystemClock),

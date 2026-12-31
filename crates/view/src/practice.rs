@@ -354,7 +354,12 @@ fn order_row(o: &PracticeOrder) -> OrderRow {
             | OrderStatus::Expired
     );
     let order_type = o.order_type.trim().to_uppercase();
-    let limit = o.price;
+    // A stop at market has no limit: it is known by what sets it off.
+    let limit = if o.price.is_zero() {
+        o.trigger_price
+    } else {
+        o.price
+    };
     let places = en_in::places_on(&o.exchange);
     let price = if order_type == w::MARKET || limit.is_zero() {
         w::MARKET.to_owned()

@@ -799,6 +799,7 @@ pub const fn ready_words(refusal: Refusal) -> &'static str {
         Refusal::PairInLive => live_words::NO_PAIR,
         Refusal::CryptoInLive => crypto_words::REFUSED_LIVE,
         Refusal::CryptoCount => crypto_words::REFUSED_COUNT,
+        Refusal::CryptoPrice => crypto_words::REFUSED_PRICE,
         Refusal::Lots(_) => desk::REFUSED_LOTS,
         Refusal::Shares(_) => desk::REFUSED_SHARES,
         Refusal::Halted(Halt::KillSwitch) => desk::REFUSED_KILL_SWITCH,

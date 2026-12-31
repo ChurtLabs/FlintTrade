@@ -38,7 +38,7 @@ use flinttrade_core::codes::Mode;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_store::notices::Category;
 use flinttrade_view::en_in;
-use flinttrade_view::engine::{KillSwitchPage, OrderLimitsPage, PracticePositions};
+use flinttrade_view::engine::{KillSwitchPage, OrderLimitsPage, PracticeOrders, PracticePositions};
 use flinttrade_view::group_stops::GroupState;
 use flinttrade_view::practice::{self, Blocked, ModeReading};
 use flinttrade_view::words::settings;
@@ -432,6 +432,12 @@ impl PracticeDesk {
     #[must_use]
     pub fn positions(&self) -> Option<&PracticePositions> {
         self.book.as_ref()?.positions.read()
+    }
+
+    /// The Practice account's orders, as last read.
+    #[must_use]
+    pub fn orders(&self) -> Option<&PracticeOrders> {
+        self.book.as_ref()?.orders.read()
     }
 
     /// Takes the engine's kill switch and the desk's follows it.

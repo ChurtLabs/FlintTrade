@@ -70,6 +70,7 @@ use crate::{
     },
     pin,
     practice::PracticeDesk,
+    price_alerts::PriceAlerts,
     scan_view,
     settings::{self, Look, Prefs},
     settings_panel::Section,
@@ -170,6 +171,8 @@ pub struct Desk {
     pub live_orders: Entity<LiveOrders>,
     /// The stops the broker keeps for days, and the positions without one.
     pub kept_stops: Entity<KeptStops>,
+    /// The prices the user waits for.
+    pub price_alerts: Entity<PriceAlerts>,
     /// What changed at the brokers while FlintTrade was not looking.
     pub account_changes: Entity<ChangesRead>,
     /// The desk's connection to the Unsloth Studio the user runs, which
@@ -566,6 +569,10 @@ impl Desk {
                 cx.new(|cx| ChangesRead::new(engine, cx))
             },
             engine,
+            price_alerts: {
+                let engine = practice.read(cx).engine().clone();
+                cx.new(|cx| PriceAlerts::new(engine, cx))
+            },
             kept_stops: {
                 let practice = practice.clone();
                 cx.new(|cx| KeptStops::new(practice, cx))
@@ -1232,6 +1239,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
     let assistant = d.assistant.clone();
     let signals = d.signals.clone();
     let kept_stops = d.kept_stops.clone();
+    let price_alerts = d.price_alerts.clone();
     let (m, a, st, sv, acc, ln) = (
         d.market.clone(),
         d.appearance.clone(),
@@ -1295,6 +1303,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         assistant,
         signals,
         kept_stops,
+        price_alerts,
     };
     for kind in [
         WidgetKind::OptionChain,
@@ -1318,6 +1327,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         WidgetKind::Currency,
         WidgetKind::Arbitrage,
         WidgetKind::Crypto,
+        WidgetKind::PriceAlerts,
         WidgetKind::Dates,
         WidgetKind::OvernightRisk,
         WidgetKind::Seasonality,

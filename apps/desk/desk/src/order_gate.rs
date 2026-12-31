@@ -33,9 +33,10 @@ use crate::{
 };
 
 use flinttrade_desk_core::cancel_order::CancelAnswer;
-use flinttrade_desk_core::crypto::CryptoOrder;
+use flinttrade_desk_core::crypto::{CryptoOrder, Kind};
 use flinttrade_desk_core::live_check::price_words;
 pub use flinttrade_desk_core::order_gate::*;
+use flinttrade_view::crypto::{dollars, dollars_exact};
 
 /// `notice` made to stay on screen until it is closed, as every safety
 /// notice is: the toasts' own switch for not fading.
@@ -493,7 +494,11 @@ pub fn crypto_event(order: &CryptoOrder, outcome: Option<&Outcome>) -> Event {
         words::side(order.side),
         &en_in::quantity(i64::try_from(order.contracts).unwrap_or(i64::MAX)),
         &order.symbol,
-        &flinttrade_view::crypto::dollars(order.price),
+        &match order.kind {
+            Kind::Market => dollars(order.price),
+            Kind::Limit => dollars_exact(order.price),
+            Kind::Stop => crypto_words::stop_at(&dollars_exact(order.price)),
+        },
         order.leverage,
     );
     let (tone, title, text) = match outcome {
@@ -503,11 +508,12 @@ pub fn crypto_event(order: &CryptoOrder, outcome: Option<&Outcome>) -> Event {
             practice_words::SENT_DETAIL.to_owned(),
         ),
         Some(Outcome::Refused(refusal)) => return refusal_event(mode, refusal),
-        Some(
-            Outcome::Filled { warning, .. }
-            | Outcome::Resting { warning, .. }
-            | Outcome::Accepted { warning, .. },
-        ) => (
+        Some(Outcome::Resting { warning, .. }) => (
+            placed_tone(warning),
+            practice_words::ORDER_PLACED,
+            and_warning(crypto_words::RESTING, warning),
+        ),
+        Some(Outcome::Filled { warning, .. } | Outcome::Accepted { warning, .. }) => (
             placed_tone(warning),
             practice_words::ORDER_PLACED,
             and_warning(practice_words::FILLED, warning),
@@ -565,7 +571,8 @@ pub fn submit_crypto(order: CryptoOrder, window: &mut Window, cx: &mut App) {
         return;
     };
     logbook::note(&format!(
-        "order: crypto sent: {} {} x {}",
+        "order: crypto sent: {} {} {} x {}",
+        order.kind.code(),
         order.side.code(),
         order.symbol,
         order.contracts
@@ -938,6 +945,28 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
+    fn a_crypto_order_that_waits_says_so_and_at_what_price() {
+        let order = CryptoOrder {
+            symbol: "BTCUSD".to_owned(),
+            side: Side::Sell,
+            contracts: 5,
+            leverage: None,
+            kind: Kind::Stop,
+            price: "95000.5".parse().expect("price"),
+            coins: "0.001".parse().expect("coins"),
+        };
+        let rests = Outcome::Resting {
+            order_id: "SB-1".to_owned(),
+            warning: String::new(),
+        };
+        let said = crypto_event(&order, Some(&rests));
+        assert_eq!(said.title, practice_words::ORDER_PLACED);
+        let at = "5 BTCUSD at market once $95,000.50 is reached.";
+        assert!(said.body.contains(at), "{}", said.body);
+        assert!(said.body.contains(crypto_words::RESTING), "{}", said.body);
+    }
+
+    #[::core::prelude::v1::test]
     fn with_no_mode_or_in_live_nothing_is_sent() {
         // The desk opens with no mode; Live is never the desk's mode, and
         // the engine's word and a good price do not matter until Practice
@@ -1247,7 +1276,9 @@ mod tests {
         assert_eq!(stops.matches(".cancel_kept(").count(), 1);
         assert_eq!(stops.matches(".turn_loss_exit(").count(), 1);
         assert_eq!(stops.matches("stops.send(send, cx)").count(), 1);
-        assert_eq!(client.matches("Method::Post").count(), 23);
+        // A price alert set or removed places no order.
+        assert_eq!(client.matches("route::PRICE_ALERT").count(), 3);
+        assert_eq!(client.matches("Method::Post").count(), 24);
         // A share and its future at once: the engine places both or neither,
         // in Practice alone, and the gate alone sends them.
         assert_eq!(client.matches("path: route::ORDER_PAIR,").count(), 1);

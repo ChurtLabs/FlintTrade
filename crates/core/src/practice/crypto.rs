@@ -38,6 +38,8 @@ pub struct Perpetual {
     pub coins: Decimal,
     /// The mark price in dollars.
     pub mark: Decimal,
+    /// The step its prices move in, in dollars, when the exchange names one.
+    pub price_step: Option<Decimal>,
     /// The least margin to open with, percent of its worth.
     pub initial_pct: Decimal,
     /// The margin below which it is liquidated, percent of its worth.

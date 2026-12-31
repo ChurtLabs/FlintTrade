@@ -38,6 +38,7 @@ use flinttrade_view::evaluation;
 use flinttrade_view::flow::{self, FlowRead};
 use flinttrade_view::group_stops::GroupStops;
 use flinttrade_view::live_orders::{Brackets, KeptExits, UnclearOrders};
+use flinttrade_view::price_alerts::{AlertChange, PriceAlertList};
 use flinttrade_view::scanner::{ScanAsk, ScanList};
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
@@ -2499,6 +2500,44 @@ impl Client {
     ) -> Result<CompanyRead<CryptoTable>, LinkError> {
         let answer = self.files_get(&route::price_crypto(on), session)?;
         company_read_of(&answer, "crypto")
+    }
+
+    /// The price alerts, the newest first.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkError`] when the session ended or the engine did not answer.
+    pub fn price_alerts(
+        &self,
+        session: &Session,
+    ) -> Result<CompanyRead<PriceAlertList>, LinkError> {
+        let answer = self.files_get(route::PRICE_ALERTS, session)?;
+        company_read_of(&answer, "price alerts")
+    }
+
+    /// Sets or removes a price alert, once; answers with the list then.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkError`] when the session ended or nothing answered. The change
+    /// may have been made: only the list says so.
+    pub fn change_price_alert(
+        &self,
+        session: &Session,
+        change: &AlertChange,
+    ) -> Result<Kept<PriceAlertList>, LinkError> {
+        let path = match change {
+            AlertChange::Add { .. } => route::PRICE_ALERTS,
+            AlertChange::Remove(_) => route::PRICE_ALERT_REMOVE,
+        };
+        let body = change.body().to_string();
+        let limits = self.files_limits();
+        let answer = self.send_within(session, Method::Post, path, body.as_bytes(), limits)?;
+        if answer.status == 200 {
+            return read::<Answer<PriceAlertList>>(&answer, "price alerts")
+                .map(|answer| Kept::Done(answer.data));
+        }
+        kept_refusal(&answer)
     }
 
     /// What was bought and sold at each price of `instrument` today: one

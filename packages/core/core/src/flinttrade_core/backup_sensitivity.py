@@ -93,6 +93,7 @@ _WORKSPACE_MEMBERS = frozenset(
         "workspace.json",
         "workspace.brokers.bak.json",
         "recorder.json",
+        "price-alerts.json",
         ".migration.lock",
         ".lmstudio-retirement.transaction.json",
         *(f"workspace.{version}.bak.json" for version in MIGRATIONS),

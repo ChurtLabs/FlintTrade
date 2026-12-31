@@ -629,6 +629,7 @@ impl Workspace {
                     assistant: d.assistant.clone(),
                     signals: d.signals.clone(),
                     kept_stops: d.kept_stops.clone(),
+                    price_alerts: d.price_alerts.clone(),
                 };
                 return built_widget(kind, &handles, None, link, cx);
             }

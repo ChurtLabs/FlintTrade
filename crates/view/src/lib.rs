@@ -92,6 +92,7 @@ pub mod media;
 pub mod model;
 pub mod models;
 pub mod practice;
+pub mod price_alerts;
 pub mod scanner;
 pub mod spoken;
 pub mod studio;

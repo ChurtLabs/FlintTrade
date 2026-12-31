@@ -146,6 +146,7 @@ use crate::crypto::{self, Perpetuals};
 use crate::nse_days::DailyRoutes;
 use crate::nse_lists::NseLists;
 use crate::previous_close::PreviousCloses;
+use crate::price_alerts::PriceAlerts;
 use crate::prices::PriceService;
 use crate::prices::hub::{Clock, SystemClock as HostClock};
 use crate::proxy::{self, Body, Upstream};
@@ -383,6 +384,8 @@ pub struct Wiring {
     pub ban_list: String,
     /// The crypto exchange's perpetuals, for Practice.
     pub crypto: Perpetuals,
+    /// The prices the user waits for, looked at beside Practice's.
+    pub alerts: PriceAlerts,
     /// The broker's margin calculator ([`margins::UPSTOX_MARGIN`]).
     pub margins: String,
     /// The broker's full quote ([`day_limits::UPSTOX_QUOTES`]).
@@ -772,11 +775,18 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
         Arc::clone(&names.upstox),
         Arc::clone(&clock),
     ));
+    tokio::spawn(
+        wiring
+            .alerts
+            .clone()
+            .keep(Arc::clone(&ticks), wiring.crypto.clone()),
+    );
     {
         let engine = Arc::clone(&engine);
+        let alerts = wiring.alerts.clone();
         std::thread::Builder::new()
             .name("flinttrade-engine-ticks".to_owned())
-            .spawn(move || ticks::deliver(&engine, &ticks, clock.as_ref(), quotes))?;
+            .spawn(move || ticks::deliver(&engine, &alerts, &ticks, clock.as_ref(), quotes))?;
     }
     tokio::spawn(crypto::keep(Arc::clone(&engine), wiring.crypto.clone()));
     {

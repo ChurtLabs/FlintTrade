@@ -439,6 +439,7 @@ fn kind_17_a_crypto_trader_goes_short_on_leverage_on_a_sunday_night() {
             symbol: "BTCUSD".to_owned(),
             coins: d("0.001"),
             mark: d(mark),
+            price_step: None,
             initial_pct: d("1"),
             maintenance_pct: d("0.5"),
             funding_pct: Some(d("0.01")),

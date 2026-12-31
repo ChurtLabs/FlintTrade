@@ -541,7 +541,8 @@ impl TickFeed for Shared {
         self.with(|w| {
             w.instruments.push(instrument.map(ToOwned::to_owned));
             w.subscribed.push(format!("{exchange}:{symbol}"));
-            w.feed_up
+            // The crypto exchange's prices need no broker's feed.
+            w.feed_up || exchange == "CRYPTO"
         })
     }
 }

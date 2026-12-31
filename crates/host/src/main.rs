@@ -43,6 +43,7 @@ use flinttrade_host::listed::{ListedBook, ListedRoutes};
 use flinttrade_host::nse_days::{BSE_FILES, DailyRoutes};
 use flinttrade_host::nse_lists::{NSE_ARCHIVES, NseLists};
 use flinttrade_host::overnight::Overnight;
+use flinttrade_host::price_alerts::{AlertRoutes, PriceAlerts};
 use flinttrade_host::prices::hub::SystemClock;
 use flinttrade_host::prices::source::UpstoxConnector;
 use flinttrade_host::prices::{PriceService, ServiceConfig};
@@ -341,6 +342,8 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         Arc::new(SystemClock),
         tokio::runtime::Handle::current(),
     )?;
+    let alerts = PriceAlerts::open(workspace.root(), Arc::new(SystemClock));
+    host = host.with_price_alerts(AlertRoutes::new(alerts.clone(), workspace.root()));
     host = host.with_crypto(CryptoRoutes::new(perpetuals.clone(), workspace.root()));
     host = host.with_brief(BriefRoutes::new(
         UPSTOX_API,
@@ -409,6 +412,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
             daily: Some(daily),
             settle_every: engine::SETTLE_EVERY,
             crypto: perpetuals,
+            alerts,
             accounts: signed_in,
         };
         let routes = engine::start(&wiring, host.upstream())?;

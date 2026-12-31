@@ -10,24 +10,32 @@ use std::time::{Duration, Instant};
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Side;
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_desk_core::crypto::{CryptoOrder, Held, held, read_count};
+use flinttrade_core::practice::crypto::EXCHANGE;
+use flinttrade_core::practice::crypto::rupees;
+use flinttrade_desk_core::cancel_order;
+use flinttrade_desk_core::crypto::{
+    CryptoOrder, Held, Kind, Waiting, held, read_count, read_price, waiting,
+};
 use flinttrade_desk_core::engine::client::CompanyRead;
 use flinttrade_screens::tracking::{
     Action, Screen, Tone,
     board::{Cell, Table},
     page::{Field, Look, NotedField, Page},
 };
-use flinttrade_view::crypto::{Contract, CryptoTable, HIGH_LEVERAGE, dollars, dollars_short};
+use flinttrade_view::crypto::{
+    Contract, CryptoTable, HIGH_LEVERAGE, dollars, dollars_exact, dollars_short,
+};
 use flinttrade_view::system::Line;
-use flinttrade_view::words::crypto as w;
+use flinttrade_view::words::{crypto as w, price_alerts as aw};
 use flinttrade_view::{en_in, theme::LinkColour, words::desk};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::*;
 
-use super::WidgetHandles;
+use super::{WidgetHandles, price_alerts};
 use crate::{
     engine::{EngineLink, now_ist},
     page::{Builder, button, column, noted, tab},
+    price_alerts::Shown,
     screen_host::{self, Mount, OnShow, ScreenPanel},
 };
 
@@ -52,6 +60,8 @@ mod press {
     pub const SELL: &str = "sell";
     pub const CLOSE: &str = "close";
     pub const COUNT: &str = "count";
+    pub const PRICE: &str = "price";
+    pub const KIND: &str = "kind-";
     pub const ONE: &str = "one-";
     pub const TIMES: &str = "times-";
 }
@@ -79,6 +89,14 @@ pub struct View<'a> {
     pub place: Place,
     /// What is held in Practice.
     pub held: &'a [Held],
+    /// The orders that wait in Practice.
+    pub waiting: &'a [Waiting],
+    /// Those whose cancel has not been answered.
+    pub cancelling: &'a [String],
+    /// Now, or at a price.
+    pub kind: Kind,
+    /// The price, as typed.
+    pub price: &'a str,
     /// The leverage chosen.
     pub leverage: u32,
     /// The contracts, as typed.
@@ -87,6 +105,10 @@ pub struct View<'a> {
     pub sending: bool,
     /// Every row, not only the first [`ROWS`].
     pub all: bool,
+    /// The price of a new alert, as typed.
+    pub alert: &'a price_alerts::Typed,
+    /// The price alerts.
+    pub alerts: Shown<'a>,
 }
 
 /// The Crypto widget's panel.
@@ -95,7 +117,11 @@ pub struct CryptoPanel {
     engine: Entity<EngineLink>,
     on: Option<String>,
     leverage: u32,
+    kind: Kind,
+    price: String,
     count: String,
+    /// The price of a new alert.
+    alert: price_alerts::Typed,
     all: bool,
     known: Known,
     generation: Option<u64>,
@@ -132,7 +158,10 @@ impl CryptoPanel {
             h: h.clone(),
             on: None,
             leverage: 1,
+            kind: Kind::Market,
+            price: String::new(),
             count: "1".to_owned(),
+            alert: price_alerts::Typed::default(),
             all: false,
             known: None,
             generation: None,
@@ -145,6 +174,7 @@ impl CryptoPanel {
             _subs: vec![
                 cx.observe(&h.appearance, |_, _, cx| cx.notify()),
                 cx.observe(&h.account, |_, _, cx| cx.notify()),
+                cx.observe(&h.price_alerts, |_, _, cx| cx.notify()),
                 cx.observe(&h.practice, |_, _, cx| cx.notify()),
                 cx.observe(&engine, |this, _, cx| this.follow_engine(cx)),
             ],
@@ -232,6 +262,12 @@ impl CryptoPanel {
     }
 
     fn look_at(&mut self, symbol: &str, cx: &mut Context<'_, Self>) {
+        if self.on.as_deref() != Some(symbol) {
+            // A price is one contract's own.
+            self.price.clear();
+            self.alert.clear();
+            self.kind = Kind::Market;
+        }
         self.on = Some(symbol.to_owned());
         if let Some(contract) = self.contract() {
             let most = contract.leverages().last().unwrap_or(1);
@@ -240,19 +276,42 @@ impl CryptoPanel {
         self.ask(cx);
     }
 
+    /// An order of another kind. Its price starts at the one now.
+    fn choose(&mut self, kind: Kind) {
+        self.kind = kind;
+        if kind != Kind::Market && self.price.trim().is_empty() {
+            let mark = self.contract().map(|on| on.on_step(Side::Buy, on.mark));
+            self.price = mark.map_or_else(String::new, |mark| mark.normalize().to_string());
+        }
+    }
+
     /// Places the order typed on `side`.
     fn place(&self, side: Side, window: &mut Window, cx: &mut Context<'_, Self>) {
         let (Some(contract), Some(contracts)) = (self.contract(), read_count(&self.count)) else {
             return;
         };
+        let price = match self.kind {
+            Kind::Market => contract.mark,
+            _ => match read_price(&self.price) {
+                Some(price) => contract.on_step(side, price),
+                None => return,
+            },
+        };
+        if !self.kind.takes(side, price, contract.mark) {
+            return;
+        }
+        let held = held(self.h.practice.read(cx).positions());
         let order = CryptoOrder {
             symbol: contract.symbol.clone(),
             side,
             contracts: contracts.into(),
             leverage: Some(self.leverage),
-            price: contract.mark,
+            kind: self.kind,
+            price,
+            coins: contract.coins,
         };
-        self.send(order, window, cx);
+        let mine = held.iter().find(|one| one.symbol == order.symbol);
+        self.send(order.against(mine), window, cx);
     }
 
     /// Ends what is held of the contract looked at.
@@ -262,7 +321,23 @@ impl CryptoPanel {
             .iter()
             .find(|one| Some(&one.symbol) == self.on.as_ref());
         if let (Some(mine), Some(contract)) = (mine, self.contract()) {
-            self.send(CryptoOrder::closing(mine, contract.mark), window, cx);
+            self.send(
+                CryptoOrder::closing(mine, contract.mark, contract.coins),
+                window,
+                cx,
+            );
+        }
+    }
+
+    /// Sets the alert typed for the contract looked at.
+    fn set_alert(&mut self, cx: &mut Context<'_, Self>) {
+        let change = self
+            .contract()
+            .and_then(|on| alert_for(on, &self.alert).change(None));
+        if let Some(change) = change {
+            self.alert.clear();
+            let alerts = self.h.price_alerts.clone();
+            alerts.update(cx, |alerts, cx| alerts.change(&change, cx));
         }
     }
 
@@ -341,6 +416,7 @@ fn shown(b: &mut Builder, table: &CryptoTable, view: &View<'_>, now: IstDateTime
         };
         b.table("held-list", rows);
     }
+    waits(b, table, None, view);
     let most = if view.all { usize::MAX } else { ROWS };
     let rows = table.contracts.iter().take(most).map(|row| {
         let mut name = noted(row.symbol.as_str(), Some(row.name.clone()), Tone::Plain);
@@ -369,6 +445,49 @@ fn shown(b: &mut Builder, table: &CryptoTable, view: &View<'_>, now: IstDateTime
         b.controls("more", vec![button(press::ALL, w::ALL, Look::Ghost, false)]);
     }
     b.quiet("note", w::LIST_NOTE);
+}
+
+/// The waiting orders in the contract `on`, or in every one, each with its
+/// Cancel.
+fn waits(b: &mut Builder, table: &CryptoTable, on: Option<&Contract>, view: &View<'_>) {
+    let shown = |one: &&Waiting| on.is_none_or(|on| on.symbol == one.symbol);
+    let rows: Vec<Vec<Cell>> = view
+        .waiting
+        .iter()
+        .filter(shown)
+        .map(|one| {
+            let of = table.contracts.iter().find(|of| of.symbol == one.symbol);
+            let price = of
+                .and_then(|of| of.order_price(one.rupees))
+                .map_or_else(|| money(one.rupees, 2), dollars_exact);
+            let side = if one.action == Side::Buy.code() {
+                w::BUY
+            } else {
+                w::SELL
+            };
+            let symbol = on.is_none().then_some(one.symbol.as_str());
+            let mut name = noted(
+                w::waits(side, &en_in::quantity(one.contracts)),
+                Some(w::waits_as(one.kind.words(), symbol)),
+                Tone::Plain,
+            );
+            name.press = symbol.map(|symbol| format!("{}{symbol}", press::ONE));
+            let (words, press) = cancel_order::button(&one.id, true, view.cancelling);
+            let mut cancel = Cell::plain(words.to_owned());
+            cancel.press = press;
+            vec![name, Cell::plain(price), cancel]
+        })
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    b.heading("waiting", w::WAITING, None);
+    let columns = vec![
+        column(w::WAITS, 130.0, true),
+        column(w::WAITS_AT, 110.0, false),
+        column("", 80.0, false),
+    ];
+    b.table("waiting-list", Table { columns, rows });
 }
 
 fn holding(held: &Held) -> String {
@@ -453,7 +572,16 @@ fn one(
     if let Some(held) = view.held.iter().find(|held| held.symbol == contract.symbol) {
         mine(b, contract, held, view);
     }
+    waits(b, table, Some(contract), view);
     b.heading("order", w::ORDER, None);
+    let kinds = Kind::ALL.iter().enumerate().map(|(at, kind)| {
+        tab(
+            &format!("{}{at}", press::KIND),
+            kind.words(),
+            *kind == view.kind,
+        )
+    });
+    b.controls("kinds", kinds.collect());
     let times = contract.leverages().map(|times| {
         tab(
             &format!("{}{times}", press::TIMES),
@@ -477,18 +605,40 @@ fn one(
             note: count.map(|count| w::is_coins(&coins(count), &contract.coin)),
         }],
     );
+    let typed = read_price(view.price);
+    let price = (view.kind != Kind::Market).then_some(typed).flatten();
+    if view.kind != Kind::Market {
+        at_price(b, contract, view.price, typed);
+    }
+    let ready = count.is_some() && (view.kind == Kind::Market || price.is_some());
     match view.place {
         Place::Practice => {
-            let off = view.sending || count.is_none();
+            let off = |side| {
+                let at = price.map_or(contract.mark, |price| contract.on_step(side, price));
+                view.sending || !ready || !view.kind.takes(side, at, contract.mark)
+            };
             let label = |label| if view.sending { w::SENDING } else { label };
             b.controls(
                 "act",
                 vec![
-                    button(press::BUY, label(w::BUY), Look::Primary, off),
-                    button(press::SELL, label(w::SELL), Look::Primary, off),
+                    button(press::BUY, label(w::BUY), Look::Primary, off(Side::Buy)),
+                    button(press::SELL, label(w::SELL), Look::Primary, off(Side::Sell)),
                 ],
             );
-            b.quiet("place", w::PRACTICE_NOTE);
+            b.quiet(
+                "kind",
+                match view.kind {
+                    Kind::Market => w::MARKET_NOTE,
+                    Kind::Limit => w::LIMIT_NOTE,
+                    Kind::Stop => w::STOP_NOTE,
+                },
+            );
+            let holds = view.held.iter().any(|held| held.symbol == contract.symbol);
+            if holds && view.kind != Kind::Market {
+                b.quiet("closes", w::CLOSES_NOTE);
+            } else {
+                b.quiet("place", w::PRACTICE_NOTE);
+            }
         }
         Place::Live => {
             b.quiet("place", w::LIVE_NOTE);
@@ -497,8 +647,11 @@ fn one(
             b.quiet("place", w::NO_MODE_NOTE);
         }
     }
-    if let Some(plan) = count.and_then(|count| contract.plan(count, view.leverage)) {
-        let nearest = plan.ends_long.and_then(|at| contract.away(at));
+    let plan = count.filter(|_| ready);
+    let plan = plan.and_then(|count| contract.plan(count, view.leverage, price));
+    if let Some(plan) = plan {
+        let nearest = contract.plan(1, view.leverage, None);
+        let nearest = nearest.and_then(|now| contract.away(now.ends_long?));
         if let Some(nearest) = nearest.filter(|_| view.leverage >= HIGH_LEVERAGE) {
             b.warning("thin", w::thin(view.leverage, &en_in::number(nearest, 1)));
         }
@@ -534,6 +687,7 @@ fn one(
             ],
         );
     }
+    alerts(b, contract, view);
     if contract.high.is_some() || contract.low.is_some() {
         b.heading("day", w::DAY, None);
         let price = |price: Option<Decimal>| price.map_or_else(|| w::NOT_GIVEN.to_owned(), dollars);
@@ -550,6 +704,63 @@ fn one(
     if view.place == Place::Practice {
         b.quiet("away", w::AWAY_NOTE);
     }
+}
+
+/// The box for the price of an order that waits, and what the price means.
+fn at_price(b: &mut Builder, contract: &Contract, text: &str, typed: Option<Decimal>) {
+    let each = typed.and_then(|price| rupees(price, contract.coins));
+    b.pair(
+        "at",
+        vec![NotedField {
+            id: press::PRICE.to_owned(),
+            field: Field {
+                label: Some(w::AT.to_owned()),
+                value: Some(text.to_owned()),
+                error: typed.is_none().then(|| w::NOT_A_PRICE.to_owned()),
+                numeric: true,
+                ..Field::default()
+            },
+            note: each.map(|each| w::at_rupees(&money(each, 2))),
+        }],
+    );
+    let Some((typed, step)) = typed.zip(contract.price_step) else {
+        return;
+    };
+    let [buy, sell] = [Side::Buy, Side::Sell].map(|side| contract.on_step(side, typed));
+    if buy != sell {
+        b.quiet(
+            "moved",
+            w::moved(
+                &dollars_exact(step),
+                &dollars_exact(buy),
+                &dollars_exact(sell),
+            ),
+        );
+    }
+}
+
+/// What an alert at the price `typed` would be for.
+fn alert_for<'a>(contract: &'a Contract, typed: &'a price_alerts::Typed) -> price_alerts::For<'a> {
+    price_alerts::For {
+        exchange: EXCHANGE,
+        symbol: &contract.symbol,
+        now: Some(contract.mark),
+        typed,
+    }
+}
+
+/// The price alerts of `contract`, and one more, in any mode. Nothing when
+/// they were not read: the widget of their own says why.
+fn alerts(b: &mut Builder, contract: &Contract, view: &View<'_>) {
+    let Some(CompanyRead::Read(list)) = view.alerts.known else {
+        return;
+    };
+    b.heading("alerts", aw::NEW, None);
+    price_alerts::form(b, &alert_for(contract, view.alert), aw::PRICE, &view.alerts);
+    price_alerts::rows(b, &list.alerts, view.alerts.removing, |one| {
+        one.of(EXCHANGE, &contract.symbol)
+    });
+    b.quiet("alerts-how", aw::HOW_CRYPTO);
 }
 
 /// What is held of `contract`, and the button that ends it.
@@ -597,7 +808,12 @@ impl ScreenPanel for CryptoPanel {
         let signed_in = self.engine.read(cx).reader().is_some();
         let practice = self.h.practice.read(cx);
         let held = held(practice.positions());
+        let waiting = waiting(practice.orders().filter(|_| practice.in_practice()));
         let view = View {
+            waiting: &waiting,
+            cancelling: practice.cancelling(),
+            kind: self.kind,
+            price: &self.price,
             on: self.on.as_deref(),
             place: if practice.in_practice() {
                 Place::Practice
@@ -611,6 +827,8 @@ impl ScreenPanel for CryptoPanel {
             count: &self.count,
             sending: self.h.account.read(cx).crypto_sent(),
             all: self.all,
+            alert: &self.alert,
+            alerts: self.h.price_alerts.read(cx).shown(),
         };
         Screen::Page(Box::new(page(
             signed_in.then_some(&self.known),
@@ -628,6 +846,7 @@ impl ScreenPanel for CryptoPanel {
                 }
                 press::BACK => self.on = None,
                 press::ALL => self.all = true,
+                price_alerts::SET => self.set_alert(cx),
                 press::BUY => self.place(Side::Buy, window, cx),
                 press::SELL => self.place(Side::Sell, window, cx),
                 press::CLOSE => self.close(window, cx),
@@ -636,10 +855,20 @@ impl ScreenPanel for CryptoPanel {
                         self.look_at(symbol, cx);
                     } else if let Some(times) = id.strip_prefix(press::TIMES) {
                         self.leverage = times.parse().unwrap_or(1);
+                    } else if let Some(at) = id.strip_prefix(press::KIND) {
+                        let kind = at.parse().ok().and_then(|at: usize| Kind::ALL.get(at));
+                        self.choose(kind.copied().unwrap_or_default());
+                    } else if let Some(change) = price_alerts::removes(id) {
+                        let alerts = self.h.price_alerts.clone();
+                        alerts.update(cx, |alerts, cx| alerts.change(&change, cx));
+                    } else if let Some(id) = id.strip_prefix(cancel_order::PRESS) {
+                        crate::order_gate::cancel(id, window, cx);
                     }
                 }
             },
             Action::Field { id, text } if id == press::COUNT => self.count = text,
+            Action::Field { id, text } if id == press::PRICE => self.price = text,
+            Action::Field { id, text } if id == price_alerts::PRICE => self.alert.text = text,
             _ => return,
         }
         cx.notify();
@@ -705,7 +934,7 @@ mod tests {
         let row = |symbol: &str, mark: &str, change: &str| {
             serde_json::json!({
                 "symbol": symbol, "coin": "BTC", "name": "Bitcoin", "coins": "0.001",
-                "mark": mark, "change_percent": change, "high": "101000", "low": null,
+                "mark": mark, "price_step": "0.0001", "change_percent": change, "high": "101000", "low": null,
                 "turnover": "1250000000", "initial_pct": "1", "maintenance_pct": "0.5",
                 "margin_grows_above": "200000", "funding_pct": "0.01", "funding_every": 28_800,
                 "next_funding": "2026-12-31T05:30:00+05:30",
@@ -718,14 +947,30 @@ mod tests {
         Some(CompanyRead::Read(table.expect("table")))
     }
 
+    static NO_ALERT: price_alerts::Typed = price_alerts::Typed {
+        text: String::new(),
+        emptied: 0,
+    };
+
     const VIEW: View<'static> = View {
         on: None,
         place: Place::Practice,
         held: &[],
+        waiting: &[],
+        cancelling: &[],
+        kind: Kind::Market,
+        price: "",
         leverage: 10,
         count: "20",
         sending: false,
         all: false,
+        alert: &NO_ALERT,
+        alerts: Shown {
+            known: None,
+            refused: None,
+            busy: false,
+            removing: None,
+        },
     };
 
     fn shown(view: &View<'_>) -> Page {
@@ -799,7 +1044,40 @@ mod tests {
             ..on.clone()
         };
         assert!(text(&wrong).contains(w::NOT_A_COUNT) && !has(&wrong, "lines"));
-        assert!(!text(&wrong).contains("disabled: false, look: Primary"));
+        assert!(!text(&wrong).contains("look: Primary, disabled: false"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn an_alert_can_be_set_in_any_mode_and_shows_its_own_contract_only() {
+        let row = |id: u64, symbol: &str| {
+            serde_json::json!({"id": id, "exchange": "CRYPTO", "symbol": symbol,
+                "price": "95000", "rises": false, "watched": true})
+        };
+        let list = serde_json::json!({"alerts": [row(2, "BTCUSD"), row(1, "DOGEUSD")]});
+        let known = CompanyRead::Read(serde_json::from_value(list).expect("alerts"));
+        let price = price_alerts::Typed {
+            text: "105000".to_owned(),
+            ..NO_ALERT.clone()
+        };
+        let on = View {
+            on: Some("BTCUSD"),
+            place: Place::None,
+            alert: &price,
+            alerts: Shown {
+                known: Some(&known),
+                ..VIEW.alerts
+            },
+            ..VIEW
+        };
+        let page = text(&on);
+        for words in [
+            "Tells you when BTCUSD rises to $105,000.00.",
+            "alert-remove-2",
+            "$95,000.00",
+        ] {
+            assert!(page.contains(words), "{words}: {page}");
+        }
+        assert!(!page.contains("alert-remove-1"));
     }
 
     #[::core::prelude::v1::test]
@@ -836,5 +1114,90 @@ mod tests {
         };
         assert!(has(&on, "close"));
         assert!(text(&on).contains("$109,500.00"), "where a sale ends");
+    }
+
+    /// Whether Buy and Sell can be pressed.
+    fn open(view: &View<'_>) -> [bool; 2] {
+        let page = format!("{:?}", shown(view).blocks);
+        [press::BUY, press::SELL].map(|id| {
+            let at = page.find(&format!("Button {{ id: {id:?}")).expect(id);
+            let end = page[at..].find('}').expect("end");
+            page[at..at + end].contains("disabled: false")
+        })
+    }
+
+    #[::core::prelude::v1::test]
+    fn an_order_at_a_price_waits_for_it() {
+        let limit = View {
+            on: Some("BTCUSD"),
+            kind: Kind::Limit,
+            price: "90000.00005",
+            ..VIEW
+        };
+        let page = text(&limit);
+        for words in [
+            "₹7,650.00 a contract",
+            "a buy goes at $90,000.00, a sale at $90,000.0001",
+            w::LIMIT_NOTE,
+            // Worked out at the order's own price.
+            "₹1,53,000",
+            "₹15,300",
+        ] {
+            assert!(page.contains(words), "{words}: {page}");
+        }
+        assert_eq!(open(&limit), [true, true]);
+        let stop = |price| View {
+            kind: Kind::Stop,
+            price,
+            ..limit.clone()
+        };
+        assert_eq!(open(&stop("90000")), [false, true]);
+        assert_eq!(open(&stop("110000")), [true, false]);
+        assert_eq!(open(&stop("100000")), [false, false]);
+        for not in ["", "ten"] {
+            assert_eq!(open(&stop(not)), [false, false]);
+            let page = text(&stop(not));
+            assert!(page.contains(w::NOT_A_PRICE) && !page.contains(w::FIGURES));
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn an_order_that_waits_is_listed_and_can_be_cancelled() {
+        let d = |text: &str| text.parse::<Decimal>().expect("number");
+        let one = |id: &str, symbol: &str, kind, rupees: &str| Waiting {
+            id: id.to_owned(),
+            symbol: symbol.to_owned(),
+            action: "SELL".to_owned(),
+            contracts: 5,
+            kind,
+            rupees: d(rupees),
+        };
+        let orders = [
+            one("a", "BTCUSD", Kind::Stop, "8075.0425"),
+            one("b", "DOGEUSD", Kind::Limit, "0.0106"),
+        ];
+        let asked = ["b".to_owned()];
+        let list = View {
+            waiting: &orders,
+            cancelling: &asked,
+            ..VIEW
+        };
+        let page = text(&list);
+        for words in [
+            "Sell 5",
+            "Stop, BTCUSD",
+            "$95,000.50",
+            "cancel:a",
+            "Limit, DOGEUSD",
+            "Cancelling",
+        ] {
+            assert!(page.contains(words), "{words}: {page}");
+        }
+        assert!(!page.contains("cancel:b"));
+        let on = text(&View {
+            on: Some("BTCUSD"),
+            ..list
+        });
+        assert!(on.contains("cancel:a") && !on.contains("DOGEUSD"));
     }
 }

@@ -646,3 +646,21 @@ fn the_journal_reads_ist_days_and_adds_up_to_the_account() {
             .is_empty()
     );
 }
+
+#[test]
+fn an_order_still_waiting_is_listed_after_its_day() {
+    let mut account = account();
+    let now = at(23, 50, 0);
+    let mut order = PlaceRequest::market("BTCUSD", "CRYPTO", Side::Buy, 2, d("8415.0425"));
+    order.product = Product::Nrml;
+    order.order_type = OrderType::Limit;
+    order.unit_margin = Some(d("841.50425"));
+    let id = account.place(now, &order);
+    let tomorrow = IstDateTime::new(date!(2026 - 12 - 25), time::Time::MIDNIGHT);
+    let listed = read(&account.path, PracticeRead::Orders, tomorrow).expect("read");
+    let orders = listed["orders"].as_array().expect("orders");
+    assert_eq!(orders[0]["order_id"], id);
+    // The day's finished ones are gone.
+    let waits = |order: &Value| order["status"] == orders[0]["status"];
+    assert!(orders.iter().all(waits), "{orders:?}");
+}

@@ -1285,7 +1285,7 @@ The **Widgets** menu adds a widget to the layout shown, in six groups:
   Order flow, Order ticket, Order ladder, Order in parts
 - **Tracking:** Positions, Portfolio, Orders, Watchlists, News, Company,
   Morning brief, Scanner, Heatmap, Commodities, Currency, Arbitrage, Crypto,
-  Dates, Overnight risk
+  Dates, Overnight risk, Price alerts
 - **Studies:** Seasonality, Volatility, Pairs, Sector rotation
 - **Utilities:** Assistant, Pomodoro, Calculator, Video
 - **Control:** Safety, Group stop, Automation, Agent
@@ -1504,9 +1504,20 @@ its link colour and its own settings in the saved layout.
   of contracts comes to at a chosen leverage: their worth in rupees, the
   margin blocked, the price that liquidates them bought or sold, the fees and
   what buyers and sellers pay each other every few hours. In Practice it buys,
-  sells and closes at the mark price, and Practice liquidates and takes that
-  payment as the exchange would, while FlintTrade runs. There is no button in
-  Live. Options there and price alerts are still to come.
+  sells and closes, and Practice liquidates and takes that payment as the
+  exchange would, while FlintTrade runs. An order goes at the market price, or
+  waits: a limit until the price is yours or better, a stop until the price is
+  reached. Waiting orders are listed with a Cancel and stay past midnight.
+  There is no button in Live. A price alert can be set on a contract in any
+  mode. Options there are still to come.
+- **Price alerts.** Type a price for the instrument on the widget's link
+  colour, and FlintTrade tells you once when it rises or falls there, with a
+  notice, its sound and a line in the history. The engine watches the prices
+  for as long as it runs: with the desk in the tray too, but not after you
+  quit a desk that started its own engine. One reached in the last day while
+  no desk was open is told when one opens. Crypto alerts work at any
+  hour and are set in the Crypto widget. An alert whose price can't be had now
+  says so. Alerts place no orders.
 - **Dates.** What is coming: ex-days of dividends, splits, bonuses and
   rights with the last day to buy the share for them, results days, and IPOs.
   The first two are from NSE's daily files, for the shares held and watched or

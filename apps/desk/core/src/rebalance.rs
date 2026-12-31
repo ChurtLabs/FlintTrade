@@ -677,6 +677,7 @@ mod tests {
             action: "BUY".to_owned(),
             quantity: 1,
             price: Decimal::ZERO,
+            trigger_price: Decimal::ZERO,
             order_type: "MARKET".to_owned(),
             product: "CNC".to_owned(),
             status: status.to_owned(),

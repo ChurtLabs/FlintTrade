@@ -31,6 +31,7 @@ pub mod pnl;
 pub mod pomodoro;
 pub mod portfolio;
 pub mod positions;
+pub mod price_alerts;
 pub mod rebalance;
 pub mod safety;
 pub mod scalper;
@@ -95,6 +96,8 @@ pub struct WidgetHandles {
     pub signals: Entity<crate::signals::SignalDesk>,
     /// The stops the broker keeps for the open Live positions.
     pub kept_stops: Entity<crate::kept_stops_window::KeptStops>,
+    /// The prices the user waits for.
+    pub price_alerts: Entity<crate::price_alerts::PriceAlerts>,
 }
 
 /// The option chain, open interest, straddle, depth, order ticket,
@@ -165,6 +168,9 @@ pub fn built_widget(
             panel_handle(cx.new(|cx| arbitrage::ArbitragePanel::new(&h, saved, link, cx)))
         }
         WidgetKind::Crypto => panel_handle(cx.new(|cx| crypto::CryptoPanel::new(&h, cx))),
+        WidgetKind::PriceAlerts => {
+            panel_handle(cx.new(|cx| price_alerts::PriceAlertsPanel::new(&h, saved, link, cx)))
+        }
         WidgetKind::Commodities => {
             use commodities::{CommoditiesPanel, Kind};
             panel_handle(cx.new(|cx| CommoditiesPanel::new(Kind::Commodities, &h, saved, link, cx)))
@@ -355,6 +361,7 @@ mod tests {
             ("group stop", include_str!("group_stop.rs")),
             ("arbitrage", include_str!("arbitrage.rs")),
             ("crypto", include_str!("crypto.rs")),
+            ("price alerts", include_str!("price_alerts.rs")),
         ];
         for (name, source) in sources {
             // No widget fills a book, writes the account or names a mode
@@ -413,9 +420,11 @@ mod tests {
                 assert!(source.contains("crate::order_gate::submit_pair("));
                 continue;
             }
-            // A crypto future has its own part of the gate, in Practice alone.
+            // A crypto future has its own part of the gate, in Practice alone,
+            // and a waiting order's Cancel asks it too.
             if *name == "crypto" {
-                assert_eq!(source.matches("order_gate").count(), 1);
+                assert_eq!(source.matches("order_gate").count(), 2);
+                assert!(source.contains("crate::order_gate::cancel(id, window, cx)"));
                 assert!(source.contains("crate::order_gate::submit_crypto("));
                 continue;
             }
