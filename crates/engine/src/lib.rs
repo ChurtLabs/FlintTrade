@@ -642,6 +642,12 @@ impl Engine {
         self.services.contracts.price_step(exchange, symbol, now)
     }
 
+    /// Whether `exchange` trades `symbol` at `at`; `false` while its holidays
+    /// are not known.
+    pub fn session_open(&self, exchange: &str, symbol: &str, at: IstDateTime) -> bool {
+        self.services.market.session_open(exchange, symbol, at)
+    }
+
     /// Whether the decision model would refuse every AI order now: none is
     /// connected, or the one that is can't answer.
     pub fn decision_model_is_down(&self) -> bool {

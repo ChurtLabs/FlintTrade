@@ -56,6 +56,8 @@ pub struct PracticeAccount {
     pub contract: Contract,
     /// The strategy's name, on each order.
     pub name: String,
+    /// The next order's own note; written here when there is none.
+    pub note: Option<String>,
     /// Nothing is sent once this is set, but for what `closing` allows.
     pub stopped: Arc<AtomicBool>,
     pub closing: bool,
@@ -173,7 +175,7 @@ impl Desk for PracticeAccount {
         if is_entry && against {
             return Err(NotDone::Refused(self.not_done(
                 OTHER_POSITION,
-                "Not placed. The Practice account holds this contract the other way, from outside this strategy.",
+                "Not placed. The Practice account holds this contract the other way, from outside this run.",
             )));
         }
         let limit = trade.limit.map(|limit| {
@@ -198,12 +200,12 @@ impl Desk for PracticeAccount {
             "order_type": if limit.is_some() { "LIMIT" } else { "MARKET" },
             "strategy": self.name,
             "exit_only": !is_entry,
-            "note": format!(
+            "note": self.note.take().unwrap_or_else(|| format!(
                 "{action} by the user's own written strategy \"{}\": its rules for {} were met at {}.",
                 self.name,
                 if is_entry { "an entry" } else { "an exit" },
                 trade.price,
-            ),
+            )),
         });
         if let Some(limit) = limit {
             body["price"] = json!(limit.to_string());

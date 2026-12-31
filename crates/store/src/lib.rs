@@ -35,6 +35,7 @@
 //! so the two can take turns on one workspace during the move.
 
 pub mod account;
+pub mod agent_runs;
 pub mod audit_chain;
 pub mod auth_state;
 #[cfg(feature = "backup")]

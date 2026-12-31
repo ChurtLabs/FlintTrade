@@ -77,8 +77,9 @@ One window holds, inside a dock layout:
   from then on the engine places Practice orders by itself. The widget shows
   what it holds and each thing it did with its reason, its limits, and its
   earlier runs, and **Stop and close its positions** ends it. The kill switch
-  ends it too. It is off until `ai.autonomous_agent.enabled` is set in the
-  workspace (see [the agent's own page](../../docs/AGENT_HARNESS.md)). It
+  ends it too. It needs a chat model loaded in the Unsloth Studio connected for
+  AI orders; with Python running it is off until `ai.autonomous_agent.enabled`
+  is set in the workspace (see [the agent's own page](../../docs/AGENT_HARNESS.md)). It
   sends `POST /api/v1/ai/agent/start` and `/stop`, marked Practice; it never
   touches Live.
 - **Positions, Orders, Watchlists, Heatmap and News:** the Practice

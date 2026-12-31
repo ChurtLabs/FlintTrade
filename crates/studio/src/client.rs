@@ -2486,6 +2486,31 @@ impl Client {
         decision.check().map_err(BuildRefused::BadDecision)?;
         self.post(Route::Decide, key.api_key(), decision)
     }
+
+    /// `GET /v1/models` with the order path's key, for the agent: which
+    /// models it may ask.
+    ///
+    /// # Errors
+    ///
+    /// Never in practice: an inference-only key reaches the route.
+    pub fn agent_models(&self, key: &DecisionKey) -> Result<Request, BuildRefused> {
+        self.models(key.api_key())
+    }
+
+    /// `POST /v1/chat/completions` with the order path's key, for the
+    /// agent's own question. The key is inference-only, so Studio loads no
+    /// model for it and gives the model no tools.
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::chat`].
+    pub fn agent_chat(
+        &self,
+        key: &DecisionKey,
+        chat: &ChatRequest,
+    ) -> Result<Request, BuildRefused> {
+        self.chat(key.api_key(), chat)
+    }
 }
 
 /// The dataset file types Studio takes at the pinned commit.

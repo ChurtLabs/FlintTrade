@@ -5,8 +5,8 @@
 //! agent's state ([`AgentState`]), its runs ([`AgentRun`]) and one run's
 //! record ([`AgentEvent`]). The record is the engine's own, written before
 //! and after each order, so the story here is what happened and not what
-//! the AI says happened. The AI model answers only buy, sell or hold; it
-//! gives no reason, and none is made up here.
+//! the AI says happened. Where the AI model gave a reason for its choice it is
+//! shown as the model's own words; where it gave none, none is made up.
 //!
 //! The engine's codes are worded here. A refusal's own sentence is shown as
 //! the engine wrote it, because it names the figures.
@@ -57,6 +57,9 @@ pub struct AgentState {
     /// The profit or loss of the positions it closed today.
     #[serde(default)]
     pub daily_pnl: Option<Decimal>,
+    /// The same over the whole run, when the engine adds it up.
+    #[serde(default)]
+    pub closed_pnl: Option<Decimal>,
     /// It stopped entering at its loss for the day.
     #[serde(default)]
     pub stop_loss_hit: bool,
@@ -102,6 +105,9 @@ pub struct AgentPlan {
     /// The person's own plan, kept with the run.
     #[serde(default)]
     pub entry_rationale: String,
+    /// The AI model it asks.
+    #[serde(default)]
+    pub model: String,
 }
 
 /// One position the agent opened.
@@ -293,6 +299,9 @@ impl AgentPlan {
         if let Some(loss) = self.daily_stop_loss {
             rows.push((w::DAY_LOSS, en_in::rupees(loss.abs(), 0)));
         }
+        if !self.model.is_empty() {
+            rows.push((w::MODEL, self.model.clone()));
+        }
         rows
     }
 }
@@ -426,6 +435,14 @@ fn event_deeds(event: &AgentEvent, chosen: &BTreeMap<String, String>) -> Vec<Tol
             };
             vec![(what, w::NO_PRICE_WHY.to_owned(), Tone::Warn)]
         }
+        "closed_elsewhere" => {
+            let quantity = data.get("quantity").and_then(Value::as_u64).unwrap_or(0);
+            vec![(
+                w::closed_elsewhere(quantity, text(data, "symbol")),
+                w::CLOSED_ELSEWHERE_WHY.to_owned(),
+                Tone::Plain,
+            )]
+        }
         "model_unavailable" => one(w::NO_MODEL, w::NO_MODEL_WHY, Tone::Warn),
         "model_limit_exhausted" => one(w::NO_CALLS, w::NO_CALLS_WHY, Tone::Warn),
         "safety_brake" => one(w::BRAKE, w::BRAKE_WHY, Tone::Bad),
@@ -466,16 +483,32 @@ fn order_deed(data: &Value, chosen: &BTreeMap<String, String>) -> Told {
         }
     }
     let price = amount(response, "fill_price").map(|p| en_in::rupees(p, 2));
-    let why = if chosen.contains_key(text(response, "orderid")) {
-        w::model_chose(buy)
-    } else {
-        w::BY_RULE
+    let reason = text(data, "reason");
+    let why = match text(data, "by") {
+        "model" => w::model_said(buy, reason),
+        "rule" => by_rule(reason).to_owned(),
+        _ if chosen.contains_key(text(response, "orderid")) => w::model_chose(buy).to_owned(),
+        _ => w::BY_RULE.to_owned(),
     };
     (
         w::filled(buy, quantity, symbol, price.as_deref()),
-        why.to_owned(),
+        why,
         Tone::Good,
     )
+}
+
+/// The rule that closed a position, in words.
+fn by_rule(code: &str) -> &'static str {
+    match code {
+        "stop_loss" => w::RULE_STOP,
+        "take_profit" => w::RULE_TARGET,
+        "day_loss" => w::DAY_DONE_WHY,
+        "session_end" => w::ENDING_DAY,
+        "stop_requested" => w::ENDING_ASKED,
+        "kill_switch" => w::RULE_KILL,
+        "fault" => w::RULE_FAULT,
+        _ => w::BY_RULE,
+    }
 }
 
 /// What one look at the market came to, but for the orders that filled,

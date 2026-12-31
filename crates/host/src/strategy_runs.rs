@@ -14,7 +14,7 @@
 //! the host: none is started again by itself. What it holds then stays in
 //! the Practice account, unless the user has it closed.
 
-mod desk;
+pub(crate) mod desk;
 mod work;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -487,6 +487,7 @@ impl StrategyRuns {
             engine: Arc::clone(engine),
             contract: contract.clone(),
             name: file.name.clone(),
+            note: None,
             stopped: Arc::clone(stop),
             closing: false,
             refusal: None,

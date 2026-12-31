@@ -4757,7 +4757,7 @@ pub mod agent {
 
     // What stands at the top.
     /// The day's result.
-    pub const DAY: &str = "Closed today";
+    pub const DAY: &str = "Closed today, before charges";
     /// Its entries.
     pub const ENTRIES: &str = "Entries today";
     /// Its looks at the market.
@@ -4799,6 +4799,8 @@ pub mod agent {
     pub const ENTRIES_EACH: &str = "Entries a day in one symbol";
     /// The day's loss.
     pub const DAY_LOSS: &str = "Stops for the day at a loss of";
+    /// The AI model.
+    pub const MODEL: &str = "Asks the AI model";
     /// The person's plan.
     pub const PLAN: &str = "Your plan";
     /// Under them.
@@ -4820,8 +4822,9 @@ pub mod agent {
     /// The form's heading.
     pub const START_TITLE: &str = "Start the agent in Practice";
     /// Under it.
-    pub const START_DETAIL: &str = "Every minute it reads prices and asks your AI model to buy, \
-        sell or wait. It uses pretend money.";
+    pub const START_DETAIL: &str = "Every minute it reads prices and asks the AI model in your \
+        Unsloth Studio to buy, sell or wait. It uses pretend money, closes all before the \
+        market does, and goes on the next day until you stop it.";
     /// The symbols' box.
     pub const BOX_SYMBOLS: &str = "NSE shares it may trade";
     /// Under it.
@@ -4839,8 +4842,8 @@ pub mod agent {
     /// The plan's box.
     pub const BOX_PLAN: &str = "Your plan, if you have one";
     /// Under it.
-    pub const NOTE_PLAN: &str = "Kept with the run, and read before each entry. Leave out \
-        passwords and keys.";
+    pub const NOTE_PLAN: &str = "The AI model reads it each time. Leave out passwords and \
+        keys.";
     /// A whole number is needed.
     pub const FAULT_WHOLE: &str = "Type a whole number above 0.";
     /// A percentage is needed.
@@ -4886,7 +4889,7 @@ pub mod agent {
     /// How it ended.
     pub const RUN_ENDED: &str = "Ended";
     /// Its result.
-    pub const RUN_RESULT: &str = "Closed P&L";
+    pub const RUN_RESULT: &str = "P&L before charges";
     /// Ended as asked or at the close.
     pub const RUN_DONE: &str = "Stopped";
     /// Still going.
@@ -4920,6 +4923,17 @@ pub mod agent {
     /// An exit by rule.
     pub const BY_RULE: &str = "To close a position: its stop-loss, its target, or the end of \
         the run.";
+    /// By its stop-loss.
+    pub const RULE_STOP: &str = "The price reached its stop-loss.";
+    /// By its target.
+    pub const RULE_TARGET: &str = "The price reached its target.";
+    /// By the kill switch.
+    pub const RULE_KILL: &str = "The kill switch is on.";
+    /// By a fault of its own.
+    pub const RULE_FAULT: &str = "The agent could not go on.";
+    /// Someone else closed it.
+    pub const CLOSED_ELSEWHERE_WHY: &str = "You or the Practice account's own square-off closed \
+        it. The agent counts it at the last price.";
     /// No trade chosen.
     pub const MODEL_HELD: &str = "No trade was chosen.";
     /// No prices at all.
@@ -4935,7 +4949,8 @@ pub mod agent {
     /// All calls used.
     pub const NO_CALLS: &str = "Used all its AI calls";
     /// Under it.
-    pub const NO_CALLS_WHY: &str = "It opens nothing more in this run.";
+    pub const NO_CALLS_WHY: &str =
+        "It chooses nothing more today. Its stop-loss and target still work.";
     /// A safety check stopped it.
     pub const BRAKE: &str = "Stopped by a safety check";
     /// Under it.
@@ -4997,6 +5012,22 @@ pub mod agent {
         } else {
             "The AI model chose to sell."
         }
+    }
+
+    /// The same, with the reason the model gave.
+    #[must_use]
+    pub fn model_said(buy: bool, reason: &str) -> String {
+        if reason.is_empty() {
+            return model_chose(buy).to_owned();
+        }
+        let act = if buy { "buy" } else { "sell" };
+        format!("The AI model chose to {act}. It said: {reason}")
+    }
+
+    /// A position that was closed by someone else.
+    #[must_use]
+    pub fn closed_elsewhere(quantity: u64, symbol: &str) -> String {
+        format!("{quantity} {symbol} was closed outside the agent")
     }
 
     /// Its own rules held a chosen trade back.

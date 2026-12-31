@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use flinttrade_studio::address::StudioAddress;
-use flinttrade_studio::api::{Account, ApiKeyCreate, KeyAccess};
+use flinttrade_studio::api::{Account, ApiKeyCreate, ChatRequest, KeyAccess};
 use flinttrade_studio::client::{
     AnswerError, BuildRefused, Client, Method, Route, read, read_created_key,
 };
@@ -492,4 +492,16 @@ fn resolve_connections_and_unload_read() {
         client().decision_connections(&full_key()).unwrap().url,
         "http://127.0.0.1:8888/api/settings/systemone/connections"
     );
+}
+
+/// The agent asks with the order path's own key, never the full one.
+#[test]
+fn the_agents_question_goes_with_the_order_key() {
+    let key = decision_key();
+    let models = client().agent_models(&key).unwrap();
+    assert_eq!(models.url, "http://127.0.0.1:8888/v1/models");
+    let chat = ChatRequest::strict_json("small", Vec::new(), "choices", json!({}), 0);
+    let asked = client().agent_chat(&key, &chat).unwrap();
+    assert_eq!(asked.url, "http://127.0.0.1:8888/v1/chat/completions");
+    assert_eq!(models.headers, asked.headers[..models.headers.len()]);
 }

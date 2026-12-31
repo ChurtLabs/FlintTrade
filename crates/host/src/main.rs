@@ -24,6 +24,7 @@ use flinttrade_brokers::tradesmart::TradeSmartAccount;
 use flinttrade_brokers::upstox::UpstoxAccount;
 use flinttrade_brokers::zerodha::ZerodhaAccount;
 use flinttrade_host::address::{self, AddressRoutes};
+use flinttrade_host::agent_runs::AgentRuns;
 use flinttrade_host::arbitrage::ArbitrageRoutes;
 use flinttrade_host::backups::{self, BackupRoutes};
 use flinttrade_host::brief::BriefRoutes;
@@ -416,6 +417,16 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
             accounts: signed_in,
         };
         let routes = engine::start(&wiring, host.upstream())?;
+        if alone {
+            // With Python running, its own agent answers.
+            host = host.with_agent_runs(AgentRuns::open(
+                Arc::clone(routes.engine()),
+                Arc::clone(&history),
+                routes.decision_model(),
+                workspace.root(),
+                Arc::new(SystemClock),
+            )?);
+        }
         host = host.with_strategy_runs(StrategyRuns::new(
             Arc::clone(routes.engine()),
             history,
