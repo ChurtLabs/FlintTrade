@@ -33,13 +33,13 @@ hmac = "=0.13.0"
 sha2 = "=0.11.3"
 # The brokers' word that an order changed comes over a WebSocket; the SDKs use
 # the same client.
-tokio = { version = "=1.55.0", features = ["macros", "rt", "sync", "time"] }
+tokio = { version = "=1.55.1", features = ["macros", "rt", "sync", "time"] }
 tokio-tungstenite = { version = "=0.30.0", features = ["rustls-tls-webpki-roots"] }
 futures-util = { version = "=0.3.34", default-features = false, features = ["sink"] }
 
 [dev-dependencies]
 # Runs the SDKs and the order news against stub servers on loopback.
-tokio = { version = "=1.55.0", features = ["net", "rt", "time"] }
+tokio = { version = "=1.55.1", features = ["net", "rt", "time"] }
 
 [lints]
 workspace = true

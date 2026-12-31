@@ -16,7 +16,7 @@ base64 = "0.23.1"
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 # Unpacks the broker's contract files. Already in the lock.
-flate2 = "=1.1.11"
+flate2 = "=1.2.0"
 # The overnight run's tests of strategies and models.
 flinttrade-agent = { path = "../agent" }
 flinttrade-backtest = { workspace = true }
