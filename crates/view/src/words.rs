@@ -4941,6 +4941,9 @@ pub mod agent {
     /// Why that matters.
     pub const NO_PRICE_WHY: &str = "It needs live prices from your broker, and does not trade \
         without them.";
+    /// No candles of the day.
+    pub const NO_CANDLES_WHY: &str = "It needs the day's one-minute candles from your broker. \
+        The first comes a minute after the market opens.";
     /// The AI model did not answer.
     pub const NO_MODEL: &str = "The AI model did not answer";
     /// Under it.
@@ -5043,6 +5046,12 @@ pub mod agent {
     #[must_use]
     pub fn no_price(symbol: &str) -> String {
         format!("Had no price for {symbol}")
+    }
+
+    /// No candles for one symbol.
+    #[must_use]
+    pub fn no_candles(symbol: &str) -> String {
+        format!("Had no candles for {symbol}")
     }
 
     /// The symbols it left alone.

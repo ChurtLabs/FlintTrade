@@ -249,6 +249,12 @@ impl Work {
                 .any(|symbol| self.engine.session_open(exchange, symbol, now))
     }
 
+    /// Whether each of its shares has a live price.
+    pub fn has_prices(&self, now: IstDateTime) -> bool {
+        let mut symbols = self.shares.keys();
+        symbols.all(|symbol| self.price(symbol, now).is_some())
+    }
+
     /// The shares worth a question now, with their price, their position and
     /// the entries left.
     pub fn to_look_at(

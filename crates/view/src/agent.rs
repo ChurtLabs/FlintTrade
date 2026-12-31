@@ -428,6 +428,10 @@ fn event_deeds(event: &AgentEvent, chosen: &BTreeMap<String, String>) -> Vec<Tol
         }
         "data_unavailable" => {
             let symbol = text(data, "symbol");
+            if text(data, "lacks") == "candles" {
+                let what = w::no_candles(symbol);
+                return vec![(what, w::NO_CANDLES_WHY.to_owned(), Tone::Warn)];
+            }
             let what = if symbol.is_empty() {
                 w::NO_PRICES.to_owned()
             } else {

@@ -643,3 +643,30 @@ async fn it_says_why_it_does_not_start() {
         assert_eq!(send(rig.addr, method, &path, &[], &json!({})).await.0, 401);
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn its_first_look_waits_for_the_first_price() {
+    let dir = signed_in_workspace();
+    let rig = host(dir.path()).await;
+    rig.now.set(21, 45);
+    rig.says("BUY", "It rises.");
+    rig.start(&json!({})).await;
+    rig.a_while().await;
+    assert_eq!(rig.recorded("data_unavailable").await.len(), 0);
+    rig.tick(105);
+    rig.until("bought", |s| s.position_details.contains_key("ITC"))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_without_a_price_is_named_and_not_asked_about() {
+    let dir = signed_in_workspace();
+    let rig = host(dir.path()).await;
+    rig.now.set(21, 45);
+    rig.start(&json!({})).await;
+    rig.now.set(21, 56);
+    rig.until("looked", |s| s.cycle_count == 1).await;
+    let lacked = rig.recorded("data_unavailable").await;
+    assert_eq!(lacked, [json!({"symbol": "ITC", "lacks": "price"})]);
+    assert!(rig.chat.asked.lock().expect("chat").is_empty());
+}

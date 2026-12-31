@@ -62,6 +62,8 @@ const LOOK_EVERY: Wait = Wait::from_millis(250);
 /// The longest the model may think: an older answer is about prices that
 /// have gone.
 const ANSWER_LIMIT: Wait = Wait::from_secs(90);
+/// How long a look waits for the prices of all its shares.
+const PRICES_COME: Duration = Duration::seconds(10);
 /// The days of candles behind the figures the model reads.
 const DAYS_BEFORE: i64 = 5;
 /// The runs a list holds when none is asked for.
@@ -575,8 +577,8 @@ struct Parts {
 
 /// What one look came to.
 struct Looked {
-    /// The shares with no price or candles.
-    missing: Vec<String>,
+    /// The shares with no price, or no candles of today, and which.
+    missing: Vec<(String, &'static str)>,
     /// What the model chose; `None` when it did not answer.
     choices: Option<BTreeMap<String, Choice>>,
 }
@@ -599,6 +601,8 @@ async fn work_on(parts: Parts, run: Arc<Run>) {
             looked = done.await.unwrap_or(None);
         }
         let is_due = looking.is_none() && looked.is_none() && next <= now;
+        // A price just asked for takes a moment to come.
+        let late = later(next, PRICES_COME) <= now;
         let working = Arc::clone(&run);
         let step = tokio::task::spawn_blocking(move || {
             working.work(now, |work| {
@@ -607,7 +611,8 @@ async fn work_on(parts: Parts, run: Arc<Run>) {
                     take(work, &looked, now)?;
                 }
                 let every = i64::try_from(work.plan.cycle_interval_sec).unwrap_or(60);
-                Ok((is_due && work.trades_now(now)).then(|| later(now, Duration::seconds(every))))
+                let looks = is_due && work.trades_now(now) && (late || work.has_prices(now));
+                Ok(looks.then(|| later(now, Duration::seconds(every))))
             })
         });
         match step.await {
@@ -626,8 +631,9 @@ async fn work_on(parts: Parts, run: Arc<Run>) {
 
 /// Records and does what one look came to.
 fn take(work: &mut Work, looked: &Looked, now: IstDateTime) -> Result<(), End> {
-    for symbol in &looked.missing {
-        work.lacked("data_unavailable", &json!({ "symbol": symbol }), now)?;
+    for (symbol, lacks) in &looked.missing {
+        let data = json!({"symbol": symbol, "lacks": lacks});
+        work.lacked("data_unavailable", &data, now)?;
     }
     match &looked.choices {
         Some(choices) => work.act(choices, now),
@@ -665,7 +671,8 @@ async fn look(parts: Parts, run: Arc<Run>, now: IstDateTime) -> Option<Looked> {
                 held,
                 entries_left,
             }),
-            _ => missing.push(contract.symbol),
+            (None, _) => missing.push((contract.symbol, "price")),
+            _ => missing.push((contract.symbol, "candles")),
         }
     }
     if seen.is_empty() {
