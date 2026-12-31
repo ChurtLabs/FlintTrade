@@ -1,6 +1,6 @@
 # Delta Exchange India
 
-Delta Exchange India trades crypto futures and options. You can't connect it in FlintTrade yet. It is planned for the first release.
+Delta Exchange India trades crypto futures and options. You can't connect it in FlintTrade yet. It is planned for the first release. The [new app](../new-desk.md#crypto) has its crypto futures and options in Practice, with pretend money.
 
 SEBI does not regulate crypto, and the share market's protections don't apply. Read the [crypto lesson](../../learn/lessons/29-crypto-futures.md) first.
 
