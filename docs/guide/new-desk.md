@@ -2,7 +2,7 @@
 
 FlintTrade is being rebuilt as one native app, called the desk while it is being made. It will replace the app in [Your first day](first-day.md). It has not been released, and [running it from source](#try-it-from-source) is the only way to try it.
 
-**The prices and the account in these pictures are made up.** We took them on 31 December 2026 from the running app, connected to a pretend broker on our own computer.
+**The prices and the account in these pictures are made up.** We took them on 31 December 2026 from the running app, connected to a pretend broker and a pretend crypto exchange on our own computer.
 
 ## Set up
 
@@ -24,13 +24,35 @@ A layout is yours to change. Add widgets, drag them where you want them, and kee
 
 The order ladder shows what is bid and offered at each price. Order flow estimates who was in the hurry, buyers or sellers. Your broker sends prices, not every trade, so it is an estimate and the app says so.
 
+You can also set a price alert on an instrument. FlintTrade tells you once when the price gets there. Alerts work while FlintTrade is running, in the tray too, and stop when you quit it. They place no orders.
+
+## Crypto
+
+![A bitcoin put in Practice, with what one contract costs to buy, what selling it takes in, and the margin a sale blocks](../screenshots/desk-crypto-option.png)
+
+In Practice you can buy and sell Delta Exchange India's crypto futures and options at any hour, at the market price or with a limit or stop order. The ticket shows what buying and what selling comes to before you press either. Waiting orders and liquidation are checked only while FlintTrade is running.
+
+**The margin for selling an option is an estimate**, because the exchange doesn't publish its exact formula. The real exchange may block a different amount and close a position at a different price. We have tried all of this with a pretend exchange only, never with Delta's own server.
+
+SEBI does not regulate crypto. Read the [crypto lesson](../learn/lessons/29-crypto-futures.md) first.
+
 ## Plan
 
 ![The strategy builder with a bull call spread, its payoff at each price, and the most it can make and lose](../screenshots/desk-strategy.png)
 
 Choose an outlook, and the strategy builder shows option strategies that fit it, with the most each can make and lose at expiry. It describes them. It doesn't tell you which to take.
 
+![Volatility by strike and expiry for NIFTY, as a table coloured more strongly where options cost more](../screenshots/desk-volatility.png)
+
+The volatility table shows how much movement each strike and expiry is priced for. A stronger colour means dearer options. It works for an index or a share that has options.
+
 The app also has a scanner for shares, a calendar of results and dividends, a journal, and a window that turns a script from another platform into a strategy you can test on past prices.
+
+## The agent
+
+In Practice, an AI agent can trade NSE shares with pretend money by itself. You choose the shares, the most it may hold, its stop-loss and target, and the day's loss that stops it. The app shows each trade with the model's reason, and you can stop the agent at any time, which closes what it holds.
+
+It needs an AI model of your own, running in Unsloth Studio. We have tried it with a pretend model only. It can't place real orders.
 
 ## Learn
 
@@ -43,9 +65,11 @@ All [29 lessons](../learn/README.md) are inside the app, with the word list. The
 | What | In the new app today |
 |---|---|
 | Practice with pretend money | Works. Tried with a pretend broker, not a real one |
+| Crypto futures and options | In Practice only. Tried with a pretend exchange, not Delta's own server |
+| The AI agent | In Practice only. Tried with a pretend model, not a real one |
 | Live, with real money | Locked for everyone |
 | Sign in to a broker | Built for all eight [brokers](brokers/README.md). None has been tried with a real account |
-| Live prices | From Upstox only, so Practice needs an Upstox account for now |
+| Live prices | Indian markets from Upstox only, so Practice needs an Upstox account for now. Crypto from Delta Exchange, with no account there |
 | Sample data to look around with | None. Without a broker you can open Learn and the settings, and prices stay empty |
 | Windows, macOS and Linux | Built for all three. Nobody has used it on Windows or a Mac yet |
 | Phones | Not built |
