@@ -65,7 +65,7 @@ use crate::{
         read_note, read_of,
     },
     orders_view::{self, Tone},
-    practice_order::{PRODUCT, Pricing},
+    practice_order::{PRODUCT, Pricing, limit_way},
     underlying::Underlying,
 };
 
@@ -325,11 +325,11 @@ impl Form {
     }
 
     /// The order went to the engine: its note went with it, and the next
-    /// order needs a reason of its own and goes at the live price again.
+    /// order needs a reason of its own. MARKET picked for an option was for
+    /// that order only. A limit the user picked or typed stays, so a second
+    /// press never goes at a price they did not ask for.
     pub fn sent(&mut self) {
         self.at_market = false;
-        self.at_limit = false;
-        self.limit.clear();
         self.drop_exits();
         self.drop_note();
     }
@@ -364,7 +364,7 @@ impl Form {
         let option = self.instrument.as_option().is_some();
         let takes = layout == Layout::Live || self.at_limit || (option && !self.at_market);
         let set = self.at_limit || !self.limit.trim().is_empty();
-        (takes && set).then(|| read_price(&self.limit, step))
+        (takes && set).then(|| read_limit(&self.limit, self.side, step))
     }
 
     /// The product this order goes in.
@@ -436,7 +436,7 @@ impl Form {
         if let Some(lots) = read_of(self.instrument, &self.lots) {
             changed |= self.set_lots(&lots.to_string());
         }
-        if let Ok(limit) = read_price(&self.limit, step) {
+        if let Ok(limit) = read_limit(&self.limit, self.side, step) {
             changed |= self.set_limit(&limit.to_string());
         }
         for field in [&mut self.stop, &mut self.target, &mut self.trail] {
@@ -479,6 +479,21 @@ impl PriceProblem {
 ///
 /// Why it is not a limit.
 pub fn read_price(text: &str, step: Option<Decimal>) -> Result<Decimal, PriceProblem> {
+    read_on(text, step, TickRounding::Nearest)
+}
+
+/// [`read_price`] for a limit on `side`: moved to a whole `step` that is no
+/// worse than what was typed, down for a buy and up for a sell.
+///
+/// # Errors
+///
+/// Why it is not a limit.
+pub fn read_limit(text: &str, side: Side, step: Option<Decimal>) -> Result<Decimal, PriceProblem> {
+    read_on(text, step, limit_way(side))
+}
+
+/// A typed price, moved the given `way` to a whole `step`.
+fn read_on(text: &str, step: Option<Decimal>, way: TickRounding) -> Result<Decimal, PriceProblem> {
     let price = typed_price(text)?;
     if price <= Decimal::ZERO {
         return Err(PriceProblem::NotPositive);
@@ -486,10 +501,13 @@ pub fn read_price(text: &str, step: Option<Decimal>) -> Result<Decimal, PricePro
     let Some(step) = step else {
         return Ok(price);
     };
-    let snapped =
-        round_to_tick(price, step, TickRounding::Nearest).map_err(|_| PriceProblem::NotRead)?;
+    let mut snapped = round_to_tick(price, step, way).map_err(|_| PriceProblem::NotRead)?;
     if snapped <= Decimal::ZERO {
         return Err(PriceProblem::NotPositive);
+    }
+    // Rupees are written with their paise: 24250.10 on a step of 0.1.
+    if snapped.scale() < 2 {
+        snapped.rescale(2);
     }
     Ok(snapped)
 }
@@ -985,7 +1003,7 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
             let limit = if text.trim().is_empty() {
                 None
             } else {
-                match read_price(&text, step) {
+                match read_limit(&text, form.side, step) {
                     Ok(limit) => Some(limit),
                     Err(why) => {
                         problems.push(why.words().to_owned());

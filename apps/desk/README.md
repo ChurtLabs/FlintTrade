@@ -1755,8 +1755,10 @@ screen runs headless in the tests, and later on the other platforms.
   best price. These are what the order gate's `ticket_of` builds, so what the
   ticket shows is what is sent.
 - **A limit of the user's own.** Picked as LIMIT, an order starts at the live
-  price and takes any price typed over it, moved to the contract's nearest
-  price step. It rests in the Practice account until a price reaches it. It is
+  price and takes any price typed over it, moved to a whole price
+  step that is never past theirs: down for a buy, up for a sell. It rests in
+  the Practice account until a price reaches it. LIMIT and the price stay once
+  the order has gone, so a second press never goes at the market. They are
   dropped when the ticket shows another instrument or the desk's mode changes.
 - **Lots** from 1 to 5, typed or with **−** and **+**: more than 5 is
   held to 5 and 0 to 1, and said so; a share takes a number of shares, up to
@@ -1783,7 +1785,7 @@ screen runs headless in the tests, and later on the other platforms.
   known), what it was, when, and the gate's or the engine's words.
 - **Live is laid out and locked.** If the desk were ever in Live, the
   ticket would lay out as every Live order will be: a LIMIT only, never
-  MARKET, typed and moved to the contract's nearest price step (kept as typed
+  MARKET, typed and moved to the contract's price step as above (kept as typed
   when the step is not known), within NSE's price
   range from the order-rules table (for an option 40% of the live price or
   ₹20, for the future 2% or 200 points, whichever is wider; only a buy above
