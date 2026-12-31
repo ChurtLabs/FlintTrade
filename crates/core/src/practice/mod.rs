@@ -76,7 +76,10 @@
 mod book;
 pub mod config;
 pub mod crypto;
+pub mod crypto_options;
 pub mod margin;
+
+use std::collections::BTreeMap;
 
 use rust_decimal::Decimal;
 use time::Date;
@@ -471,6 +474,10 @@ pub struct PracticeBook {
     /// How far a market or triggered stop-market order fills from the live
     /// price, against the trader, as a fraction of it: 0 when not set.
     pub slippage: Decimal,
+    /// What the coins in one contract of a crypto option are worth, by its
+    /// symbol: the fee on a fill is a part of it. Not saved: it is told again
+    /// with every price.
+    pub coins_worth: BTreeMap<String, Decimal>,
 }
 
 impl PracticeBook {
@@ -497,6 +504,7 @@ impl PracticeBook {
             next_trade_id: 1,
             overtrading: OvertradingGuard::default(),
             slippage: Decimal::ZERO,
+            coins_worth: BTreeMap::new(),
         })
     }
 

@@ -1,5 +1,5 @@
 //! The Crypto widget: Delta Exchange India's perpetual futures, at any hour
-//! ([`flinttrade_view::crypto`]). A press on one shows what an order in it
+//! ([`flinttrade_view::crypto`]), and its options ([`options`]). A press on one shows what an order in it
 //! would block, cost and risk at a chosen leverage. In Practice it can be
 //! bought, sold and closed there; Live has no button.
 //!
@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Side;
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_core::practice::crypto::EXCHANGE;
-use flinttrade_core::practice::crypto::rupees;
+use flinttrade_core::practice::crypto::{EXCHANGE, rupees};
+use flinttrade_core::practice::crypto_options::OptionName;
 use flinttrade_desk_core::cancel_order;
 use flinttrade_desk_core::crypto::{
     CryptoOrder, Held, Kind, Waiting, held, read_count, read_price, waiting,
@@ -25,6 +25,7 @@ use flinttrade_screens::tracking::{
 use flinttrade_view::crypto::{
     Contract, CryptoTable, HIGH_LEVERAGE, dollars, dollars_exact, dollars_short,
 };
+use flinttrade_view::crypto_options::title;
 use flinttrade_view::system::Line;
 use flinttrade_view::words::{crypto as w, price_alerts as aw};
 use flinttrade_view::{en_in, theme::LinkColour, words::desk};
@@ -38,6 +39,8 @@ use crate::{
     price_alerts::Shown,
     screen_host::{self, Mount, OnShow, ScreenPanel},
 };
+
+mod options;
 
 /// The name the layout knows the widget by.
 pub const NAME: &str = "Crypto";
@@ -83,6 +86,8 @@ pub enum Place {
 /// What the page shows besides the prices.
 #[derive(Clone, Debug)]
 pub struct View<'a> {
+    /// The options, while their side is shown.
+    pub options: Option<options::Shown<'a>>,
     /// The contract looked at.
     pub on: Option<&'a str>,
     /// Where orders go.
@@ -124,6 +129,8 @@ pub struct CryptoPanel {
     alert: price_alerts::Typed,
     all: bool,
     known: Known,
+    /// The options' side.
+    chain: options::Chain,
     generation: Option<u64>,
     /// When the prices were asked for, for which contract, and whether they
     /// came.
@@ -164,6 +171,7 @@ impl CryptoPanel {
             alert: price_alerts::Typed::default(),
             all: false,
             known: None,
+            chain: options::Chain::default(),
             generation: None,
             asked: None,
             reading: None,
@@ -200,10 +208,15 @@ impl CryptoPanel {
         self.known = None;
         self.asked = None;
         self.reading = None;
+        self.chain.forget();
     }
 
     /// Asks for the prices when they were not read lately.
     fn ask(&mut self, cx: &mut Context<'_, Self>) {
+        if self.chain.open {
+            self.ask_options(cx);
+            return;
+        }
         let stands = self.asked.as_ref().is_some_and(|(at, on, came)| {
             let long = match (came, &self.on) {
                 (false, _) => AGAIN,
@@ -262,6 +275,11 @@ impl CryptoPanel {
     }
 
     fn look_at(&mut self, symbol: &str, cx: &mut Context<'_, Self>) {
+        if let Some(name) = OptionName::read(symbol) {
+            self.look_at_option(symbol, &name, cx);
+            return;
+        }
+        self.chain.open = false;
         if self.on.as_deref() != Some(symbol) {
             // A price is one contract's own.
             self.price.clear();
@@ -280,13 +298,24 @@ impl CryptoPanel {
     fn choose(&mut self, kind: Kind) {
         self.kind = kind;
         if kind != Kind::Market && self.price.trim().is_empty() {
-            let mark = self.contract().map(|on| on.on_step(Side::Buy, on.mark));
+            let mark = if self.chain.open {
+                self.option_mark()
+            } else {
+                self.contract().map(|on| on.on_step(Side::Buy, on.mark))
+            };
             self.price = mark.map_or_else(String::new, |mark| mark.normalize().to_string());
         }
     }
 
     /// Places the order typed on `side`.
     fn place(&self, side: Side, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.chain.open {
+            let held = held(self.h.practice.read(cx).positions());
+            if let Some(order) = self.option_order(side, &held) {
+                self.send(order, window, cx);
+            }
+            return;
+        }
         let (Some(contract), Some(contracts)) = (self.contract(), read_count(&self.count)) else {
             return;
         };
@@ -317,6 +346,12 @@ impl CryptoPanel {
     /// Ends what is held of the contract looked at.
     fn close(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let held = held(self.h.practice.read(cx).positions());
+        if self.chain.open {
+            if let Some(order) = self.option_closing(&held) {
+                self.send(order, window, cx);
+            }
+            return;
+        }
         let mine = held
             .iter()
             .find(|one| Some(&one.symbol) == self.on.as_ref());
@@ -357,30 +392,65 @@ pub fn page(known: Option<&Known>, view: &View<'_>, now: IstDateTime) -> Page {
         b.empty("nothing", w::NEEDS_ENGINE, w::NEEDS_ENGINE_DETAIL);
         return b.finish();
     };
+    if let Some(options) = &view.options {
+        b.place(format!("options {:?}", options.on));
+        if options.on.is_none() {
+            options::sides(&mut b, true);
+        }
+        match options.known {
+            Some(CompanyRead::Read(table)) => {
+                options::shown(&mut b, table, options.on, view, now);
+            }
+            other => unread(&mut b, other.as_ref()),
+        }
+        return b.finish();
+    }
     b.place(format!("{:?}", view.on));
-    let why = match known {
-        Some(CompanyRead::Read(table)) => {
-            shown(&mut b, table, view, now);
-            return b.finish();
-        }
-        None => {
-            b.empty("why", w::READING, "");
-            return b.finish();
-        }
-        Some(CompanyRead::Never) => {
-            b.empty("why", w::NEVER, w::NEVER_DETAIL);
-            return b.finish();
-        }
-        Some(CompanyRead::Later | CompanyRead::SignIn | CompanyRead::None) => {
-            (w::LATER, w::LATER_DETAIL)
-        }
+    if view.on.is_none() {
+        options::sides(&mut b, false);
+    }
+    match known {
+        Some(CompanyRead::Read(table)) => shown(&mut b, table, view, now),
+        other => unread(&mut b, other.as_ref()),
+    }
+    b.finish()
+}
+
+/// Why there is nothing to show; `None` while it is read.
+fn unread<T>(b: &mut Builder, read: Option<&CompanyRead<T>>) {
+    let why = match read {
+        None => (w::READING, ""),
+        Some(CompanyRead::Never) => (w::NEVER, w::NEVER_DETAIL),
+        Some(_) => (w::LATER, w::LATER_DETAIL),
     };
     b.empty("why", why.0, why.1);
-    b.controls(
-        "retry",
-        vec![button(press::AGAIN, w::AGAIN, Look::Outline, false)],
-    );
-    b.finish()
+    if !matches!(read, None | Some(CompanyRead::Never)) {
+        b.controls(
+            "retry",
+            vec![button(press::AGAIN, w::AGAIN, Look::Outline, false)],
+        );
+    }
+}
+
+/// What is held in Practice, futures and options alike.
+fn holdings(b: &mut Builder, view: &View<'_>) {
+    if view.held.is_empty() {
+        return;
+    }
+    b.heading("held", w::HELD, None);
+    let rows = view.held.iter().map(|held| {
+        let mut name = noted(title(&held.symbol), Some(holding(held)), Tone::Plain);
+        name.press = Some(format!("{}{}", press::ONE, held.symbol));
+        vec![name, noted(money(held.pnl, 2), None, sign(held.pnl))]
+    });
+    let rows = Table {
+        columns: vec![
+            column(w::CONTRACT, 170.0, true),
+            column(w::PNL, 130.0, false),
+        ],
+        rows: rows.collect(),
+    };
+    b.table("held-list", rows);
 }
 
 fn shown(b: &mut Builder, table: &CryptoTable, view: &View<'_>, now: IstDateTime) {
@@ -399,24 +469,9 @@ fn shown(b: &mut Builder, table: &CryptoTable, view: &View<'_>, now: IstDateTime
         b.empty("none", w::NONE, w::NONE_DETAIL);
         return;
     }
-    b.quiet("read", read_at(table, now));
-    if !view.held.is_empty() {
-        b.heading("held", w::HELD, None);
-        let rows = view.held.iter().map(|held| {
-            let mut name = noted(held.symbol.as_str(), Some(holding(held)), Tone::Plain);
-            name.press = Some(format!("{}{}", press::ONE, held.symbol));
-            vec![name, noted(money(held.pnl, 2), None, sign(held.pnl))]
-        });
-        let rows = Table {
-            columns: vec![
-                column(w::CONTRACT, 170.0, true),
-                column(w::PNL, 130.0, false),
-            ],
-            rows: rows.collect(),
-        };
-        b.table("held-list", rows);
-    }
-    waits(b, table, None, view);
+    b.quiet("read", w::read_at(&at(table.as_of, now)));
+    holdings(b, view);
+    futures_wait(b, table, None, view);
     let most = if view.all { usize::MAX } else { ROWS };
     let rows = table.contracts.iter().take(most).map(|row| {
         let mut name = noted(row.symbol.as_str(), Some(row.name.clone()), Tone::Plain);
@@ -447,28 +502,39 @@ fn shown(b: &mut Builder, table: &CryptoTable, view: &View<'_>, now: IstDateTime
     b.quiet("note", w::LIST_NOTE);
 }
 
+/// The waiting orders in the future `on`, or all of them.
+fn futures_wait(b: &mut Builder, table: &CryptoTable, on: Option<&Contract>, view: &View<'_>) {
+    waits(b, on.map(|on| on.symbol.as_str()), view, &|one| {
+        let of = table.contracts.iter().find(|of| of.symbol == one.symbol);
+        of?.order_price(one.rupees)
+    });
+}
+
 /// The waiting orders in the contract `on`, or in every one, each with its
-/// Cancel.
-fn waits(b: &mut Builder, table: &CryptoTable, on: Option<&Contract>, view: &View<'_>) {
-    let shown = |one: &&Waiting| on.is_none_or(|on| on.symbol == one.symbol);
+/// Cancel, and its price in dollars where `price` gives it.
+fn waits(
+    b: &mut Builder,
+    on: Option<&str>,
+    view: &View<'_>,
+    price: &dyn Fn(&Waiting) -> Option<Decimal>,
+) {
+    let shown = |one: &&Waiting| on.is_none_or(|on| on == one.symbol);
     let rows: Vec<Vec<Cell>> = view
         .waiting
         .iter()
         .filter(shown)
         .map(|one| {
-            let of = table.contracts.iter().find(|of| of.symbol == one.symbol);
-            let price = of
-                .and_then(|of| of.order_price(one.rupees))
-                .map_or_else(|| money(one.rupees, 2), dollars_exact);
+            let price = price(one).map_or_else(|| money(one.rupees, 2), dollars_exact);
             let side = if one.action == Side::Buy.code() {
                 w::BUY
             } else {
                 w::SELL
             };
             let symbol = on.is_none().then_some(one.symbol.as_str());
+            let named = symbol.map(title);
             let mut name = noted(
                 w::waits(side, &en_in::quantity(one.contracts)),
-                Some(w::waits_as(one.kind.words(), symbol)),
+                Some(w::waits_as(one.kind.words(), named.as_deref())),
                 Tone::Plain,
             );
             name.press = symbol.map(|symbol| format!("{}{symbol}", press::ONE));
@@ -519,13 +585,13 @@ fn sign(value: Decimal) -> Tone {
     }
 }
 
-fn read_at(table: &CryptoTable, now: IstDateTime) -> String {
-    let at = table.as_of;
-    w::read_at(&if at.date() == now.date() {
+/// `at` as a time, with its day when that is not today.
+fn at(at: IstDateTime, now: IstDateTime) -> String {
+    if at.date() == now.date() {
         en_in::time_hm(at.time())
     } else {
         en_in::date_time(at)
-    })
+    }
 }
 
 fn line(label: &'static str, value: String, detail: Option<String>) -> Line {
@@ -572,16 +638,9 @@ fn one(
     if let Some(held) = view.held.iter().find(|held| held.symbol == contract.symbol) {
         mine(b, contract, held, view);
     }
-    waits(b, table, Some(contract), view);
+    futures_wait(b, table, Some(contract), view);
     b.heading("order", w::ORDER, None);
-    let kinds = Kind::ALL.iter().enumerate().map(|(at, kind)| {
-        tab(
-            &format!("{}{at}", press::KIND),
-            kind.words(),
-            *kind == view.kind,
-        )
-    });
-    b.controls("kinds", kinds.collect());
+    kinds(b, view.kind);
     let times = contract.leverages().map(|times| {
         tab(
             &format!("{}{times}", press::TIMES),
@@ -591,40 +650,24 @@ fn one(
     });
     b.controls("leverage", times.collect());
     let count = read_count(view.count);
-    b.pair(
-        "size",
-        vec![NotedField {
-            id: press::COUNT.to_owned(),
-            field: Field {
-                label: Some(w::CONTRACTS.to_owned()),
-                value: Some(view.count.to_owned()),
-                error: count.is_none().then(|| w::NOT_A_COUNT.to_owned()),
-                numeric: true,
-                ..Field::default()
-            },
-            note: count.map(|count| w::is_coins(&coins(count), &contract.coin)),
-        }],
-    );
+    let note = count.map(|count| w::is_coins(&coins(count), &contract.coin));
+    count_box(b, view.count, note);
     let typed = read_price(view.price);
     let price = (view.kind != Kind::Market).then_some(typed).flatten();
     if view.kind != Kind::Market {
-        at_price(b, contract, view.price, typed);
+        price_box(b, w::AT, view.price, typed, contract.coins);
+        if let Some(typed) = typed {
+            stepped(b, contract.price_step, |side| contract.on_step(side, typed));
+        }
     }
     let ready = count.is_some() && (view.kind == Kind::Market || price.is_some());
     match view.place {
         Place::Practice => {
             let off = |side| {
                 let at = price.map_or(contract.mark, |price| contract.on_step(side, price));
-                view.sending || !ready || !view.kind.takes(side, at, contract.mark)
+                !ready || !view.kind.takes(side, at, contract.mark)
             };
-            let label = |label| if view.sending { w::SENDING } else { label };
-            b.controls(
-                "act",
-                vec![
-                    button(press::BUY, label(w::BUY), Look::Primary, off(Side::Buy)),
-                    button(press::SELL, label(w::SELL), Look::Primary, off(Side::Sell)),
-                ],
-            );
+            buttons(b, view.sending, off);
             b.quiet(
                 "kind",
                 match view.kind {
@@ -699,22 +742,68 @@ fn one(
             ],
         );
     }
-    b.quiet("read", read_at(table, now));
+    b.quiet("read", w::read_at(&at(table.as_of, now)));
     b.quiet("risk", w::RISK_NOTE);
     if view.place == Place::Practice {
         b.quiet("away", w::AWAY_NOTE);
     }
 }
 
-/// The box for the price of an order that waits, and what the price means.
-fn at_price(b: &mut Builder, contract: &Contract, text: &str, typed: Option<Decimal>) {
-    let each = typed.and_then(|price| rupees(price, contract.coins));
+/// Market, limit or stop.
+fn kinds(b: &mut Builder, chosen: Kind) {
+    let kinds = Kind::ALL.iter().enumerate().map(|(at, kind)| {
+        tab(
+            &format!("{}{at}", press::KIND),
+            kind.words(),
+            *kind == chosen,
+        )
+    });
+    b.controls("kinds", kinds.collect());
+}
+
+/// The box for the number of contracts; it is wrong without a `note`.
+fn count_box(b: &mut Builder, text: &str, note: Option<String>) {
+    b.pair(
+        "size",
+        vec![NotedField {
+            id: press::COUNT.to_owned(),
+            field: Field {
+                label: Some(w::CONTRACTS.to_owned()),
+                value: Some(text.to_owned()),
+                error: note.is_none().then(|| w::NOT_A_COUNT.to_owned()),
+                numeric: true,
+                ..Field::default()
+            },
+            note,
+        }],
+    );
+}
+
+/// Buy and sell, each greyed where `off` says so.
+fn buttons(b: &mut Builder, sending: bool, off: impl Fn(Side) -> bool) {
+    let act = |press, words, side| {
+        let words = if sending { w::SENDING } else { words };
+        button(press, words, Look::Primary, sending || off(side))
+    };
+    b.controls(
+        "act",
+        vec![
+            act(press::BUY, w::BUY, Side::Buy),
+            act(press::SELL, w::SELL, Side::Sell),
+        ],
+    );
+}
+
+/// The box for the price of an order that waits, and what a contract of
+/// `coins` coins is worth at it.
+fn price_box(b: &mut Builder, label: &str, text: &str, typed: Option<Decimal>, coins: Decimal) {
+    let each = typed.and_then(|price| rupees(price, coins));
     b.pair(
         "at",
         vec![NotedField {
             id: press::PRICE.to_owned(),
             field: Field {
-                label: Some(w::AT.to_owned()),
+                label: Some(label.to_owned()),
                 value: Some(text.to_owned()),
                 error: typed.is_none().then(|| w::NOT_A_PRICE.to_owned()),
                 numeric: true,
@@ -723,10 +812,14 @@ fn at_price(b: &mut Builder, contract: &Contract, text: &str, typed: Option<Deci
             note: each.map(|each| w::at_rupees(&money(each, 2))),
         }],
     );
-    let Some((typed, step)) = typed.zip(contract.price_step) else {
+}
+
+/// What the price typed becomes `on` the exchange's `step`.
+fn stepped(b: &mut Builder, step: Option<Decimal>, on: impl Fn(Side) -> Decimal) {
+    let Some(step) = step else {
         return;
     };
-    let [buy, sell] = [Side::Buy, Side::Sell].map(|side| contract.on_step(side, typed));
+    let [buy, sell] = [Side::Buy, Side::Sell].map(on);
     if buy != sell {
         b.quiet(
             "moved",
@@ -766,14 +859,7 @@ fn alerts(b: &mut Builder, contract: &Contract, view: &View<'_>) {
 /// What is held of `contract`, and the button that ends it.
 fn mine(b: &mut Builder, contract: &Contract, held: &Held, view: &View<'_>) {
     b.heading("mine", w::HELD, Some(holding(held)));
-    let mut lines = vec![Line {
-        tone: match sign(held.pnl) {
-            Tone::Up => flinttrade_view::system::Tone::Good,
-            Tone::Down => flinttrade_view::system::Tone::Bad,
-            _ => Default::default(),
-        },
-        ..line(w::PNL, money(held.pnl, 2), None)
-    }];
+    let mut lines = vec![result(held)];
     if let Some(at) = contract.dollars(held.entry) {
         lines.push(line(w::OPENED_AT, dollars(at), None));
     }
@@ -790,6 +876,22 @@ fn mine(b: &mut Builder, contract: &Contract, held: &Held, view: &View<'_>) {
         ));
     }
     b.line_list("mine-lines", &lines);
+    close_button(b, view);
+}
+
+/// The profit or loss on what is held.
+fn result(held: &Held) -> Line {
+    Line {
+        tone: match sign(held.pnl) {
+            Tone::Up => flinttrade_view::system::Tone::Good,
+            Tone::Down => flinttrade_view::system::Tone::Bad,
+            _ => Default::default(),
+        },
+        ..line(w::PNL, money(held.pnl, 2), None)
+    }
+}
+
+fn close_button(b: &mut Builder, view: &View<'_>) {
     if view.place == Place::Practice {
         let label = if view.sending { w::SENDING } else { w::CLOSE };
         b.controls(
@@ -810,6 +912,7 @@ impl ScreenPanel for CryptoPanel {
         let held = held(practice.positions());
         let waiting = waiting(practice.orders().filter(|_| practice.in_practice()));
         let view = View {
+            options: self.chain.shown(),
             waiting: &waiting,
             cancelling: practice.cancelling(),
             kind: self.kind,
@@ -851,7 +954,9 @@ impl ScreenPanel for CryptoPanel {
                 press::SELL => self.place(Side::Sell, window, cx),
                 press::CLOSE => self.close(window, cx),
                 id => {
-                    if let Some(symbol) = id.strip_prefix(press::ONE) {
+                    if self.press_options(id, cx) {
+                        // Told apart there.
+                    } else if let Some(symbol) = id.strip_prefix(press::ONE) {
                         self.look_at(symbol, cx);
                     } else if let Some(times) = id.strip_prefix(press::TIMES) {
                         self.leverage = times.parse().unwrap_or(1);
@@ -952,7 +1057,8 @@ mod tests {
         emptied: 0,
     };
 
-    const VIEW: View<'static> = View {
+    pub(super) const VIEW: View<'static> = View {
+        options: None,
         on: None,
         place: Place::Practice,
         held: &[],

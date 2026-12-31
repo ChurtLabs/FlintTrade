@@ -7316,10 +7316,129 @@ pub mod commodities {
     }
 }
 
+/// The options of the Crypto widget: `panels/crypto/options.rs` in the desk.
+pub mod crypto_options {
+    /// The futures' tab.
+    pub const FUTURES: &str = "Futures";
+    /// The options' tab.
+    pub const OPTIONS: &str = "Options";
+    /// Back to the options of the day.
+    pub const BACK: &str = "All options";
+    /// No option trades.
+    pub const NONE: &str = "No options just now";
+    /// Why.
+    pub const NONE_DETAIL: &str = "Delta Exchange lists none that can be traded at the moment.";
+    /// One was looked at that is no longer listed.
+    pub const GONE: &str = "This option has no price now";
+    /// Why.
+    pub const GONE_DETAIL: &str = "It may have expired. One you hold is settled as soon as Delta \
+        Exchange says what it paid.";
+    /// The column of calls.
+    pub const CALL: &str = "Call";
+    /// The column of strikes.
+    pub const STRIKE: &str = "Strike";
+    /// The strike next to the coin's price.
+    pub const NEAREST: &str = "nearest";
+    /// The column of puts.
+    pub const PUT: &str = "Put";
+    /// What the big price is.
+    pub const MARK: &str = "mark price";
+    /// All of the strikes.
+    pub const ALL: &str = "Show every strike";
+    /// What the list shows, at its foot.
+    pub const LIST_NOTE: &str = "Prices are the exchange's mark prices, in dollars for one whole \
+        coin; under each is its volatility a year. An option settles in cash at the coin's \
+        average price over the last half hour, and can't be used before that.";
+    /// The coin's price now.
+    pub const COIN_NOW: &str = "Coin now";
+    /// The best price to sell at.
+    pub const BID: &str = "Buyers pay";
+    /// The best price to buy at.
+    pub const ASK: &str = "Sellers ask";
+    /// Nobody is there.
+    pub const NOBODY: &str = "Nobody now";
+    /// Its volatility.
+    pub const VOLATILITY: &str = "Volatility a year";
+    /// Its delta.
+    pub const DELTA: &str = "Delta";
+    /// What the delta means.
+    pub const DELTA_DETAIL: &str = "for a $1 move of the coin";
+    /// What is traded.
+    pub const TRADED: &str = "Traded, 24h";
+    /// The heading of the order.
+    pub const ORDER: &str = "Order";
+    /// The leverage's meaning.
+    pub const LEVERAGE_NOTE: &str = "Leverage counts only for selling. A buyer pays the whole \
+        price. The margin for a sale is an estimate.";
+    /// The box for the price.
+    pub const AT: &str = "Price for one coin, in dollars";
+    /// The heading of a purchase.
+    pub const IF_BOUGHT: &str = "If you buy";
+    /// The heading of a sale.
+    pub const IF_SOLD: &str = "If you sell first";
+    /// What is paid.
+    pub const PAID: &str = "You pay";
+    /// The most it can lose.
+    pub const PAID_DETAIL: &str = "the most you can lose, before fees";
+    /// What is taken in.
+    pub const TAKEN: &str = "You take in";
+    /// Its most.
+    pub const TAKEN_DETAIL: &str = "the most you can make, before fees";
+    /// From which price it pays.
+    pub const EVEN: &str = "Even at expiry";
+    /// The coin's price, that is.
+    pub const EVEN_DETAIL: &str = "the coin's price";
+    /// The fee.
+    pub const FEE: &str = "Fee to open";
+    /// What ends a sale.
+    pub const ENDS_AT: &str = "Liquidated at";
+    /// The option's price, that is.
+    pub const ENDS_DETAIL: &str = "the option's price, with the coin where it is";
+    /// What a market order fills at.
+    pub const MARKET_NOTE: &str = "Practice fills it now: a buy at what sellers ask, a sale at \
+        what buyers pay.";
+    /// What a waiting order does.
+    pub const LIMIT_NOTE: &str = "It waits until the mark price is yours or better, at any hour. \
+        At a price the other side already gives, it fills now.";
+    /// What a sale risks.
+    pub const RISK_NOTE: &str = "Selling an option you don't hold can lose far more than it takes \
+        in. At the liquidation price the exchange closes it and the whole margin is gone.";
+    /// What settles it, and what Practice can't do while it is not running.
+    pub const AWAY_NOTE: &str = "At expiry Practice settles it at what Delta Exchange says it \
+        paid. Waiting orders and liquidation count only while FlintTrade is running.";
+    /// Why Live has no button.
+    pub const LIVE_NOTE: &str = "Crypto options are in Practice only for now. This widget sends \
+        nothing to Delta Exchange.";
+
+    /// `BTC 90,000 call, 31 Jan`.
+    #[must_use]
+    pub fn named(coin: &str, strike: &str, call: bool, day: &str) -> String {
+        format!(
+            "{coin} {strike} {}, {day}",
+            if call { "call" } else { "put" }
+        )
+    }
+    /// The coin's price now.
+    #[must_use]
+    pub fn now(coin: &str) -> String {
+        format!("{coin} now")
+    }
+    /// When a day's options settle, `at` with its time zone.
+    #[must_use]
+    pub fn settles(at: &str) -> String {
+        format!("Settles {at}.")
+    }
+    /// A volatility in the list: `45.2%`.
+    #[must_use]
+    pub fn percent(value: &str) -> String {
+        format!("{value}%")
+    }
+}
+
 /// The Crypto widget: perpetual futures at Delta Exchange.
 pub mod crypto {
     /// The desk is not signed in.
-    pub const NEEDS_ENGINE: &str = "Sign in to see crypto futures";
+    pub const NEEDS_ENGINE: &str = "Sign in to see crypto prices";
     /// Where.
     pub const NEEDS_ENGINE_DETAIL: &str = "Sign in to the engine in Settings, System.";
     /// The prices are being read.
@@ -7458,7 +7577,7 @@ pub mod crypto {
     pub const AWAY_NOTE: &str = "Practice fills waiting orders and counts funding and \
         liquidation only while FlintTrade is running.";
     /// The gate's word on an order in Live.
-    pub const REFUSED_LIVE: &str = "Crypto futures are in Practice only for now.";
+    pub const REFUSED_LIVE: &str = "Crypto is in Practice only for now.";
     /// The gate's word on a count of none.
     pub const REFUSED_COUNT: &str = "The number of contracts must be 1 or more.";
 
@@ -9326,6 +9445,65 @@ pub mod study {
     /// It has no options with a price.
     pub const NO_OPTIONS: &str = "No option prices to hold beside it now.";
 
+    // What the options are priced for, by strike and by expiry.
+    /// The tab with the past.
+    pub const BESIDE_PAST: &str = "Beside its past";
+    /// The tab with every strike and expiry.
+    pub const SURFACE: &str = "By strike and expiry";
+    /// Over the grid.
+    pub const SURFACE_GRID: &str = "Implied volatility, percent a year";
+    /// How to read the grid.
+    pub const SURFACE_READ: &str = "The stronger the colour, the dearer the options. Below the \
+        money it is the put's, above it the call's.";
+    /// Over the plot of the money by expiry.
+    pub const SURFACE_TERM: &str = "At the money, by expiry";
+    /// Over the plot by strike.
+    pub const SURFACE_STRIKES: &str = "By strike";
+    /// The nearest expiry costs more a year than the last one.
+    pub const NEAR_DEARER: &str = "Near expiries are dearer than later ones";
+    /// It costs less.
+    pub const LATER_DEARER: &str = "Later expiries are dearer than near ones";
+    /// They cost the same.
+    pub const EVEN: &str = "Near and later expiries cost about the same";
+    /// The two of them.
+    #[must_use]
+    pub fn near_and_far(near: &str, near_iv: &str, far: &str, far_iv: &str) -> String {
+        format!("At the money, {near} is priced for {near_iv} a year and {far} for {far_iv}.")
+    }
+    /// What a dear near expiry often means.
+    pub const NEAR_FOR_A_REASON: &str = "That often means news is expected soon.";
+    /// Puts cost more than calls: `gap` is in points, `away` a percentage.
+    #[must_use]
+    pub fn puts_dearer(expiry: &str, gap: &str, away: &str) -> String {
+        format!(
+            "For {expiry}, a put {away} below the money is priced {gap} points higher than a \
+             call {away} above it."
+        )
+    }
+    /// Calls cost more than puts.
+    #[must_use]
+    pub fn calls_dearer(expiry: &str, gap: &str, away: &str) -> String {
+        format!(
+            "For {expiry}, a call {away} above the money is priced {gap} points higher than a \
+             put {away} below it."
+        )
+    }
+    /// The two lines by strike.
+    #[must_use]
+    pub fn two_lines(near: &str, far: &str) -> String {
+        format!("The bright line is {near}, the dim one {far}.")
+    }
+    /// Prices are on their way.
+    pub const NO_SURFACE: &str = "Waiting for option prices";
+    /// Why.
+    pub const NO_SURFACE_DETAIL: &str = "Each strike shows once its options have a price. They \
+        come while the market is open and a broker with live prices is connected.";
+    /// It has no options.
+    pub const WITHOUT_OPTIONS: &str = "It has no options";
+    /// What to do.
+    pub const WITHOUT_OPTIONS_DETAIL: &str = "Choose an index or a share with options to see \
+        what each strike and expiry is priced for.";
+
     // Pairs.
     /// How closely they move.
     pub const AGREE: &str = "Move together";
@@ -10272,8 +10450,8 @@ pub mod learn {
     pub const COMMODITY_CURRENCY: &str = "MCX and currency";
     /// People who run strategies.
     pub const ALGO: &str = "Strategies";
-    /// Crypto futures.
-    pub const CRYPTO: &str = "Crypto futures";
+    /// Crypto futures and options.
+    pub const CRYPTO: &str = "Crypto";
 
     /// Over the exercise.
     pub const TRY_IT: &str = "Try it";

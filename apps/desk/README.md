@@ -1510,7 +1510,12 @@ its link colour and its own settings in the saved layout.
   waits: a limit until the price is yours or better, a stop until the price is
   reached. Waiting orders are listed with a Cancel and stay past midnight.
   There is no button in Live. A price alert can be set on a contract in any
-  mode. Options there are still to come.
+  mode. Options has the exchange's calls and puts on bitcoin, ether and any
+  other coin it lists them for: one day's by strike with the price and
+  the volatility, then what buying and what selling a number of them comes to,
+  where each breaks even, the margin a sale blocks (an estimate) and the price
+  that liquidates it. What is held to the end is settled at what the exchange
+  pays.
 - **Price alerts.** Type a price for the instrument on the widget's link
   colour, and FlintTrade tells you once when it rises or falls there, with a
   notice, its sound and a line in the history. The engine watches the prices
@@ -1544,7 +1549,10 @@ its link colour and its own settings in the saved layout.
   months, beside the lowest, the usual and the highest of every such span in
   five years. Where it has options, their IV at the money is held against the
   span nearest to their expiry, so they read as dear, usual or cheap beside
-  the past.
+  the past. By strike and expiry shows what every strike of up to six expiries
+  is priced for, as a grid that is stronger where options are dearer, says
+  whether near or later expiries and puts or calls cost more, and draws the
+  money by expiry and the nearest expiry beside the last.
 - **Pairs.** Two shares or indices over two years: how closely their daily
   moves agree, the gap between them now in its own usual sizes, how soon half
   of a gap closes, and the rupees of the second that balance the first. When

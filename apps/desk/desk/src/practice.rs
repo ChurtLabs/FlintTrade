@@ -828,7 +828,7 @@ impl PracticeDesk {
             let bought = order.action.trim().eq_ignore_ascii_case("SELL");
             let text = crypto_words::was_liquidated(
                 &en_in::quantity(order.quantity),
-                &order.symbol,
+                &flinttrade_view::crypto_options::title(&order.symbol),
                 bought,
             );
             say(

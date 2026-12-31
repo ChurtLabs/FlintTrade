@@ -281,8 +281,10 @@ impl PracticeStore {
                 }
                 if let Some(saved) = &open.saved {
                     let guard = std::mem::take(&mut book.overtrading);
+                    let coins = std::mem::take(&mut book.coins_worth);
                     *book = saved.clone();
                     book.overtrading = guard;
+                    book.coins_worth = coins;
                 }
                 Err(error)
             }
@@ -960,6 +962,7 @@ impl Open {
                 fresh.overtrading.record_trade_result(realised, now);
             }
         }
+        fresh.coins_worth = std::mem::take(&mut book.coins_worth);
         *book = fresh;
         self.saved = Some(book.clone());
         self.ids = ids;

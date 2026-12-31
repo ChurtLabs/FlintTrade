@@ -406,7 +406,12 @@ mod tests {
         let panels = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/panels");
         let mut seen = 0;
         for file in std::fs::read_dir(panels).expect("the panels") {
-            let source = std::fs::read_to_string(file.expect("a file").path()).expect("source");
+            let path = file.expect("a file").path();
+            // A folder holds the parts of a panel beside it.
+            if path.is_dir() {
+                continue;
+            }
+            let source = std::fs::read_to_string(path).expect("source");
             for rest in source.split("impl ScreenPanel for ").skip(1) {
                 let name = rest.split_whitespace().next().expect("a name");
                 assert!(fed.contains(&format!("::{name},")), "{name} has no feed");

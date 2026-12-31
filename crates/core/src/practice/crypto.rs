@@ -14,6 +14,7 @@
 
 use rust_decimal::Decimal;
 
+use super::crypto_options::OptionName;
 use super::{PracticeBook, PracticeStatus};
 use crate::codes::{Product, Side};
 use crate::ist::IstDateTime;
@@ -62,12 +63,17 @@ impl Perpetual {
     /// The most times its margin a position may be worth.
     #[must_use]
     pub fn most_leverage(&self) -> u32 {
-        Decimal::ONE_HUNDRED
-            .checked_div(self.initial_pct)
-            .and_then(|most| u32::try_from(most.trunc()).ok())
-            .unwrap_or(1)
-            .max(1)
+        most_leverage(self.initial_pct)
     }
+}
+
+/// How many times a margin of `initial_pct` percent goes into the whole.
+pub(super) fn most_leverage(initial_pct: Decimal) -> u32 {
+    Decimal::ONE_HUNDRED
+        .checked_div(initial_pct)
+        .and_then(|most| u32::try_from(most.trunc()).ok())
+        .unwrap_or(1)
+        .max(1)
 }
 
 /// `price` dollars a coin for `coins` of them, in rupees.
@@ -123,6 +129,12 @@ impl PracticeBook {
     /// The perpetuals held, or with an order resting.
     #[must_use]
     pub fn perpetuals(&self) -> Vec<String> {
+        self.crypto_symbols(false)
+    }
+
+    /// The crypto options, or the rest, that are held or have an order
+    /// resting.
+    pub(super) fn crypto_symbols(&self, options: bool) -> Vec<String> {
         let held = self
             .positions
             .iter()
@@ -133,7 +145,10 @@ impl PracticeBook {
             .iter()
             .filter(|order| order.exchange == EXCHANGE && order.status == PracticeStatus::Pending)
             .map(|order| order.symbol.clone());
-        let mut all: Vec<String> = held.chain(resting).collect();
+        let mut all: Vec<String> = held
+            .chain(resting)
+            .filter(|symbol| OptionName::read(symbol).is_some() == options)
+            .collect();
         all.sort_unstable();
         all.dedup();
         all

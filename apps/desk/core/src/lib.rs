@@ -115,6 +115,7 @@ pub mod strategy_run;
 pub mod strategy_test;
 pub mod strategy_view;
 pub mod studio;
+pub mod surface_view;
 pub mod ticket_view;
 pub mod tray;
 pub mod underlying;

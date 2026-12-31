@@ -13,7 +13,7 @@ use flinttrade_core::study::{
 use flinttrade_screens::tracking::{
     Tone,
     board::{Cell, Table},
-    page::{BarRow, Look, Part, Tile},
+    page::{BarRow, Look, Part, Shade, ShadeCell, ShadeHead, ShadeRow, Tile},
     plot::{Ink, Mark, Series},
 };
 use flinttrade_view::en_in;
@@ -24,6 +24,8 @@ use time::Date;
 use crate::{
     page::{Builder, button, column, noted, tab},
     plot_screen::PlotSpec,
+    surface_view::{LEAN_AT, Slice, Surface},
+    underlying::strike_label,
 };
 
 /// How tall a plot is.
@@ -42,6 +44,10 @@ const WEEKS_BEFORE: usize = 4;
 
 /// What is pressed on the pages.
 pub mod press {
+    /// The options beside the past.
+    pub const PAST: &str = "beside-past";
+    /// The options by strike and expiry.
+    pub const SURFACE: &str = "surface";
     /// The months of a price.
     pub const MONTHS: &str = "months";
     /// Its weekdays.
@@ -332,6 +338,172 @@ pub fn cone(b: &mut Builder, of: &[Swings], priced: Option<Priced>) {
         },
     );
     b.quiet("past", w::PAST_ONLY);
+}
+
+/// The two ways to look at a price's options.
+pub fn volatility_tabs(b: &mut Builder, surface: bool) {
+    b.controls(
+        "ways",
+        vec![
+            tab(press::PAST, w::BESIDE_PAST, !surface),
+            tab(press::SURFACE, w::SURFACE, surface),
+        ],
+    );
+}
+
+/// What the options are priced for at every strike and expiry shown; `None`
+/// while none has a price.
+pub fn surface(b: &mut Builder, of: Option<&Surface>) {
+    let Some((of, [near, rest @ ..])) = of.map(|of| (of, of.slices.as_slice())) else {
+        b.empty("why", w::NO_SURFACE, w::NO_SURFACE_DETAIL);
+        return;
+    };
+    let day = |slice: &Slice| en_in::day_month(slice.day);
+    let far = rest.last();
+    if let (Some(far), Some(now)) = (far, near.at_money())
+        && let Some(then) = far.at_money()
+    {
+        let (words, tone) = if now - then >= WIDE {
+            (w::NEAR_DEARER, Tone::Warn)
+        } else if then - now >= WIDE {
+            (w::LATER_DEARER, Tone::Plain)
+        } else {
+            (w::EVEN, Tone::Plain)
+        };
+        b.text("read", words, tone);
+        let mut why = w::near_and_far(&day(near), &percent(now), &day(far), &percent(then));
+        if now - then >= WIDE {
+            why.push(' ');
+            why.push_str(w::NEAR_FOR_A_REASON);
+        }
+        b.quiet("read-why", why);
+    }
+    // The nearest expiry that reaches far enough either way.
+    if let Some((slice, lean)) = of.slices.iter().find_map(|s| Some((s, s.lean()?))) {
+        let (gap, away) = (
+            number(lean.abs(), 1),
+            en_in::percent(decimal(LEAN_AT * 100.0), 0),
+        );
+        b.quiet(
+            "lean",
+            if lean >= 0.0 {
+                w::puts_dearer(&day(slice), &gap, &away)
+            } else {
+                w::calls_dearer(&day(slice), &gap, &away)
+            },
+        );
+    }
+    b.heading("grid-heading", w::SURFACE_GRID, None);
+    b.add("grid", grid(of));
+    b.quiet("grid-read", w::SURFACE_READ);
+    let axis = |v: f64| en_in::percent(decimal(v), 0);
+    #[expect(clippy::cast_precision_loss, reason = "at most thirteen")]
+    let place = |i: usize| i as f64;
+    if let Some(far) = far {
+        b.heading("term-heading", w::SURFACE_TERM, None);
+        let last = of.slices.len() - 1;
+        let plot = PlotSpec::lines(
+            of.slices.len(),
+            vec![Series {
+                values: of.slices.iter().map(Slice::at_money).collect(),
+                ink: Ink::Accent,
+                ..Series::default()
+            }],
+            &axis,
+        )
+        .min_span(WIDE * 2.0)
+        .x_labels(
+            of.slices
+                .iter()
+                .enumerate()
+                // The words at the very ends would be cut off.
+                .filter(|(i, _)| last < 2 || (*i > 0 && *i < last))
+                .map(|(i, slice)| (place(i), day(slice)))
+                .collect(),
+        )
+        .finish();
+        b.add("term", plot_part(plot));
+        b.heading("strikes-heading", w::SURFACE_STRIKES, None);
+        let line = |slice: &Slice, ink| Series {
+            values: of.strikes.iter().map(|strike| slice.at(*strike)).collect(),
+            ink,
+            ..Series::default()
+        };
+        let plot = PlotSpec::lines(
+            of.strikes.len(),
+            vec![line(far, Ink::Dim), line(near, Ink::Accent)],
+            &axis,
+        )
+        .min_span(WIDE * 2.0)
+        .x_labels(
+            of.strikes
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| i % 3 == 0 && *i > 0 && *i + 1 < of.strikes.len())
+                .map(|(i, strike)| (place(i), strike_label(*strike)))
+                .collect(),
+        )
+        .finish();
+        b.add("strikes", plot_part(plot));
+        b.quiet("strikes-read", w::two_lines(&day(near), &day(far)));
+    }
+}
+
+fn plot_part(plot: flinttrade_screens::tracking::plot::Plot) -> Part {
+    Part::Plot {
+        plot: Box::new(plot),
+        height: PLOT_H,
+    }
+}
+
+/// Every strike down and every expiry across, the dearest the strongest.
+fn grid(of: &Surface) -> Part {
+    let all = || of.slices.iter().flat_map(|s| &s.points).map(|(_, iv)| *iv);
+    let (low, high) = (
+        all().fold(f64::INFINITY, f64::min),
+        all().fold(f64::NEG_INFINITY, f64::max),
+    );
+    let strength = |iv: f64| {
+        let part = (iv - low) / (high - low).max(WIDE);
+        // One to nine, so that even the cheapest has a colour.
+        (1..=8_u8)
+            .rfind(|n| part >= f64::from(*n) / 8.0)
+            .map_or(1, |n| n + 1)
+    };
+    Part::Shades {
+        heads: of
+            .slices
+            .iter()
+            .map(|slice| ShadeHead {
+                text: en_in::day_month(slice.day),
+                over: 1,
+            })
+            .collect(),
+        rows: of
+            .strikes
+            .iter()
+            .map(|strike| ShadeRow {
+                label: strike_label(*strike),
+                marked: (strike - of.centre).abs() < 1e-6,
+                apart: false,
+                cells: of
+                    .slices
+                    .iter()
+                    .map(|slice| {
+                        let iv = slice.at(*strike);
+                        ShadeCell {
+                            parts: vec![Shade {
+                                text: iv.map(|iv| number(iv, 1)).unwrap_or_default(),
+                                tone: Tone::Warn,
+                                strength: iv.map_or(0, strength),
+                            }],
+                            ringed: false,
+                        }
+                    })
+                    .collect(),
+            })
+            .collect(),
+    }
 }
 
 fn span_name(days: usize) -> &'static str {
@@ -633,6 +805,44 @@ mod tests {
         assert_eq!(tiles(&friday)[0], "+0.04%");
         assert!(matches!(part(&friday, "one"),
             Some(Part::Heading { aside: Some(aside), .. }) if aside == "rose 100%"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_surface_says_which_expiry_and_which_side_is_dear() {
+        let slice = |day, points: [f64; 3]| Slice {
+            day,
+            money: 1_000.0,
+            points: [950.0, 1_000.0, 1_050.0].into_iter().zip(points).collect(),
+        };
+        let near = slice(date!(2027 - 01 - 05), [22.0, 18.0, 17.0]);
+        let far = slice(date!(2027 - 03 - 30), [15.0, 14.0, 14.0]);
+        let of = |slices: &[&Slice]| Surface {
+            strikes: vec![950.0, 1_000.0, 1_050.0],
+            centre: 1_000.0,
+            slices: slices.iter().map(|s| (*s).clone()).collect(),
+        };
+        let page = made(|b| surface(b, Some(&of(&[&near, &far]))));
+        assert_eq!(text(&page, "read"), w::NEAR_DEARER);
+        assert_eq!(text(&page, "lean"), w::puts_dearer("5 Jan", "3.0", "3%"));
+        let Some(Part::Shades { heads, rows }) = part(&page, "grid") else {
+            panic!("no grid");
+        };
+        assert_eq!((heads.len(), rows.len()), (2, 3));
+        assert!(rows[1].marked && !rows[0].marked);
+        let cell = |row: usize, at: usize| rows[row].cells[at].parts[0].clone();
+        assert_eq!((cell(0, 0).text.as_str(), cell(0, 0).strength), ("22.0", 9));
+        assert_eq!((cell(1, 1).text.as_str(), cell(1, 1).strength), ("14.0", 1));
+        assert!(matches!(part(&page, "term"), Some(Part::Plot { .. })));
+        let turned = made(|b| surface(b, Some(&of(&[&far, &near]))));
+        assert_eq!(text(&turned, "read"), w::LATER_DEARER);
+        // One expiry has nothing to be held against.
+        let one = made(|b| surface(b, Some(&of(&[&near]))));
+        assert!(part(&one, "read").is_none() && part(&one, "term").is_none());
+        assert!(part(&one, "grid").is_some());
+        assert!(matches!(
+            part(&made(|b| surface(b, None)), "why"),
+            Some(Part::Empty { .. })
+        ));
     }
 
     #[::core::prelude::v1::test]

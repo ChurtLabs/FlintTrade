@@ -356,7 +356,8 @@ pub struct Shade {
     /// [`Tone::Up`] or [`Tone::Down`]; else no colour.
     #[serde(default)]
     pub tone: Tone,
-    /// How strong its shade is: 0 (none) to 3.
+    /// How strong its shade is: 0 (none) to 3, or to 9 for
+    /// [`Tone::Warn`], which shades how much there is of one thing.
     #[serde(default)]
     pub strength: u8,
 }
@@ -1473,6 +1474,10 @@ fn shade(tone: Tone, strength: u8) -> AdaptiveColor {
     let base = match tone {
         Tone::Up | Tone::Good => ink(Tone::Up),
         Tone::Down | Tone::Bad => ink(Tone::Down),
+        // A ramp of its own, for how much there is of one thing.
+        Tone::Warn if strength > 0 => {
+            return ink(Tone::Warn).opacity(f32::from(strength.min(9)) * 0.08);
+        }
         _ => theme().muted,
     };
     match strength {

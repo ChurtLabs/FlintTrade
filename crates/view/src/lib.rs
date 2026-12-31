@@ -77,6 +77,7 @@ pub mod brokers;
 pub mod charges;
 pub mod company;
 pub mod crypto;
+pub mod crypto_options;
 pub mod data;
 pub mod dates;
 pub mod decision_model;

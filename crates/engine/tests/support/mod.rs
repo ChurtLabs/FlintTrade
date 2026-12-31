@@ -16,6 +16,7 @@ use flinttrade_core::orders::nse_daily::Measures;
 use flinttrade_core::practice::Expired;
 use flinttrade_core::practice::PracticeConfig;
 use flinttrade_core::practice::crypto::Perpetual;
+use flinttrade_core::practice::crypto_options::CoinOption;
 use flinttrade_core::safety::closed::Fill;
 use flinttrade_core::safety::gate::{ActorType, Mode, RequestIdentity};
 use flinttrade_core::safety::kill::Authorisation;
@@ -124,6 +125,8 @@ pub struct World {
     pub margin_asks: Vec<Opening>,
     /// The crypto exchange's contracts, by symbol.
     pub perpetuals: BTreeMap<String, Perpetual>,
+    /// Its options, by symbol.
+    pub coin_options: BTreeMap<String, CoinOption>,
     /// Every resting Live order; `None` when they cannot be read.
     pub open_orders: Option<Vec<OpenOrder>>,
     /// The Live writes that reached the sender.
@@ -492,6 +495,10 @@ impl ClosingPrices for Shared {
 impl CryptoPrices for Shared {
     fn perpetual(&self, symbol: &str) -> Option<Perpetual> {
         self.with(|w| w.perpetuals.get(symbol).cloned())
+    }
+
+    fn option(&self, symbol: &str) -> Option<CoinOption> {
+        self.with(|w| w.coin_options.get(symbol).cloned())
     }
 }
 
