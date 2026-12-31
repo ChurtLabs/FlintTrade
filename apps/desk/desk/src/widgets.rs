@@ -63,6 +63,8 @@ pub enum WidgetKind {
     Arbitrage,
     /// Crypto futures at Delta Exchange.
     Crypto,
+    /// Prices the user waits for.
+    PriceAlerts,
     /// NSE's currency futures and what a lot is worth.
     Currency,
     /// Ex-days, results days and IPOs to come.
@@ -149,6 +151,7 @@ impl WidgetGroup {
                 WidgetKind::Portfolio,
                 WidgetKind::Orders,
                 WidgetKind::Watchlists,
+                WidgetKind::PriceAlerts,
                 WidgetKind::News,
                 WidgetKind::Company,
                 WidgetKind::Brief,
@@ -248,6 +251,7 @@ impl WidgetKind {
             Self::Currency => desk::WIDGET_CURRENCY,
             Self::Arbitrage => desk::WIDGET_ARBITRAGE,
             Self::Crypto => desk::WIDGET_CRYPTO,
+            Self::PriceAlerts => desk::WIDGET_PRICE_ALERTS,
             Self::Dates => desk::WIDGET_DATES,
             Self::OvernightRisk => desk::WIDGET_OVERNIGHT,
             Self::Seasonality => desk::WIDGET_SEASONALITY,
@@ -310,6 +314,7 @@ impl WidgetKind {
                 | Self::Currency
                 | Self::Arbitrage
                 | Self::Crypto
+                | Self::PriceAlerts
                 | Self::Dates
                 | Self::OvernightRisk
                 | Self::Seasonality
@@ -385,6 +390,7 @@ impl WidgetKind {
             Self::Currency => crate::panels::commodities::CURRENCY,
             Self::Arbitrage => crate::panels::arbitrage::NAME,
             Self::Crypto => crate::panels::crypto::NAME,
+            Self::PriceAlerts => crate::panels::price_alerts::NAME,
             Self::Dates => crate::panels::dates::NAME,
             Self::OvernightRisk => crate::panels::overnight_risk::NAME,
             Self::Seasonality => crate::panels::study::SEASONALITY,
@@ -423,7 +429,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn every_widget_is_in_exactly_one_group() {
         let listed = all();
-        assert_eq!(listed.len(), 43);
+        assert_eq!(listed.len(), 44);
         assert!(
             listed
                 .iter()
@@ -450,7 +456,7 @@ mod tests {
             ]
         );
         assert_eq!(WidgetGroup::ALL[0].1.len(), 10);
-        assert_eq!(WidgetGroup::ALL[1].1.len(), 15);
+        assert_eq!(WidgetGroup::ALL[1].1.len(), 16);
         assert_eq!(WidgetGroup::ALL[2].1.len(), 4);
         assert_eq!(WidgetGroup::ALL[3].1.len(), 4);
         assert_eq!(WidgetGroup::ALL[4].1.len(), 4);

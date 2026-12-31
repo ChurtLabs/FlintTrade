@@ -27,6 +27,7 @@ fn bitcoin(mark: &str) -> Perpetual {
         symbol: "BTCUSD".to_owned(),
         coins: d("0.001"),
         mark: d(mark),
+        price_step: None,
         initial_pct: d("0.5"),
         maintenance_pct: d("0.25"),
         funding_pct: Some(d("0.01")),

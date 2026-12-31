@@ -1731,12 +1731,15 @@ fn positions_view(db: &Connection, today: Date) -> Result<Vec<Value>> {
     Ok(out)
 }
 
+/// The orders placed on `today`, and any older one still waiting: it can fill
+/// yet, as one for a crypto future does at any hour.
 fn orders_view(db: &Connection, today: Date) -> Result<Vec<Value>> {
     let mut statement = db.prepare(
         "SELECT order_id, symbol, exchange, action, quantity, price, trigger_price,
                 stop_triggered, pricetype, product, strategy, status, filled_qty, avg_fill_px,
                 fill_time, created_at
          FROM orders WHERE date(created_at, 'unixepoch', '+5 hours', '+30 minutes') = ?
+             OR status = 'PENDING'
          ORDER BY created_at DESC",
     )?;
     let mut found = statement.query([day_text(today)])?;

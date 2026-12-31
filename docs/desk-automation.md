@@ -118,7 +118,7 @@ From the top:
 | Schedules | Each job by the terminal's name for it (Square-off warning, Post-market analysis, Scan alerts), its own description, On schedule, Paused or Off in colour, at set times or at an interval, last run in IST or Never run, runs and failures; the engine's housekeeping jobs hidden until **Show system jobs**, as the terminal hid them |
 | Scan alerts | Each alert's name, On or Off, what it scans (Nifty 50 · NSE · Daily bars), each condition (RSI (period 14) above 70; RSI between 40 and 60), how often it runs and how long it stays quiet after a match, and when it last ran in IST or Not run yet |
 | Execution log | One IST day's order and safety audit, newest first, as System words it: time, event and details; Previous day, Next day and Today; Showing 2 of 4, and **Load more** |
-| Not in the desk yet | Uploading, starting, stopping and deleting a strategy; stopping a strategy running inside the engine; pausing and resuming a job; making and changing scan alerts; conditional triggers; price alerts; the post-market report; strategy schedules |
+| Not in the desk yet | Uploading, starting, stopping and deleting a strategy; stopping a strategy running inside the engine; pausing and resuming a job; making and changing scan alerts; conditional triggers; the post-market report; strategy schedules |
 
 ## Inventory
 
@@ -155,7 +155,7 @@ From the top:
 | Settings | Link to Risk and Safety | Merge | Settings > Risk and safety | One home for the safety settings |
 | Settings | Link to Telegram | Cut | Not rebuilt | Telegram is cut |
 | Conditional Triggers widget | List, place, change and cancel conditional triggers on a live broker | Keep | Later: still in the terminal | It arms orders on a live broker; this step is read only and Live stays locked |
-| Alerts widget | Price alerts kept in the browser, checked against the last traded price | Keep | Later: still in the terminal | No engine route holds them; the desk's notices and scan alerts cover alerts for now |
+| Alerts widget | Price alerts kept in the browser, checked against the last traded price | Keep | A widget of its own, Price alerts, and a part of the Crypto widget | Kept and checked by the engine, for as long as it runs |
 | (no screen) | Scan alerts: saved scans that notify on new matches | Keep | Scan alerts tab, and the widget's In the engine part | Engine, with an Automation widget |
 | (no screen) | Make, change, switch and delete a scan alert | Keep | Later: still in the terminal's routes | A write; this step is read only |
 | (no screen) | The post-market report | Keep | Later | No route reads it yet |
@@ -165,10 +165,10 @@ From the top:
 
 ## Counts
 
-Rows in the table: 38. **Keep:** 25, of which 15 are built and 10 are
+Rows in the table: 38. **Keep:** 25, of which 16 are built and 9 are
 **Later** (pausing and resuming a job; stopping a strategy running inside the
 engine; uploading, starting, and stopping or deleting a strategy; conditional
-triggers; price alerts; making and changing scan alerts; the post-market
+triggers; making and changing scan alerts; the post-market
 report; strategy schedules). **Merge:** 6, all
 built. **Cut:** 7, none rebuilt: skill-level sections and the guided tour,
 because the desk has one layout and no tours; the Strategy Monitor's sample
@@ -183,10 +183,6 @@ post-market report have engine code but no React screen either.
 
 ## Open items
 
-- **Price alerts.** The React Alerts widget keeps its alerts in the browser
-  and checks them there, so no engine route holds them. Moving them needs an
-  engine store or a desk-side one; scan alerts and the desk's notices cover
-  alerting until then.
 - **Conditional triggers.** They arm orders on a live broker, so they wait for
   Live and the broker work, whatever the screen.
 - **The post-market report.** The engine writes it to its own store, and no

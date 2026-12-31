@@ -28,6 +28,7 @@ use flinttrade_engine::{Engine, TickFeed};
 use flinttrade_feed::model::{InstrumentId, Quote};
 use tokio::sync::mpsc;
 
+use crate::price_alerts::PriceAlerts;
 use crate::prices::PriceService;
 use crate::prices::hub::Clock;
 
@@ -126,11 +127,12 @@ pub fn tick_of(quote: &Quote, now: IstDateTime) -> Option<(flinttrade_core::Deci
     fresh.then_some((price, at))
 }
 
-/// Hands every tapped quote to `engine` as ticks, until the feed is gone.
+/// Hands every tapped quote to `engine` as ticks, and to `alerts`, until the feed is gone.
 /// It blocks, so it runs on a thread of its own: an order route may hold
 /// the engine for as long as an emergency call takes.
 pub fn deliver(
     engine: &Engine,
+    alerts: &PriceAlerts,
     ticks: &HubTicks,
     clock: &dyn Clock,
     mut quotes: mpsc::UnboundedReceiver<Quote>,
@@ -145,6 +147,7 @@ pub fn deliver(
             continue;
         };
         for (exchange, symbol) in ticks.contracts(&quote.instrument) {
+            alerts.saw(&exchange, &symbol, price, at);
             let _ = engine.on_tick(&exchange, &symbol, price, at);
         }
     }

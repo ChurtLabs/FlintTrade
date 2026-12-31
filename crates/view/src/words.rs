@@ -700,6 +700,8 @@ pub mod desk {
     pub const WIDGET_ARBITRAGE: &str = "Arbitrage";
     /// The crypto widget.
     pub const WIDGET_CRYPTO: &str = "Crypto";
+    /// Price alerts.
+    pub const WIDGET_PRICE_ALERTS: &str = "Price alerts";
     /// The dates widget.
     pub const WIDGET_DATES: &str = "Dates";
     /// The overnight risk widget.
@@ -4177,8 +4179,6 @@ pub mod automation {
     pub const LATER_ALERTS: &str = "Make, change, switch and delete a scan alert";
     /// Later: conditional triggers.
     pub const LATER_TRIGGERS: &str = "Conditional triggers on a live broker";
-    /// Later: price alerts.
-    pub const LATER_PRICE_ALERTS: &str = "Price alerts";
     /// Later: the post-market report.
     pub const LATER_REPORT: &str = "The post-market report";
     /// Later: strategy schedules.
@@ -5708,6 +5708,92 @@ pub mod loss_exit {
             "not_saved" => "Not on: FlintTrade could not save it. It tries again.",
             _ => "Not known to be on.",
         }
+    }
+}
+
+/// Prices the user waits for.
+pub mod price_alerts {
+    /// The title of the notice when one is reached.
+    pub const REACHED: &str = "Price alert";
+    /// The box for the price, and the heading on a contract's own page.
+    pub const NEW: &str = "Alert me at";
+    /// The box on a contract's own page, under that heading.
+    pub const PRICE: &str = "Price";
+    /// The button that sets it.
+    pub const SET: &str = "Set alert";
+    /// The button while it is on its way.
+    pub const SETTING: &str = "Setting";
+    /// What was typed is no price.
+    pub const NOT_A_PRICE: &str = "Type a price above 0";
+    /// The price typed is the price now.
+    pub const THERE: &str = "That is the price now. Type a higher or a lower one.";
+    /// The price now is not known.
+    pub const NO_PRICE: &str = "No price has come yet, so FlintTrade can't tell whether it must \
+        rise or fall. Try again when one shows.";
+    /// Those that wait.
+    pub const WAITING: &str = "Waiting";
+    /// Those that were reached.
+    pub const REACHED_LIST: &str = "Reached";
+    /// The column with what is waited for.
+    pub const WHAT: &str = "Instrument";
+    /// The column with the price.
+    pub const AT: &str = "Price";
+    /// Takes one off the list.
+    pub const REMOVE: &str = "Remove";
+    /// While it goes.
+    pub const REMOVING: &str = "Removing";
+    /// Its price can't be had.
+    pub const NOT_WATCHED: &str = "no price now";
+    /// Nothing was set yet.
+    pub const NONE: &str = "No alerts yet";
+    /// What to do about it.
+    pub const NONE_DETAIL: &str = "Type a price above, and FlintTrade tells you when it comes.";
+    /// How they work.
+    pub const HOW: &str = "Each alert tells you once and places no order. Alerts work \
+        while FlintTrade runs, in the tray too, and stop when you quit it. Set crypto alerts on a contract in the \
+        Crypto widget.";
+    /// How they work, on a crypto contract's page.
+    pub const HOW_CRYPTO: &str = "It tells you once, day or night, and places no order. It follows \
+        the exchange's mark price while FlintTrade runs, in the tray too, and stops when you quit it.";
+    /// The desk is not signed in to the engine.
+    pub const NEEDS_ENGINE: &str = "Not signed in";
+    /// What to do about it.
+    pub const NEEDS_ENGINE_DETAIL: &str = "Sign in to FlintTrade to see and set price alerts.";
+    /// They could not be read.
+    pub const LATER: &str = "The alerts could not be read";
+    /// What to do about it.
+    pub const LATER_DETAIL: &str = "FlintTrade tries again every few seconds.";
+    /// An engine from before them.
+    pub const NEVER: &str = "This version has no price alerts";
+    /// What to do about it.
+    pub const NEVER_DETAIL: &str = "Update FlintTrade on the computer it runs on.";
+    /// A change was not answered.
+    pub const NOT_SAVED: &str = "FlintTrade did not answer. Look at the list before you try again.";
+
+    /// Which way the price must go.
+    #[must_use]
+    pub const fn way(rises: bool) -> &'static str {
+        if rises { "Rises to" } else { "Falls to" }
+    }
+
+    /// What the button would set.
+    #[must_use]
+    pub fn will(symbol: &str, rises: bool, price: &str) -> String {
+        let way = if rises { "rises" } else { "falls" };
+        format!("Tells you when {symbol} {way} to {price}.")
+    }
+
+    /// What happened, for a list: `Rose, 31 Dec, 03:10`.
+    #[must_use]
+    pub fn went(rises: bool, at: &str) -> String {
+        format!("{}, {at}", if rises { "Rose" } else { "Fell" })
+    }
+
+    /// The notice when one is reached.
+    #[must_use]
+    pub fn said(symbol: &str, rises: bool, price: &str, at: &str, asked: &str) -> String {
+        let went = if rises { "rose" } else { "fell" };
+        format!("{symbol} {went} to {price} on {at}. Your alert was for {asked}.")
     }
 }
 
@@ -7281,9 +7367,41 @@ pub mod crypto {
     pub const HIGH: &str = "Highest";
     /// The lowest.
     pub const LOW: &str = "Lowest";
+    /// An order at the price now.
+    pub const MARKET: &str = "Market";
+    /// One at a price or better.
+    pub const LIMIT: &str = "Limit";
+    /// One that goes at market once a price is reached.
+    pub const STOP: &str = "Stop";
+    /// The box for the price.
+    pub const AT: &str = "Price of one coin, in dollars";
+    /// The price is not one.
+    pub const NOT_A_PRICE: &str = "Type a price above 0.";
+    /// What a limit order does.
+    pub const LIMIT_NOTE: &str = "It waits until the price is yours or better, at any hour, and \
+        fills at your price. At a price the market already gives, it fills now.";
+    /// What a stop does.
+    pub const STOP_NOTE: &str = "It waits, then goes at the market price once yours is reached, \
+        which can be a little worse. A buy stop goes above the price now, a sell stop below it.";
+    /// It would close what is held.
+    pub const CLOSES_NOTE: &str = "On the other side of what you hold, up to that many contracts, \
+        it only closes and never opens anything new.";
+    /// The orders that wait.
+    pub const WAITING: &str = "Waiting orders";
+    /// The column of orders.
+    pub const WAITS: &str = "Order";
+    /// The column of their prices.
+    pub const WAITS_AT: &str = "Price";
+    /// The notice's word on an order that waits.
+    pub const RESTING: &str = "It waits in the Practice account until the price reaches it, for \
+        as long as FlintTrade is running.";
+    /// The gate's word on a price of none.
+    pub const REFUSED_PRICE: &str = "The price must be above 0.";
     /// What Practice does with the press.
-    pub const PRACTICE_NOTE: &str = "Practice fills it now, at the price shown. An opposite order \
-        first closes what you hold. Leverage counts only for what an order opens.";
+    pub const PRACTICE_NOTE: &str = "An opposite order first closes what you hold. Leverage \
+        counts only for what an order opens.";
+    /// What a market order does.
+    pub const MARKET_NOTE: &str = "Practice fills it now, at the price shown.";
     /// Why Live has no button.
     pub const LIVE_NOTE: &str = "Crypto futures are in Practice only for now. This widget sends \
         nothing to Delta Exchange.";
@@ -7297,8 +7415,8 @@ pub mod crypto {
         the whole margin is gone. Funding goes between buyers and sellers, not to the exchange, \
         and its rate changes each time.";
     /// What Practice can't do while it is not running.
-    pub const AWAY_NOTE: &str = "Practice counts funding and liquidation only while FlintTrade \
-        is running.";
+    pub const AWAY_NOTE: &str = "Practice fills waiting orders and counts funding and \
+        liquidation only while FlintTrade is running.";
     /// The gate's word on an order in Live.
     pub const REFUSED_LIVE: &str = "Crypto futures are in Practice only for now.";
     /// The gate's word on a count of none.
@@ -7380,6 +7498,32 @@ pub mod crypto {
     ) -> String {
         let times = leverage.map_or_else(String::new, |leverage| format!(", {leverage}x"));
         format!("{side} {count} {symbol} at {price}{times}.")
+    }
+    /// A stop's price in a notice, after `at`.
+    #[must_use]
+    pub fn stop_at(price: &str) -> String {
+        format!("market once {price} is reached")
+    }
+    /// A waiting order: `Buy 5`.
+    #[must_use]
+    pub fn waits(side: &str, count: &str) -> String {
+        format!("{side} {count}")
+    }
+    /// Its kind, under it: `Limit, BTCUSD`.
+    #[must_use]
+    pub fn waits_as(kind: &str, symbol: Option<&str>) -> String {
+        symbol.map_or_else(|| kind.to_owned(), |symbol| format!("{kind}, {symbol}"))
+    }
+    /// What the typed price makes a contract worth.
+    #[must_use]
+    pub fn at_rupees(rupees: &str) -> String {
+        format!("{rupees} a contract")
+    }
+    /// What the price moves to for each side, when the typed one is between
+    /// two steps.
+    #[must_use]
+    pub fn moved(step: &str, buy: &str, sell: &str) -> String {
+        format!("Prices move in steps of {step}: a buy goes at {buy}, a sale at {sell}.")
     }
 }
 
@@ -14146,6 +14290,7 @@ mod tests {
             desk::WIDGET_CURRENCY,
             desk::WIDGET_ARBITRAGE,
             desk::WIDGET_CRYPTO,
+            desk::WIDGET_PRICE_ALERTS,
             desk::WIDGET_COVERED,
             desk::WIDGET_REBALANCE,
             desk::WIDGET_ASSISTANT,

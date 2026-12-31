@@ -12,6 +12,8 @@ use feed::rig;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_engine::crypto::CryptoPrices as _;
 use flinttrade_host::crypto::{CryptoRoutes, Perpetuals};
+use flinttrade_host::engine::ticks::HubTicks;
+use flinttrade_host::price_alerts::{AlertRoutes, PATH, PriceAlerts, REMOVE_PATH};
 use flinttrade_host::prices::hub::Clock;
 use flinttrade_host::{Host, bind_loopback};
 use serde_json::{Value, json};
@@ -27,6 +29,7 @@ fn product(symbol: &str, coin: &str, coins: &str) -> Value {
         "trading_status": "operational", "notional_type": "vanilla", "is_quanto": false,
         "quoting_asset": {"symbol": "USD"}, "underlying_asset": {"name": format!("{coin} coin")},
         "contract_unit_currency": coin, "contract_value": coins,
+        "tick_size": "0.5",
         "initial_margin": "0.5", "maintenance_margin": "0.25",
         "max_leverage_notional": "100000",
         "product_specs": {"rate_exchange_interval": 28800},
@@ -118,6 +121,8 @@ struct Running {
     addr: SocketAddr,
     outside: Arc<Outside>,
     prices: Perpetuals,
+    alerts: PriceAlerts,
+    ticks: Arc<HubTicks>,
     _dir: tempfile::TempDir,
     _shutdown: watch::Sender<bool>,
 }
@@ -134,24 +139,32 @@ impl Running {
 /// The host on the evening of 30 December, when no Indian exchange is open.
 async fn host() -> Running {
     let dir = signed_in_workspace();
-    let clock = rig().clock;
+    let rig = rig();
+    let clock = rig.clock;
     clock.set(IstDateTime::new(date!(2026 - 12 - 30), time!(22:10)));
+    let clock: Arc<dyn Clock> = clock;
+    let (ticks, _quotes) = HubTicks::new(rig.service);
     let outside = Arc::new(Outside::default());
     let base = format!("http://{}", serve(Arc::clone(&outside)).await);
     let runtime = tokio::runtime::Handle::current();
-    let prices = Perpetuals::new(&base, clock as Arc<dyn Clock>, runtime).expect("prices");
+    let prices = Perpetuals::new(&base, Arc::clone(&clock), runtime).expect("prices");
     let routes = CryptoRoutes::new(prices.clone(), dir.path());
     let listener = bind_loopback(SocketAddr::from(([127, 0, 0, 1], 0)))
         .await
         .expect("bind");
     let addr = listener.local_addr().expect("addr");
     let (shutdown, receiver) = watch::channel(false);
-    let host = Host::new(None, SocketAddr::from(([127, 0, 0, 1], 9))).with_crypto(routes);
+    let alerts = PriceAlerts::open(dir.path(), Arc::clone(&clock));
+    let host = Host::new(None, SocketAddr::from(([127, 0, 0, 1], 9)))
+        .with_crypto(routes)
+        .with_price_alerts(AlertRoutes::new(alerts.clone(), dir.path()));
     tokio::spawn(host.serve(listener, receiver));
     Running {
         addr,
         outside,
         prices,
+        alerts,
+        ticks,
         _dir: dir,
         _shutdown: shutdown,
     }
@@ -171,6 +184,7 @@ async fn the_contracts_that_trade_are_listed_most_traded_first() {
     assert_eq!(bitcoin["name"], "BTC coin");
     assert_eq!(bitcoin["coins"], "0.001");
     assert_eq!(bitcoin["mark"], "91750.25");
+    assert_eq!(bitcoin["price_step"], "0.5");
     assert_eq!(bitcoin["change_percent"], "2.00");
     assert_eq!(bitcoin["funding_pct"], Value::Null, "read when looked at");
     assert_eq!(contracts[1]["funding_pct"], "0.02");
@@ -197,6 +211,7 @@ async fn an_order_gets_the_mark_and_the_terms() {
     let bitcoin = bitcoin.expect("listed");
     assert_eq!(bitcoin.mark.to_string(), "91750.25");
     assert_eq!(bitcoin.maintenance_pct.to_string(), "0.25");
+    assert_eq!(bitcoin.price_step.expect("step").to_string(), "0.5");
     assert_eq!(bitcoin.funding_every, 28_800);
     assert!(unknown.is_none());
 }
@@ -217,5 +232,62 @@ async fn it_says_when_the_exchange_is_away() {
     assert_eq!(host.get("").await.0, 200);
 
     let (status, _) = send(host.addr, "GET", "/api/v1/prices/crypto", &[], &json!({})).await;
+    assert_eq!(status, 401, "nobody signed in");
+}
+
+/// The JSON a signed-in desk gets for `body` posted to `path`, or for a read.
+async fn asked(host: &Running, path: &str, body: Option<Value>) -> (u16, Value) {
+    let token = session("practice", false, "desk");
+    let bearer = format!("Bearer {token}");
+    let headers = [("Authorization", bearer.as_str())];
+    let method = if body.is_some() { "POST" } else { "GET" };
+    send(
+        host.addr,
+        method,
+        path,
+        &headers,
+        &body.unwrap_or(json!({})),
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_price_alert_is_reached_at_night_and_stays_until_it_is_removed() {
+    let host = host().await;
+    let bitcoin = |price: &str, rises: bool| json!({"exchange": "CRYPTO", "symbol": "BTCUSD", "price": price, "rises": rises});
+    for (price, rises) in [("91000", false), ("91750", true)] {
+        let (status, answer) = asked(&host, PATH, Some(bitcoin(price, rises))).await;
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(answer["data"]["alerts"][0]["watched"], Value::Null);
+    }
+    // A share's needs a broker's prices, and none is signed in.
+    let share = json!({"exchange": "NSE", "symbol": "ITC", "instrument": "NSE:1660",
+        "price": 410, "rises": true});
+    assert_eq!(asked(&host, PATH, Some(share)).await.0, 200);
+
+    host.alerts.look(&host.ticks, &host.prices).await;
+    let (_, answer) = asked(&host, PATH, None).await;
+    let alerts = answer["data"]["alerts"].as_array().expect("alerts");
+    assert_eq!(alerts.len(), 3);
+    assert_eq!(
+        (&alerts[0]["symbol"], &alerts[0]["watched"]),
+        (&json!("ITC"), &json!(false))
+    );
+    assert_eq!(alerts[1]["reached"]["price"], "91750.25", "{answer}");
+    let at = alerts[1]["reached"]["at"].as_str().expect("when");
+    assert!(at.starts_with("2026-12-30T22:10"), "{at}");
+    assert_eq!(
+        (&alerts[2]["reached"], &alerts[2]["watched"]),
+        (&Value::Null, &json!(true))
+    );
+
+    let gone = json!({"id": alerts[1]["id"]});
+    let (status, answer) = asked(&host, REMOVE_PATH, Some(gone)).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        answer["data"]["alerts"].as_array().expect("alerts").len(),
+        2
+    );
+    let (status, _) = send(host.addr, "GET", PATH, &[], &json!({})).await;
     assert_eq!(status, 401, "nobody signed in");
 }

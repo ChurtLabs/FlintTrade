@@ -10,8 +10,9 @@ use flinttrade_core::Decimal;
 use flinttrade_core::codes::Side;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::brokerage::{Liquidity, delta_fee};
+use flinttrade_core::orders::tick::{TickRounding, round_to_tick};
 use flinttrade_core::practice::crypto::{
-    Perpetual, RUPEES_PER_DOLLAR, liquidation_price, unit_margin,
+    Perpetual, RUPEES_PER_DOLLAR, liquidation_price, rupees, unit_margin,
 };
 use serde::Deserialize;
 
@@ -43,6 +44,9 @@ pub struct Contract {
     pub coins: Decimal,
     /// The mark price in dollars, which profit and liquidation go by.
     pub mark: Decimal,
+    /// The step its prices move in, in dollars; an older engine gives none.
+    #[serde(default)]
+    pub price_step: Option<Decimal>,
     /// The change in 24 hours, percent.
     pub change_percent: Option<Decimal>,
     /// The highest price in 24 hours.
@@ -92,6 +96,7 @@ impl Contract {
             symbol: self.symbol.clone(),
             coins: self.coins,
             mark: self.mark,
+            price_step: self.price_step,
             initial_pct: self.initial_pct,
             maintenance_pct: self.maintenance_pct,
             funding_pct: self.funding_pct,
@@ -131,11 +136,36 @@ impl Contract {
             .checked_div(self.mark)
     }
 
-    /// What `contracts` of it opened now at `leverage` times come to.
+    /// `price` dollars on the step its prices move in: down for a buy, up for
+    /// a sale, so a limit never goes past what was asked for. As it came
+    /// while no step is known.
     #[must_use]
-    pub fn plan(&self, contracts: u32, leverage: u32) -> Option<Plan> {
+    pub fn on_step(&self, side: Side, price: Decimal) -> Decimal {
+        let way = match side {
+            Side::Buy => TickRounding::Down,
+            Side::Sell => TickRounding::Up,
+        };
+        self.price_step
+            .and_then(|step| Some(round_to_tick(price, step, way).ok()?.max(step)))
+            .unwrap_or(price)
+    }
+
+    /// The dollars a coin of an order at `rupees` a contract. The rupees are
+    /// rounded far down, so it is the step nearest to them.
+    #[must_use]
+    pub fn order_price(&self, rupees: Decimal) -> Option<Decimal> {
+        let price = self.dollars(rupees)?;
+        let step = self.price_step.unwrap_or(Decimal::ZERO);
+        let near = price.checked_div(step).map(|steps| steps.round() * step);
+        Some(near.unwrap_or(price).normalize())
+    }
+
+    /// What `contracts` of it opened at `leverage` times come to: at `price`
+    /// dollars a coin, or now.
+    #[must_use]
+    pub fn plan(&self, contracts: u32, leverage: u32, price: Option<Decimal>) -> Option<Plan> {
         let count = Decimal::from(contracts);
-        let each = self.terms().worth()?;
+        let each = rupees(price.unwrap_or(self.mark), self.coins)?;
         let blocked = unit_margin(each, leverage);
         let worth = each.checked_mul(count)?;
         let fee = delta_fee(None, Liquidity::Taker, worth).ok()?;
@@ -174,9 +204,27 @@ impl Contract {
 pub fn dollars(value: Decimal) -> String {
     let size = value.abs();
     let shown = if size >= Decimal::ONE || size.is_zero() {
-        format!("{:.2}", size.round_dp(2))
+        size.round_dp(2)
     } else {
-        size.round_sf(4).unwrap_or(size).normalize().to_string()
+        size.round_sf(4).unwrap_or(size)
+    };
+    grouped(value, shown)
+}
+
+/// `value` dollars with every figure it has: `$151.2375`. For the price of an
+/// order, which is what was typed.
+#[must_use]
+pub fn dollars_exact(value: Decimal) -> String {
+    grouped(value, value.abs())
+}
+
+/// `shown` dollars with the sign of `value`, and two places at least.
+fn grouped(value: Decimal, shown: Decimal) -> String {
+    let shown = shown.normalize();
+    let shown = if shown.scale() < 2 {
+        format!("{shown:.2}")
+    } else {
+        shown.to_string()
     };
     let (whole, part) = shown.split_once('.').unwrap_or((&shown, "0"));
     let mut grouped = String::new();
@@ -213,7 +261,7 @@ mod tests {
     fn bitcoin() -> Contract {
         serde_json::from_str(
             r#"{"symbol":"BTCUSD","coin":"BTC","name":"Bitcoin","coins":"0.001",
-            "mark":"100000","last":"100010","change_percent":"-1.2","high":null,"low":null,
+            "mark":"100000","price_step":"0.5","last":"100010","change_percent":"-1.2","high":null,"low":null,
             "turnover":"123456789.5","open_interest":null,"initial_pct":"1","maintenance_pct":"0.5",
             "margin_grows_above":"200000","funding_pct":"0.01","funding_every":28800,
             "next_funding":"2026-12-31T05:30:00+05:30"}"#,
@@ -223,7 +271,7 @@ mod tests {
 
     #[test]
     fn an_order_is_worked_out_before_it_is_placed() {
-        let plan = bitcoin().plan(20, 10).expect("plan");
+        let plan = bitcoin().plan(20, 10, None).expect("plan");
         assert_eq!(plan.worth, d("170000"));
         assert_eq!(plan.margin, d("17000"));
         assert_eq!(plan.ends_long, Some(d("90500")));
@@ -235,6 +283,28 @@ mod tests {
         assert_eq!(bitcoin().away(d("90500")), Some(d("9.5")));
         assert!(!bitcoin().needs_more(plan.worth));
         assert!(bitcoin().needs_more(d("17000001")));
+    }
+
+    #[test]
+    fn an_order_at_a_price_is_worked_out_at_that_price() {
+        let plan = bitcoin().plan(20, 10, Some(d("90000"))).expect("plan");
+        assert_eq!((plan.worth, plan.margin), (d("153000"), d("15300")));
+        assert_eq!(plan.ends_long, Some(d("81450")));
+    }
+
+    #[test]
+    fn an_order_price_keeps_to_the_step_and_never_past_what_was_typed() {
+        let coin = bitcoin();
+        assert_eq!(coin.on_step(Side::Buy, d("90000.7")), d("90000.5"));
+        assert_eq!(coin.on_step(Side::Sell, d("90000.7")), d("90001"));
+        assert_eq!(coin.on_step(Side::Buy, d("0.2")), d("0.5"));
+        let mut small = bitcoin();
+        (small.coins, small.price_step) = (d("0.07"), Some(d("0.0000001")));
+        let price = d("0.0123457");
+        let worth = rupees(price, small.coins).expect("worth");
+        assert_eq!(small.order_price(worth), Some(price));
+        small.price_step = None;
+        assert_eq!(small.on_step(Side::Buy, price), price);
     }
 
     #[test]
@@ -250,6 +320,9 @@ mod tests {
         assert_eq!(dollars(d("1091750.256")), "$1,091,750.26");
         assert_eq!(dollars(d("91750")), "$91,750.00");
         assert_eq!(dollars(d("0.000012341")), "$0.00001234");
+        assert_eq!(dollars_exact(d("1151.23750")), "$1,151.2375");
+        assert_eq!(dollars_exact(d("99000.5")), "$99,000.50");
+        assert_eq!(dollars_exact(d("0.0123457")), "$0.0123457");
         assert_eq!(dollars(d("-3.5")), "-$3.50");
         assert_eq!(dollars_short(d("1234567890")), "$1.2B");
         assert_eq!(dollars_short(d("345000000")), "$345M");

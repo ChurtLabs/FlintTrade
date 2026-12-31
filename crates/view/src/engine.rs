@@ -301,6 +301,11 @@ pub mod route {
     /// One stop for a group of Practice positions: the groups (GET), and one
     /// more (POST).
     pub const GROUP_STOPS: &str = "/api/v1/group-stops";
+    /// Price alerts, at any hour: the list
+    /// ([`crate::price_alerts::PriceAlertList`]), and one more (POST).
+    pub const PRICE_ALERTS: &str = "/api/v1/price-alerts";
+    /// Takes one off the list (POST).
+    pub const PRICE_ALERT_REMOVE: &str = "/api/v1/price-alerts/remove";
     /// New versions of FlintTrade, as [`BACKUPS`].
     pub const UPDATES: &str = "/v1/updates";
     /// Problem and crash reports, as [`BACKUPS`].
@@ -3746,6 +3751,9 @@ pub struct PracticeOrder {
     /// The limit price; 0 for a market order.
     #[serde(with = "flinttrade_core::journal::money::wire")]
     pub price: Decimal,
+    /// What sets off a stop; 0 for any other order.
+    #[serde(default, with = "flinttrade_core::journal::money::wire")]
+    pub trigger_price: Decimal,
     /// MARKET, LIMIT, SL or SL-M.
     pub order_type: String,
     /// The product.

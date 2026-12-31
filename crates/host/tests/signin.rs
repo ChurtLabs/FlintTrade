@@ -12,6 +12,7 @@ use flinttrade_host::engine::{self, Wiring};
 use flinttrade_host::holidays::Holidays;
 use flinttrade_host::link::{FlaskLink, LinkSecret};
 use flinttrade_host::nse_lists::NseLists;
+use flinttrade_host::price_alerts::PriceAlerts;
 use flinttrade_host::prices::hub::SystemClock;
 use flinttrade_host::prices::source::UpstoxConnector;
 use flinttrade_host::prices::{PriceService, ServiceConfig};
@@ -71,6 +72,7 @@ async fn desk(sign_in: bool) -> Desk {
             NseLists::new(&format!("http://{flask}"), Arc::new(SystemClock)).expect("lists"),
         ),
         candles: format!("http://{flask}/candles"),
+        alerts: PriceAlerts::open(dir.path(), Arc::new(SystemClock)),
         crypto: Perpetuals::new(
             &format!("http://{flask}"),
             Arc::new(SystemClock),

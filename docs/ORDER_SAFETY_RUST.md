@@ -145,7 +145,11 @@ is by default on Linux and macOS:
   only that is at stake: the book ends the position when its loss reaches the
   maintenance margin, marked by an order labelled `LIQUIDATED`, and pays or
   takes funding every eight hours. Both need FlintTrade to be running: a
-  funding time more than ten minutes past is not paid. No options yet. The
+  funding time more than ten minutes past is not paid. An order can be at the
+  market, wait at a limit price, or wait as a stop that then goes at the
+  market; a waiting one stays until it is filled or cancelled, past midnight
+  too. A price off the exchange's step is refused (`price_step`), except on an
+  order that only closes. No options yet. The
   desk's Crypto widget sends nothing in Live, and `leverage` is refused there
   (`leverage_unsupported`), as the account's own setting at the exchange
   decides it.

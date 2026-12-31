@@ -6,7 +6,9 @@
 //! [`flinttrade_core::practice::crypto`].
 
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_core::practice::crypto::{EXCHANGE, Perpetual, funding_due, unit_margin};
+use flinttrade_core::practice::crypto::{
+    EXCHANGE, Perpetual, RUPEES_PER_DOLLAR, funding_due, rupees, unit_margin,
+};
 use flinttrade_core::{Decimal, codes};
 use http::StatusCode;
 
@@ -52,6 +54,30 @@ pub(crate) fn leverage_refusal(order: &OrderBody) -> Option<Response> {
     })
 }
 
+/// The refusal of an `order` at a price between two of the exchange's steps.
+/// The order is in rupees and the steps are in dollars.
+fn step_refusal(order: &OrderBody, of: &Perpetual) -> Option<Response> {
+    let step = of.price_step.filter(|step| *step > Decimal::ZERO)?;
+    let each = of.coins.checked_mul(RUPEES_PER_DOLLAR)?;
+    let whole = |price: Decimal| {
+        let steps = price.checked_div(each)?.checked_div(step)?.round();
+        Some(rupees(steps.checked_mul(step)?, of.coins)? == price.round_dp(6))
+    };
+    let off = order
+        .prices()
+        .any(|(price, _)| price > Decimal::ZERO && whole(price) != Some(true));
+    off.then(|| {
+        refused(
+            "price_step",
+            &format!(
+                "Not placed. {} prices move in steps of ${}.",
+                order.symbol,
+                step.normalize()
+            ),
+        )
+    })
+}
+
 /// The contract a crypto `order` is for, with its price now in the book's
 /// ticks. An order whose leverage the exchange would not take is refused.
 pub(crate) fn ready(
@@ -86,6 +112,9 @@ pub(crate) fn ready(
                 order.symbol
             ),
         ));
+    }
+    if let Some(refused) = step_refusal(order, &of).filter(|_| !order.exit_only) {
+        return Err(refused);
     }
     let now = services.clock.now();
     state.practice.on_tick(EXCHANGE, &of.symbol, worth, now);
