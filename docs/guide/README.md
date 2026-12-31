@@ -11,12 +11,14 @@ FlintTrade runs on your own computer and works with your own broker account. It 
 | Connect a broker to read your account | Dhan and Kotak Neo |
 | Practice with pretend money | Works with a connected broker, during market hours. Tested with a stand-in for the broker, not a real account |
 | Live, with real money | Locked for everyone |
+| The new app that replaces this one | Runs from source, not released. [See pictures](new-desk.md) |
 
 1. [Your first day](first-day.md): install, look around, set up, try Practice.
 2. [Your broker](brokers/README.md): what each one needs and costs.
 3. [A fixed internet address](static-ip.md): what it is and how to get one.
 4. [Before you go Live](going-live.md): what must be true first.
 5. [When something goes wrong](problems.md): the messages people meet, in plain words.
+6. [A look at the new app](new-desk.md): pictures of what is being built, and what works in it.
 
 New to trading? Read the [lessons](../learn/README.md) first. They don't need the app.
 
