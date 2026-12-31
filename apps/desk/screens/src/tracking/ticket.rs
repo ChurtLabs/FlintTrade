@@ -15,7 +15,9 @@
 //!
 //! The fields are built once, while the screen stays a ticket, and bound
 //! to what the host sent last, so a field keeps the focus and the caret
-//! while the host answers each key.
+//! while the host answers each key. The buttons to choose with are built
+//! again only when what they offer changes: a press is heard only by the
+//! button it began on, and a price can come before it is released.
 
 use nsh_base::{button, theme};
 use nsh_core::element::input;
@@ -522,19 +524,26 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
     // The instrument and the ones to switch to.
     let picks = {
         let key = key.clone();
+        let choices = computed(move || {
+            shown.with(|t| {
+                t.choices
+                    .iter()
+                    .map(|c| c.label.clone())
+                    .collect::<Vec<_>>()
+            })
+        });
         dynamic(move || {
-            let choices = shown.with(|t| t.choices.clone());
+            let choices = choices.get();
             view()
                 .flex_row()
                 .flex_wrap()
                 .gap_1()
-                .children(choices.into_iter().enumerate().map(|(index, c)| {
-                    let chosen = c.chosen;
+                .children(choices.into_iter().enumerate().map(|(index, name)| {
                     chip(
                         key.clone(),
                         &format!("ticket-pick-{index}"),
-                        move || c.label.clone(),
-                        move || chosen,
+                        move || name.clone(),
+                        move || shown.with(|t| t.choices.get(index).is_some_and(|c| c.chosen)),
                         || theme().primary,
                         TicketAction::Pick { index },
                     )
@@ -587,8 +596,9 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
 
     // The product and the order types this layout offers.
     let products_key = key.clone();
+    let products = computed(move || shown.with(|t| t.products.clone()));
     let product = dynamic(move || {
-        let (products, chosen) = shown.with(|t| (t.products.clone(), t.product.clone()));
+        let products = products.get();
         if products.len() < 2 {
             return line(get(|t| t.product_label.clone()), get(|t| t.product.clone()))
                 .test_id("ticket-product");
@@ -605,12 +615,12 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
             )
             .child(view().flex_row().flex_wrap().flex_1().gap_1().children(
                 products.into_iter().enumerate().map(|(index, name)| {
-                    let on = name == chosen;
+                    let word = name.clone();
                     chip(
                         products_key.clone(),
                         &format!("ticket-product-{index}"),
-                        move || name.clone(),
-                        move || on,
+                        move || word.clone(),
+                        move || shown.with(|t| t.product == name),
                         || theme().primary,
                         TicketAction::Product { index },
                     )
@@ -619,6 +629,7 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
             ))
     });
     let types_key = key.clone();
+    let types = computed(move || shown.with(|t| t.order_types.clone()));
     let order_type = view()
         .flex_row()
         .items_center()
@@ -629,14 +640,13 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
                 .flex_none(),
         )
         .child(dynamic(move || {
-            let (types, chosen) = shown.with(|t| (t.order_types.clone(), t.order_type.clone()));
+            let types = types.get();
             view()
                 .flex_row()
                 .gap_1()
                 .test_id("ticket-order-types")
                 .children(types.into_iter().enumerate().map(|(index, kind)| {
-                    let on = kind == chosen;
-                    let key = types_key.clone();
+                    let (key, own) = (types_key.clone(), kind.clone());
                     button()
                         .accessibility_label(kind.clone())
                         .on_press(move || act(&key, TicketAction::OrderType { index }))
@@ -644,7 +654,7 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
                         .px_3()
                         .py_1()
                         .bg(move || {
-                            if on {
+                            if shown.with(|t| t.order_type == own) {
                                 token(LOOK_TOKENS.accent_soft)
                             } else {
                                 token(LOOK_TOKENS.pill)

@@ -254,12 +254,17 @@ pub fn top_bar(said: Memo<Chrome>) -> impl IntoElement {
                 .into_element()
         })
     });
+    // The clock comes each second: a button built again under a press would
+    // never hear it, and an open menu would close.
+    let all = computed(move || said.with(|c| c.brokers.clone()));
     let brokers = dynamic(move || {
-        let all = said.with(|c| c.brokers.clone());
+        let all = all.get();
         (!all.label.is_empty()).then(|| brokers_button(all, narrow.get()))
     });
+    let menus = computed(move || said.with(|c| c.menus.clone()));
     let menus = dynamic(move || {
-        said.with(|c| c.menus.clone())
+        menus
+            .get()
             .into_iter()
             .map(|menu| {
                 let face = pill_face(menu.label.clone(), format!("menu-button-{}", menu.id));
@@ -290,8 +295,10 @@ pub fn top_bar(said: Memo<Chrome>) -> impl IntoElement {
 
 /// The layout bar's own menus.
 pub fn layout_menus(said: Memo<Chrome>) -> impl IntoElement {
+    let menus = computed(move || said.with(|c| c.layout_menus.clone()));
     let menus = dynamic(move || {
-        said.with(|c| c.layout_menus.clone())
+        menus
+            .get()
             .into_iter()
             .map(|menu| {
                 let face = quiet_face(menu.label.clone(), format!("menu-button-{}", menu.id));
@@ -330,8 +337,9 @@ pub fn tab_title(said: Memo<Chrome>, key: String, active: bool) -> AnyElement {
 /// The menu of the widget `key`: the three dots at the end of its tab strip.
 pub fn panel_menu(said: Memo<Chrome>, key: String) -> AnyElement {
     let name = format!("menu-{key}");
+    let offered = computed(move || said.with(|c| (c.panel_rows.clone(), c.panel_label.clone())));
     dynamic(move || {
-        let (rows, label) = said.with(|c| (c.panel_rows.clone(), c.panel_label.clone()));
+        let (rows, label) = offered.get();
         let key = key.clone();
         (!rows.is_empty()).then(|| {
             let menu = Menu {
@@ -405,8 +413,10 @@ pub fn picker(said: Memo<Chrome>, thumb: Memo<String>) -> impl IntoElement {
         }
         lines
     });
+    let cards = computed(move || said.with(|c| c.pick.cards.clone()));
     let cards = dynamic(move || {
-        said.with(|c| c.pick.cards.clone())
+        cards
+            .get()
             .into_iter()
             .map(|card| template_card(card, thumb))
             .collect::<Vec<_>>()
