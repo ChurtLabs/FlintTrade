@@ -20,6 +20,7 @@ use flinttrade_view::broker_sign_in::Problem;
 use flinttrade_view::brokers::masked_id;
 use flinttrade_view::company::{CompanyEvents, CompanyResults, DeliveryDays, Every};
 use flinttrade_view::crypto::CryptoTable;
+use flinttrade_view::crypto_options::OptionTable;
 use flinttrade_view::dates::{Calendar, Ipo, IpoList, Stage};
 use flinttrade_view::engine::{
     AccountChanged, AccountFunds, AccountHolding, AccountList, AccountOrder, AccountPosition,
@@ -2499,6 +2500,18 @@ impl Client {
         on: Option<&str>,
     ) -> Result<CompanyRead<CryptoTable>, LinkError> {
         let answer = self.files_get(&route::price_crypto(on), session)?;
+        company_read_of(&answer, "crypto")
+    }
+
+    /// The options on `coin` that expire on `expiry`; the first coin's
+    /// nearest where they are not named.
+    pub fn price_crypto_options(
+        &self,
+        session: &Session,
+        coin: Option<&str>,
+        expiry: Option<time::Date>,
+    ) -> Result<CompanyRead<OptionTable>, LinkError> {
+        let answer = self.files_get(&route::price_crypto_options(coin, expiry), session)?;
         company_read_of(&answer, "crypto")
     }
 

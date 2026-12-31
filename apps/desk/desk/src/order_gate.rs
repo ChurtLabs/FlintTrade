@@ -8,6 +8,7 @@ use flinttrade_core::{
     Decimal,
     codes::{Mode, Side},
     ist::IstDateTime,
+    practice::crypto_options::OptionName,
 };
 use flinttrade_store::notices::Category;
 use flinttrade_view::{
@@ -37,6 +38,7 @@ use flinttrade_desk_core::crypto::{CryptoOrder, Kind};
 use flinttrade_desk_core::live_check::price_words;
 pub use flinttrade_desk_core::order_gate::*;
 use flinttrade_view::crypto::{dollars, dollars_exact};
+use flinttrade_view::crypto_options::title;
 
 /// `notice` made to stay on screen until it is closed, as every safety
 /// notice is: the toasts' own switch for not fading.
@@ -493,13 +495,16 @@ pub fn crypto_event(order: &CryptoOrder, outcome: Option<&Outcome>) -> Event {
     let what = crypto_words::order(
         words::side(order.side),
         &en_in::quantity(i64::try_from(order.contracts).unwrap_or(i64::MAX)),
-        &order.symbol,
+        &title(&order.symbol),
         &match order.kind {
             Kind::Market => dollars(order.price),
             Kind::Limit => dollars_exact(order.price),
             Kind::Stop => crypto_words::stop_at(&dollars_exact(order.price)),
         },
-        order.leverage,
+        // An option bought has none.
+        order
+            .leverage
+            .filter(|times| *times > 1 || OptionName::read(&order.symbol).is_none()),
     );
     let (tone, title, text) = match outcome {
         None | Some(Outcome::Sent) => (
@@ -737,8 +742,9 @@ pub fn submit_pair(orders: &[DeskOrder; 2], window: &mut Window, cx: &mut App) {
 /// What the desk says about the cancel of an order for `symbol`.
 #[must_use]
 pub fn cancel_event(symbol: &str, answer: &Result<CancelAnswer, LinkError>) -> Event {
+    let symbol = &title(symbol);
     let (tone, title, text) = match answer {
-        Ok(CancelAnswer::Cancelled) => (Tone::Info, cancel_words::CANCELLED, symbol.to_owned()),
+        Ok(CancelAnswer::Cancelled) => (Tone::Info, cancel_words::CANCELLED, symbol.clone()),
         Ok(CancelAnswer::Asked) => (Tone::Info, cancel_words::ASKED, cancel_words::asked(symbol)),
         Ok(CancelAnswer::Refused(why)) => (
             Tone::Error,
@@ -942,6 +948,14 @@ mod tests {
             placed(),
             &mut Account::default(),
         )
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_cancelled_option_is_named_in_words() {
+        let event = cancel_event("P-BTC-90000-080127", &Ok(CancelAnswer::Cancelled));
+        let said = format!("{event:?}");
+        assert!(said.contains("BTC 90,000 put, 8 Jan"), "{said}");
+        assert!(!said.contains("P-BTC"), "{said}");
     }
 
     #[::core::prelude::v1::test]

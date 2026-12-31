@@ -440,7 +440,7 @@ fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Respon
             Response::coded(
                 StatusCode::BAD_REQUEST,
                 "leverage_unsupported",
-                "Not placed. Leverage can be chosen only for a crypto future in Practice.",
+                "Not placed. Leverage can be chosen only for a crypto contract in Practice.",
             )
         }
         Mode::Live => live_place(state, services, &body, &session, None, trader(request)),

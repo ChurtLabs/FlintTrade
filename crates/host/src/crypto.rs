@@ -1,5 +1,5 @@
-//! Delta Exchange India's perpetual futures, from its public prices: no
-//! account is needed and nothing is sent that names one.
+//! Delta Exchange India's perpetual futures and options, from its public
+//! prices: no account is needed and nothing is sent that names one.
 //!
 //! `GET /api/v1/prices/crypto` lists the contracts that trade, the most traded
 //! first, and with `on=<symbol>` adds what longs pay shorts at the next
@@ -11,6 +11,11 @@
 //! The rate of funding is a percent of the position's worth. The price list
 //! may carry it; where it does not, it is the last candle of the exchange's
 //! own `FUNDING:` series.
+//!
+//! `GET /api/v1/prices/crypto-options` lists the options on one coin that
+//! expire on one day ([`options`]).
+
+mod options;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -21,6 +26,7 @@ use std::time::{Duration, Instant};
 use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::practice::crypto::{Perpetual, RUPEES_PER_DOLLAR, next_funding};
+use flinttrade_core::practice::crypto_options::{CoinOption, OptionName};
 use flinttrade_engine::crypto::CryptoPrices;
 use flinttrade_engine::{Engine, Response as Answer};
 use http::{Method, Request, Response, StatusCode};
@@ -38,6 +44,8 @@ use crate::proxy::Body;
 
 /// The route's path.
 pub const CRYPTO_PATH: &str = "/api/v1/prices/crypto";
+/// The options' path.
+pub const OPTIONS_PATH: &str = "/api/v1/prices/crypto-options";
 /// Delta Exchange India's public address.
 pub const DELTA_INDIA: &str = "https://api.india.delta.exchange";
 /// How long prices serve before they are read again.
@@ -102,9 +110,10 @@ struct Shared {
     terms: tokio::sync::Mutex<Option<(Instant, Contracts)>>,
     taken: tokio::sync::Mutex<Option<Arc<Taken>>>,
     funding: tokio::sync::Mutex<HashMap<String, (Instant, Option<Decimal>)>>,
+    options: options::Read,
 }
 
-/// The exchange's perpetuals, read as they are needed.
+/// The exchange's perpetuals and options, read as they are needed.
 #[derive(Clone)]
 pub struct Perpetuals(Arc<Shared>);
 
@@ -141,17 +150,20 @@ fn rows(answer: &Value) -> Option<&Vec<Value>> {
         .flatten()
 }
 
-/// A contract that trades, priced in dollars and worth its coins; `None` for
-/// any other.
-fn terms_of(product: &Value) -> Option<(String, Terms)> {
+/// Whether a contract trades, is priced in dollars and worth its coins.
+fn trades(product: &Value) -> bool {
     let is = |key: &str, wanted: &str| text(product.get(key)) == Some(wanted);
-    let plain = is("contract_type", "perpetual_futures")
-        && is("state", "live")
+    is("state", "live")
         && is("trading_status", "operational")
         && is("notional_type", "vanilla")
         && product.get("is_quanto") != Some(&Value::Bool(true))
-        && text(product.pointer("/quoting_asset/symbol")).is_some_and(|coin| coin == "USD");
-    if !plain {
+        && text(product.pointer("/quoting_asset/symbol")).is_some_and(|coin| coin == "USD")
+}
+
+/// The terms of a perpetual that trades; `None` for any other contract.
+fn terms_of(product: &Value) -> Option<(String, Terms)> {
+    let is = |key: &str, wanted: &str| text(product.get(key)) == Some(wanted);
+    if !is("contract_type", "perpetual_futures") || !trades(product) {
         return None;
     }
     let symbol = text(product.get("symbol"))?.to_owned();
@@ -216,6 +228,7 @@ impl Perpetuals {
             terms: tokio::sync::Mutex::default(),
             taken: tokio::sync::Mutex::default(),
             funding: tokio::sync::Mutex::default(),
+            options: options::Read::default(),
         })))
     }
 
@@ -247,27 +260,30 @@ impl Perpetuals {
         {
             return Some(Arc::clone(terms));
         }
-        let mut found = HashMap::new();
+        if let Some(found) = self.listed("perpetual_futures", terms_of).await {
+            *held = Some((Instant::now(), Arc::new(found.into_iter().collect())));
+        }
+        held.as_ref().map(|(_, terms)| Arc::clone(terms))
+    }
+
+    /// Every contract of `kinds` that `read` takes; `None` unless the whole
+    /// list came.
+    async fn listed<T>(&self, kinds: &str, read: impl Fn(&Value) -> Option<T>) -> Option<Vec<T>> {
+        let mut found = Vec::new();
         let mut after = String::new();
         for _ in 0..PAGES {
-            let path =
-                format!("/v2/products?contract_types=perpetual_futures&page_size=500{after}");
-            let Some(answer) = self.ask(&path).await else {
-                break;
-            };
-            found.extend(rows(&answer).into_iter().flatten().filter_map(terms_of));
+            let path = format!("/v2/products?contract_types={kinds}&page_size=500{after}");
+            let answer = self.ask(&path).await?;
+            found.extend(rows(&answer).into_iter().flatten().filter_map(&read));
             match text(answer.pointer("/meta/after")).filter(|next| {
                 next.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"-_=.".contains(&b))
             }) {
                 Some(next) => after = format!("&after={next}"),
-                None => {
-                    *held = Some((Instant::now(), Arc::new(found)));
-                    break;
-                }
+                None => return Some(found),
             }
         }
-        held.as_ref().map(|(_, terms)| Arc::clone(terms))
+        None
     }
 
     /// Every contract's prices, no older than `fresh`.
@@ -404,6 +420,13 @@ impl CryptoPrices for Perpetuals {
     fn perpetual(&self, symbol: &str) -> Option<Perpetual> {
         self.0.runtime.block_on(self.one(symbol, ORDER_FRESH))
     }
+
+    fn option(&self, symbol: &str) -> Option<CoinOption> {
+        let name = OptionName::read(symbol)?;
+        self.0
+            .runtime
+            .block_on(self.option_now(symbol, &name, ORDER_FRESH))
+    }
 }
 
 /// Hands `engine` the prices of what its Practice account holds, for as long
@@ -413,6 +436,7 @@ pub(crate) async fn keep(engine: Arc<Engine>, prices: Perpetuals) {
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         every.tick().await;
+        keep_options(&engine, &prices).await;
         let asked = Arc::clone(&engine);
         let held = tokio::task::spawn_blocking(move || asked.practice_perpetuals()).await;
         let held = held.unwrap_or_default();
@@ -428,7 +452,32 @@ pub(crate) async fn keep(engine: Arc<Engine>, prices: Perpetuals) {
     }
 }
 
-/// The route.
+/// The same for the options: the prices of what is held, and what the ones
+/// that have expired paid once the exchange says it.
+async fn keep_options(engine: &Arc<Engine>, prices: &Perpetuals) {
+    let asked = Arc::clone(engine);
+    let held = tokio::task::spawn_blocking(move || asked.practice_coin_options()).await;
+    let held = held.unwrap_or_default();
+    if held.is_empty() {
+        return;
+    }
+    let (mut now, mut paid) = (Vec::new(), Vec::new());
+    for symbol in held {
+        let Some(name) = OptionName::read(&symbol) else {
+            continue;
+        };
+        if name.settles_at() <= prices.0.clock.now() {
+            let worth = prices.option_paid(&symbol, &name).await;
+            paid.extend(worth.map(|worth| (symbol, worth)));
+        } else {
+            now.extend(prices.option_now(&symbol, &name, FRESH).await);
+        }
+    }
+    let engine = Arc::clone(engine);
+    let _ = tokio::task::spawn_blocking(move || engine.on_coin_options(&now, &paid)).await;
+}
+
+/// The routes.
 #[derive(Clone)]
 pub struct CryptoRoutes {
     prices: Perpetuals,
@@ -454,14 +503,18 @@ impl CryptoRoutes {
     /// Whether `method` on `path` is answered here.
     #[must_use]
     pub fn serves(method: &Method, path: &str) -> bool {
-        method == Method::GET && path == CRYPTO_PATH
+        method == Method::GET && matches!(path, CRYPTO_PATH | OPTIONS_PATH)
     }
 
-    /// Answers the route for a client at `peer`.
+    /// Answers a route for a client at `peer`.
     pub async fn handle(&self, request: Request<Incoming>, peer: SocketAddr) -> Response<Body> {
         let asked = request.uri().query().map(str::to_owned);
+        let options = request.uri().path() == OPTIONS_PATH;
         if let Err(refused) = self.signed_in.read(request, peer).await {
             return *refused;
+        }
+        if options {
+            return engine::answer(self.prices.options_answer(asked.as_deref()).await);
         }
         let on = query(asked.as_deref()).and_then(|mut values| {
             let on = match values.remove("on") {

@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use feed::rig;
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::practice::crypto_options::OptionName;
 use flinttrade_engine::crypto::CryptoPrices as _;
 use flinttrade_host::crypto::{CryptoRoutes, Perpetuals};
 use flinttrade_host::engine::ticks::HubTicks;
@@ -62,6 +63,50 @@ fn tickers() -> Value {
     ]})
 }
 
+fn option(symbol: &str, kind: &str) -> Value {
+    json!({
+        "symbol": symbol, "contract_type": kind, "state": "live",
+        "trading_status": "operational", "notional_type": "vanilla", "is_quanto": false,
+        "quoting_asset": {"symbol": "USD"}, "contract_value": "0.001", "tick_size": "0.1",
+        "initial_margin": "5", "maintenance_margin": "2.5", "settlement_price": null,
+    })
+}
+
+/// Two days of bitcoin's options, one of ether's and one that has expired.
+fn options() -> Value {
+    json!({"success": true, "meta": {"after": null}, "result": [
+        option("P-BTC-90000-311226", "put_options"),
+        option("C-BTC-92000-311226", "call_options"),
+        option("C-BTC-90000-311226", "call_options"),
+        option("C-BTC-90000-080127", "call_options"),
+        option("C-ETH-3000-080127", "call_options"),
+        option("C-BTC-90000-301226", "call_options"),
+    ]})
+}
+
+fn option_tickers() -> Value {
+    let ticker = |symbol: &str, mark: &str, bid: &str| {
+        json!({"symbol": symbol, "mark_price": mark, "spot_price": "91750.25",
+            "quotes": {"best_bid": bid, "best_ask": null}, "greeks": {"delta": "0.61"},
+            "turnover_usd": 1200.5, "oi_value_usd": "3000"})
+    };
+    json!({"success": true, "result": [
+        ticker("C-BTC-90000-311226", "1950.5", "1940"),
+        ticker("P-BTC-90000-311226", "200", "0"),
+    ]})
+}
+
+/// What the exchange says of one option: the first has expired and paid, the
+/// price of the second is not settled yet.
+fn expired(symbol: &str) -> Value {
+    let mut product = option(symbol, "call_options");
+    product["state"] = json!("expired");
+    if symbol == "C-BTC-90000-301226" {
+        product["settlement_price"] = json!("1500");
+    }
+    json!({"success": true, "result": product})
+}
+
 /// The exchange, which keeps the paths it was asked, and is away while told so.
 #[derive(Default)]
 struct Outside {
@@ -94,8 +139,14 @@ async fn serve(outside: Arc<Outside>) -> SocketAddr {
             let away = *outside.away.lock().expect("away");
             let body = if away {
                 json!({"success": false})
+            } else if let Some(symbol) = path.strip_prefix("/v2/products/") {
+                expired(symbol)
+            } else if path.starts_with("/v2/products?contract_types=call_options") {
+                options()
             } else if path.starts_with("/v2/products") {
                 products(path.ends_with("&after=g3Q"))
+            } else if path.starts_with("/v2/tickers?contract_types=call_options") {
+                option_tickers()
             } else if path.starts_with("/v2/tickers") {
                 tickers()
             } else {
@@ -129,10 +180,13 @@ struct Running {
 
 impl Running {
     async fn get(&self, query: &str) -> (u16, Value) {
+        self.read(&format!("/api/v1/prices/crypto{query}")).await
+    }
+
+    async fn read(&self, path: &str) -> (u16, Value) {
         let bearer = format!("Bearer {}", session("practice", false, "desk"));
-        let path = format!("/api/v1/prices/crypto{query}");
         let headers = [("Authorization", bearer.as_str())];
-        send(self.addr, "GET", &path, &headers, &json!({})).await
+        send(self.addr, "GET", path, &headers, &json!({})).await
     }
 }
 
@@ -290,4 +344,87 @@ async fn a_price_alert_is_reached_at_night_and_stays_until_it_is_removed() {
     );
     let (status, _) = send(host.addr, "GET", PATH, &[], &json!({})).await;
     assert_eq!(status, 401, "nobody signed in");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_options_of_one_day_are_listed_by_strike() {
+    let host = host().await;
+    let path = "/api/v1/prices/crypto-options";
+    let (status, answer) = host.read(path).await;
+    assert_eq!(status, 200, "{answer}");
+    let data = &answer["data"];
+    assert_eq!(data["coins"], json!(["BTC", "ETH"]));
+    assert_eq!(data["coin"], "BTC");
+    // The one of the 30th settled at 17:30.
+    assert_eq!(data["expiries"], json!(["2026-12-31", "2027-01-08"]));
+    assert_eq!(data["expiry"], "2026-12-31");
+    let settles = data["settles_at"].as_str().expect("settles");
+    assert!(settles.starts_with("2026-12-31T17:30:00"), "{settles}");
+    assert_eq!(data["index"], "91750.25");
+    let contracts = data["contracts"].as_array().expect("contracts");
+    let symbols: Vec<_> = contracts.iter().map(|one| &one["symbol"]).collect();
+    // The strike at 92,000 has no price.
+    assert_eq!(symbols, ["C-BTC-90000-311226", "P-BTC-90000-311226"]);
+    assert_eq!(
+        (&contracts[0]["bid"], &contracts[0]["ask"]),
+        (&json!("1940"), &Value::Null)
+    );
+    assert_eq!(contracts[1]["bid"], Value::Null, "nobody buys at nothing");
+    assert_eq!(contracts[0]["delta"], "0.61");
+
+    host.read(&format!("{path}?coin=BTC&expiry=2026-12-31"))
+        .await;
+    assert_eq!(
+        host.outside
+            .times("/v2/products?contract_types=call_options"),
+        1
+    );
+    let asked = "/v2/tickers?contract_types=call_options,put_options&underlying_asset_symbols=BTC\
+        &expiry_date=31-12-2026";
+    assert_eq!(host.outside.times(asked), 1);
+    let (_, answer) = host.read(&format!("{path}?coin=DOGE")).await;
+    assert_eq!(answer["data"]["coin"], Value::Null);
+    assert_eq!(answer["data"]["contracts"], json!([]));
+    for not in ["?coin=BTC&day=1", "?expiry=tomorrow"] {
+        let (status, answer) = host.read(&format!("{path}{not}")).await;
+        assert_eq!((status, &answer["error"]), (400, &json!("crypto_invalid")));
+    }
+    *host.outside.away.lock().expect("away") = true;
+    let (status, _) = host.read(&format!("{path}?coin=ETH")).await;
+    assert_eq!(status, 502);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_order_gets_the_options_quote_and_an_expired_one_what_it_paid() {
+    let host = host().await;
+    let prices = host.prices.clone();
+    let ask = |symbol: &'static str| {
+        let prices = prices.clone();
+        tokio::task::spawn_blocking(move || prices.option(symbol))
+    };
+    let call = ask("C-BTC-90000-311226").await.expect("asked");
+    let call = call.expect("option");
+    assert_eq!(call.mark.to_string(), "1950.5");
+    assert_eq!(call.index.to_string(), "91750.25");
+    assert_eq!(
+        (call.bid.map(|bid| bid.to_string()), call.ask),
+        (Some("1940".to_owned()), None)
+    );
+    assert_eq!(ask("C-BTC-92000-311226").await.expect("asked"), None);
+    assert_eq!(ask("BTCUSD").await.expect("asked"), None);
+
+    let paid = async |symbol: &str| {
+        let name = OptionName::read(symbol).expect("name");
+        host.prices.option_paid(symbol, &name).await
+    };
+    // $1,500 for a thousandth of a coin, at ₹85.
+    let worth = paid("C-BTC-90000-301226").await.expect("paid");
+    assert_eq!(worth.to_string(), "127.5");
+    assert_eq!(paid("C-BTC-91000-301226").await, None, "not said yet");
+    paid("C-BTC-91000-301226").await;
+    assert_eq!(
+        host.outside.times("/v2/products/C-BTC-91000"),
+        1,
+        "not asked at once again"
+    );
 }

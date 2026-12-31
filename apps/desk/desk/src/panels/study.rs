@@ -2,7 +2,9 @@
 //! Sector rotation, four kinds of one panel. Each reads the daily closes it
 //! needs from the engine, works its figures out once
 //! ([`flinttrade_core::study`]) and shows them as a page
-//! ([`super::study_pages`]). None of them places an order.
+//! ([`super::study_pages`]). Volatility also shows what the options are
+//! priced for by strike and expiry ([`crate::surface_view`]), on the live
+//! prices. None of them places an order.
 //!
 //! The first three follow their link colour, to a share or to an index; the
 //! second of a pair is the widget's own. Sector rotation has no colour: it
@@ -47,6 +49,7 @@ use crate::{
     page::Builder,
     screen_host::{self, Mount, OnShow, ScreenPanel},
     share::{Share, typed},
+    surface_view::{self, Surface},
     underlying::{Strike, Underlying},
 };
 
@@ -299,6 +302,9 @@ pub struct StudyPanel {
     asked: Option<Instant>,
     reading: Option<Task<()>>,
     streamed: std::collections::BTreeSet<Strike>,
+    /// Volatility shows its options by strike and expiry, at these strikes.
+    by_strike: bool,
+    strikes: Vec<Strike>,
     on_show: OnShow,
     mount: Option<Mount>,
     focus: FocusHandle,
@@ -459,6 +465,10 @@ impl StudyPanel {
             asked: None,
             reading: None,
             streamed: std::collections::BTreeSet::new(),
+            by_strike: saved
+                .and_then(|saved| saved.get("by_strike")?.as_bool())
+                .unwrap_or_default(),
+            strikes: Vec::new(),
             on_show: OnShow::default(),
             mount: None,
             focus: cx.focus_handle(),
@@ -469,7 +479,12 @@ impl StudyPanel {
                 cx.observe(&h.market, |this, _, cx| {
                     if this.kind == Kind::Volatility {
                         // Its contracts may have just been named.
-                        if this.streamed.is_empty() {
+                        let named = if this.by_strike {
+                            !this.strikes.is_empty()
+                        } else {
+                            !this.streamed.is_empty()
+                        };
+                        if !named {
                             this.stream(cx);
                         }
                         cx.notify();
@@ -532,6 +547,7 @@ impl StudyPanel {
             self.asked = None;
             self.reading = None;
             self.streamed.clear();
+            self.strikes.clear();
         }
         self.ask(cx);
         cx.notify();
@@ -615,13 +631,17 @@ impl StudyPanel {
     }
 
     /// Has the strikes at the money streamed, for what the options are
-    /// priced for.
+    /// priced for, or those of every expiry shown.
     fn stream(&mut self, cx: &mut Context<'_, Self>) {
         if self.kind != Kind::Volatility {
             return;
         }
         let wanted = self.one.and_then(Subject::underlying).map(|on| {
             let live = &self.h.market.read(cx).live;
+            if self.by_strike {
+                self.strikes = surface_view::strikes(live, on, &self.strikes);
+                return surface_view::asked(live, on, &self.strikes);
+            }
             self.streamed = chain_view::near_money(live, on, None, NEAR, &self.streamed);
             chain_view::wanted(on, None, &self.streamed)
         });
@@ -643,6 +663,12 @@ impl StudyPanel {
             expiry,
             days: weekdays_until(now.date(), expiry),
         })
+    }
+
+    /// What they are priced for by strike and expiry.
+    fn surface(&self, cx: &App) -> Option<Surface> {
+        let live = &self.h.market.read(cx).live;
+        surface_view::build(live, self.one?.underlying()?, &self.strikes, now_ist())
     }
 
     fn set_link(&mut self, link: LinkColour, cx: &mut Context<'_, Self>) {
@@ -743,6 +769,17 @@ impl StudyPanel {
         if let Some((name, aside)) = heading {
             b.heading("who", &name, aside);
         }
+        if self.kind == Kind::Volatility {
+            pages::volatility_tabs(&mut b, self.by_strike);
+            if self.by_strike {
+                if self.one.and_then(Subject::underlying).is_some() {
+                    pages::surface(&mut b, self.surface(cx).as_ref());
+                } else {
+                    b.empty("why", w::WITHOUT_OPTIONS, w::WITHOUT_OPTIONS_DETAIL);
+                }
+                return b.finish();
+            }
+        }
         match &self.studied {
             Studied::Reading => {
                 b.empty("why", w::READING, w::READING_DETAIL);
@@ -796,6 +833,7 @@ impl StudyPanel {
                 self.at = Some((self.at() + 1).min(last));
             }
             press::SECTORS => self.sector = None,
+            press::PAST | press::SURFACE => self.by_strike = id == press::SURFACE,
             _ => {
                 if let Some(code) = id.strip_prefix(press::SECTOR) {
                     self.sector = Some(code.to_owned());
@@ -823,6 +861,10 @@ impl ScreenPanel for StudyPanel {
         }
         if let Action::Press { id } = &action {
             self.press(id);
+            if matches!(id.as_str(), press::PAST | press::SURFACE) {
+                self.stream(cx);
+                self.h.save.update(cx, |_, cx| cx.notify());
+            }
         }
         cx.notify();
     }
@@ -848,7 +890,12 @@ impl BasePanel for StudyPanel {
                 Subject::Index(index) => index.code.to_owned(),
             })
         };
-        let saved = serde_json::json!({ "one": named(self.one), "other": named(self.other) });
+        let mut saved = serde_json::json!({
+            "one": named(self.one), "other": named(self.other),
+        });
+        if self.by_strike {
+            saved["by_strike"] = true.into();
+        }
         state.info = PanelInfo::panel(super::with_link(saved, self.link));
         state
     }

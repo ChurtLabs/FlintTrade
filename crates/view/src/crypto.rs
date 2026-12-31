@@ -113,7 +113,7 @@ impl Contract {
     /// `rupees` a contract as dollars a coin.
     #[must_use]
     pub fn dollars(&self, rupees: Decimal) -> Option<Decimal> {
-        rupees.checked_div(self.coins.checked_mul(RUPEES_PER_DOLLAR)?)
+        a_coin(rupees, self.coins)
     }
 
     /// The mark price in dollars that liquidates contracts opened on `side`
@@ -141,23 +141,14 @@ impl Contract {
     /// while no step is known.
     #[must_use]
     pub fn on_step(&self, side: Side, price: Decimal) -> Decimal {
-        let way = match side {
-            Side::Buy => TickRounding::Down,
-            Side::Sell => TickRounding::Up,
-        };
-        self.price_step
-            .and_then(|step| Some(round_to_tick(price, step, way).ok()?.max(step)))
-            .unwrap_or(price)
+        on_step(self.price_step, side, price)
     }
 
     /// The dollars a coin of an order at `rupees` a contract. The rupees are
     /// rounded far down, so it is the step nearest to them.
     #[must_use]
     pub fn order_price(&self, rupees: Decimal) -> Option<Decimal> {
-        let price = self.dollars(rupees)?;
-        let step = self.price_step.unwrap_or(Decimal::ZERO);
-        let near = price.checked_div(step).map(|steps| steps.round() * step);
-        Some(near.unwrap_or(price).normalize())
+        order_price(self.price_step, self.coins, rupees)
     }
 
     /// What `contracts` of it opened at `leverage` times come to: at `price`
@@ -196,6 +187,35 @@ impl Contract {
     pub fn fundings_a_day(&self) -> Decimal {
         Decimal::from(86_400) / Decimal::from(self.funding_every.max(1))
     }
+}
+
+/// `rupees` a contract of `coins` coins as dollars a coin.
+#[must_use]
+pub fn a_coin(rupees: Decimal, coins: Decimal) -> Option<Decimal> {
+    rupees.checked_div(coins.checked_mul(RUPEES_PER_DOLLAR)?)
+}
+
+/// `price` on the `step`: [`Contract::on_step`].
+pub(crate) fn on_step(step: Option<Decimal>, side: Side, price: Decimal) -> Decimal {
+    let way = match side {
+        Side::Buy => TickRounding::Down,
+        Side::Sell => TickRounding::Up,
+    };
+    step.and_then(|step| Some(round_to_tick(price, step, way).ok()?.max(step)))
+        .unwrap_or(price)
+}
+
+/// The price in dollars of an order at `rupees`: [`Contract::order_price`].
+pub(crate) fn order_price(
+    step: Option<Decimal>,
+    coins: Decimal,
+    rupees: Decimal,
+) -> Option<Decimal> {
+    let price = a_coin(rupees, coins)?;
+    let near = price
+        .checked_div(step.unwrap_or(Decimal::ZERO))
+        .map(|steps| steps.round() * step.unwrap_or(Decimal::ZERO));
+    Some(near.unwrap_or(price).normalize())
 }
 
 /// `value` dollars: `$91,750.25`, `$0.00001234`. Grouped in thousands, as the

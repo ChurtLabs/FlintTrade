@@ -149,10 +149,17 @@ is by default on Linux and macOS:
   market, wait at a limit price, or wait as a stop that then goes at the
   market; a waiting one stays until it is filled or cancelled, past midnight
   too. A price off the exchange's step is refused (`price_step`), except on an
-  order that only closes. No options yet. The
+  order that only closes. The
   desk's Crypto widget sends nothing in Live, and `leverage` is refused there
   (`leverage_unsupported`), as the account's own setting at the exchange
   decides it.
+- **Practice trades options on crypto too.** They are bought at the lowest offer
+  and sold at the highest bid; with nobody on that side a market order is
+  refused (`crypto_no_quote`), and one past its expiry always is
+  (`crypto_expired`). A buyer pays in full, so its `leverage` is 1
+  (`crypto_leverage`); a seller blocks a share of the coins' worth and is
+  liquidated as a future is. At 17:30 IST waiting orders end, and the position is
+  settled at what the exchange says the option paid, never at a guess.
 
 - **Write latches in the broker router.** `WriteRouter` refuses an ordinary
   place, modify or cancel while the kill switch is latched

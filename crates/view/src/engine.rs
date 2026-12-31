@@ -168,6 +168,10 @@ pub mod route {
     /// ([`price_crypto`]): answers [`crate::crypto::CryptoTable`] with no
     /// broker account.
     pub const PRICE_CRYPTO: &str = "/api/v1/prices/crypto";
+    /// Its options on one coin that expire on one day
+    /// ([`price_crypto_options`]): answers
+    /// [`crate::crypto_options::OptionTable`].
+    pub const PRICE_CRYPTO_OPTIONS: &str = "/api/v1/prices/crypto-options";
     /// The most shares one [`price_shares`] names.
     pub const PRICE_SHARES_MOST: usize = 100;
     /// An instrument's past candles ([`price_history`]): at most 31 days of
@@ -758,6 +762,19 @@ pub mod route {
             || PRICE_CRYPTO.to_owned(),
             |symbol| format!("{PRICE_CRYPTO}?on={}", query_text(symbol)),
         )
+    }
+
+    /// [`PRICE_CRYPTO_OPTIONS`] on `coin` that expire on `expiry`; the first
+    /// coin and the nearest day where they are not named.
+    #[must_use]
+    pub fn price_crypto_options(coin: Option<&str>, expiry: Option<time::Date>) -> String {
+        let coin = coin.map(|coin| format!("coin={}", query_text(coin)));
+        let expiry = expiry.map(|day| format!("expiry={day}"));
+        let asked: Vec<String> = coin.into_iter().chain(expiry).collect();
+        if asked.is_empty() {
+            return PRICE_CRYPTO_OPTIONS.to_owned();
+        }
+        format!("{PRICE_CRYPTO_OPTIONS}?{}", asked.join("&"))
     }
 
     /// [`PRICE_FLOW`] of `instrument`: one `part` of it, by price in

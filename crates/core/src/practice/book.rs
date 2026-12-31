@@ -11,6 +11,7 @@ use time::Date;
 pub use self::expiry::{Delivery, Expired, Settled, Settlement};
 use super::config::{MAX_CAPITAL, PracticeConfig};
 use super::crypto::{EXCHANGE as CRYPTO, LIQUIDATION_STRATEGY};
+use super::crypto_options::OptionName;
 use super::margin::{estimate_margin, is_future_position};
 use super::{
     Capital, DailyPnl, EXPIRY_STRATEGY, FillCharges, GROUP_STOP_STRATEGY, MAX_PRICE, MAX_QUANTITY,
@@ -1551,6 +1552,36 @@ impl PracticeBook {
         self.refresh_used_margin();
     }
 
+    /// Settles what is held of the crypto option `symbol` at what it paid,
+    /// `worth` rupees a contract. The exchange's fee for a settlement is
+    /// counted as that of a fill, and is nothing when it paid nothing.
+    /// Answers how many positions.
+    pub fn settle_option(&mut self, symbol: &str, worth: Decimal, now: IstDateTime) -> usize {
+        let held: Vec<(Product, i64)> = self
+            .positions
+            .iter()
+            .filter(|held| held.exchange == CRYPTO && held.symbol == symbol && held.net_qty != 0)
+            .map(|held| (held.product, held.net_qty))
+            .collect();
+        for (product, net) in &held {
+            self.close_position(
+                CRYPTO,
+                symbol,
+                *product,
+                *net,
+                worth,
+                EXPIRY_STRATEGY,
+                None,
+                Charging::Estimate,
+                now,
+            );
+        }
+        if !held.is_empty() {
+            self.refresh_used_margin();
+        }
+        held.len()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn close_position(
         &mut self,
@@ -1799,9 +1830,19 @@ impl PracticeBook {
     ) {
         let charges = match charging {
             Charging::Estimate if exchange == CRYPTO => {
-                match delta_fee(None, Liquidity::Taker, price * Decimal::from(quantity)) {
-                    Ok(fee) => FillCharges::Recorded(fee),
-                    Err(refused) => FillCharges::Unavailable(refused.code()),
+                let units = Decimal::from(quantity);
+                let fee = if OptionName::read(symbol).is_none() {
+                    Some(delta_fee(None, Liquidity::Taker, price * units))
+                } else {
+                    let coins = self.coins_worth.get(symbol);
+                    coins.map(|coins| {
+                        delta_fee(Some(price * units), Liquidity::Taker, *coins * units)
+                    })
+                };
+                match fee {
+                    Some(Ok(fee)) => FillCharges::Recorded(fee),
+                    Some(Err(refused)) => FillCharges::Unavailable(refused.code()),
+                    None => FillCharges::Unavailable("coin_price_unknown"),
                 }
             }
             Charging::Estimate => match estimate_practice_fill(
