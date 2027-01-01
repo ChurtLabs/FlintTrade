@@ -320,6 +320,9 @@ pub mod route {
     /// One stop for a group of Practice positions: the groups (GET), and one
     /// more (POST).
     pub const GROUP_STOPS: &str = "/api/v1/group-stops";
+    /// Where Practice positions close by themselves: the exits set
+    /// ([`crate::position_exits::PositionExits`]), and one more (POST).
+    pub const POSITION_EXITS: &str = "/api/v1/position-exits";
     /// Price alerts, at any hour: the list
     /// ([`crate::price_alerts::PriceAlertList`]), and one more (POST).
     pub const PRICE_ALERTS: &str = "/api/v1/price-alerts";

@@ -94,6 +94,7 @@ pub mod meanings;
 pub mod media;
 pub mod model;
 pub mod models;
+pub mod position_exits;
 pub mod practice;
 pub mod price_alerts;
 pub mod scanner;

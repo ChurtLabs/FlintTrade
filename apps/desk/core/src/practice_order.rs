@@ -113,7 +113,7 @@ pub struct Ticket {
     /// The broker account a Live order goes to. `None` for the Practice
     /// account, so one never goes where the other belongs.
     pub account: Option<AccountId>,
-    /// The stop-loss and target that go with a Live order.
+    /// The stop-loss and target that go with it.
     pub exits: Exits,
     /// The larger Practice order it is a part of.
     pub part: Option<Part>,
@@ -203,6 +203,8 @@ struct WithExits<'a> {
     target: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     trailing_sl: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stop_gap: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     broker: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -408,6 +410,7 @@ impl Ticket {
             stoploss: price(self.exits.stop),
             target: price(self.exits.target),
             trailing_sl: price(self.exits.trail),
+            stop_gap: price(self.exits.stop_gap),
             broker: body.broker,
             account_id: body.account_id,
             entry: body,
@@ -1089,6 +1092,7 @@ mod tests {
             stop: Some(d("170.02")),
             target: Some(d("200")),
             trail: Some(d("2")),
+            stop_gap: None,
         });
         assert_eq!(with.route(), "/api/v1/orders/bracket");
         assert_eq!(with.mode(), Mode::Live);
@@ -1109,6 +1113,16 @@ mod tests {
         });
         let one = json(&one);
         assert!(one.get("target").is_none() && one.get("trailing_sl").is_none());
+        // In Practice a stop can be told from the fill, and no account is.
+        let gap = Ticket::new(&call(), Side::Buy, 1, d("181.10")).with_exits(Exits {
+            stop_gap: Some(d("10")),
+            ..Exits::default()
+        });
+        let entry = json(&Ticket::new(&call(), Side::Buy, 1, d("181.10")));
+        assert_eq!(
+            json(&gap),
+            serde_json::json!({"entry": entry, "stop_gap": "10.00"})
+        );
     }
 
     #[test]

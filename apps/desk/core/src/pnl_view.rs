@@ -182,6 +182,7 @@ mod tests {
             ),
             orders: Part::NotOpen,
             groups: Part::NotOpen,
+            exits: Part::NotOpen,
             read_at: at(time!(10:00)),
         }
     }

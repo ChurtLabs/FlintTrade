@@ -24,9 +24,12 @@
 //!   runs the five layers (row 30); the per-exchange order cap answers
 //!   HTTP 429 `order_rule_blocked` with the engine's words (row 99), and
 //!   Practice spends its own budget (row 100).
-//! - [`bracket`]: one stop-loss or one target, each leg admitted; Practice,
-//!   GTT, broker-held varieties, both legs and a trailing stop are refused
-//!   (row 28).
+//! - [`bracket`]: one stop-loss or one target, each leg admitted; GTT,
+//!   broker-held varieties, both legs and a trailing stop are refused
+//!   (row 28). In Practice the engine holds them itself.
+//! - [`position_exits`]: the stop, target and time at which one Practice
+//!   position, or a part of it, closes by itself.
+//! - [`group_stops`]: one stop for a group of Practice positions.
 //! - [`kept`]: a stop, a target or both, left at the broker for days, for a
 //!   position that is open; what is kept, and cancelling one.
 //! - [`loss_exit`]: the broker's own daily loss exit, asked for or ended.
@@ -92,6 +95,7 @@ pub mod order_limits;
 pub mod orders;
 pub mod parts;
 pub mod pin;
+pub mod position_exits;
 pub mod practice;
 pub mod risk_notice;
 pub mod session;
@@ -457,6 +461,7 @@ impl Engine {
         ) || path == orders::EXIT_ALL_PATH
             || strategies::route_of(path).is_some()
             || group_stops::route_of(path).is_some()
+            || position_exits::route_of(path).is_some()
             || path.starts_with(orders::ORDERS_PREFIX)
     }
 
@@ -479,6 +484,9 @@ impl Engine {
             return route.takes(method);
         }
         if let Some(route) = group_stops::route_of(path) {
+            return route.takes(method);
+        }
+        if let Some(route) = position_exits::route_of(path) {
             return route.takes(method);
         }
         if *method == Method::GET {
@@ -560,6 +568,10 @@ impl Engine {
         if let Some(route) = group_stops::route_of(path) {
             return self.with_state(|state| group_stops::handle(state, services, request, route));
         }
+        if let Some(route) = position_exits::route_of(path) {
+            return self
+                .with_state(|state| position_exits::handle(state, services, request, route));
+        }
         if strategies::is_ours(path) {
             // Nothing of an order's: the state is not held for it.
             return strategies::handle(services, request);
@@ -599,6 +611,7 @@ impl Engine {
                 let _ = state.watch_practice_loss(market, at);
                 let _ = state.watch_kill_switch(market, at);
                 state.watch_groups(market, at);
+                state.watch_exits(market, at);
                 let _ = state.keep_practice_guard(at);
             }
             filled
@@ -624,6 +637,7 @@ impl Engine {
                 .watch_practice_loss(market, now)
                 .or_else(|| state.watch_kill_switch(market, now));
             state.watch_groups(market, now);
+            state.watch_exits(market, now);
             let _ = state.keep_practice_guard(now);
             closed
         })

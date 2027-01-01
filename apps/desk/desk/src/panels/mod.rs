@@ -385,6 +385,10 @@ mod tests {
                 assert!(!source.contains(banned), "{name} uses {banned}");
             }
         }
+        // A position's own window hands the gate the part to close, once.
+        let position = include_str!("../position_window.rs");
+        assert_eq!(position.matches("order_gate").count(), 1);
+        assert!(position.contains("crate::order_gate::submit(order, window, cx)"));
         // The safety widget places no order; it turns the kill switch
         // through the gate.
         let safety = sources[1].1;

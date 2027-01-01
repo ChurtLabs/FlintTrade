@@ -21,9 +21,9 @@ use flinttrade_screens::tracking::{
     options::Figure,
 };
 use flinttrade_view::{
-    engine::AccountPosition,
+    engine::{AccountPosition, PracticePosition},
     theme::LinkColour,
-    words::{desk, practice as w},
+    words::{self, desk, practice as w},
 };
 use gpui_kit::component::{
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
@@ -191,29 +191,40 @@ fn held(practice: &PracticeDesk) -> Vec<Held> {
         })
 }
 
-/// What decides a row's Close button now.
-fn closer<'a>(h: &WidgetHandles, cx: &'a App) -> Closer<'a> {
-    let practice = h.practice.read(cx);
-    Closer {
-        book: h.market.read(cx).live.book(),
-        account: h.account.read(cx),
-        read_at: if practice.in_live() {
-            practice.live_book().map(|book| book.read_at)
-        } else {
-            practice.book().map(|book| book.read_at)
-        },
-    }
+/// What tells a Practice position from every other one.
+#[must_use]
+pub fn held_key(p: &PracticePosition) -> String {
+    format!("{}:{}:{}", p.exchange, p.symbol, p.product)
 }
 
-/// `board`, of the Practice positions, with a Close button on each row.
+/// What decides a row's Close button now.
+fn closer<'a>(h: &WidgetHandles, cx: &'a App) -> Closer<'a> {
+    crate::practice::closer_of(h.practice.read(cx), h.market.read(cx), h.account.read(cx))
+}
+
+/// What a row's Manage button posts, before the position's own key.
+const MANAGE: &str = "manage:";
+
+/// `board`, of the Practice positions, with Manage and Close on each row.
 fn with_closes(mut board: Board, practice: &PracticeDesk, closer: &Closer<'_>) -> Board {
     if let (Body::Table(table), Some(read)) = (&mut board.body, practice.positions()) {
-        table.columns.push(Column {
-            width: 72.,
-            end: true,
-            ..Column::default()
-        });
+        for _ in 0..2 {
+            table.columns.push(Column {
+                width: 72.,
+                end: true,
+                ..Column::default()
+            });
+        }
         for (row, position) in table.rows.iter_mut().zip(&read.positions) {
+            let open = position.net_qty != 0 && position.expired != Some(true);
+            row.push(if open {
+                Cell::press(
+                    words::position::MANAGE,
+                    format!("{MANAGE}{}", held_key(position)),
+                )
+            } else {
+                Cell::plain("")
+            });
             let (text, press) = closer.cell(Held::practice(position).as_ref());
             row.push(Cell {
                 press,
@@ -359,6 +370,11 @@ impl ScreenPanel for PositionsPanel {
                 self.h.kept_stops.update(cx, |stops, cx| stops.want(at, cx));
                 Desk::global(cx).update(cx, Desk::open_kept_stops);
             }
+            return;
+        }
+        if let Some(key) = id.strip_prefix(MANAGE) {
+            let key = key.to_owned();
+            Desk::global(cx).update(cx, |desk, cx| desk.open_position(key, cx));
             return;
         }
         let Some(key) = id.strip_prefix(close_position::PRESS) else {
