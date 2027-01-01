@@ -100,6 +100,7 @@ pub mod parts;
 pub mod pin;
 pub mod position_exits;
 pub mod practice;
+pub mod practice_account;
 pub mod risk_notice;
 mod roll;
 pub mod session;
@@ -524,6 +525,9 @@ impl Engine {
         if *method != Method::POST {
             return false;
         }
+        if practice_account::serves(method, path) {
+            return true;
+        }
         if matches!(
             path,
             mode_switch::MODE_PATH | mode_switch::LIVE_PATH | orders::EXIT_ALL_PATH
@@ -608,6 +612,9 @@ impl Engine {
         if let Some(route) = position_exits::route_of(path) {
             return self
                 .with_state(|state| position_exits::handle(state, services, request, route));
+        }
+        if practice_account::serves(method, path) {
+            return self.with_state(|state| practice_account::handle(state, services, request));
         }
         if strategies::is_ours(path) {
             // Nothing of an order's: the state is not held for it.

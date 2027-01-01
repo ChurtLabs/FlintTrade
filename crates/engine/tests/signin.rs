@@ -753,3 +753,78 @@ fn setup_keeps_the_vaults_password_once() {
     );
     assert_eq!(std::fs::read(&file).expect("file"), [0xff_u8; 12]);
 }
+
+#[test]
+fn the_password_changes_with_the_old_one_and_ends_the_other_sessions() {
+    let (mut desk, secret, here) = Desk::enrolled();
+    let elsewhere = token(&desk.login(Some(&desk.code(&secret))).body["data"]);
+    let (old, new) = (desk.password.clone(), format!("pass-{}", random_digits(12)));
+    let change = |token: Option<&str>, old: &str, code: bool, new: &str| {
+        // Past the budgets of a minute.
+        desk.wait(61.0);
+        let code = if code {
+            desk.code(&secret)
+        } else {
+            String::new()
+        };
+        let body = json!({"password": old, "totp_code": code, "new_password": new});
+        desk.post("password", token, &body)
+    };
+    let held = Some(here.as_str());
+    let signed_out = change(None, &old, true, &new);
+    assert_eq!(signed_out.status, StatusCode::UNAUTHORIZED);
+    let without_code = change(held, &old, false, &new);
+    assert_eq!(without_code.status, StatusCode::FORBIDDEN);
+    refused(
+        &change(held, "wrong", true, &new),
+        StatusCode::UNAUTHORIZED,
+        "Invalid password.",
+    );
+    refused(
+        &change(held, &old, true, "short"),
+        StatusCode::BAD_REQUEST,
+        "The new password needs at least 8 characters.",
+    );
+    assert!(desk.check(&here).is_ok(), "nothing changed yet");
+
+    let changed = change(held, &old, true, &new);
+    assert_eq!(changed.status, StatusCode::OK, "{:?}", changed.body);
+    assert_eq!(changed.body["data"]["mode"], "practice");
+    assert!(desk.check(&token(&changed.body["data"])).is_ok());
+    assert!(desk.check(&here).is_err());
+    assert!(desk.check(&elsewhere).is_err());
+
+    desk.wait(61.0);
+    let with_old = desk.login(Some(&desk.code(&secret)));
+    assert_eq!(with_old.status, StatusCode::UNAUTHORIZED);
+    desk.password = new;
+    let with_new = desk.login(Some(&desk.code(&secret)));
+    assert_eq!(with_new.status, StatusCode::OK, "{:?}", with_new.body);
+}
+
+#[test]
+fn a_backup_code_gives_whoever_lost_the_phone_a_new_authenticator() {
+    let (desk, data) = Desk::with_account();
+    let first = secret(&data["totp_uri"]);
+    let session = token(&data);
+    let on = |code: String| desk.post("totp/enable", Some(&session), &json!({"totp_code": code}));
+    assert_eq!(on(desk.code(&first)).status, StatusCode::OK);
+    let backup = data["backup_codes"][3].as_str().expect("a code");
+    let replace = |password: &str| {
+        desk.post(
+            "setup/regenerate-2fa",
+            Some(&session),
+            &json!({"password": password, "totp_code": backup}),
+        )
+    };
+    assert_eq!(replace("wrong").status, StatusCode::UNAUTHORIZED);
+    let made = replace(&desk.password);
+    assert_eq!(made.status, StatusCode::OK, "{:?}", made.body);
+    let second = secret(&made.body["data"]["totp_uri"]);
+    assert_eq!(on(desk.code(&second)).status, StatusCode::OK);
+    assert_eq!(
+        replace(&desk.password).status,
+        StatusCode::FORBIDDEN,
+        "used, and gone with the first"
+    );
+}

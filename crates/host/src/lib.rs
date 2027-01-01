@@ -74,6 +74,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
+use flinttrade_engine::practice_account;
 use http::{Request, Response};
 use http_body_util::BodyExt as _;
 use hyper::body::Incoming;
@@ -532,6 +533,9 @@ impl Host {
         }
         if let Some(engine) = &self.engine
             && EngineRoutes::serves(request.method(), request.uri().path())
+            // Flask's own screen changes the Practice account where Flask runs.
+            && (self.upstream.addr().is_none()
+                || !practice_account::serves(request.method(), request.uri().path()))
         {
             return engine.handle(request, peer).await;
         }

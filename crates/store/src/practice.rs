@@ -291,6 +291,39 @@ impl PracticeStore {
         }
     }
 
+    /// Starts the account again: every order, fill, position and day goes,
+    /// and the capital is the starting capital. The policy stays, and so
+    /// does `book`'s overtrading guard. All of it or nothing.
+    ///
+    /// # Errors
+    ///
+    /// When the account could not be read or written. Nothing is then lost,
+    /// and `book` is as it was.
+    pub fn start_again(&mut self, book: &mut PracticeBook, now: IstDateTime) -> Result<()> {
+        // Opened, migrated and read by the one way in.
+        self.sync(book, now)?;
+        {
+            let _held = self.lock()?;
+            let open = self.open.as_mut().ok_or(NotReady)?;
+            let change = open.connection.transaction()?;
+            change.execute_batch(
+                "DELETE FROM exits; DELETE FROM mtm; DELETE FROM trades; DELETE FROM orders;
+                 DELETE FROM positions; DELETE FROM pnl; DELETE FROM capital;",
+            )?;
+            change.execute(
+                "INSERT INTO capital (initial, current, updated_at)
+                 SELECT starting_capital, starting_capital, ?1 FROM sandbox_config
+                 WHERE id = 'default'",
+                [unix(now)],
+            )?;
+            change.commit()?;
+            // Read afresh: the numbers the old orders had mean nothing now.
+            open.version = None;
+            open.saved = None;
+        }
+        self.sync(book, now)
+    }
+
     /// Keeps the id a contract's live prices are asked for by, so an order
     /// left resting, or an open position, is watched again after a restart.
     /// Contracts `book` no longer has business in are dropped.

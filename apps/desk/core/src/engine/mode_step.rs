@@ -5,7 +5,8 @@
 //! was asked with and answers with a new one ([`Client::go_live`],
 //! [`Client::go_practice`]). When the answer is lost the old session may be
 //! gone already: [`StepError::Lost`], and the person signs in again, in
-//! Practice. Live needs the account's PIN and a confirmed authenticator
+//! Practice. A new password ends every session the same way
+//! ([`Client::change_password`]). Live needs the account's PIN and a confirmed authenticator
 //! ([`Client::new_authenticator`], [`Client::confirm_authenticator`]).
 //!
 //! No password, PIN or code is kept: each body is built in a buffer wiped
@@ -151,8 +152,40 @@ impl Client {
         self.new_session(session, route::GO_PRACTICE, &one(b"mode", b"practice"))
     }
 
-    /// Makes a new authenticator for an account that has none, with its
-    /// `password`.
+    /// Changes the account's `password` to `new`, with the `code` of an
+    /// authenticator in use. Every session ends; the answer is the one to
+    /// use from now, in the same mode.
+    ///
+    /// # Errors
+    ///
+    /// Why not.
+    pub fn change_password(
+        &self,
+        session: &Session,
+        password: &[u8],
+        code: &[u8],
+        new: &[u8],
+    ) -> Result<Session, StepError> {
+        let body = object(&[
+            (b"password", password),
+            (b"totp_code", code),
+            (b"new_password", new),
+        ]);
+        self.new_session(session, route::CHANGE_PASSWORD, &body)
+    }
+
+    /// Sets the account's PIN to `pin`, with its `password`.
+    ///
+    /// # Errors
+    ///
+    /// Why not.
+    pub fn set_pin(&self, session: &Session, password: &[u8], pin: &[u8]) -> Result<(), StepError> {
+        let body = object(&[(b"password", password), (b"pin", pin)]);
+        self.step(session, route::SET_PIN, &body).map(|_| ())
+    }
+
+    /// Makes a new authenticator with the account's `password`, and the
+    /// `code` of the one in use, if any: that one then stops working.
     ///
     /// # Errors
     ///
@@ -161,8 +194,9 @@ impl Client {
         &self,
         session: &Session,
         password: &[u8],
+        code: &[u8],
     ) -> Result<NewAuthenticator, StepError> {
-        let body = one(b"password", password);
+        let body = object(&[(b"password", password), (b"totp_code", code)]);
         let answer = self.step(session, route::NEW_AUTHENTICATOR, &body)?;
         // Kept in wiped text from the first read.
         let made: Made = serde_json::from_slice(&answer.body).map_err(|_| StepError::Lost)?;
@@ -218,14 +252,28 @@ impl Client {
     }
 }
 
-/// `{"name": "value"}`, in a buffer with room for all of it, so that it
-/// never moves and leaves a copy.
+/// `{"name": "value"}`.
 fn one(name: &[u8], value: &[u8]) -> Zeroizing<Vec<u8>> {
-    let mut body = Zeroizing::new(Vec::with_capacity(6 * (name.len() + value.len()) + 8));
+    object(&[(name, value)])
+}
+
+/// An object of texts, in a buffer with room for all of it, so that it
+/// never moves and leaves a copy. An empty value is left out.
+fn object(fields: &[(&[u8], &[u8])]) -> Zeroizing<Vec<u8>> {
+    let room: usize = fields
+        .iter()
+        .map(|(n, v)| 6 * (n.len() + v.len()) + 8)
+        .sum();
+    let mut body = Zeroizing::new(Vec::with_capacity(room + 2));
     body.push(b'{');
-    http::json_string(&mut body, name);
-    body.push(b':');
-    http::json_string(&mut body, value);
+    for (name, value) in fields.iter().filter(|(_, value)| !value.is_empty()) {
+        if body.len() > 1 {
+            body.push(b',');
+        }
+        http::json_string(&mut body, name);
+        body.push(b':');
+        http::json_string(&mut body, value);
+    }
     body.push(b'}');
     body
 }

@@ -13,12 +13,9 @@ manager: Merge, one settings panel behind the profile menu".
 
 The desk reads the engine on this computer over the host's loopback HTTP API,
 signed in with the same session the React terminal uses (see
-[The desk's link to the engine](RUST.md#the-desks-link-to-the-engine)). Settings
-only reads over the link. System was its first user: when signed in it shows
-the engine's health, order latency by broker and the audit log. Every setting
-the engine owns is still listed in the native panel, read only, marked **Set in the
-engine for now**, and is shown as waiting on the host below; System shows the
-same words when the desk is not signed in. Nothing in the native panel changes
+[The desk's link to the engine](RUST.md#the-desks-link-to-the-engine)). System was its first user: when signed in it shows
+the engine's health, order latency by broker and the audit log. The settings the
+engine owns are changed in the native panel too, once the desk is signed in. Nothing in the native panel changes
 how or whether an order is sent, and Live stays locked with no control to unlock
 it.
 
@@ -45,13 +42,13 @@ four groups:
 |---|---|---|
 | Account | Profile | Desk |
 | Account | PIN lock | Desk |
-| Account | Security | Engine, read only |
+| Account | Security | Engine, changed here |
 | Preferences | Appearance | Desk |
 | Preferences | Shortcuts | Desk |
 | Preferences | Sounds | Desk |
 | Preferences | Window | Desk |
 | Trading | Risk and safety | Desk (order gate, read only) and engine |
-| Trading | Practice | Engine, read only |
+| Trading | Practice | Engine, changed here |
 | Trading | Brokers | Engine, read from it once signed in |
 | Data and system | Data | Desk files and engine |
 | Data and system | System | Desk (graphics) and engine |
@@ -70,10 +67,10 @@ four groups:
 | Profile | Gateway connected | Merge | System: broker sessions signed in, read from the engine | Latency and observability: a small System panel |
 | Profile | Lock now | Keep | Profile and the profile menu: Lock (with a PIN) | Vault, PIN, TOTP: kept |
 | Profile | Sign out | Merge | Lock and Quit in the profile menu; System signs the desk out of the engine, and locking or quitting does too | One settings panel behind the profile menu |
-| Security | Account password | Keep | Security, read only (waiting on the host) | Vault, PIN, TOTP, workspace lock: Engine |
-| Security | 6-digit PIN change | Keep | Security, read only (waiting on the host) | Vault, PIN, TOTP: Engine |
-| Security | Authenticator (TOTP) enrolment | Keep | Security, read only (waiting on the host) | Vault, PIN, TOTP: Engine |
-| Security | Delete account | Keep | Security, read only (waiting on the host) | Vault: Engine |
+| Security | Account password | Keep | Security: changed with the password in use, and the authenticator's code when there is one | Vault, PIN, TOTP, workspace lock: Engine |
+| Security | 6-digit PIN change | Keep | Security: changed with the password | Vault, PIN, TOTP: Engine |
+| Security | Authenticator (TOTP) enrolment | Keep | Security: set up, or moved to another app or phone | Vault, PIN, TOTP: Engine |
+| Security | Delete account | Keep | Delete everything | Vault: Engine |
 | Security | IP tracking, bans, auto-ban, unban | Cut | Not rebuilt | Server hosting cut: the IP allow-list and rate-limit admin routes |
 | General | Developer features | Cut | Not rebuilt | 19-section Settings merged into one panel; nothing in the desk is hidden behind it |
 | General | Inline hints, guided tours, AI companion, reset hints, replay tour | Cut | Not rebuilt | Web front end cut; the AI companion's place is the Studio |
@@ -94,7 +91,8 @@ four groups:
 | Risk | Sync limits to the engine | Merge | Not needed: the engine is the only owner | Safety chain: Engine |
 | Risk | Position lot and order-rate references | Cut | Not rebuilt; the desk gate's own limits are shown instead | Position sizing: cut |
 | Leverage | Broker margin tiles | Cut | Not rebuilt | Leverage routes: cut |
-| Practice | Virtual capital, reset, export and import, exit price feed | Keep | Practice, read only (waiting on the host) | Practice sandbox: kept |
+| Practice | Virtual capital, reset | Keep | Practice: the money it starts with, and Start Practice again, which asks once more | Practice sandbox: kept |
+| Practice | Export and import, exit price feed | Merge | Backup carries the account; the engine's own prices drive the exits | Practice sandbox: kept |
 | AI and LLM | Providers, keys, sign-in, managed Ollama, models, skills | Merge | AI models: providers, keys and the AI of each job. Loading and training models stay in the Studio | AI Centre, LLM providers, managed Ollama: Merge, Studio |
 | Telegram | Bot token, chat ID, test message | Cut | Not rebuilt; alerts come through the desk's notices | Telegram and webhooks: cut |
 | Data paths | Fast and archive storage folders | Keep | Data: still in the terminal for now (see [Desk Data](desk-data.md)); the engine's stores and disk are read from the engine | History downloads and store: Engine, with a small Data panel in Settings |
@@ -121,23 +119,20 @@ Data, and the graphics adapter under System.
 
 ## Counts
 
-Rows in the table: 44. **Keep:** 19 (4 built or already in the desk, 2 not
+Rows in the table: 45. **Keep:** 19 (9 built or already in the desk, 2 not
 built yet, 3 read from the engine with their writes still in the terminal
-(broker accounts, datasets, tick capture), and 10 waiting on the host).
-**Merge:** 12 (11 built or no longer needed, 1 going to the Studio). **Cut:**
+(broker accounts, datasets, tick capture), and 5 waiting on the host).
+**Merge:** 13 (12 built or no longer needed, 1 going to the Studio). **Cut:**
 13, none rebuilt.
 
 ## Waiting on the host
 
-These show in the native panel with **Set in the engine for now** and no
-control until the Rust host serves them:
+These have no control in the native panel until the Rust host serves them:
 
-- Security: account password, 6-digit PIN, authenticator (TOTP), delete account.
 - Risk and safety, while the engine is on its older order routes (with the Rust
   ones on, its limits are read and changed here): daily-loss pause and hard stop, MTM stop-loss and target,
   opening risk capital, most open positions, most margin in use, largest net
   delta and vega.
-- Practice: Practice capital, reset, export and import, server price feed.
 - Brokers: connecting and signing in to broker accounts, changing rate limits and
   credential rotation. The accounts, their sign-in state, the brokers and the
   rate limits are no longer waiting: they are read from the engine once the desk
@@ -145,8 +140,6 @@ control until the Rust host serves them:
 - Data: storage folders, dataset leases, the download list and history
   downloads. Tick capture, the local price store, the recorded datasets and the
   engine's stores and disk are no longer waiting: they are read from the engine
-  once the desk is signed in (see [Desk Data](desk-data.md)), and show as "Set
-  in the engine for now" until then.
+  once the desk is signed in (see [Desk Data](desk-data.md)).
 - System's engine health and order latency are no longer waiting: they are read
-  from the engine once the desk is signed in, and show as "Set in the engine
-  for now" until then.
+  from the engine once the desk is signed in.

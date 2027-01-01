@@ -435,8 +435,11 @@ impl Playing {
                         w::FREE,
                         en_in::rupees(funds.available, 0),
                         plain,
-                        (funds.used_margin > Decimal::ZERO)
-                            .then(|| w::blocked(&en_in::rupees(funds.used_margin, 0))),
+                        Some(if funds.used_margin > Decimal::ZERO {
+                            w::blocked(&en_in::rupees(funds.used_margin, 0))
+                        } else {
+                            w::BEFORE_CHARGES.to_owned()
+                        }),
                     ),
                 ],
             },

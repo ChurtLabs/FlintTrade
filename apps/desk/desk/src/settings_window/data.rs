@@ -307,13 +307,7 @@ impl SettingsView {
             "data-later",
             w::LATER_HEADING,
             w::LATER_DETAIL,
-            &[
-                w::LATER_FOLDERS,
-                w::LATER_LEASES,
-                w::LATER_DOWNLOAD_LIST,
-                w::LATER_DOWNLOADS,
-                w::LATER_EXPIRED_CHAINS,
-            ],
+            &[w::LATER_FOLDERS, w::LATER_DOWNLOADS],
         );
     }
 

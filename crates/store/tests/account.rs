@@ -370,3 +370,34 @@ fn a_lost_or_older_sign_in_state_is_never_started_empty() {
         Err(AuthStateError::Unusable)
     ));
 }
+
+#[test]
+fn a_new_password_needs_the_old_one_and_ends_every_session() {
+    let dir = tempfile::tempdir().expect("dir");
+    let store = AccountStore::open(dir.path()).expect("open");
+    let (old, new) = (made_up(), made_up());
+    store.create(new_account(&old), NOW).expect("create");
+    let held = secret(&store);
+    let (who, epoch) = store.session_binding().expect("read").expect("bound");
+
+    assert!(!store.change_password(&new, &new, NOW).expect("wrong"));
+    assert!(matches!(
+        store.change_password(&old, &new[..7], NOW),
+        Err(AccountError::WeakPassword)
+    ));
+    assert!(store.verify_password(&old, NOW).expect("unchanged"));
+
+    assert!(store.change_password(&old, &new, NOW).expect("change"));
+    assert!(!store.verify_password(&old, NOW).expect("old"));
+    assert_eq!(
+        store.session_binding().expect("read"),
+        Some((who, epoch + 1))
+    );
+
+    // The authenticator's secret is kept, and the new password opens it
+    // after a restart.
+    let again = AccountStore::open(dir.path()).expect("open");
+    assert!(again.verify_password(&new, NOW).expect("new"));
+    assert_eq!(secret(&again), held);
+    assert!(again.verify_pin("135790", NOW).expect("the PIN stays"));
+}

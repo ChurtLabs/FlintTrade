@@ -32,7 +32,7 @@ use std::sync::Arc;
 
 use flinttrade_core::risk_notice::DATE;
 use flinttrade_store::account::{
-    NewAccount, Standing, VaultPassword, keep_vault_password, vault_open,
+    NewAccount, SHORTEST_PASSWORD, Standing, VaultPassword, keep_vault_password, vault_open,
 };
 use flinttrade_store::{AccountError, AccountStore, AuthState, AuthStateError};
 use http::{Method, StatusCode};
@@ -60,6 +60,7 @@ struct Route {
 /// The route that keeps the vault's password during setup.
 pub const SETUP_VAULT_PATH: &str = "/v1/auth/setup/vault";
 
+const SHORT_PASSWORD: &str = "The new password needs at least 8 characters.";
 const MINUTE: u32 = 60;
 const HOUR: u32 = 3600;
 
@@ -88,6 +89,7 @@ routes! {
     POST "/v1/auth/pin" "auth_pin_verify" 10 per MINUTE => unlock;
     POST "/v1/auth/live" "auth_live_confirm" 10 per MINUTE => to_live;
     POST "/v1/auth/pin/set" "auth_pin_set" 5 per MINUTE => set_pin;
+    POST "/v1/auth/password" "auth_password" 5 per MINUTE => change_password;
     POST "/v1/auth/totp/enable" "auth_totp_enable" 5 per MINUTE => confirm_authenticator;
     POST "/v1/auth/mode" "auth_mode_switch" 10 per MINUTE => to_practice;
     POST "/v1/auth/logout" "auth_logout" 10 per MINUTE => logout;
@@ -431,7 +433,7 @@ impl SignIn {
 
     fn reset(&self, request: &Request, now: f64) -> Answer {
         let password = text(&request.json_object(), "password");
-        let enrolled = self.may_recover(request, now)?;
+        let enrolled = self.may_recover(request, now, false)?;
         if !password.is_empty() {
             // With an authenticator the password was already checked.
             if !enrolled && !self.password_is_right(&password, now)? {
@@ -453,7 +455,9 @@ impl SignIn {
 
     fn replace_authenticator(&self, request: &Request, now: f64) -> Answer {
         let password = text(&request.json_object(), "password");
-        self.may_recover(request, now)?;
+        // Whoever lost the phone signed in with a backup code and has no
+        // other way to a new authenticator than another of them.
+        self.may_recover(request, now, true)?;
         if password.is_empty() {
             return refuse(StatusCode::BAD_REQUEST, "Password required to reset 2FA.");
         }
@@ -575,6 +579,52 @@ impl SignIn {
             }
             Err(error) => Err(unavailable(&error)),
         }
+    }
+
+    /// Every session ends with the old password, and the one that asked gets
+    /// another in its place, in the same mode.
+    fn change_password(&self, request: &Request, now: f64) -> Answer {
+        let mut claims = self.session(
+            request,
+            "Changing the password requires an active session. Sign in first.",
+            "Session expired. Sign in, then change the password.",
+            "Changing the password requires a full login session.",
+        )?;
+        let body = request.json_object();
+        let (password, new) = (text(&body, "password"), text(&body, "new_password"));
+        if password.is_empty() || new.is_empty() {
+            return refuse(
+                StatusCode::BAD_REQUEST,
+                "password and new_password are required.",
+            );
+        }
+        if self.standing(now)?.is_locked {
+            return refuse(StatusCode::LOCKED, LOCKED_FOR_NOW);
+        }
+        // Before a backup code is spent on it.
+        if new.chars().count() < SHORTEST_PASSWORD {
+            return refuse(StatusCode::BAD_REQUEST, SHORT_PASSWORD);
+        }
+        // The code of an authenticator in use is asked for too.
+        self.may_recover(request, now, true)?;
+        match self.accounts.change_password(&password, &new, now) {
+            Ok(true) => {}
+            Ok(false) => return refuse(StatusCode::UNAUTHORIZED, WRONG_PASSWORD),
+            Err(AccountError::WeakPassword) => {
+                return refuse(StatusCode::BAD_REQUEST, SHORT_PASSWORD);
+            }
+            Err(error) => return Err(unavailable(&error)),
+        }
+        bind(&mut claims, self.binding()?);
+        let mode = claim(&claims, "mode").to_owned();
+        let live = claims.get("live_mode_unlocked") == Some(&Value::Bool(true));
+        self.replace_session(
+            &claims,
+            &mode,
+            live,
+            now,
+            "The password was changed. Sign in again with the new one.",
+        )
     }
 
     fn confirm_authenticator(&self, request: &Request, now: f64) -> Answer {
@@ -728,8 +778,14 @@ impl SignIn {
 
     /// Whether the account may be reset or given a new authenticator: from a
     /// session, and once an authenticator is enrolled with the password and
-    /// its current code too. Answers whether one is enrolled.
-    fn may_recover(&self, request: &Request, now: f64) -> Result<bool, Box<Response>> {
+    /// its current code too, or a backup code where `backup` allows one.
+    /// Answers whether one is enrolled.
+    fn may_recover(
+        &self,
+        request: &Request,
+        now: f64,
+        backup: bool,
+    ) -> Result<bool, Box<Response>> {
         let standing = self.standing(now)?;
         if !standing.is_setup {
             return Ok(false);
@@ -777,6 +833,7 @@ impl SignIn {
         if !self
             .accounts
             .verify_code(&code, now)
+            .and_then(|right| Ok(right || (backup && self.accounts.spend_backup_code(&code)?)))
             .map_err(|e| unavailable(&e))?
         {
             self.count_failure(now)?;
@@ -855,7 +912,7 @@ impl SignIn {
         Err(Box::new(Response::coded(
             StatusCode::CONFLICT,
             "pin_not_set",
-            "No PIN is set for this account. The optional PIN was skipped at setup. Create one in Settings → Security (POST /v1/auth/pin/set), then retry.",
+            "No PIN is set for this account. The optional PIN was skipped at setup. Create one in Settings → Security, then retry.",
         )))
     }
 

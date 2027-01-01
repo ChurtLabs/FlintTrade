@@ -350,6 +350,29 @@ impl EngineLink {
         signed: Option<bool>,
         cx: &mut Context<'_, Self>,
     ) {
+        self.replace_session(cx, move |client, session| match &pin {
+            Some(pin) => client.go_live(session, pin, signed),
+            None => client.go_practice(session),
+        });
+    }
+
+    /// Changes the account's password. Every session ends with the old one,
+    /// and the answer's takes this one's place, as [`Self::step`]'s does.
+    pub fn change_password(
+        &mut self,
+        [password, code, new]: [Zeroizing<Vec<u8>>; 3],
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.replace_session(cx, move |client, session| {
+            client.change_password(session, &password, &code, &new)
+        });
+    }
+
+    fn replace_session(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+        ask: impl FnOnce(&Client, &Session) -> Result<Session, StepError> + Send + 'static,
+    ) {
         let Some(reader) = self.reader().filter(|_| self.stepping.is_none()) else {
             return;
         };
@@ -357,12 +380,9 @@ impl EngineLink {
         // A read on its way was made with the session that ends.
         self.busy = None;
         let generation = self.generation;
-        let job = cx.background_executor().spawn(async move {
-            match &pin {
-                Some(pin) => reader.client.go_live(&reader.session, pin, signed),
-                None => reader.client.go_practice(&reader.session),
-            }
-        });
+        let job = cx
+            .background_executor()
+            .spawn(async move { ask(&reader.client, &reader.session) });
         self.stepping = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
@@ -393,12 +413,12 @@ impl EngineLink {
         }
         match result {
             Ok(session) => {
-                logbook::note("engine: the session changed its mode");
+                logbook::note("engine: another session took this one's place");
                 self.generation += 1;
                 self.session = Some(Arc::new(session));
             }
             Err(error) => {
-                logbook::note(&format!("engine: the mode was not changed: {error:?}"));
+                logbook::note(&format!("engine: the session was not replaced: {error:?}"));
                 if matches!(error, StepError::SessionEnded | StepError::Lost) {
                     self.forget(LinkState::SessionEnded);
                 }

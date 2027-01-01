@@ -802,7 +802,7 @@ mod tests {
         assert_eq!(json["shows"], "map");
         assert_eq!(serde_json::from_value::<Heatmap>(json).unwrap(), heat);
         let none = Heatmap::NoData {
-            heading: "No market data. Connect a broker.".into(),
+            heading: "No market data yet.".into(),
             detail: String::new(),
         };
         let json = serde_json::to_value(&none).unwrap();

@@ -52,7 +52,7 @@ tar = { version = "0.4.47", default-features = false, optional = true }
 # Reads a passphrase without showing it.
 rpassword = { version = "8.0.0", optional = true }
 # The operating system's random numbers for salts, IVs and vault identities.
-getrandom = "0.4.4"
+getrandom = { version = "0.4.4", features = ["std"] }
 hmac = "0.13.0"
 pbkdf2 = { version = "0.13.0", default-features = false, features = ["hmac"] }
 # bundled: the same SQLite on every platform, built from source. backup: the

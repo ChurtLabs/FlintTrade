@@ -207,17 +207,7 @@ impl Form {
                 self.buttons(b, asked, press::MAKE, w::MAKE, w::MAKING, ready);
             }
             Step::Code(new) => {
-                b.heading("key", w::KEY, None);
-                figures(b, "key-value", &in_fours(&new.key));
-                b.quiet("key-detail", w::KEY_DETAIL);
-                if !new.backup_codes.is_empty() {
-                    b.heading("backup", w::BACKUP_CODES, None);
-                    let codes: Vec<&str> = new.backup_codes.iter().map(|c| c.as_str()).collect();
-                    for (row, pair) in codes.chunks(3).enumerate() {
-                        figures(b, &format!("backup-{row}"), &pair.join("    "));
-                    }
-                    b.quiet("backup-detail", w::BACKUP_CODES_DETAIL);
-                }
+                draw_new(b, new);
                 b.field(press::CODE, secret_box(w::CODE, self.reset, press::CONFIRM));
                 let ready = !self.code.is_empty();
                 self.buttons(b, asked, press::CONFIRM, w::CONFIRM, w::CONFIRMING, ready);
@@ -416,6 +406,21 @@ fn in_fours(key: &str) -> String {
         .join(" ")
 }
 
+/// A new authenticator's key and backup codes, shown this once.
+pub fn draw_new(b: &mut Builder, new: &NewAuthenticator) {
+    b.heading("key", w::KEY, None);
+    figures(b, "key-value", &in_fours(&new.key));
+    b.quiet("key-detail", w::KEY_DETAIL);
+    if !new.backup_codes.is_empty() {
+        b.heading("backup", w::BACKUP_CODES, None);
+        let codes: Vec<&str> = new.backup_codes.iter().map(|c| c.as_str()).collect();
+        for (row, pair) in codes.chunks(3).enumerate() {
+            figures(b, &format!("backup-{row}"), &pair.join("    "));
+        }
+        b.quiet("backup-detail", w::BACKUP_CODES_DETAIL);
+    }
+}
+
 /// Letters and digits to copy by eye.
 fn figures(b: &mut Builder, id: &str, text: &str) {
     b.add(
@@ -584,7 +589,7 @@ impl GoLiveView {
             } else {
                 reader
                     .client
-                    .new_authenticator(&reader.session, &typed)
+                    .new_authenticator(&reader.session, &typed, b"")
                     .map(Some)
             }
         });

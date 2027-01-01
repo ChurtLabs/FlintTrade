@@ -108,7 +108,7 @@ fn a_widget_from_the_menu_says_that_there_is_no_market_data() {
     app.wait_for(&row).expect("the widget is in the menu");
     app.press(&row).expect("the row can be pressed");
     app.wait_for("id:tab-w1").expect("the widget opens");
-    assert!(app.shows("No market data. Connect a broker."));
+    assert!(app.shows("No market data yet."));
 }
 
 #[test]

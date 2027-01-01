@@ -30,7 +30,7 @@ belongs to it is Later and nothing of it is built here.
 Settings > Data, under Data and system, next to System and Brokers. The
 section already listed the desk's own files; the engine's half now sits under
 them. Without a session it shows the empty state the Journal and Brokers use,
-with the settings the engine holds listed as set in the engine for now.
+with the settings the engine holds listed as kept by the engine while signed out.
 
 ## Where the data comes from
 

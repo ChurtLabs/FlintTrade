@@ -129,6 +129,12 @@ fn practice_limits_and_the_kill_switch_work_with_no_python() {
     assert_eq!(status, 200, "{limits}");
     let (status, funds) = as_owner("GET /v1/sandbox/funds", &Value::Null);
     assert_eq!(status, 200, "{funds}");
+    let (status, money) = as_owner(
+        "POST /v1/sandbox/config",
+        &json!({"starting_capital": "250000"}),
+    );
+    assert_eq!(status, 200, "{money}");
+    assert_eq!(money["data"]["current"], "250000", "{money}");
     // Checked here: no broker is connected, so there is no price for it.
     let order = json!({"symbol": "RELIANCE", "exchange": "NSE", "action": "BUY",
         "quantity": 1, "product": "MIS", "order_type": "MARKET"});
