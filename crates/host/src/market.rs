@@ -5,7 +5,8 @@
 //! - `GET /api/v1/prices/market`: live from Upstox with the token of an
 //!   account that is signed in, or else the last day's close from NSE's file
 //! - `GET /api/v1/prices/funds`: the funds' buying and selling of shares a
-//!   day from Upstox, and the open contracts a day from NSE
+//!   day from Upstox, and the open contracts a day from NSE. The days are
+//!   saved, since Upstox gives only the last ones
 //! - `GET /api/v1/prices/news?shares=ITC,INFY`: Upstox's news of NSE shares
 //!
 //! All are reads, and a part that could not be had is named and never given
@@ -14,7 +15,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::future::Future;
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use flinttrade_core::Decimal;
@@ -24,6 +25,7 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_engine::Response as Answer;
 use flinttrade_engine::market::Exchange;
 use flinttrade_feed::subscribe::key_for;
+use flinttrade_store::fund_days::{DB_NAME, Days, Fund, FundDays, FundDaysError, Traded};
 use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 use serde_json::{Value, json};
@@ -85,6 +87,8 @@ const MADE_FROM: Time = time!(17:00);
 const AGAIN: Duration = Duration::minutes(30);
 /// How many days of the funds' buying and selling are asked for.
 const FUND_DAYS: Duration = Duration::days(45);
+/// How many of the saved days are given.
+const SAVED_DAYS: Duration = Duration::days(366);
 /// The most shares Upstox gives news of in one ask.
 const NEWS_SHARES: usize = 30;
 /// The most bytes read of Upstox's news, and of the rest.
@@ -125,15 +129,6 @@ struct Close {
     missing: Vec<&'static str>,
 }
 
-/// What foreign and Indian funds did with shares, by day.
-type Cash = BTreeMap<Date, [Option<Traded>; 2]>;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Traded {
-    bought: Decimal,
-    sold: Decimal,
-}
-
 struct Shared {
     upstox: Upstox,
     scan: ScanRoutes,
@@ -143,7 +138,9 @@ struct Shared {
     signed_in: SignedIn,
     close: tokio::sync::Mutex<Kept<Close>>,
     open: tokio::sync::Mutex<Kept<Vec<Held>>>,
-    cash: tokio::sync::Mutex<Option<(IstDateTime, Arc<Cash>)>>,
+    cash: tokio::sync::Mutex<Option<(IstDateTime, Arc<Days>)>>,
+    /// Where the funds' days are saved.
+    saved: PathBuf,
 }
 
 /// The routes.
@@ -181,6 +178,7 @@ impl MarketRoutes {
             close: tokio::sync::Mutex::default(),
             open: tokio::sync::Mutex::default(),
             cash: tokio::sync::Mutex::default(),
+            saved: root.join(DB_NAME),
         })))
     }
 
@@ -188,6 +186,31 @@ impl MarketRoutes {
     #[must_use]
     pub fn serves(method: &Method, path: &str) -> bool {
         method == Method::GET && [MARKET_PATH, FUNDS_PATH, NEWS_PATH].contains(&path)
+    }
+
+    /// Saves each day of the funds in the evening, whether or not anybody
+    /// looks. Runs until it is dropped.
+    pub async fn keep_funds(self) {
+        let mut every = tokio::time::interval(AGAIN.unsigned_abs());
+        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            every.tick().await;
+            self.save_funds().await;
+        }
+    }
+
+    /// Saves what the funds did, unless the newest day is there already or
+    /// nobody is signed in to Upstox.
+    pub async fn save_funds(&self) {
+        let Some(newest) = days_back(self.0.clock.now()).next() else {
+            return;
+        };
+        let saved = self.0.saved(newest).await;
+        if !matches!(saved.get(&newest), Some([Some(_), Some(_)])) {
+            // Without an account, or while Upstox can't be had, a later
+            // evening's ask brings the day too.
+            let _ = self.0.cash().await;
+        }
     }
 
     /// Answers one of the routes for a client at `peer`.
@@ -421,11 +444,16 @@ impl Shared {
             })
         });
         drop(kept);
-        let (days, missing) = match cash {
+        let (fresh, missing) = match cash {
             Ok(days) => (Some(days), None),
             Err(fault) => (None, Some(why(fault))),
         };
-        let days = days.map(|days| {
+        let mut days = self.saved(self.clock.now().date() - SAVED_DAYS).await;
+        // Should the computer's disk refuse, the days just read still show.
+        if let Some(fresh) = &fresh {
+            days.extend(fresh.iter().map(|(day, of)| (*day, *of)));
+        }
+        let days = (fresh.is_some() || !days.is_empty()).then(|| {
             let of = |traded: Option<Traded>| {
                 traded.map(|of| {
                     json!({
@@ -445,8 +473,35 @@ impl Shared {
         success(&json!({"unit": "crore", "days": days, "why_no_days": missing, "open": open}))
     }
 
-    /// What the funds did with shares, a day.
-    async fn cash(&self) -> Result<Arc<Cash>, Fault> {
+    /// The saved days from `from` on; none when the disk refuses.
+    async fn saved(&self, from: Date) -> Days {
+        let now = self.clock.now();
+        self.with_saved(move |store| store.since(from, now))
+            .await
+            .unwrap_or_default()
+    }
+
+    async fn with_saved<T: Send + 'static>(
+        &self,
+        act: impl FnOnce(&mut FundDays) -> Result<T, FundDaysError> + Send + 'static,
+    ) -> Option<T> {
+        let path = self.saved.clone();
+        let done = tokio::task::spawn_blocking(move || act(&mut FundDays::open(&path)?)).await;
+        match done {
+            Ok(Ok(found)) => Some(found),
+            Ok(Err(error)) => {
+                eprintln!(
+                    "flinttrade-host: what the funds did could not be saved or read: {error}"
+                );
+                None
+            }
+            Err(_) => None,
+        }
+    }
+
+    /// What the funds did with shares, a day, as Upstox says now. What is
+    /// new is saved.
+    async fn cash(&self) -> Result<Arc<Days>, Fault> {
         let mut held = self.cash.lock().await;
         let now = self.clock.now();
         if let Some((at, cash)) = held.as_ref()
@@ -456,7 +511,7 @@ impl Shared {
         }
         let token = self.upstox.token()?;
         let from = now.date() - FUND_DAYS;
-        let mut cash = Cash::new();
+        let mut cash = Days::new();
         for (at, who) in ["fii", "dii"].into_iter().enumerate() {
             let path = format!("/v2/market/{who}?data_type=NSE_EQ%7CCASH&interval=1D&from={from}");
             let answer = self.upstox.get(&path, &token, ANSWER_LIMIT).await?;
@@ -466,6 +521,16 @@ impl Shared {
         }
         // A day still to come is a fault.
         cash.retain(|day, _| *day <= now.date());
+        let figures: Vec<_> = cash
+            .iter()
+            .flat_map(|(day, [foreign, indian])| {
+                [(Fund::Foreign, foreign), (Fund::Indian, indian)]
+                    .into_iter()
+                    .filter_map(|(fund, traded)| Some((*day, fund, (*traded)?)))
+            })
+            .collect();
+        self.with_saved(move |store| store.keep(&figures, now))
+            .await;
         let cash = Arc::new(cash);
         *held = Some((now, Arc::clone(&cash)));
         Ok(cash)

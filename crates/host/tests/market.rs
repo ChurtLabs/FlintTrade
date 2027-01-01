@@ -21,6 +21,7 @@ use flinttrade_host::nse_days::DailyRoutes;
 use flinttrade_host::prices::hub::Clock;
 use flinttrade_host::scan::ScanRoutes;
 use flinttrade_host::{Host, bind_loopback};
+use flinttrade_store::fund_days::{self, Fund, FundDays};
 use serde_json::{Value, json};
 use support::send;
 use support::session::{session, signed_in_workspace};
@@ -122,7 +123,8 @@ struct Running {
     addr: SocketAddr,
     outside: Arc<Outside>,
     rig: Rig,
-    _dir: tempfile::TempDir,
+    routes: MarketRoutes,
+    dir: tempfile::TempDir,
     _shutdown: watch::Sender<bool>,
 }
 
@@ -223,13 +225,14 @@ async fn host(shares: usize) -> Running {
         .expect("bind");
     let addr = listener.local_addr().expect("addr");
     let (shutdown, receiver) = watch::channel(false);
-    let host = Host::new(None, SocketAddr::from(([127, 0, 0, 1], 9))).with_market(routes);
+    let host = Host::new(None, SocketAddr::from(([127, 0, 0, 1], 9))).with_market(routes.clone());
     tokio::spawn(host.serve(listener, receiver));
     Running {
         addr,
         outside,
         rig,
-        _dir: dir,
+        routes,
+        dir,
         _shutdown: shutdown,
     }
 }
@@ -387,6 +390,80 @@ async fn the_funds_are_given_by_day_with_the_open_contracts() {
     let asked = host.outside.asked("/v2/market/");
     assert_eq!(asked.len(), 2);
     assert!(asked[0].ends_with("?data_type=NSE_EQ%7CCASH&interval=1D&from=2026-11-15"));
+}
+
+impl Running {
+    /// What Upstox says the funds did on `day`, in rupees.
+    fn funds_did(&self, day: Date, foreign: (f64, f64), indian: (f64, f64)) {
+        let mut answers = self.outside.answers.lock().expect("answers");
+        for (path, (buy, sell)) in [("/v2/market/fii?", foreign), ("/v2/market/dii?", indian)] {
+            let row = json!({"time_stamp": IstDateTime::new(day, time!(0:00)).unix_millis(),
+                "buy_amount": buy, "sell_amount": sell});
+            let answer = json!({"status": "success", "data": {"NSE_EQ|CASH": [row]}});
+            answers.insert(path, answer);
+        }
+    }
+
+    fn saved(&self) -> FundDays {
+        FundDays::open(&self.dir.path().join(fund_days::DB_NAME)).expect("open")
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_saved_days_are_given_with_no_account_and_with_the_new_ones() {
+    let host = host(1).await;
+    let old = fund_days::Traded {
+        bought: 9000.into(),
+        sold: 8000.into(),
+    };
+    let seen = IstDateTime::new(date!(2026 - 9 - 1), time!(19:00));
+    host.saved()
+        .keep(&[(date!(2026 - 9 - 1), Fund::Foreign, old)], seen)
+        .expect("keep");
+    let old = json!({"day": "2026-09-01",
+        "foreign": {"bought": "9000", "sold": "8000", "net": "1000"}, "indian": null});
+    let (_, answer) = host.get("funds").await;
+    assert_eq!(answer["data"]["days"], json!([old]));
+    assert_eq!(answer["data"]["why_no_days"], "sign_in");
+
+    host.sign_in().await;
+    host.funds_did(date!(2026 - 12 - 29), (1e11, 1.2e11), (1.5e11, 1.1e11));
+    let (_, answer) = host.get("funds").await;
+    assert_eq!(answer["data"]["why_no_days"], Value::Null);
+    assert_eq!(answer["data"]["days"][0]["day"], "2026-12-29");
+    assert_eq!(answer["data"]["days"][1], old);
+    // And they were saved.
+    let now = IstDateTime::new(TODAY, time!(10:30));
+    let saved = host.saved().since(date!(2026 - 12 - 1), now).expect("read");
+    assert_eq!(saved.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_evening_saves_the_day_once_with_no_screen_open() {
+    let host = host(1).await;
+    host.rig.clock.set(IstDateTime::new(TODAY, time!(18:30)));
+    // Nobody is signed in: nothing is asked, and nothing breaks.
+    host.routes.save_funds().await;
+    assert_eq!(host.outside.asked("/v2/"), Vec::<String>::new());
+
+    host.sign_in().await;
+    // Upstox has only the day before yet.
+    host.funds_did(date!(2026 - 12 - 29), (1e11, 1.2e11), (1.5e11, 1.1e11));
+    host.routes.save_funds().await;
+    assert_eq!(host.outside.asked("/v2/").len(), 2);
+    host.rig.clock.set(IstDateTime::new(TODAY, time!(19:30)));
+    host.funds_did(TODAY, (1e11, 1.3e11), (1.5e11, 1.1e11));
+    host.routes.save_funds().await;
+    assert_eq!(host.outside.asked("/v2/").len(), 2);
+    // The day is in, so it is not asked for again.
+    host.rig.clock.set(IstDateTime::new(TODAY, time!(20:30)));
+    host.routes.save_funds().await;
+    assert_eq!(host.outside.asked("/v2/"), Vec::<String>::new());
+
+    let now = IstDateTime::new(TODAY, time!(21:00));
+    let saved = host.saved().since(date!(2026 - 12 - 1), now).expect("read");
+    let days: Vec<_> = saved.into_keys().collect();
+    assert_eq!(days, [date!(2026 - 12 - 29), TODAY]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
