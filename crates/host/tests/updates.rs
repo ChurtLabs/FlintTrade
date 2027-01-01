@@ -33,6 +33,7 @@ impl Computer {
             .with_updates(UpdateRoutes::new(
                 &workspace,
                 flinttrade_host::updates::start_rules(&workspace),
+                flinttrade_host::updates::safety_notices(&workspace),
             ));
         let (shutdown, receiver) = watch::channel(false);
         tokio::spawn(host.serve(listener, receiver));
@@ -84,6 +85,7 @@ async fn it_says_where_things_stand_and_asks_before_it_installs() {
         "{body}"
     );
     assert_eq!(body["data"]["rules"]["from_next_start"], Value::Null);
+    assert_eq!(body["data"]["safety_notices"], json!([]));
 
     let off = json!({"look": false});
     let (_, body) = computer.ask("POST", "/v1/updates/settings", &off).await;

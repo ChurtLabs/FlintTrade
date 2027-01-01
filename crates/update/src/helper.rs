@@ -90,6 +90,20 @@ struct Work<'a> {
 
 type Step<T> = Result<T, String>;
 
+/// Why the new version is not there.
+enum Failed {
+    /// The old version is still installed, whole.
+    Untouched(String),
+    /// The old version has to be put back.
+    PartWay(String),
+}
+
+impl From<String> for Failed {
+    fn from(why: String) -> Self {
+        Self::PartWay(why)
+    }
+}
+
 impl Work<'_> {
     fn run(&mut self) -> (Outcome, Option<String>) {
         let lease = match self.lease("FlintTrade did not close") {
@@ -101,8 +115,13 @@ impl Work<'_> {
             let _ = self.machine.open();
             return (Outcome::Unchanged, Some(why));
         }
-        let Err(why) = self.install_new() else {
-            return (Outcome::Done, None);
+        let why = match self.install_new() {
+            Ok(()) => return (Outcome::Done, None),
+            Err(Failed::Untouched(why)) => {
+                let _ = self.machine.open();
+                return (Outcome::Unchanged, Some(why));
+            }
+            Err(Failed::PartWay(why)) => why,
         };
         match self.undo() {
             Ok(()) => (Outcome::PutBack, Some(why)),
@@ -135,11 +154,18 @@ impl Work<'_> {
         self.stage(Stage::Installing)
     }
 
-    fn install_new(&mut self) -> Step<()> {
+    fn install_new(&mut self) -> Result<(), Failed> {
         let installer = self.installer(&self.job.to)?;
         self.machine
             .install(&installer, &self.job.to.sha256)
-            .map_err(text)?;
+            .map_err(|failed| {
+                let why = text(failed.error);
+                if failed.changed {
+                    Failed::PartWay(why)
+                } else {
+                    Failed::Untouched(why)
+                }
+            })?;
         if let Some(name) = self.job.older_files.clone() {
             let lease = self.lease("the workspace is in use")?;
             older_files(&lease, &name)?;
@@ -187,7 +213,7 @@ impl Work<'_> {
         let installer = self.installer(&self.job.from)?;
         self.machine
             .install(&installer, &self.job.from.sha256)
-            .map_err(text)?;
+            .map_err(|failed| text(failed.error))?;
         self.start(&self.job.from.version.clone())
     }
 

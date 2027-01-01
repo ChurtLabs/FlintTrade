@@ -2923,6 +2923,10 @@ fn backups_updates_and_reports_are_read_and_acted_on() {
         told(404, r#"{"status":"error","message":"Not found"}"#),
         told(502, "<html>"),
         told(401, r#"{"status":"error","message":"Sign in first."}"#),
+        told(
+            401,
+            r#"{"status":"error","code":"pin_wrong","message":"Not changed. Wrong PIN."}"#,
+        ),
     ]);
     let client = fake.client();
     let session = recorded_session();
@@ -2957,6 +2961,10 @@ fn backups_updates_and_reports_are_read_and_acted_on() {
     assert_eq!(ask(Part::Backup, None), Ok(Local::NotThere));
     assert_eq!(ask(Part::Backup, None), Err(LinkError::NotRunning));
     assert_eq!(ask(Part::Backup, None), Err(LinkError::SessionEnded));
+    assert_eq!(
+        ask(Part::Erase, Some(act("start"))),
+        refused(Some("pin_wrong"), "Not changed. Wrong PIN.")
+    );
 
     let (seen, _) = fake.finish();
     assert!(seen[0].starts_with("GET /v1/reports "));

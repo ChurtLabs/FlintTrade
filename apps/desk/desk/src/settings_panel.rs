@@ -125,6 +125,8 @@ pub enum Section {
     Reports,
     /// The log file.
     Logs,
+    /// Deleting all FlintTrade keeps.
+    Erase,
     /// The version, the licence and the credits.
     About,
 }
@@ -132,7 +134,7 @@ pub enum Section {
 impl Section {
     /// Every section, in list order: grouped, the groups in [`Group::ALL`]
     /// order.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Profile,
         Self::PinLock,
         Self::Security,
@@ -150,6 +152,7 @@ impl Section {
         Self::Updates,
         Self::Reports,
         Self::Logs,
+        Self::Erase,
         Self::About,
     ];
 
@@ -177,6 +180,7 @@ impl Section {
             Self::Updates => words::upkeep::UPDATES,
             Self::Reports => words::upkeep::REPORTS,
             Self::Logs => desk::LOGS,
+            Self::Erase => words::upkeep::ERASE,
             Self::About => w::ABOUT,
         }
     }
@@ -194,6 +198,7 @@ impl Section {
             | Self::Updates
             | Self::Reports
             | Self::Logs
+            | Self::Erase
             | Self::About => Group::System,
         }
     }
@@ -213,7 +218,8 @@ impl Section {
             | Self::System
             | Self::Backup
             | Self::Updates
-            | Self::Reports => Owner::Engine,
+            | Self::Reports
+            | Self::Erase => Owner::Engine,
             Self::Profile
             | Self::PinLock
             | Self::Appearance
@@ -273,6 +279,7 @@ impl Section {
             | Self::Updates
             | Self::Reports
             | Self::Logs
+            | Self::Erase
             | Self::About => &[],
         }
     }
@@ -524,7 +531,11 @@ mod tests {
                 Owner::Engine
                     if matches!(
                         section,
-                        Section::Models | Section::Backup | Section::Updates | Section::Reports
+                        Section::Models
+                            | Section::Backup
+                            | Section::Updates
+                            | Section::Reports
+                            | Section::Erase
                     ) =>
                 {
                     assert!(section.engine_settings().is_empty(), "{section:?}");

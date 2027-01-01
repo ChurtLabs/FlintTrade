@@ -17,10 +17,13 @@
 //!
 //! The order rules and charges change more often than FlintTrade does, so
 //! [`rules`] brings newer tables of them on their own, with the same proof.
+//! [`notices`] brings warnings about a version that is not safe to use.
 
 pub mod helper;
 pub mod machine;
+pub mod notices;
 pub mod proof;
+mod published;
 mod release;
 pub mod rules;
 mod state;

@@ -37,6 +37,22 @@ fn beside(desk: &Path) -> Option<PathBuf> {
     program.is_file().then_some(program)
 }
 
+/// Has `program` put back the backup that waits for this start, and waits until it has. This goes before the desk reads or opens anything
+/// of its own: a restore brings back the PIN and the layouts too, and Windows
+/// replaces no file that is open.
+pub fn finish_restore(program: &Path, workspace: Option<&Path>, logs: &Path) {
+    let done = new_log(logs).and_then(|log| {
+        command(program, workspace, &log)?
+            .arg("--finish-restore")
+            .stdin(Stdio::null())
+            .status()
+    });
+    logbook::note(&match done {
+        Ok(ended) => format!("engine: looked after the backup that waited ({ended})"),
+        Err(e) => format!("engine: cannot put the backup back ({e})"),
+    });
+}
+
 /// Starts `program` to answer at `address`, on `workspace` when the desk was
 /// given one. Its log goes in `logs`, with the last start's kept beside it.
 ///
@@ -49,19 +65,28 @@ pub fn start(
     workspace: Option<&Path>,
     logs: &Path,
 ) -> io::Result<OwnEngine> {
+    command(program, workspace, &new_log(logs)?)?
+        .args(["--listen", &address.socket().to_string()])
+        .arg("--stop-with-stdin")
+        .stdin(Stdio::piped())
+        .spawn()
+        .map(|child| OwnEngine { _child: child })
+}
+
+/// The engine's log, empty, with the last one kept beside it.
+fn new_log(logs: &Path) -> io::Result<File> {
     fs::create_dir_all(logs)?;
     let log = logs.join(LOG_FILE);
     if log.exists() {
         fs::rename(&log, logbook::rotated_path(&log))?;
     }
-    let out = File::create(&log)?;
+    File::create(&log)
+}
+
+/// `program` on `workspace`, writing to `log`.
+fn command(program: &Path, workspace: Option<&Path>, log: &File) -> io::Result<Command> {
     let mut command = Command::new(program);
-    command
-        .args(["--listen", &address.socket().to_string()])
-        .arg("--stop-with-stdin")
-        .stdin(Stdio::piped())
-        .stderr(out.try_clone()?)
-        .stdout(out);
+    command.stderr(log.try_clone()?).stdout(log.try_clone()?);
     if let Some(workspace) = workspace {
         command.env("FLINTTRADE_WORKSPACE_DIR", workspace);
     }
@@ -71,7 +96,7 @@ pub fn start(
         // CREATE_NO_WINDOW: no console window opens beside the desk.
         command.creation_flags(0x0800_0000);
     }
-    command.spawn().map(|child| OwnEngine { _child: child })
+    Ok(command)
 }
 
 #[cfg(test)]
@@ -115,6 +140,13 @@ mod tests {
             );
         }
         assert!(logbook::rotated_path(&log).exists());
+
+        // This one is over when the call returns.
+        finish_restore(&program, Some(Path::new("/w")), &dir);
+        assert_eq!(
+            fs::read_to_string(&log).expect("log"),
+            "--finish-restore at /w\nended\n"
+        );
         fs::remove_dir_all(&dir).expect("clear");
     }
 }

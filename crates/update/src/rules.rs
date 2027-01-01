@@ -9,34 +9,23 @@
 //! When anything is wrong the built-in tables stay.
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use flinttrade_core::orders::rule_files::{Published, RuleFiles, built_in_number};
-use flinttrade_core::repository;
 use flinttrade_store::Workspace;
-use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest as _, Sha256};
 use time::OffsetDateTime;
 
-use crate::helper;
-use crate::proof::{self, Source};
+use crate::published;
 use crate::state;
-use crate::updates::{EVERY, MOST_TEXT, client, make_dir, read_all};
+use crate::updates::{EVERY, make_dir};
 
 /// The branch the workflow puts the newest set on.
 const BRANCH: &str = "rule-files";
 const PACK: &str = "rules.json";
 const PROOF: &str = "rules.sigstore.json";
 
-/// The only place a set may come from.
-fn made_by() -> Source<'static> {
-    Source {
-        repository: repository::id(),
-        workflow: ".github/workflows/rule-files.yml",
-        git_ref: "refs/heads/main",
-    }
-}
+/// The only workflow that may make a set.
+const WORKFLOW: &str = ".github/workflows/rule-files.yml";
 
 /// Newer rules and charges could not be fetched or used.
 #[derive(Debug, thiserror::Error)]
@@ -203,14 +192,8 @@ impl RuleUpdates {
 /// Whether the second text proves the first.
 type Proved = fn(&str, &str) -> bool;
 
-/// The keys are the ones this version was built with, at the start as well as
-/// after a download, so that a set is never kept that the next start refuses.
 fn proved(pack: &str, bundle: &str) -> bool {
-    let mut hasher = Sha256::new();
-    hasher.update(pack);
-    proof::built_in_keys()
-        .and_then(|keys| proof::check(&keys, bundle, &helper::hex(hasher), made_by()))
-        .is_ok()
+    published::proved(pack, bundle, WORKFLOW)
 }
 
 fn usable(pack: &str, bundle: &str, proved: Proved) -> Result<(u32, RuleFiles)> {
@@ -234,38 +217,16 @@ fn number_of(pack: &str) -> u32 {
     serde_json::from_str::<Number>(pack).map_or(u32::MAX, |set| set.number)
 }
 
-/// One published file, or `None` when nothing is published.
 async fn fetch(name: &str) -> Result<Option<String>> {
-    let failed = |error: String| RulesError::Fetch(error);
-    let answer = client(Duration::from_secs(60))
-        .map_err(|error| failed(error.to_string()))?
-        .get(format!(
-            "https://raw.githubusercontent.com/{}/{BRANCH}/{name}",
-            repository::slug()
-        ))
-        .send()
+    published::fetch(BRANCH, name)
         .await
-        .map_err(|error| failed(error.to_string()))?;
-    if answer.status() == StatusCode::NOT_FOUND {
-        return Ok(None);
-    }
-    let answer = answer
-        .error_for_status()
-        .map_err(|error| failed(error.to_string()))?;
-    let mut body = Vec::new();
-    read_all(answer, MOST_TEXT, |part| {
-        body.extend_from_slice(part);
-        Ok(())
-    })
-    .await
-    .map_err(|error| failed(error.to_string()))?;
-    String::from_utf8(body)
-        .map(Some)
-        .map_err(|error| failed(error.to_string()))
+        .map_err(RulesError::Fetch)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use flinttrade_core::orders::rule_files::{NAMES, built_in};
     use serde_json::json;
     use time::macros::datetime;

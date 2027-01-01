@@ -312,6 +312,8 @@ pub mod route {
     pub const PRICE_ALERT_REMOVE: &str = "/api/v1/price-alerts/remove";
     /// New versions of FlintTrade, as [`BACKUPS`].
     pub const UPDATES: &str = "/v1/updates";
+    /// What "Delete everything" deletes, as [`BACKUPS`].
+    pub const ERASE: &str = "/v1/erase";
     /// Problem and crash reports, as [`BACKUPS`].
     pub const REPORTS: &str = "/v1/reports";
     /// This computer's internet address, and the ones registered with brokers.

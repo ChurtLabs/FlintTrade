@@ -249,6 +249,10 @@ jobs:
             fi
             cp "${matches[0]}" "dist-desk/$name"
           done
+          # Every outside package in them, next to them.
+          rustup show active-toolchain || rustup toolchain install
+          (cd apps/desk && { rustup show active-toolchain || rustup toolchain install; })
+          python3 scripts/generate-sbom.py --output "dist-desk/FlintTrade-Desk-${VERSION}-packages.cdx.json"
           python3 scripts/check-sha256sums.py dist-desk --write
           (cd dist-desk && sha256sum --check --strict SHA256SUMS.txt)
           {

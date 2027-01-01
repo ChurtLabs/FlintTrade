@@ -473,7 +473,7 @@ kept, merged or cut, and which writes stay in the terminal for now.
 
 ### Backup, updates and problem reports
 
-Three sections that look after FlintTrade itself, and a part of Brokers,
+Four sections that look after FlintTrade itself, and a part of Brokers,
 through the engine and the same session as System. Each is one read, and every button answers with how
 things stand then. An engine without a part says so. Nothing here sends,
 changes or cancels an order.
@@ -493,6 +493,10 @@ changes or cancels an order.
 - **Problem reports** (`/v1/reports`): whether a crash asks, sends or does
   nothing; a report the user writes; and each waiting report exactly as it
   would go, to send, open as a GitHub issue, add a note to or delete.
+- **Delete everything** (`/v1/erase`): the folders that go with their sizes,
+  the ones the user chose that stay, and that positions and orders at a broker
+  stay open there. It takes the account's PIN and a second press. The desk
+  then closes, and the engine's helper deletes the files.
 - **Registered internet address** (`/v1/address`), under Brokers: the address
   and spare the user registered with each broker, beside this computer's own.
   That is looked up only on **Check this computer**. A difference warns, and
