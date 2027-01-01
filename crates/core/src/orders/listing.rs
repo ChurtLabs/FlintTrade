@@ -106,6 +106,9 @@ pub struct ContractListing {
     /// What an order calls the instrument under a key, for a broker whose
     /// orders take another name. `None` marks a key with two.
     traded: HashMap<String, Option<String>>,
+    /// The number a price feed calls the instrument under a key, for a broker
+    /// whose feed takes another name. `None` marks a key with two.
+    feeds: HashMap<String, Option<String>>,
 }
 
 /// A contract, or a share by its exchange and symbol.
@@ -238,6 +241,11 @@ const KITE_COLUMNS: [&str; 8] = [
     "instrument_type",
     "lot_size",
 ];
+
+/// The columns of Kite's file that say what its price feed calls a row.
+const KITE_FEED: [&str; 3] = ["exchange", "tradingsymbol", "instrument_token"];
+/// The same of Groww's.
+const GROWW_FEED: [&str; 4] = ["exchange", "segment", "trading_symbol", "exchange_token"];
 
 /// What a broker adds to the symbol of a share outside the main series:
 /// traded for delivery only, or a small company's.
@@ -911,6 +919,11 @@ impl ContractListing {
                 once(&mut listing.contracts, key, terms);
             }
         }
+        for [on, symbol, number] in columns(csv, KITE_FEED).into_iter().flatten() {
+            if on == exchange.code() || on == derivatives.code() {
+                listing.feeds_as(format!("{on}:{symbol}"), number);
+            }
+        }
         listing.name_series(exchange, series);
         listing.stocks_price_their_own(exchange, derivatives);
         listing.some()
@@ -1105,6 +1118,11 @@ impl ContractListing {
                 _ => {}
             }
         }
+        for [on, segment, symbol, number] in columns(csv, GROWW_FEED).into_iter().flatten() {
+            if on == exchange.code() {
+                listing.feeds_as(format!("{on}_{segment}|{symbol}"), number);
+            }
+        }
         listing.name_series(exchange, series);
         listing.stocks_price_their_own(exchange, derivatives);
         listing.some()
@@ -1258,6 +1276,13 @@ impl ContractListing {
         }
     }
 
+    /// Keeps what a price feed calls `key`, where the file gives a number.
+    fn feeds_as(&mut self, key: String, number: String) {
+        if !number.is_empty() {
+            once(&mut self.feeds, key, number);
+        }
+    }
+
     fn name(&mut self, listed: Listed, key: &str) {
         once(&mut self.keys, listed.clone(), key.to_owned());
         once(&mut self.names, key.to_owned(), listed);
@@ -1316,6 +1341,14 @@ impl ContractListing {
     #[must_use]
     pub fn trading_symbol(&self, key: &str) -> Option<&str> {
         self.traded.get(key)?.as_deref()
+    }
+
+    /// The name the broker's price feed takes for the instrument under its
+    /// `key`: Kite's instrument token, Groww's exchange token. `None` when it
+    /// is not known, or the feed takes the key itself.
+    #[must_use]
+    pub fn feed_name(&self, key: &str) -> Option<&str> {
+        self.feeds.get(key)?.as_deref()
     }
 
     /// How many contracts it lists.
@@ -1720,6 +1753,16 @@ instrument_token,exchange_token,tradingsymbol,name,last_price,expiry,strike,tick
         assert_eq!(nse.underlying_key("NFO", "NIFTY"), Some("NSE:NIFTY 50"));
         assert_eq!(bse.underlying_key("BFO", "SENSEX"), Some("BSE:SENSEX"));
         assert_eq!(nse.underlying_key("NFO", "M&M"), Some("NSE:M&M"));
+        // What its price feed calls them.
+        let fed = [
+            ("NFO:NIFTY26DEC26000CE", Some("11")),
+            ("NSE:NIFTY 50", Some("256265")),
+            ("MCX:CRUDEOIL26DECFUT", None),
+            ("NFO:NOTHING", None),
+        ];
+        for (key, number) in fed {
+            assert_eq!(nse.feed_name(key), number, "{key}");
+        }
         let terms = nse.terms("NFO", "M&M29DEC26FUT").expect("terms");
         assert_eq!(bse.key("NFO", "M&M29DEC26FUT"), None, "in the other file");
         assert_eq!((terms.lot_size, terms.freeze), (200, None));

@@ -377,6 +377,25 @@ impl Listed {
         })
     }
 
+    /// What the option `instrument` is on, and the options that expire with
+    /// it. One on a commodity is on the future that expires with it or next;
+    /// `None` when `instrument` is not an option of this file.
+    #[must_use]
+    pub fn chain(&self, instrument: &InstrumentId) -> Option<(&InstrumentId, Date, &OptionExpiry)> {
+        self.underlyings.values().find_map(|underlying| {
+            let (expiry, options) = underlying.options.iter().find(|(_, options)| {
+                let mut contracts = options.contracts.iter();
+                contracts.any(|option| option.instrument == *instrument)
+            })?;
+            let on = if in_tables(underlying.spot.exchange().code()) {
+                &underlying.future(*expiry)?.instrument
+            } else {
+                &underlying.spot
+            };
+            Some((on, *expiry, options))
+        })
+    }
+
     /// A name for the future or option `instrument` that never comes to mean
     /// another contract, as its token does after its expiry:
     /// `NFO:NIFTY:2026-12-29:26000:CE`.

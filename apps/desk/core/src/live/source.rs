@@ -1,8 +1,8 @@
-//! The live prices' own thread: which Upstox account to read, the engine's
+//! The live prices' own thread: which broker account to read, the engine's
 //! price stream for it, and when to stop or open it again.
 //!
-//! The engine host runs the broker's feed (Upstox's SDK, with the access
-//! token, which never leaves the engine) and streams FlintTrade's common
+//! The engine host runs the broker's feed (with the access token, which
+//! never leaves the engine) and streams FlintTrade's common
 //! price model to the desk as server-sent events. This thread only opens
 //! that stream and follows it.
 //!
@@ -12,10 +12,11 @@
 //!
 //! What it does, in order, while the desk is in Practice or Live:
 //!
-//! 1. It reads the broker accounts: an Upstox account with a session is
-//!    used (the primary first); a signed-out Upstox account stops the
-//!    prices with a notice to sign in again; no Upstox account says that
-//!    prices come from Upstox for now and looks again every
+//! 1. It reads the broker accounts: an account with a session, at a broker prices
+//!    come from, is
+//!    used (the primary first); one that is signed out stops the
+//!    prices with a notice to sign in again; no such account says so
+//!    and looks again every
 //!    [`ACCOUNTS_STEP`].
 //! 2. It reads NIFTY's instruments once a day
 //!    ([`EngineSide::instruments`]): the index, the nearest future and the
@@ -32,7 +33,7 @@
 //!    other instruments, or wants one at another detail, the stream is
 //!    opened again for them.
 //! 4. The engine's status events decide what follows. `sign_in_needed`
-//!    closes the stream and says to sign in to Upstox again; the thread
+//!    closes the stream and says to sign in again; the thread
 //!    then only reads the accounts every [`ACCOUNTS_STEP`] and opens the
 //!    stream again once the account has a new session, or quietly every
 //!    [`REFUSED_RETRY`] in case a new sign-in left the account's details
@@ -73,14 +74,14 @@ pub const CLOSED_STEP: Duration = Duration::from_secs(30 * 60);
 /// How long to wait when the engine says the market is closed but gives
 /// no next open, or one that has already come.
 pub const CLOSED_AGAIN: Duration = Duration::from_secs(60);
-/// How often the accounts are read again while no Upstox account can be
+/// How often the accounts are read again while no account can be
 /// used.
 pub const ACCOUNTS_STEP: Duration = Duration::from_secs(60);
 /// How long a stream must stay open before its end starts the backoff
 /// again from one second.
 pub const STEADY: Duration = Duration::from_secs(30);
 /// How often the stream is opened again, without a word to the desk, after
-/// the engine said Upstox refused a session whose details have not changed
+/// the engine said the broker refused a session whose details have not changed
 /// since.
 pub const REFUSED_RETRY: Duration = Duration::from_secs(10 * 60);
 /// How long to wait before the shares are asked for again after the engine
@@ -90,12 +91,12 @@ pub const NAMES_RETRY: Duration = Duration::from_secs(60);
 /// desk's orders.
 pub const READ_STEP: Duration = Duration::from_secs(1);
 
-/// Which Upstox account to read.
+/// Which broker account to read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
-    /// `upstox`.
+    /// The broker's code: `upstox`.
     pub adapter: String,
-    /// The account's id at Upstox.
+    /// The account's id there.
     pub account: String,
     /// When its session ends, as the engine wrote it: a new sign-in
     /// normally changes it, which is how the thread knows to try again at
@@ -104,28 +105,25 @@ pub struct Account {
     pub session: Option<String>,
 }
 
-/// Why the thread is holding off until the Upstox account changes.
+/// Why the thread is holding off until an account changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Halt {
-    /// The engine reports the Upstox account signed out.
+    /// The engine reports the account signed out.
     SignedOut,
-    /// The engine said Upstox refused the session with these details, at
-    /// this time.
-    Refused {
-        session: Option<String>,
-        at: IstDateTime,
-    },
+    /// The engine said the broker refused this account's session, at this
+    /// time.
+    Refused { account: Account, at: IstDateTime },
 }
 
 /// What the engine's account reads say about live prices.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Accounts {
-    /// This Upstox account has a session.
-    Upstox(Account),
-    /// An Upstox account is there, but signed out or in need of a fresh
-    /// sign-in.
-    UpstoxSignedOut,
-    /// No Upstox account; another broker is connected.
+    /// This account has a session.
+    Ready(Account),
+    /// An account prices can come from is there, but signed out or in need
+    /// of a fresh sign-in.
+    SignedOut,
+    /// Only a broker no Indian price comes from is connected.
     OtherBrokerOnly,
     /// No broker is connected.
     NoBroker,
@@ -137,7 +135,7 @@ pub enum EngineFailure {
     /// The engine stopped taking the desk's session, or stopped answering:
     /// the thread ends; the desk leaves Practice on its own.
     Gone,
-    /// The engine refused for this account (signed out at Upstox, the
+    /// The engine refused for this account (signed out, the
     /// broker refused, or the engine has not opened its accounts). Read
     /// the accounts again.
     Unavailable,
@@ -233,7 +231,7 @@ pub enum Control {
 /// Why the prices stopped by themselves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ended {
-    /// The Upstox sign-in ran out. The thread keeps reading the accounts
+    /// The broker sign-in ran out. The thread keeps reading the accounts
     /// every [`ACCOUNTS_STEP`], opening nothing, and starts again once the
     /// account has a new session.
     SignInAgain,
@@ -255,7 +253,7 @@ pub enum Stage {
     Retrying,
     /// The market is closed; waiting for the next session.
     Closed,
-    /// No Upstox account is connected; another broker is.
+    /// Only a broker no Indian price comes from is connected.
     OtherBrokerOnly,
     /// No broker is connected.
     NoBroker,
@@ -427,8 +425,11 @@ pub fn run<E: EngineSide, P: Pilot>(engine: E, watch: Shown, pilot: &mut P) {
             feed.closed_until = None;
         }
         let account = match feed.engine.accounts() {
-            Ok(Accounts::Upstox(account)) => match &feed.halt {
-                Some(Halt::Refused { session, at }) if *session == account.session => {
+            Ok(Accounts::Ready(account)) => match &feed.halt {
+                Some(Halt::Refused {
+                    account: refused,
+                    at,
+                }) if *refused == account => {
                     if pilot.now() < later(*at, REFUSED_RETRY) {
                         if feed.wait(pilot, ACCOUNTS_STEP) {
                             return;
@@ -444,7 +445,7 @@ pub fn run<E: EngineSide, P: Pilot>(engine: E, watch: Shown, pilot: &mut P) {
                     account
                 }
             },
-            Ok(Accounts::UpstoxSignedOut) => {
+            Ok(Accounts::SignedOut) => {
                 if feed.halt.is_none() {
                     pilot.emit(Event::Ended(Ended::SignInAgain));
                 }
@@ -480,7 +481,7 @@ pub fn run<E: EngineSide, P: Pilot>(engine: E, watch: Shown, pilot: &mut P) {
                     pilot.emit(Event::Ended(Ended::SignInAgain));
                 }
                 feed.halt = Some(Halt::Refused {
-                    session: account.session.clone(),
+                    account: account.clone(),
                     at: pilot.now(),
                 });
                 if feed.wait(pilot, ACCOUNTS_STEP) {
@@ -508,8 +509,8 @@ fn later(at: IstDateTime, wait: Duration) -> IstDateTime {
 }
 
 impl<E: EngineSide> Feed<E> {
-    /// Whether this stream is a quiet look after Upstox refused the
-    /// session: the desk already said to sign in again.
+    /// Whether this stream is a quiet look after the broker refused
+    /// the session: the desk already said to sign in again.
     const fn probing(&self) -> bool {
         matches!(self.halt, Some(Halt::Refused { .. }))
     }
