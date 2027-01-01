@@ -343,6 +343,26 @@ impl LiveChart {
         self.work_out();
     }
 
+    /// Shows `candles`, one-minute ones of a past day and those before it,
+    /// the last price being `last`: what a replay has played so far.
+    pub fn show_past(&mut self, name: &str, candles: &[Candle], last: f64) {
+        let series = Series {
+            candles: std::rc::Rc::new(candles.to_vec()),
+            first_index: 0,
+            last,
+            bar_seconds: 60,
+        };
+        self.days = series.days(&[]);
+        self.series = match self.state.setup().minutes {
+            DAY => self.days.clone(),
+            minutes => series.grouped(minutes),
+        };
+        self.minutes = series;
+        self.priced = true;
+        name.clone_into(&mut self.name);
+        self.work_out();
+    }
+
     /// Whether the market had prices for what it shows.
     #[cfg(test)]
     #[must_use]

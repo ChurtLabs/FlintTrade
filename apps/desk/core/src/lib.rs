@@ -100,6 +100,7 @@ pub mod practice_order;
 pub mod practice_sheet;
 pub mod quotes;
 pub mod rebalance;
+pub mod replay;
 pub mod results_moves;
 pub mod risk_limits;
 pub mod safety_view;

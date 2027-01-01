@@ -33,6 +33,7 @@ pub mod portfolio;
 pub mod positions;
 pub mod price_alerts;
 pub mod rebalance;
+pub mod replay;
 pub mod safety;
 pub mod scalper;
 pub mod scanner;
@@ -183,6 +184,9 @@ pub fn built_widget(
         WidgetKind::OvernightRisk => {
             panel_handle(cx.new(|cx| overnight_risk::OvernightRiskPanel::new(&h, saved, link, cx)))
         }
+        WidgetKind::Replay => {
+            panel_handle(cx.new(|cx| replay::ReplayPanel::new(&h, saved, link, cx)))
+        }
         WidgetKind::Seasonality
         | WidgetKind::Volatility
         | WidgetKind::Pairs
@@ -327,6 +331,7 @@ mod tests {
             include_str!("overnight_risk.rs"),
             include_str!("portfolio.rs"),
             include_str!("rebalance.rs"),
+            include_str!("replay.rs"),
             include_str!("scanner.rs"),
             include_str!("strategy.rs"),
         ];
@@ -362,6 +367,7 @@ mod tests {
             ("arbitrage", include_str!("arbitrage.rs")),
             ("crypto", include_str!("crypto.rs")),
             ("price alerts", include_str!("price_alerts.rs")),
+            ("replay", include_str!("replay.rs")),
         ];
         for (name, source) in sources {
             // No widget fills a book, writes the account or names a mode
