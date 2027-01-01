@@ -183,6 +183,9 @@ pub struct JournalFill {
     /// What a closing fill made or lost, before charges.
     #[serde(with = "flinttrade_core::journal::money::wire::option")]
     pub pnl: Option<Decimal>,
+    /// It closed something, or may have, and its result can't be worked out.
+    #[serde(skip)]
+    pub unclear: bool,
     /// Not measured.
     pub slippage: Option<f64>,
     /// The estimated charges, where the broker's price is known.
@@ -320,6 +323,7 @@ impl BrokerTradesDb {
                 let began = openings.get(&(account.clone(), day, fill.contract.clone()));
                 book.begin(day, began, |on| whole.contains(&(account.clone(), on)));
             }
+            let may_close = book.may_close(fill);
             let closed = book.take(fill).filter(|_| in_rupees_a_unit(fill));
             if day < first {
                 continue;
@@ -338,6 +342,7 @@ impl BrokerTradesDb {
                 entry_price: closed.map(|(entry, _)| entry),
                 exit_price: closed.map(|_| fill.price),
                 pnl: closed.map(|(_, pnl)| pnl),
+                unclear: may_close && closed.is_none(),
                 slippage: None,
                 fees: fees.remove(&fill_key(account, fill)),
                 mode: "live",
@@ -390,6 +395,15 @@ impl Book {
             self.average = opening.average;
         }
         self.lost = false;
+    }
+
+    /// Whether `fill` closes something, or nobody knows if it does.
+    fn may_close(&self, fill: &BrokerFill) -> bool {
+        let side = match fill.side {
+            Side::Buy => 1,
+            Side::Sell => -1,
+        };
+        self.lost || self.net.signum() == -side
     }
 
     /// Puts `fill` on the position; what it closed cost and made, when it

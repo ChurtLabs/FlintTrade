@@ -27,15 +27,16 @@ use flinttrade_view::dates::{Calendar, Ipo, IpoList, Stage};
 use flinttrade_view::engine::{
     AccountChanged, AccountFunds, AccountHolding, AccountList, AccountOrder, AccountPosition,
     AccountRefusal, AccountStatusPage, ActionLogPage, Adoption, AdoptionPage, Ai, AiPermissionPage,
-    Alive, Answer, AuditDay, AuthStatus, BrokerCatalogue, BrokerPage, DailyNote, DatasetCatalogue,
-    DecisionLink, Experiment, ExperimentPage, FundedShares, Health, JobList, JournalPage,
-    KillSwitchPage, Latency, LiveQualification, ModelFilePage, MtfLoans, NOT_IN_THIS_VERSION,
-    OperatorStatus, OrderLimitsPage, Overnight, OvernightReports, OvernightSettings, Ping,
-    PracticeFundsAnswer, PracticeOrders, PracticePositions, PriceCommodities, PriceHistory,
-    PriceInstruments, PriceShares, RateLimits, ReadingRefused, Recorder, Refusal, RetrainingPage,
-    RunnerList, ScanAlertList, ScriptDownload, SignedIn, StoreSummary, StrategyFiles, StrategyList,
-    StrategyLog, StrategyRun, StrategyRuns, StrategySaved, StrategyTest, StrategyVersions,
-    TestRefusal, TickStatus, Traded, Trial, VaultAccount, VaultAccounts, route,
+    Alive, Answer, AuditDay, AuthStatus, AutomationNotices, BrokerCatalogue, BrokerPage, DailyNote,
+    DatasetCatalogue, DayReport, DecisionLink, Experiment, ExperimentPage, FundedShares, Health,
+    JobList, JournalPage, KillSwitchPage, Latency, LiveQualification, ModelFilePage, MtfLoans,
+    NOT_IN_THIS_VERSION, OperatorStatus, OrderLimitsPage, Overnight, OvernightReports,
+    OvernightSettings, Ping, PracticeFundsAnswer, PracticeOrders, PracticePositions,
+    PriceCommodities, PriceHistory, PriceInstruments, PriceShares, RateLimits, ReadingRefused,
+    Recorder, Refusal, RetrainingPage, RunnerList, ScanAlertList, ScheduleList, ScriptDownload,
+    SignedIn, StoreSummary, StrategyFiles, StrategyList, StrategyLog, StrategyRun, StrategyRuns,
+    StrategySaved, StrategyTest, StrategyVersions, TestRefusal, TickStatus, Traded, Trial,
+    VaultAccount, VaultAccounts, route,
 };
 use flinttrade_view::evaluation;
 use flinttrade_view::flow::{self, FlowRead};
@@ -53,6 +54,7 @@ use zeroize::Zeroizing;
 
 use super::http::{self, Address, Failure, Limits, Method, Request, Response};
 use super::stream::{self, EventStream, Opened, StreamLimits};
+use crate::automate;
 use crate::cancel_order::{self, Cancel, CancelAnswer};
 use crate::crypto::CryptoOrder;
 use crate::group_stops::GroupChange;
@@ -618,16 +620,20 @@ pub struct DataSnapshot {
     pub read_at: IstDateTime,
 }
 
-/// Everything the Automation window lists, read in one go. Each part is a
-/// read the React terminal's Automate page made; none starts, stops,
-/// pauses or changes anything.
+/// Everything the Automation window lists, read in one go. An engine with
+/// Python has uploaded strategies and runners; one without has the strategy
+/// schedules and the notices instead.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AutomationSnapshot {
     /// The uploaded strategies and their processes. Not open when the
     /// engine runs no strategy runner.
-    pub strategies: Part<StrategyList>,
+    pub strategies: Option<Part<StrategyList>>,
     /// The strategies running inside the engine.
-    pub runners: Part<RunnerList>,
+    pub runners: Option<Part<RunnerList>>,
+    /// The strategies on a schedule.
+    pub schedules: Option<Part<ScheduleList>>,
+    /// What automation told.
+    pub notices: Option<Part<AutomationNotices>>,
     /// The scheduled jobs.
     pub jobs: Part<JobList>,
     /// The scan alerts. Not open when their store is not.
@@ -3292,11 +3298,7 @@ impl Client {
     pub fn missing(&self, session: &Session) -> Missing {
         let absent = |path: &str| {
             self.get(path, Some(session.bearer.as_str()))
-                .is_ok_and(|answer| {
-                    answer.status == 503
-                        && serde_json::from_slice::<Refusal>(&answer.body)
-                            .is_ok_and(|r| r.message.as_deref() == Some(NOT_IN_THIS_VERSION))
-                })
+                .is_ok_and(|answer| not_in_this_version(&answer))
         };
         Missing {
             automation: absent(route::SCHEDULED_JOBS),
@@ -3330,18 +3332,141 @@ impl Client {
         self.part(&route::audit_page(day, offset), "order audit", session)
     }
 
-    /// Everything the Automation window lists: four reads, nothing written.
+    /// A part that not every engine has; `None` where this one does not.
+    fn part_if_there<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        what: &'static str,
+        session: &Session,
+    ) -> Result<Option<Part<T>>, LinkError> {
+        let answer = self
+            .get(path, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        if matches!(answer.status, 404 | 405) || not_in_this_version(&answer) {
+            return Ok(None);
+        }
+        part_of(&answer, what).map(Some)
+    }
+
+    /// The strategies on a schedule, and what automation told.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn schedules(&self, session: &Session) -> Result<Option<Part<ScheduleList>>, LinkError> {
+        self.part_if_there(route::SCHEDULES, "strategy schedules", session)
+    }
+
+    /// What automation told, the newest first.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn automation_notices(
+        &self,
+        session: &Session,
+    ) -> Result<Option<Part<AutomationNotices>>, LinkError> {
+        self.part_if_there(route::AUTOMATION_NOTICES, "automation notices", session)
+    }
+
+    /// How `day` went.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn day_report(
+        &self,
+        session: &Session,
+        day: Date,
+    ) -> Result<Option<Part<DayReport>>, LinkError> {
+        self.part_if_there(&route::day_report(day), "day report", session)
+    }
+
+    /// Changes a scan alert, a schedule or a job, once. It reaches no order.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkError::NotRunning`] when nothing answered, so nothing was
+    /// changed. After any other, it may have been: only the list says so.
+    pub fn automate(
+        &self,
+        session: &Session,
+        change: &automate::Change,
+    ) -> Result<Kept<()>, LinkError> {
+        use automate::Change;
+        let none = Value::Null;
+        let (alerts, schedules) = (route::SCAN_ALERTS, route::SCHEDULES);
+        let switch = |on: &bool| if *on { "enable" } else { "disable" };
+        let (method, path, body) = match change {
+            Change::AddAlert(body) => (Method::Post, alerts.to_owned(), body),
+            Change::Alert(id, body) => (Method::Put, format!("{alerts}/{id}"), body),
+            Change::AlertOn(id, on) => {
+                let path = format!("{alerts}/{id}/{}", switch(on));
+                (Method::Post, path, &none)
+            }
+            Change::RemoveAlert(id) => (Method::Delete, format!("{alerts}/{id}"), &none),
+            Change::AddSchedule(body) => (Method::Post, schedules.to_owned(), body),
+            Change::Schedule(id, body) => (Method::Put, format!("{schedules}/{id}"), body),
+            Change::ScheduleOn(id, on) => {
+                let path = format!("{schedules}/{id}/{}", switch(on));
+                (Method::Post, path, &none)
+            }
+            Change::RemoveSchedule(id) => (Method::Delete, format!("{schedules}/{id}"), &none),
+            Change::JobOn(name, on) => {
+                let act = if *on { "resume" } else { "pause" };
+                let path = format!("{}/{name}/{act}", route::SCHEDULED_JOBS);
+                (Method::Post, path, &none)
+            }
+        };
+        let body = if body.is_null() {
+            "{}".to_owned()
+        } else {
+            body.to_string()
+        };
+        // A schedule's change waits for the one that is being started.
+        let limits = self.broker_limits();
+        let answer = self.send_within(session, method, &path, body.as_bytes(), limits)?;
+        if matches!(answer.status, 200 | 201 | 204) {
+            return Ok(Kept::Done(()));
+        }
+        // One removed meanwhile is told in the engine's words; a path it
+        // does not have is not.
+        if answer.status == 404 && !path.ends_with(alerts) && !path.ends_with(schedules) {
+            let refusal = serde_json::from_slice::<Refusal>(&answer.body).ok();
+            let words = refusal.and_then(|r| r.message);
+            return Ok(words.map_or(Kept::NotKept, |words| Kept::Refused(Some(words))));
+        }
+        kept_refusal(&answer)
+    }
+
+    /// Everything the Automation window lists: reads, nothing written.
     /// Stops at the first failure that ends the link.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
     pub fn automation(
         &self,
         session: &Session,
         now: IstDateTime,
     ) -> Result<AutomationSnapshot, LinkError> {
+        let strategies = self.part_if_there(route::STRATEGIES, "strategies", session)?;
+        let python = strategies.is_some();
         Ok(AutomationSnapshot {
-            strategies: self.strategies(session)?,
-            runners: self.strategy_runners(session)?,
+            strategies,
+            runners: python.then(|| self.strategy_runners(session)).transpose()?,
             jobs: self.scheduled_jobs(session)?,
             alerts: self.scan_alerts(session)?,
+            schedules: if python {
+                None
+            } else {
+                self.schedules(session)?
+            },
+            notices: if python {
+                None
+            } else {
+                self.automation_notices(session)?
+            },
             read_at: now,
         })
     }
@@ -3629,6 +3754,13 @@ fn kept_refusal<T>(answer: &Response) -> Result<Kept<T>, LinkError> {
         400..=499 | 503 => Ok(Kept::Refused(refusal.and_then(|r| r.message))),
         _ => Ok(Kept::Unknown),
     }
+}
+
+/// Whether the host says that this install has no such part.
+fn not_in_this_version(answer: &Response) -> bool {
+    answer.status == 503
+        && serde_json::from_slice::<Refusal>(&answer.body)
+            .is_ok_and(|r| r.message.as_deref() == Some(NOT_IN_THIS_VERSION))
 }
 
 /// What an answer to a read of one part means.

@@ -68,6 +68,16 @@ The app also has a scanner for shares, a calendar of results and dividends, a jo
 
 The Market widget shows how many shares rose and fell, every index with India VIX, what foreign funds (FII) and Indian funds (DII) bought and sold, and who holds the open futures and options. The News widget shows news on the shares you hold and watch, and each story opens in your browser. The Company widget has a page on who owns the company.
 
+## Run by the clock
+
+The Automation window does things at set times while FlintTrade is running, in the tray too:
+
+- **Schedules** start one of your saved strategies in Practice and stop it again, on the days and at the times you choose. If FlintTrade was closed at the start time, or something stands in the way, it doesn't start late. It tells you why.
+- **Scan alerts** run a scan through the trading day and tell you when a share starts to match.
+- **The day report** comes at 3:45 pm, and again at 11:58 pm if you traded in the evening. It shows what Practice and each broker made or lost, before and after charges. Charges are estimates.
+
+None of these can place a real order. We have tried them with a pretend broker only.
+
 ## The agent
 
 In Practice, an AI agent can trade NSE shares with pretend money by itself. You choose the shares, the most it may hold, its stop-loss and target, and the day's loss that stops it. The app shows each trade with the model's reason, and you can stop the agent at any time, which closes what it holds.
