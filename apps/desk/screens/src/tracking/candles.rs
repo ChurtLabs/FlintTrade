@@ -1175,16 +1175,26 @@ fn corner(key: String, chart: Memo<CandleChart>, id: Memo<usize>) -> AnyElement 
                         }))
                         .child(figure(l.change).text_color(tone)),
                 )
-                .children(l.studies.into_iter().map(|(colour, name, value)| {
+                .children((!l.studies.is_empty()).then(|| {
                     view()
-                        .flex_row()
-                        .gap_2()
-                        .child(figure(name).text_xs().text_color(ink))
-                        .child(
-                            figure(value).text_xs().text_color(move || {
-                                token(&study_token(colour), theme().foreground)
-                            }),
-                        )
+                        .test_id("chart-studies")
+                        .self_start()
+                        .max_w(px(width))
+                        .flex_col()
+                        .gap_0p5()
+                        .px(px(4.0))
+                        .mx(px(-4.0))
+                        .rounded(px(3.0))
+                        .bg(behind_words)
+                        .children(l.studies.into_iter().map(|(colour, name, value)| {
+                            view()
+                                .flex_row()
+                                .gap_2()
+                                .child(figure(name).text_xs().text_color(ink))
+                                .child(figure(value).text_xs().text_color(move || {
+                                    token(&study_token(colour), theme().foreground)
+                                }))
+                        }))
                 }))
                 .into_element()
         }))
@@ -1918,6 +1928,12 @@ fn tag(words: String, f: &Frame, y: f32, ground: AdaptiveColor, ink: AdaptiveCol
         )
 }
 
+/// The ground behind words that lie over the candles, so that they can be
+/// read there.
+fn behind_words() -> AdaptiveColor {
+    token(CHART_TOKENS.plot_top, theme().background).opacity(0.78)
+}
+
 /// The token's colour in the host's theme, or `fallback`.
 fn token(name: &str, fallback: AdaptiveColor) -> AdaptiveColor {
     theme().color(name).unwrap_or(fallback)
@@ -2011,7 +2027,9 @@ fn labels(
                         .map(|(at, words)| ((f.x(at.0), f.y(at.1)), words))
                         .filter(|((x, y), _)| *x > 0.0 && *x < f.w && *y > 0.0 && *y < f.h)
                         .map(|((x, y), words)| {
-                            label(words, x + 6.0, f.label_px, ink).top(px(y - f.label_px * 0.6))
+                            label(words, x + 6.0, f.label_px, ink)
+                                .top(px(y - f.label_px * 0.6))
+                                .bg(behind_words)
                         }),
                 )
                 .into_element()
