@@ -869,6 +869,8 @@ pub mod desk {
     pub const WIDGET_ROTATION: &str = "Sector rotation";
     /// The widget that plays a past day again.
     pub const WIDGET_REPLAY: &str = "Replay";
+    /// The widget of coins' and expired contracts' past prices.
+    pub const WIDGET_PAST: &str = "Past prices";
     /// The covered calls widget.
     pub const WIDGET_COVERED: &str = "Covered calls";
     /// The rebalancing widget.
@@ -7594,6 +7596,16 @@ pub mod strategy_run {
             return words.to_owned();
         }
         match order.code.as_deref().unwrap_or_default() {
+            "too_late" if order.state == "skipped" => "It was past the time for new entries.",
+            code => not_done(code),
+        }
+        .to_owned()
+    }
+
+    /// Why an order was not made, by the engine's code.
+    #[must_use]
+    pub fn not_done(code: &str) -> &'static str {
+        match code {
             "no_size" | "part_lot" | "part_too_small" => "Its size came to less than one lot.",
             "too_large" => "Its size was too large.",
             "no_price" => "A price it needs was missing.",
@@ -7602,13 +7614,660 @@ pub mod strategy_run {
             "too_many_open" | "too_many_entries" => "As many were open as the strategy allows.",
             "too_many_today" => "The day's entries or orders were used up.",
             "lost_too_much" => "It has lost as much as its own limit allows.",
-            "too_late" if order.state == "skipped" => "It was past the time for new entries.",
             "too_late" => "The signal was too old by the time it came.",
             "nothing_to_close" => "Nothing was open.",
             "stopped" => "The strategy was being stopped.",
             _ => "The checks refused it.",
         }
-        .to_owned()
+    }
+}
+
+/// Words for the Strategies window's Ready page.
+pub mod ready {
+    use crate::en_in;
+    use flinttrade_core::Decimal;
+
+    /// The menu's part.
+    pub const READY: &str = "Ready strategies";
+    /// The page's title.
+    pub const TITLE: &str = "Ready strategies";
+    /// Under it: what they are and how they were tested.
+    #[must_use]
+    pub fn detail(strategies: usize, shares: usize, from: &str, to: &str, each: &str) -> String {
+        format!(
+            "{strategies} well-known trading rules to read, copy and change. Each was tested on \
+             {shares} large NSE shares from {from} to {to}, with {each} in each share and every \
+             cost taken off."
+        )
+    }
+    /// What the tests came to, over the list.
+    #[must_use]
+    pub fn verdict(passed: usize, of: usize) -> String {
+        if passed == 0 {
+            format!(
+                "None of the {of} passed its checks. Learn from them and change them, but don't \
+                 expect one to make money as it is."
+            )
+        } else {
+            format!(
+                "{passed} of the {of} passed their checks. A past test is no promise of profit."
+            )
+        }
+    }
+    /// They can't be read yet.
+    pub const READING: &str = "Reading the ready strategies.";
+    /// The engine has none.
+    pub const NOT_THERE: &str = "This engine has no ready strategies. It is an older one.";
+    /// The engine did not answer.
+    pub const LOST: &str = "The ready strategies could not be read.";
+
+    // Which are shown.
+    /// Every one.
+    pub const ALL: &str = "All";
+    /// Those kept overnight.
+    pub const FOR_DAYS: &str = "Held for days";
+    /// Those that end each day with nothing.
+    pub const SAME_DAY: &str = "Closed the same day";
+    /// The switch that hides the ones that failed.
+    pub const HIDE_FAILED: &str = "Hide the ones that failed";
+    /// Nothing is left.
+    pub const NONE_LEFT: &str = "None passed its checks";
+    /// Under it.
+    pub const NONE_LEFT_DETAIL: &str = "Turn the switch off to see the ones that failed.";
+
+    // The list.
+    /// A column.
+    pub const COL_NAME: &str = "Strategy";
+    /// A column.
+    pub const COL_CHECKS: &str = "Checks";
+    /// A column.
+    pub const COL_NET: &str = "Made or lost";
+    /// A column.
+    pub const COL_SIMPLE: &str = "Simple rule made";
+    /// A column.
+    pub const COL_TRADES: &str = "Trades";
+    /// Opens one.
+    pub const OPEN: &str = "Read";
+    /// Under the list.
+    pub const LIST_DETAIL: &str = "The simple rule is to just hold the shares or, for a strategy \
+        closed the same day, to buy every morning and sell every afternoon.";
+    /// It passed.
+    pub const PASSED: &str = "Passed";
+    /// It did not: how many of the eight checks it failed.
+    #[must_use]
+    pub fn failed(checks: usize) -> String {
+        if checks == 1 {
+            "Failed 1 check".to_owned()
+        } else {
+            format!("Failed {checks} checks")
+        }
+    }
+
+    // One of them.
+    /// Back to the list.
+    pub const BACK: &str = "All ready strategies";
+    /// It failed, and at what: over its page, and beside Save.
+    #[must_use]
+    pub fn why_failed(checks: &[String]) -> String {
+        let told: Vec<&str> = checks.iter().map(|check| missed(check)).collect();
+        format!("This strategy failed its test: {}.", told.join("; "))
+    }
+    /// What failing a check means, by its code.
+    #[must_use]
+    pub fn missed(check: &str) -> &'static str {
+        match check {
+            "enough_trades" => "too few trades to be sure of the result",
+            "profit_after_costs" => "no profit after costs",
+            "both_periods" => "no profit in one half of the days",
+            "double_costs" => "no profit with every cost doubled",
+            "late_entries" => "no profit when it enters late",
+            "todays_rules" => "no profit with today's lots and charges",
+            "random_entries" => "no better than random entries",
+            "many_tries" => "it may be luck, after counting every try",
+            _ => "a check this version does not know",
+        }
+    }
+    /// It passed: over its page.
+    pub const PASSED_DETAIL: &str = "This strategy passed its checks on past prices. That is no \
+        promise of profit.";
+    /// A heading.
+    pub const WORKS: &str = "How it works";
+    /// A heading.
+    pub const LOSES: &str = "When it loses";
+    /// A heading.
+    pub const TESTED: &str = "What the test found";
+    /// A figure.
+    pub const NET: &str = "Made or lost, after costs";
+    /// The simple rule for one that holds for days.
+    pub const HOLDING: &str = "Just holding the shares";
+    /// The simple rule for one that closes each day.
+    pub const EACH_DAY: &str = "Buying each morning";
+    /// A figure.
+    pub const TRADES: &str = "Trades";
+    /// A figure.
+    pub const RANDOM: &str = "Random entries that did better";
+    /// A part of a whole, as a percentage.
+    #[must_use]
+    pub fn part(of_one: f64) -> String {
+        let percent = Decimal::from_f64_retain(of_one * 100.0).unwrap_or_default();
+        format!("{}%", en_in::number(percent, 1))
+    }
+    /// A heading.
+    pub const RULES: &str = "Its rules";
+    /// Keeps a copy among the saved ones.
+    pub const SAVE: &str = "Save a copy";
+    /// While it is sent.
+    pub const SAVING: &str = "Saving";
+    /// Beside it.
+    pub const SAVE_DETAIL: &str = "A copy is yours to change. Saving starts nothing.";
+    /// It is among the saved ones.
+    #[must_use]
+    pub fn saved(name: &str) -> String {
+        format!("{name} is now among your saved strategies.")
+    }
+    /// Tests it on other shares or days.
+    pub const TEST: &str = "Test it yourself";
+    /// Its rules can't be read by this desk.
+    pub const TOO_NEW: &str = "This desk can't read its rules. Update FlintTrade to copy it.";
+
+    // Where one is started.
+    /// The saved strategy is a ready one, unchanged, that failed.
+    #[must_use]
+    pub fn starting_failed(net: &str, simple: &str) -> String {
+        format!(
+            "This ready strategy failed its test. It made {net}, where the simple rule made \
+             {simple}."
+        )
+    }
+    /// It has the name of a ready one that failed, and other rules.
+    #[must_use]
+    pub fn starting_changed(name: &str) -> String {
+        format!(
+            "This began as the ready strategy {name}, which failed its test. What was changed \
+             since has not been through that test."
+        )
+    }
+}
+
+/// Words for a saved strategy's record on the Practice account.
+pub mod strategy_record {
+    use crate::en_in;
+    use flinttrade_core::Decimal;
+
+    /// Opens it, beside a saved strategy.
+    pub const RECORD: &str = "Record";
+    /// The page's title.
+    #[must_use]
+    pub fn title(name: &str) -> String {
+        format!("{name} on Practice")
+    }
+    /// Under it.
+    pub const DETAIL: &str = "Every trade it closed, after estimated charges. This record stays \
+        when you start the Practice account afresh, and nobody can change it.";
+    /// Back to the saved ones.
+    pub const BACK: &str = "All saved strategies";
+    /// It is being read.
+    pub const READING: &str = "Reading the record.";
+    /// The engine did not answer.
+    pub const LOST: &str = "The record could not be read.";
+    /// The engine keeps none.
+    pub const NOT_THERE: &str = "This engine keeps no record of a strategy. It is an older one.";
+    /// It did nothing yet.
+    pub const NONE: &str = "It has not traded yet";
+    /// Under it.
+    pub const NONE_DETAIL: &str = "Start it in Practice. Each trade it closes is kept here.";
+    /// One version on one contract.
+    #[must_use]
+    pub fn version(number: i64, symbol: &str) -> String {
+        format!("Version {number}, {symbol}")
+    }
+    /// Its settings, when some were changed for the run.
+    #[must_use]
+    pub fn settings(told: &str) -> String {
+        format!("With {told}.")
+    }
+    /// From when to when.
+    #[must_use]
+    pub fn between(from: &str, to: &str) -> String {
+        format!("{from} to {to}")
+    }
+
+    /// A figure.
+    pub const NET: &str = "Made or lost";
+    /// A figure.
+    pub const TRADES: &str = "Trades";
+    /// A figure.
+    pub const WINS: &str = "Made money";
+    /// So many of so many.
+    #[must_use]
+    pub fn of(part: u64, whole: u64) -> String {
+        format!(
+            "{} of {}",
+            en_in::number(Decimal::from(part), 0),
+            en_in::number(Decimal::from(whole), 0)
+        )
+    }
+    /// A figure.
+    pub const BEST: &str = "Best trade";
+    /// A figure.
+    pub const WORST: &str = "Worst trade";
+    /// A figure.
+    pub const WORST_FALL: &str = "Deepest fall";
+    /// A figure.
+    pub const CHARGES: &str = "Charges";
+    /// The fewest trades a result says something by.
+    pub const FEWEST: u64 = 30;
+    /// There are fewer.
+    pub const TOO_FEW: &str = "With fewer than 30 trades, this may be luck either way.";
+    /// Entries not closed in their run.
+    #[must_use]
+    pub fn open(n: u64) -> String {
+        if n == 1 {
+            "1 entry was not closed while it ran, so it is not counted here.".to_owned()
+        } else {
+            format!("{n} entries were not closed while it ran, so they are not counted here.")
+        }
+    }
+    /// Trades closed from outside at a price nobody knows.
+    #[must_use]
+    pub fn unknown(n: u64) -> String {
+        if n == 1 {
+            "1 trade was closed outside the strategy at a price that is not known, so it is not \
+             counted here."
+                .to_owned()
+        } else {
+            format!(
+                "{n} trades were closed outside the strategy at prices that are not known, so \
+                 they are not counted here."
+            )
+        }
+    }
+    /// Entries that were refused, for a reason that is already a sentence.
+    #[must_use]
+    pub fn refused(n: u64, why: &str) -> String {
+        if n == 1 {
+            format!("1 entry was refused. {why}")
+        } else {
+            format!("{n} entries were refused. {why}")
+        }
+    }
+    /// A heading.
+    pub const LAST_TRADES: &str = "Its trades";
+    /// Every one was left open.
+    pub const NO_TRADES: &str = "It has closed no trade yet.";
+    /// A column.
+    pub const COL_RESULT: &str = "Result";
+    /// A price or a result nobody knows.
+    pub const NOT_KNOWN: &str = "Not known";
+    /// What closed a trade, by code.
+    #[must_use]
+    pub fn closed_by(code: &str) -> &'static str {
+        match code {
+            "closed_elsewhere" => "Outside the strategy",
+            other => super::strategy_test::closed_by(other),
+        }
+    }
+}
+
+/// Words for testing option strategies of several legs, and the wheel.
+pub mod option_test {
+    /// The menu's part.
+    pub const MENU: &str = "Option strategies";
+    /// The page's title.
+    pub const TITLE: &str = "Test an option strategy";
+    /// Under it.
+    pub const DETAIL: &str = "It runs on the past prices of options that have expired, minute by \
+        minute. No order is sent.";
+    /// What it needs.
+    pub const NEEDS: &str = "Upstox keeps these prices for about six months and gives them to \
+        accounts with its Plus plan. Sign in to Upstox first.";
+
+    // What is tested.
+    /// A heading.
+    pub const KIND: &str = "What to test";
+    /// Several options at once.
+    pub const LEGS: &str = "Several options at once";
+    /// The wheel.
+    pub const WHEEL: &str = "The wheel";
+    /// A preset.
+    pub const HALF_YEAR: &str = "6 months";
+    /// What the wheel is.
+    pub const WHEEL_DETAIL: &str = "It sells a put on a share. When it has to take the shares, \
+        it sells calls on them until they are bought from it, then starts again. A large fall \
+        in the share is the loss to fear.";
+    /// A heading.
+    pub const ON: &str = "On what";
+    /// The share's box.
+    pub const FIND: &str = "Find a share that has options";
+    /// A heading.
+    pub const SHAPE: &str = "Which strategy";
+    /// A row of strategies.
+    pub const STAYS: &str = "Price stays";
+    /// A row of strategies.
+    pub const MOVES: &str = "Price moves far";
+    /// A row of strategies.
+    pub const RISES: &str = "Price rises";
+    /// A row of strategies.
+    pub const FALLS: &str = "Price falls";
+
+    /// A strategy's name, by its code.
+    #[must_use]
+    pub fn shape(code: &str) -> &'static str {
+        match code {
+            "short_straddle" => "Short straddle",
+            "long_straddle" => "Long straddle",
+            "short_strangle" => "Short strangle",
+            "long_strangle" => "Long strangle",
+            "iron_condor" => "Iron condor",
+            "iron_fly" => "Iron fly",
+            "bull_put_spread" => "Bull put spread",
+            "bear_call_spread" => "Bear call spread",
+            "bull_call_spread" => "Bull call spread",
+            "bear_put_spread" => "Bear put spread",
+            "jade_lizard" => "Jade lizard",
+            "call_ratio_spread" => "Call ratio spread",
+            "put_ratio_spread" => "Put ratio spread",
+            "butterfly" => "Butterfly",
+            _ => "Option strategy",
+        }
+    }
+    /// What it trades and what it can lose, by its code.
+    #[must_use]
+    pub fn shape_detail(code: &str) -> &'static str {
+        match code {
+            "short_straddle" => {
+                "Sells a call and a put at the current price. The loss has no limit."
+            }
+            "long_straddle" => {
+                "Buys a call and a put at the current price. It can lose all it paid."
+            }
+            "short_strangle" => {
+                "Sells a call above the price and a put below it. The loss has no limit."
+            }
+            "long_strangle" => {
+                "Buys a call above the price and a put below it. It can lose all it paid."
+            }
+            "iron_condor" => {
+                "Sells a call above and a put below, and buys one further out on each side to \
+                 limit the loss."
+            }
+            "iron_fly" => {
+                "Sells a call and a put at the current price, and buys one further out on each \
+                 side to limit the loss."
+            }
+            "bull_put_spread" => {
+                "Sells a put below the price and buys one further below. The loss is limited."
+            }
+            "bear_call_spread" => {
+                "Sells a call above the price and buys one further above. The loss is limited."
+            }
+            "bull_call_spread" => {
+                "Buys a call above the price and sells one further above. It can lose all it paid."
+            }
+            "bear_put_spread" => {
+                "Buys a put below the price and sells one further below. It can lose all it paid."
+            }
+            "jade_lizard" => {
+                "Sells a put below and a call above, and buys a call further above. The loss is \
+                 limited only when the price rises."
+            }
+            "call_ratio_spread" => {
+                "Buys one call above the price and sells two further above. The loss has no \
+                 limit when the price rises far."
+            }
+            "put_ratio_spread" => {
+                "Buys one put below the price and sells two further below. It loses a lot when \
+                 the price falls far."
+            }
+            "butterfly" => {
+                "Sells two calls at the current price and buys one on each side. It can lose all \
+                 it paid."
+            }
+            _ => "This version does not know it.",
+        }
+    }
+
+    // How.
+    /// The first distance's box.
+    pub const NEAR: &str = "Nearer strike, strikes from the price";
+    /// The only distance's box.
+    pub const ONLY: &str = "Strikes from the price";
+    /// The second distance's box.
+    pub const FAR: &str = "Further strike, strikes from the price";
+    /// The lots' box.
+    pub const LOTS: &str = "Lots";
+    /// A heading.
+    pub const EXPIRY: &str = "Which expiry";
+    /// The nearest of any week.
+    pub const WEEKLY: &str = "This week's";
+    /// The last of the month.
+    pub const MONTHLY: &str = "This month's";
+    /// The box for how far ahead it is.
+    pub const DAYS_LEFT: &str = "Days to the expiry, at least";
+    /// A heading.
+    pub const TIMES: &str = "When it trades";
+    /// The entry's box.
+    pub const ENTER: &str = "Enter at";
+    /// The exit's box.
+    pub const LEAVE: &str = "Leave at";
+    /// How a time is written.
+    pub const TIME_HINT: &str = "09:20";
+    /// It leaves the same day.
+    pub const SAME_DAY: &str = "Leave the same day";
+    /// It stays to the end.
+    pub const TO_EXPIRY: &str = "Hold to the expiry";
+    /// A heading.
+    pub const ENDS: &str = "What ends it early";
+    /// Under it.
+    pub const ENDS_DETAIL: &str = "In percent of the premium of all its options together. Leave \
+        a box empty for none.";
+    /// A box.
+    pub const STOP: &str = "Stop, % lost";
+    /// A box.
+    pub const TARGET: &str = "Target, % made";
+    /// A box.
+    pub const TRAIL: &str = "Trailing stop, %";
+    /// A heading.
+    pub const COSTS: &str = "Costs";
+    /// No brokerage.
+    pub const NO_BROKERAGE: &str = "Without brokerage";
+    /// A box.
+    pub const SLIPPAGE: &str = "Worse price on each trade, %";
+
+    // The wheel's own.
+    /// A box.
+    pub const MONEY: &str = "Starting money, in rupees";
+    /// A box.
+    pub const PUT_AWAY: &str = "Put this far below, %";
+    /// A box.
+    pub const CALL_AWAY: &str = "Call this far above, %";
+    /// A box.
+    pub const LEAST_PREMIUM: &str = "Least premium, % of the strike";
+    /// A box.
+    pub const STOP_TIMES: &str = "Buy back at this many times its price";
+    /// Under it.
+    pub const STOP_TIMES_DETAIL: &str = "Leave it empty to never buy back early.";
+
+    // What is wrong with what was asked.
+    /// Nothing is chosen.
+    pub const NEEDS_ON: &str = "Choose what the options are on.";
+    /// The wheel needs a share.
+    pub const NEEDS_SHARE: &str = "Choose a share for the wheel.";
+    /// A distance or a count does not read.
+    pub const NEEDS_WHOLE: &str = "Write strikes, lots and days as whole numbers.";
+    /// The strikes are the wrong way round.
+    pub const NEEDS_FURTHER: &str = "The further strike must be more strikes away than the \
+        nearer one.";
+    /// A time does not read.
+    pub const NEEDS_TIME: &str = "Write a time as 09:20.";
+    /// The two are the wrong way round.
+    pub const NEEDS_LATER: &str = "It must leave later than it enters.";
+    /// A percentage does not read.
+    pub const NEEDS_PERCENT: &str = "Write each percentage as a number, zero or above.";
+    /// The money does not read.
+    pub const NEEDS_MONEY: &str = "Write the starting money as a number above zero.";
+    /// The days are too many.
+    pub const TOO_LONG: &str = "Choose at most 200 days, all before today.";
+
+    // While it runs, and how it failed.
+    /// The bar's words.
+    pub const RUNNING: &str = "Trading past days";
+    /// Under the bar.
+    pub const RUNNING_DETAIL: &str = "The prices of each option are downloaded as they are \
+        needed, so a first test can take several minutes. They are then kept.";
+    /// Why there is no result, by the engine's code.
+    #[must_use]
+    pub fn failed(code: &str) -> &'static str {
+        match code {
+            "history_plan_needed" => {
+                "Your Upstox account does not have the Plus plan, which these prices need."
+            }
+            "no_history" => "There are no option prices for those days, or it has no options.",
+            other => super::strategy_test::failed(other),
+        }
+    }
+
+    // What it found.
+    /// The result's heading.
+    #[must_use]
+    pub fn result(what: &str, on: &str) -> String {
+        format!("{what} on {on}")
+    }
+    /// A figure.
+    pub const NET: &str = "Made or lost, after charges";
+    /// A figure.
+    pub const WON: &str = "Rounds that made money";
+    /// A figure.
+    pub const WORST: &str = "Worst round";
+    /// A figure.
+    pub const CHARGES: &str = "Charges";
+    /// A figure.
+    pub const SLIPPAGE_COST: &str = "Lost to worse prices";
+    /// A figure.
+    pub const HOLDING: &str = "Just buying the shares";
+    /// A figure.
+    pub const SHARES: &str = "Shares still held";
+    /// How much of it may be luck.
+    #[must_use]
+    pub fn luck(times: u64) -> String {
+        match times {
+            0 => "Trading with no edge at all would do this well less than once in 100 tries."
+                .to_owned(),
+            1 => "Trading with no edge at all would do this well once in 100 tries.".to_owned(),
+            n => format!("Trading with no edge at all would do this well {n} times in 100 tries."),
+        }
+    }
+    /// Always under the figures.
+    pub const SHORT_PAST: &str = "Six months may hold none of the days on which sold options \
+        lose most, so the real worst round can be far worse. The money your broker would block \
+        is not worked out.";
+    /// Always under the wheel's figures.
+    pub const WHEEL_PAST: &str = "Six months may hold no large fall in the share. Dividends, \
+        splits and bonuses are not counted.";
+    /// Brokerage is not in it.
+    pub const LEFT_OUT: &str = "Brokerage is not taken off. Choose a broker to count it.";
+    /// Options that no longer traded.
+    #[must_use]
+    pub fn untraded(legs: u64) -> String {
+        if legs == 1 {
+            "1 option no longer traded when it was closed, so its last price was used. It might \
+             not have closed."
+                .to_owned()
+        } else {
+            format!(
+                "{legs} options no longer traded when they were closed, so their last prices were \
+                 used. They might not have closed."
+            )
+        }
+    }
+    /// Days nothing was traded, and why.
+    #[must_use]
+    pub fn skipped(days: u64, why: &str) -> String {
+        let days = if days == 1 {
+            "1 day".to_owned()
+        } else {
+            format!("{days} days")
+        };
+        format!("Nothing was traded on {days}: {}.", why_skipped(why))
+    }
+    fn why_skipped(code: &str) -> &'static str {
+        match code {
+            "no_entry" => "there was no price at the entry time",
+            "no_expiry" => "no expiry that far ahead is kept",
+            "no_contract" => "Upstox keeps no prices for one of the options",
+            "same_strike" => "two of its options came to the same strike",
+            "no_price" => "one of the options did not trade at the entry",
+            "no_settlement" => "what the options settled at is not known",
+            "unfinished" => "the options expire after the last day tested",
+            "no_money" => "the money does not cover the shares",
+            "small_premium" => "the premium was too small",
+            _ => "the test's rules left it out",
+        }
+    }
+    /// It never traded.
+    pub const NO_ROUNDS: &str = "It never traded on those days.";
+    /// A heading.
+    pub const ROUNDS: &str = "Every round";
+    /// A heading.
+    pub const STEPS: &str = "What it did";
+    /// A column.
+    pub const COL_OPENED: &str = "Opened";
+    /// A column.
+    pub const COL_CLOSED: &str = "Closed";
+    /// A column.
+    pub const COL_OPTIONS: &str = "Options";
+    /// A column.
+    pub const COL_PREMIUM: &str = "Premium";
+    /// A column.
+    pub const COL_RESULT: &str = "Result";
+    /// A column.
+    pub const COL_WHEN: &str = "Time";
+    /// A column.
+    pub const COL_STEP: &str = "Step";
+    /// A column.
+    pub const COL_PRICE: &str = "Price";
+    /// A column.
+    pub const COL_UNITS: &str = "Units";
+    /// What ended a round, by code.
+    #[must_use]
+    pub fn ended(code: &str) -> &'static str {
+        match code {
+            "stop" => "Stop",
+            "target" => "Target",
+            "trail" => "Trailing stop",
+            "time" => "Time to leave",
+            "expiry" => "Expiry",
+            _ => "Ended",
+        }
+    }
+    /// The premium of a round.
+    #[must_use]
+    pub fn premium(rupees: &str, is_taken_in: bool) -> String {
+        if is_taken_in {
+            format!("{rupees} taken in")
+        } else {
+            format!("{rupees} paid")
+        }
+    }
+    /// One option of a round.
+    #[must_use]
+    pub fn leg(is_bought: bool, symbol: &str, entry: &str, exit: &str) -> String {
+        let side = if is_bought { "Bought" } else { "Sold" };
+        format!("{side} {symbol}, {entry} to {exit}")
+    }
+    /// A step of the wheel, by code.
+    #[must_use]
+    pub fn step(code: &str) -> &'static str {
+        match code {
+            "sold_put" => "Sold a put",
+            "bought_put" => "Bought the put back",
+            "took_shares" => "Took the shares",
+            "sold_call" => "Sold a call",
+            "bought_call" => "Bought the call back",
+            "gave_shares" => "Gave the shares",
+            "expired" => "It expired worthless",
+            _ => "Step",
+        }
     }
 }
 
@@ -15614,6 +16273,180 @@ pub mod basket_margin {
     }
 }
 
+/// The Journal's tab of what the brokers say they charged.
+pub mod broker_charges {
+    /// The tab.
+    pub const TAB: &str = "Charges";
+    /// What it shows.
+    pub const DETAIL: &str = "What the broker says it charged on these days, beside what FlintTrade \
+        estimated for the trades it kept. Only Upstox gives this.";
+    /// While it is read.
+    pub const READING: &str = "Asking the broker what it charged.";
+    /// No account of a broker that says it.
+    pub const NO_ACCOUNT: &str = "No Upstox account is added. Other brokers do not say what they \
+        charged, so their contract notes are the place to look.";
+    /// The account is not signed in.
+    pub const SIGN_IN: &str = "Sign in to this Upstox account to see what it was charged.";
+    /// The broker did not answer.
+    pub const LATER: &str = "Upstox did not answer. Press Refresh to ask again.";
+    /// The engine is too old.
+    pub const NEVER: &str = "The engine running now cannot ask for this.";
+    /// More days than one ask takes.
+    pub const TOO_LONG: &str = "Upstox gives at most a year at once. Choose fewer days.";
+    /// Nothing was charged.
+    pub const NOTHING: &str = "Nothing was charged and FlintTrade kept no trade on these days.";
+    /// What was charged, in all.
+    pub const CHARGED: &str = "Charged";
+    /// FlintTrade's estimate.
+    pub const ESTIMATED: &str = "Estimated";
+    /// The gap between them.
+    pub const DIFFERENCE: &str = "Difference";
+    /// There is no estimate to hold it against.
+    pub const NOT_KNOWN: &str = "Not known";
+    /// The kind of trading, over its column.
+    pub const KIND: &str = "Traded";
+    /// How many trades FlintTrade kept, over its column.
+    pub const TRADES: &str = "Trades kept";
+    /// The heading over the charges by what they are for.
+    pub const BY_KIND: &str = "What it was for";
+    /// Shares.
+    pub const SHARES: &str = "Shares";
+    /// Futures and options.
+    pub const FUTURES_OPTIONS: &str = "Futures and options";
+    /// Commodities.
+    pub const COMMODITIES: &str = "Commodities";
+    /// Currency.
+    pub const CURRENCY: &str = "Currency";
+    /// The broker's own fee.
+    pub const BROKERAGE: &str = "Brokerage";
+    /// Securities or commodities transaction tax.
+    pub const STT: &str = "STT or CTT";
+    /// Goods and services tax.
+    pub const GST: &str = "GST";
+    /// Stamp duty.
+    pub const STAMP_DUTY: &str = "Stamp duty";
+    /// The exchange's fee.
+    pub const EXCHANGE: &str = "Exchange fee";
+    /// The clearing fee.
+    pub const CLEARING: &str = "Clearing fee";
+    /// The exchange's investor protection fund.
+    pub const IPFT: &str = "Investor protection fund";
+    /// SEBI's fee.
+    pub const SEBI: &str = "SEBI fee";
+    /// The depository's fee for shares sold.
+    pub const DEPOSITORY: &str = "Depository fee";
+    /// What the broker names no further.
+    pub const OTHERS: &str = "Other charges";
+
+    /// The name of a kind of trading, by the engine's code.
+    #[must_use]
+    pub fn kind(code: &str) -> &'static str {
+        match code {
+            "shares" => SHARES,
+            "futures_options" => FUTURES_OPTIONS,
+            "commodities" => COMMODITIES,
+            "currency" => CURRENCY,
+            _ => OTHERS,
+        }
+    }
+
+    /// The broker said nothing of `kinds`.
+    #[must_use]
+    pub fn unread(kinds: &[&str]) -> String {
+        format!(
+            "Upstox gave no answer for {}. The total leaves that out.",
+            kinds.join(", ").to_lowercase()
+        )
+    }
+
+    /// Why there is no difference: trades with no estimate.
+    #[must_use]
+    pub fn not_estimated(count: u32) -> String {
+        if count == 1 {
+            "FlintTrade could not estimate 1 trade, so the two cannot be compared.".to_owned()
+        } else {
+            format!("FlintTrade could not estimate {count} trades, so the two cannot be compared.")
+        }
+    }
+
+    /// FlintTrade kept fewer trades than were made, perhaps.
+    pub const KEPT_ONLY: &str = "A broker lists only the day's trades, so FlintTrade has no \
+        estimate for days it did not run. The broker's figure includes them.";
+}
+
+/// The widget of past prices: coins, and contracts that have expired.
+pub mod past {
+    /// A future, in a contract's name.
+    pub const A_FUTURE: &str = "future";
+    /// A call, in a contract's name.
+    pub const A_CALL: &str = "call";
+    /// A put, in a contract's name.
+    pub const A_PUT: &str = "put";
+    /// The list of coins.
+    pub const COINS: &str = "Coins";
+    /// The list of expired contracts.
+    pub const EXPIRED: &str = "Expired contracts";
+    /// No engine.
+    pub const NEEDS_ENGINE: &str = "No past prices yet";
+    /// What it needs.
+    pub const NEEDS_ENGINE_DETAIL: &str = "Sign in to the engine to read them.";
+    /// Goes back from a chart to the lists.
+    pub const CHOOSE: &str = "Choose another";
+    /// What the list of coins is.
+    pub const COINS_DETAIL: &str = "Press a coin for its chart, in US dollars, from Delta Exchange. \
+        No account is needed. Minutes go back a week, days two years.";
+    /// What the list of expired contracts is.
+    pub const EXPIRED_DETAIL: &str = "Futures and options of about the last six months, for going \
+        over an old trade. They need an Upstox account with its Plus plan.";
+    /// The heading of a coin's column.
+    pub const COIN: &str = "Coin";
+    /// The heading of the price's column.
+    pub const PRICE: &str = "Price";
+    /// The box that takes an index or a share.
+    pub const ON: &str = "Index or share";
+    /// What to type in it.
+    pub const ON_HINT: &str = "NIFTY, SENSEX or RELIANCE";
+    /// What was typed names neither.
+    pub const NOT_A_CODE: &str = "No index or share has this code.";
+    /// The heading over the days.
+    pub const EXPIRED_ON: &str = "Expired on";
+    /// Shows every day.
+    pub const ALL_DAYS: &str = "Show all days";
+    /// The heading over the contracts.
+    pub const CONTRACTS: &str = "Contracts";
+    /// The future's button.
+    pub const FUTURE: &str = "Future";
+    /// The heading of the strikes' column.
+    pub const STRIKE: &str = "Strike";
+    /// A call's button and its column.
+    pub const CALL: &str = "Call";
+    /// A put's button and its column.
+    pub const PUT: &str = "Put";
+    /// The box that finds a strike.
+    pub const FIND_STRIKE: &str = "Find a strike";
+    /// No strike has what was typed.
+    pub const NO_STRIKE: &str = "No strike has these figures.";
+    /// While a list is read.
+    pub const READING: &str = "Reading the list.";
+    /// While the candles are read.
+    pub const READING_CANDLES: &str = "Reading the past prices.";
+    /// The source did not answer.
+    pub const LATER: &str = "The list did not come. It is asked for again in a minute.";
+    /// The candles did not come.
+    pub const LATER_CANDLES: &str = "The past prices did not come. They are asked for again in a \
+        minute.";
+    /// There is nothing for it.
+    pub const NONE: &str = "Nothing is kept for this one.";
+    /// There are no candles.
+    pub const NO_CANDLES: &str = "There are no past prices for it. It may not have traded.";
+    /// No Upstox account is signed in.
+    pub const SIGN_IN: &str = "Sign in to an Upstox account first.";
+    /// The account has no Plus plan.
+    pub const PLAN: &str = "Upstox refused this account. Expired contracts need its Plus plan.";
+    /// The engine is too old.
+    pub const NEVER: &str = "The engine running now cannot read these.";
+}
+
 /// What an order costs before it is sent, and the brokerage of an account.
 pub mod charges {
     /// The total's label.
@@ -16317,6 +17150,7 @@ mod tests {
             desk::WIDGET_PAIRS,
             desk::WIDGET_ROTATION,
             desk::WIDGET_REPLAY,
+            desk::WIDGET_PAST,
             desk::GROUP_STUDIES,
             desk::WIDGET_MARKET,
             desk::WIDGET_DATES,
@@ -16445,6 +17279,94 @@ mod tests {
                 assert_ne!(word, mode(value));
             }
         }
+    }
+
+    #[test]
+    fn broker_data_words_read_as_one_set() {
+        let labels = [
+            broker_charges::TAB,
+            broker_charges::CHARGED,
+            broker_charges::ESTIMATED,
+            broker_charges::DIFFERENCE,
+            broker_charges::NOT_KNOWN,
+            broker_charges::KIND,
+            broker_charges::TRADES,
+            broker_charges::BY_KIND,
+            broker_charges::SHARES,
+            broker_charges::FUTURES_OPTIONS,
+            broker_charges::COMMODITIES,
+            broker_charges::CURRENCY,
+            broker_charges::BROKERAGE,
+            broker_charges::STT,
+            broker_charges::GST,
+            broker_charges::STAMP_DUTY,
+            broker_charges::EXCHANGE,
+            broker_charges::CLEARING,
+            broker_charges::IPFT,
+            broker_charges::SEBI,
+            broker_charges::DEPOSITORY,
+            broker_charges::OTHERS,
+            past::A_FUTURE,
+            past::A_CALL,
+            past::A_PUT,
+            past::COINS,
+            past::EXPIRED,
+            past::NEEDS_ENGINE,
+            past::CHOOSE,
+            past::COIN,
+            past::PRICE,
+            past::ON,
+            past::ON_HINT,
+            past::EXPIRED_ON,
+            past::ALL_DAYS,
+            past::CONTRACTS,
+            past::FUTURE,
+            past::STRIKE,
+            past::CALL,
+            past::PUT,
+            past::FIND_STRIKE,
+        ];
+        let sentences = [
+            broker_charges::DETAIL,
+            broker_charges::READING,
+            broker_charges::NO_ACCOUNT,
+            broker_charges::SIGN_IN,
+            broker_charges::LATER,
+            broker_charges::NEVER,
+            broker_charges::TOO_LONG,
+            broker_charges::NOTHING,
+            broker_charges::KEPT_ONLY,
+            past::NEEDS_ENGINE_DETAIL,
+            past::COINS_DETAIL,
+            past::EXPIRED_DETAIL,
+            past::NOT_A_CODE,
+            past::NO_STRIKE,
+            past::READING,
+            past::READING_CANDLES,
+            past::LATER,
+            past::LATER_CANDLES,
+            past::NONE,
+            past::NO_CANDLES,
+            past::SIGN_IN,
+            past::PLAN,
+            past::NEVER,
+        ];
+        for word in labels.iter().chain(&sentences) {
+            assert_eq!(*word, word.trim());
+            assert!(!word.is_empty() && !word.contains("  "), "{word}");
+        }
+        for label in labels {
+            assert!(!label.ends_with('.'), "{label}");
+        }
+        for sentence in sentences {
+            assert!(sentence.ends_with('.'), "{sentence}");
+        }
+        assert_eq!(
+            broker_charges::unread(&[broker_charges::CURRENCY]),
+            "Upstox gave no answer for currency. The total leaves that out."
+        );
+        assert!(broker_charges::not_estimated(1).contains("1 trade,"));
+        assert!(broker_charges::not_estimated(3).contains("3 trades,"));
     }
 
     #[test]

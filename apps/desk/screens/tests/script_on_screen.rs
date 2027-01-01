@@ -4,7 +4,7 @@
 //! host shows is brought into view.
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use flinttrade_screens::tracking::{
     ACT_POST, Act, Action, SCREEN_EVENT, Screen, Shown, Tone,
@@ -102,6 +102,16 @@ fn on_screen(app: &Headless, words: &str) -> bool {
         .is_some()
 }
 
+/// Lets the engine work until `words` show, or for five seconds: a busy
+/// computer can take longer over a screen than any fixed wait.
+fn shows_in_time(app: &mut Headless, words: &str) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !on_screen(app, words) && Instant::now() < deadline {
+        app.idle(Duration::from_millis(20)).expect("settle");
+    }
+    on_screen(app, words)
+}
+
 fn presses(acts: &Acts) -> Vec<String> {
     acts.lock()
         .expect("acts")
@@ -126,17 +136,14 @@ fn groups_and_lines_only_ask_the_host() {
 #[test]
 fn the_line_shown_is_brought_into_view() {
     let (mut app, host, _acts) = start(script(None));
-    app.idle(Duration::from_millis(60)).expect("settle");
-    assert!(on_screen(&app, "plot(value1)"));
+    assert!(shows_in_time(&mut app, "plot(value1)"));
     assert!(!on_screen(&app, "plot(value380)"));
     show(&host, script(Some(380)));
-    app.idle(Duration::from_millis(120)).expect("settle");
-    assert!(on_screen(&app, "plot(value380)"));
+    assert!(shows_in_time(&mut app, "plot(value380)"));
 }
 
 #[test]
 fn a_script_that_opens_at_a_line_starts_there() {
     let (mut app, _host, _acts) = start(script(Some(380)));
-    app.idle(Duration::from_millis(120)).expect("settle");
-    assert!(on_screen(&app, "plot(value380)"));
+    assert!(shows_in_time(&mut app, "plot(value380)"));
 }

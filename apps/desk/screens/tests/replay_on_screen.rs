@@ -4,7 +4,7 @@
 //! button while the day plays on under it.
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use flinttrade_screens::tracking::{
     ACT_POST, Act, Action, CandleWidget, Replay, SCREEN_EVENT, Screen, Shown, Tone,
@@ -32,8 +32,17 @@ fn start(width: f32, screen: Screen) -> (Headless, HostChannel, Acts) {
     let mut app = Headless::start(config).expect("engine starts");
     app.first_render().expect("first render");
     show(&host, screen);
-    app.idle(Duration::from_millis(60)).expect("settle");
+    until(&mut app, |app| at(app, "press-play").is_some());
     (app, host, acts)
+}
+
+/// Lets the engine work until `done`, or for five seconds: a busy computer
+/// can take longer over a screen than any fixed wait.
+fn until(app: &mut Headless, done: impl Fn(&Headless) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !done(app) && Instant::now() < deadline {
+        app.idle(Duration::from_millis(20)).expect("settle");
+    }
 }
 
 fn show(host: &HostChannel, screen: Screen) {
@@ -150,10 +159,11 @@ fn play_stays_the_same_button_as_the_clock_moves() {
     let (mut app, host, acts) = start(1000.0, playing("09:17"));
     let before = at(&app, "press-play").expect("play").id;
     show(&host, playing("09:18"));
-    app.idle(Duration::from_millis(60)).expect("settle");
+    until(&mut app, |app| app.screen().shows("09:18"));
+    assert!(app.screen().shows("09:18"));
     assert_eq!(at(&app, "press-play").map(|n| n.id), Some(before));
     app.press("id:press-play").expect("pressed");
-    app.idle(Duration::from_millis(60)).expect("settle");
+    until(&mut app, |_| !acts.lock().expect("acts").is_empty());
     let acts = acts.lock().expect("acts");
     assert_eq!(
         acts[acts.len() - 1].action,

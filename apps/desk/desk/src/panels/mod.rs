@@ -28,6 +28,7 @@ pub mod open_interest;
 pub mod orders;
 pub mod overnight_risk;
 pub mod parts;
+pub mod past;
 pub mod payoff;
 pub mod pnl;
 pub mod pomodoro;
@@ -205,6 +206,7 @@ pub fn built_widget(
             };
             panel_handle(cx.new(|cx| StudyPanel::new(kind, &h, saved, link, cx)))
         }
+        WidgetKind::PastPrices => panel_handle(cx.new(|cx| past::PastPanel::new(&h, saved, cx))),
         WidgetKind::CoveredCalls => {
             panel_handle(cx.new(|cx| covered_calls::CoveredCallsPanel::new(&h, saved, link, cx)))
         }
@@ -371,6 +373,7 @@ mod tests {
             ("group stop", include_str!("group_stop.rs")),
             ("arbitrage", include_str!("arbitrage.rs")),
             ("crypto", include_str!("crypto.rs")),
+            ("past", include_str!("past.rs")),
             ("price alerts", include_str!("price_alerts.rs")),
             ("replay", include_str!("replay.rs")),
         ];

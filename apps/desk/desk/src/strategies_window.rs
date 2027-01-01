@@ -32,8 +32,8 @@ use flinttrade_strategy::{StrategyFile, file::CandleSize};
 use flinttrade_view::en_in;
 use flinttrade_view::engine::SavedStrategy;
 use flinttrade_view::words::{
-    overnight as ow, strategies as w, strategy_editor as ew, strategy_run as rw,
-    strategy_test as tw,
+    option_test as opw, overnight as ow, ready as rdw, strategies as w, strategy_editor as ew,
+    strategy_record as recw, strategy_run as rw, strategy_test as tw,
 };
 use gpui_kit::*;
 
@@ -44,12 +44,15 @@ use crate::{
         EngineLink, Reader,
         client::{Kept, LinkError, OpenedStrategy, StrategyChange},
     },
+    option_tester::{self, OptionTester},
     overnight::{self, OvernightPage},
     page::{Builder, button, column, note, tab},
+    ready_strategies::{self, ReadyPage},
     screen_host::{self, Mount, ScreenPanel},
     settings_panel::Section,
     shortcuts::{CloseStrategies, STRATEGIES_CONTEXT},
     strategy_editor::{self, Editor, Versions, Wants},
+    strategy_record::{self, RecordPage},
     strategy_runner::{self, StrategyRunner},
     strategy_tester::{self, Tester},
 };
@@ -94,6 +97,9 @@ mod press {
     pub const START_SAVED: &str = "begin:";
     pub const RUNNING: &str = "part:running";
     pub const OVERNIGHT: &str = "part:overnight";
+    pub const READY: &str = "part:ready";
+    pub const OPTIONS: &str = "part:options";
+    pub const RECORD: &str = "told:";
     pub const TEST_THIS: &str = "try-this";
     pub const TEST_SCRIPT: &str = "try-script";
     pub const CHANGE_SAVED: &str = "change:";
@@ -105,10 +111,14 @@ mod press {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
     Saved,
+    Ready,
+    /// What a saved one has done.
+    Record,
     Running,
     Import,
     Editor,
     Test,
+    Options,
     Overnight,
 }
 
@@ -682,25 +692,29 @@ fn saved_table(list: &[SavedStrategy]) -> Table {
     };
     Table {
         columns: vec![
-            column(w::COL_NAME, 220.0, true),
-            column(w::COL_FROM, 180.0, false),
-            figures(w::COL_VERSION, 80.0),
-            figures(w::COL_SAVED, 190.0),
+            column(w::COL_NAME, 150.0, true),
+            column(w::COL_FROM, 165.0, false),
+            figures(w::COL_VERSION, 65.0),
+            figures(w::COL_SAVED, 180.0),
             Column {
                 end: true,
-                ..column("", 70.0, false)
+                ..column("", 72.0, false)
             },
             Column {
                 end: true,
-                ..column("", 70.0, false)
+                ..column("", 60.0, false)
             },
             Column {
                 end: true,
-                ..column("", 70.0, false)
+                ..column("", 60.0, false)
             },
             Column {
                 end: true,
-                ..column("", 90.0, false)
+                ..column("", 60.0, false)
+            },
+            Column {
+                end: true,
+                ..column("", 82.0, false)
             },
         ],
         rows: list
@@ -723,6 +737,11 @@ fn saved_table(list: &[SavedStrategy]) -> Table {
                     Cell {
                         text: rw::START.to_owned(),
                         press: Some(format!("{}{}", press::START_SAVED, saved.id)),
+                        ..Cell::default()
+                    },
+                    Cell {
+                        text: recw::RECORD.to_owned(),
+                        press: Some(format!("{}{}", press::RECORD, saved.id)),
                         ..Cell::default()
                     },
                     Cell {
@@ -779,15 +798,23 @@ fn menu(place: Place, editing: Option<&str>, testing: bool) -> Vec<MenuGroup> {
     let item = |id: &str, label: &str, at| MenuItem {
         id: id.to_owned(),
         label: label.to_owned(),
-        chosen: place == at,
+        // A record is of a saved one.
+        chosen: at
+            == if place == Place::Record {
+                Place::Saved
+            } else {
+                place
+            },
     };
     let mut items = vec![
         item(press::IMPORT, w::IMPORT, Place::Import),
         item(press::SAVED, w::SAVED, Place::Saved),
+        item(press::READY, rdw::READY, Place::Ready),
         item(press::RUNNING, rw::RUNNING, Place::Running),
     ];
     items.extend(editing.map(|name| item(press::EDITOR, name, Place::Editor)));
     items.extend(testing.then(|| item(press::TESTER, tw::TEST, Place::Test)));
+    items.push(item(press::OPTIONS, opw::MENU, Place::Options));
     items.push(item(press::OVERNIGHT, ow::OVERNIGHT, Place::Overnight));
     vec![MenuGroup {
         title: w::MENU.to_owned(),
@@ -815,7 +842,7 @@ pub fn read_file(path: &PathBuf) -> Result<(String, Found), &'static str> {
 }
 
 /// What saves `strategy` as a new one, made here.
-fn new_body(strategy: &StrategyFile) -> Vec<u8> {
+pub fn new_body(strategy: &StrategyFile) -> Vec<u8> {
     serde_json::json!({ "strategy": strategy })
         .to_string()
         .into_bytes()
@@ -861,6 +888,12 @@ pub struct StrategiesView {
     runner: Entity<StrategyRunner>,
     /// The page of the overnight run.
     overnight: Entity<OvernightPage>,
+    /// The page of the ready ones.
+    ready: Entity<ReadyPage>,
+    /// What a saved one has done on Practice.
+    record: Entity<RecordPage>,
+    /// The test page of option strategies.
+    options: Entity<OptionTester>,
     /// Counts the strategies opened, so an answer for one never lands in
     /// another.
     opened: u64,
@@ -890,12 +923,21 @@ impl StrategiesView {
         let tester = cx.new(|_| Tester::new(desk.clone()));
         let runner = cx.new(|_| StrategyRunner::new(desk.clone()));
         let overnight = cx.new(|_| OvernightPage::new(desk.clone()));
+        let ready = cx.new(|_| ReadyPage::new(desk.clone()));
+        let record = cx.new(|_| RecordPage::new(desk.clone()));
+        let options = cx.new(|_| OptionTester::new(desk.clone()));
         let subs = vec![
             cx.observe(&engine, |this, _, cx| this.follow_link(cx)),
             cx.observe(&appearance, |_, _, cx| cx.notify()),
             cx.observe(&tester, |_, _, cx| cx.notify()),
             cx.observe(&runner, |_, _, cx| cx.notify()),
             cx.observe(&overnight, |_, _, cx| cx.notify()),
+            cx.observe(&ready, |_, _, cx| cx.notify()),
+            cx.observe(&record, |_, _, cx| cx.notify()),
+            cx.observe(&options, |_, _, cx| cx.notify()),
+            cx.subscribe(&ready, |this, _, wants: &ready_strategies::Wants, cx| {
+                this.serve_ready(wants, cx);
+            }),
         ];
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -916,6 +958,9 @@ impl StrategiesView {
             tester,
             runner,
             overnight,
+            ready,
+            record,
+            options,
             opened: 0,
             leaving: None,
             fetch: None,
@@ -947,6 +992,8 @@ impl StrategiesView {
                 self.read_list(cx);
                 self.runner.update(cx, StrategyRunner::session_changed);
                 self.overnight.update(cx, OvernightPage::session_changed);
+                self.ready.update(cx, |page, _| page.session_changed());
+                self.record.update(cx, RecordPage::read);
             }
             Some(_) => {}
             None => {
@@ -956,10 +1003,29 @@ impl StrategiesView {
                     self.shelf = Shelf::default();
                     self.runner.update(cx, StrategyRunner::session_changed);
                     self.overnight.update(cx, OvernightPage::session_changed);
+                    self.ready.update(cx, |page, _| page.session_changed());
+                    self.record.update(cx, RecordPage::read);
                     if let Some(editor) = &mut self.editor {
                         editor.versions = Versions::Closed;
                     }
                 }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Does what the page of the ready ones asked for.
+    fn serve_ready(&mut self, wants: &ready_strategies::Wants, cx: &mut Context<'_, Self>) {
+        match wants {
+            ready_strategies::Wants::Test(file) => {
+                self.test(file.name.clone(), Target::Unsaved(file.clone()), cx);
+            }
+            ready_strategies::Wants::Saved(name) => {
+                self.place = Place::Saved;
+                self.shelf.done = Some(rdw::saved(name));
+                self.shelf.removed = None;
+                self.shelf.fault = None;
+                self.read_list(cx);
             }
         }
         cx.notify();
@@ -1432,6 +1498,13 @@ impl StrategiesView {
                 b.place("running");
                 needs_engine(&mut b);
             }
+            (_, _, Place::Ready, _) if signed_in => self.ready.read(cx).page(&mut b),
+            (_, _, Place::Record, _) if signed_in => self.record.read(cx).page(&mut b),
+            (_, _, Place::Options, _) if signed_in => self.options.read(cx).page(&mut b),
+            (_, _, Place::Ready | Place::Record | Place::Options, _) => {
+                b.place("needs-engine");
+                needs_engine(&mut b);
+            }
             (_, _, Place::Overnight, _) if signed_in => self.overnight.read(cx).page(&mut b),
             (_, _, Place::Overnight, _) => {
                 b.place("overnight");
@@ -1503,6 +1576,20 @@ impl StrategiesView {
                 self.runner
                     .update(cx, |runner, cx| runner.open(id, name, cx));
             }
+        } else if let Some(id) = id.strip_prefix(ready_strategies::PREFIX) {
+            let action = Action::Press { id: id.to_owned() };
+            self.ready.update(cx, |page, cx| page.act(action, cx));
+        } else if let Some(id) = id.strip_prefix(strategy_record::PREFIX) {
+            let action = Action::Press { id: id.to_owned() };
+            self.record.update(cx, |page, cx| page.act(&action, cx));
+        } else if let Some(id) = id.strip_prefix(option_tester::PREFIX) {
+            let action = Action::Press { id: id.to_owned() };
+            self.options.update(cx, |page, cx| page.act(action, cx));
+        } else if let Some(id) = id.strip_prefix(press::RECORD) {
+            if let Some((id, name)) = self.shelf.find(id) {
+                self.place = Place::Record;
+                self.record.update(cx, |page, cx| page.open(id, name, cx));
+            }
         } else if let Some(id) = id.strip_prefix(overnight::PREFIX) {
             let action = Action::Press { id: id.to_owned() };
             self.overnight.update(cx, |page, cx| page.act(action, cx));
@@ -1547,6 +1634,11 @@ impl StrategiesView {
                 press::EDITOR | press::KEEP => self.place = Place::Editor,
                 press::NEW => self.open(None, cx),
                 press::TESTER => self.place = Place::Test,
+                press::OPTIONS => self.place = Place::Options,
+                press::READY => {
+                    self.place = Place::Ready;
+                    self.ready.update(cx, ReadyPage::show);
+                }
                 press::RUNNING => {
                     self.place = Place::Running;
                     self.runner.update(cx, |runner, _| runner.home());
@@ -1632,6 +1724,11 @@ impl ScreenPanel for StrategiesView {
                     let action = Action::Field { id, text };
                     self.runner.update(cx, |runner, cx| runner.act(action, cx));
                 }
+                id if id.starts_with(option_tester::PREFIX) => {
+                    let id = id[option_tester::PREFIX.len()..].to_owned();
+                    let action = Action::Field { id, text };
+                    self.options.update(cx, |page, cx| page.act(action, cx));
+                }
                 id if id.starts_with(overnight::PREFIX) => {
                     let id = id[overnight::PREFIX.len()..].to_owned();
                     let action = Action::Field { id, text };
@@ -1655,6 +1752,12 @@ impl ScreenPanel for StrategiesView {
                         on,
                     };
                     self.overnight.update(cx, |page, cx| page.act(action, cx));
+                } else if let Some(id) = id.strip_prefix(ready_strategies::PREFIX) {
+                    let action = Action::Check {
+                        id: id.to_owned(),
+                        on,
+                    };
+                    self.ready.update(cx, |page, cx| page.act(action, cx));
                 }
             }
             _ => {}
@@ -1881,10 +1984,11 @@ mod tests {
         assert_eq!(table.rows[1][1].text, w::MADE_HERE);
         assert_eq!(table.rows[2][1].text, w::drafted_from(w::EXCEL));
         assert_eq!(table.rows[0][4].press.as_deref(), Some("begin:7"));
-        assert_eq!(table.rows[0][5].press.as_deref(), Some("change:7"));
-        assert_eq!(table.rows[0][6].press.as_deref(), Some("try:7"));
-        assert_eq!(table.rows[0][7].press.as_deref(), Some("remove:7"));
-        assert_eq!(table.rows[0].len(), 8);
+        assert_eq!(table.rows[0][5].press.as_deref(), Some("told:7"));
+        assert_eq!(table.rows[0][6].press.as_deref(), Some("change:7"));
+        assert_eq!(table.rows[0][7].press.as_deref(), Some("try:7"));
+        assert_eq!(table.rows[0][8].press.as_deref(), Some("remove:7"));
+        assert_eq!(table.rows[0].len(), 9);
         assert!(w::SAVED_DETAIL.contains("Practice"));
         assert_eq!(buttons(&shown), [press::NEW]);
     }

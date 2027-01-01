@@ -15,6 +15,7 @@ use flinttrade_view::agent::{AgentEvent, AgentRun, AgentStart, AgentState};
 use flinttrade_view::arbitrage::ArbitrageTable;
 use flinttrade_view::basket_margin::BasketMargin;
 use flinttrade_view::brief::{BriefQuestion, KeptBrief};
+use flinttrade_view::broker_charges::BrokerCharges;
 use flinttrade_view::broker_held::{AccountChanges, ApprovalPage};
 use flinttrade_view::broker_sign_in::Problem;
 use flinttrade_view::brokers::masked_id;
@@ -43,9 +44,13 @@ use flinttrade_view::flow::{self, FlowRead};
 use flinttrade_view::group_stops::GroupStops;
 use flinttrade_view::live_orders::{Brackets, KeptExits, UnclearOrders};
 use flinttrade_view::market::{Funds, MarketNow, News};
+use flinttrade_view::option_test::OptionResult;
+use flinttrade_view::past::{ExpiredContracts, ExpiredDays};
 use flinttrade_view::position_exits::PositionExits;
 use flinttrade_view::price_alerts::{AlertChange, PriceAlertList};
+use flinttrade_view::ready::ReadyStrategies;
 use flinttrade_view::scanner::{ScanAsk, ScanList};
+use flinttrade_view::strategy_record::StrategyRecord;
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::Value;
@@ -61,6 +66,8 @@ use crate::group_stops::GroupChange;
 use crate::kept_stops::{self, CancelKept, KeptAccount, KeptCheck, Leave, LeaveAnswer};
 use crate::live_check::{Checked, LiveCheck, Word};
 use crate::loss_exit::{self, Told, Turn};
+use crate::option_test::OptionTest;
+use crate::past_prices::Past;
 use crate::practice_order::{self, Answer as OrderAnswer, Roll, Ticket};
 use crate::selling::{Selling, ToApprove, page_address};
 
@@ -171,6 +178,24 @@ pub enum CompanyRead<T> {
     /// The source wants an Upstox account that is signed in (409).
     SignIn,
     /// The source is busy or did not answer.
+    Later,
+    /// This engine or session has no such read.
+    Never,
+}
+
+/// A read of something a broker gives to an account of its own.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BrokerTold<T> {
+    /// The answer.
+    Read(T),
+    /// The broker has none of it.
+    None,
+    /// The account, or any that could be asked with, is not signed in.
+    SignIn,
+    /// The broker refused an account that is signed in: its plan leaves this
+    /// out.
+    Plan,
+    /// The broker is busy or did not answer.
     Later,
     /// This engine or session has no such read.
     Never,
@@ -2179,20 +2204,65 @@ impl Client {
         self.strategy_test_ask(session, Method::Post, route::STRATEGY_TESTS, body)
     }
 
+    /// Starts a test of an option strategy, or of the wheel, that `body`
+    /// describes ([`crate::option_test::Asked::body`]). It reaches no order.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start_strategy_test`].
+    pub fn start_option_test(
+        &self,
+        session: &Session,
+        kind: OptionTest,
+        body: &[u8],
+    ) -> Result<Tested<StrategyTest<OptionResult>>, LinkError> {
+        let path = match kind {
+            OptionTest::Legs => route::OPTION_TESTS,
+            OptionTest::Wheel => route::WHEEL_TESTS,
+        };
+        self.strategy_test_ask(session, Method::Post, path, body)
+    }
+
+    /// The ready strategies, each with what came of its test.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn ready_strategies(
+        &self,
+        session: &Session,
+    ) -> Result<Tested<ReadyStrategies>, LinkError> {
+        self.strategy_test_ask(session, Method::Get, route::READY_STRATEGIES, b"")
+    }
+
+    /// What saved strategy `id` has done on the Practice account so far.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn strategy_record(
+        &self,
+        session: &Session,
+        id: i64,
+    ) -> Result<Tested<StrategyRecord>, LinkError> {
+        self.strategy_test_ask(session, Method::Get, &route::strategy_record(id), b"")
+    }
+
     /// Test `id`, with its result once it is done.
     ///
     /// # Errors
     ///
     /// As every read's.
-    pub fn strategy_test(
+    pub fn strategy_test<R: DeserializeOwned>(
         &self,
         session: &Session,
         id: u64,
-    ) -> Result<Tested<StrategyTest>, LinkError> {
+    ) -> Result<Tested<StrategyTest<R>>, LinkError> {
         self.strategy_test_ask(session, Method::Get, &route::strategy_test(id), b"")
     }
 
-    /// Stops test `id`.
+    /// Stops test `id`, of either kind. What it says of the test is left
+    /// unread: the page that follows it hears of its end.
     ///
     /// # Errors
     ///
@@ -2201,7 +2271,7 @@ impl Client {
         &self,
         session: &Session,
         id: u64,
-    ) -> Result<Tested<StrategyTest>, LinkError> {
+    ) -> Result<Tested<StrategyTest<IgnoredAny>>, LinkError> {
         self.strategy_test_ask(session, Method::Delete, &route::strategy_test(id), b"{}")
     }
 
@@ -2506,6 +2576,55 @@ impl Client {
             400 | 403 | 404 | 405 | 409 => Ok(PastRead::Never),
             status => Err(unexpected("price history", status)),
         }
+    }
+
+    /// A coin's or an expired contract's past candles, `interval` long
+    /// (`1m` or `1d`), both days included.
+    pub fn past_candles(
+        &self,
+        session: &Session,
+        of: &Past,
+        interval: &str,
+        from: Date,
+        to: Date,
+    ) -> Result<BrokerTold<PriceHistory>, LinkError> {
+        let path = match of {
+            Past::Coin(_) => route::price_history(&of.id(), interval, from, to),
+            Past::Expired(name) => route::expired_history(name, interval, from, to),
+        };
+        told_of(&self.files_get(&path, session)?, "past candles")
+    }
+
+    /// The days the contracts on `underlying` (`NFO:NIFTY`) expired on.
+    pub fn expired_days(
+        &self,
+        session: &Session,
+        underlying: &str,
+    ) -> Result<BrokerTold<ExpiredDays>, LinkError> {
+        let path = route::price_expired(underlying, None);
+        told_of(&self.files_get(&path, session)?, "expired days")
+    }
+
+    /// The contracts on `underlying` that expired on `expiry`.
+    pub fn expired_contracts(
+        &self,
+        session: &Session,
+        underlying: &str,
+        expiry: Date,
+    ) -> Result<BrokerTold<ExpiredContracts>, LinkError> {
+        let path = route::price_expired(underlying, Some(expiry));
+        told_of(&self.files_get(&path, session)?, "expired contracts")
+    }
+
+    /// What the broker of one account says it charged, both days included.
+    pub fn broker_charges(
+        &self,
+        session: &Session,
+        (adapter, account): (&str, &str),
+        (start, end): (Date, Date),
+    ) -> Result<BrokerTold<BrokerCharges>, LinkError> {
+        let path = route::journal_charges(adapter, account, start, end);
+        told_of(&self.files_get(&path, session)?, "broker charges")
     }
 
     /// The results of the company of `share` (`NSE:RELIANCE`), a period
@@ -3829,6 +3948,32 @@ fn company_read_of<T: DeserializeOwned>(
         400 | 403 | 404 | 405 => Ok(CompanyRead::Never),
         status => Err(unexpected(what, status)),
     }
+}
+
+/// The code an answer refuses with, if it gives one.
+fn refusal_code(answer: &Response) -> Option<String> {
+    serde_json::from_slice::<AccountRefusal>(&answer.body)
+        .ok()?
+        .error
+}
+
+/// What an answer to a read of a broker's data means.
+fn told_of<T: DeserializeOwned>(
+    answer: &Response,
+    what: &'static str,
+) -> Result<BrokerTold<T>, LinkError> {
+    Ok(match answer.status {
+        200 => BrokerTold::Read(read::<Answer<T>>(answer, what)?.data),
+        401 => return Err(LinkError::SessionEnded),
+        404 if refusal_code(answer).is_some_and(|code| code.starts_with("no_")) => BrokerTold::None,
+        409 if refusal_code(answer).is_some_and(|code| code.ends_with("_plan_needed")) => {
+            BrokerTold::Plan
+        }
+        409 => BrokerTold::SignIn,
+        429 | 500 | 502 | 503 | 504 => BrokerTold::Later,
+        400 | 403 | 404 | 405 => BrokerTold::Never,
+        status => return Err(unexpected(what, status)),
+    })
 }
 
 /// What an answer to a read of a broker account means.

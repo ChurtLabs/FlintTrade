@@ -20,7 +20,7 @@ use flinttrade_screens::tracking::{
 };
 use flinttrade_view::en_in;
 use flinttrade_view::engine::{
-    DownloadState, PriceShare, ScriptDownload, ScriptEnd, StrategyTest, TestComparison, TestLabel,
+    DownloadState, PriceShare, ScriptDownload, ScriptEnd, TestComparison, TestLabel, TestRefusal,
     TestResult, TestSide, TestState, TestTrade,
 };
 use flinttrade_view::evaluation::day_words;
@@ -35,16 +35,13 @@ use crate::{
     },
     page::{Builder, button, column, note, noted, tab},
     strategies_window::read_file,
+    test_run::{self, BEAT, Stage, Tests, share},
 };
 
 /// What the page's presses and boxes start with.
 pub const PREFIX: &str = "test:";
 /// How long after the last keystroke a share is looked up.
 const TYPING_PAUSE: Duration = Duration::from_millis(250);
-/// How often a running test is asked how far it is.
-const BEAT: Duration = Duration::from_millis(500);
-/// The answers in a row that may be lost before the page gives up.
-const MOST_LOST: u32 = 5;
 /// The most trades listed.
 const MOST_LISTED: usize = 200;
 /// The most of a script's own words shown.
@@ -68,19 +65,6 @@ mod press {
     pub const DOWNLOAD: &str = "download";
 }
 
-/// Where the test is.
-#[derive(Debug, Default)]
-enum Stage {
-    /// The form is filled in.
-    #[default]
-    Asking,
-    Starting,
-    Going(StrategyTest),
-    Done(Box<TestResult>),
-    /// No result, and why.
-    Ended(Vec<String>),
-}
-
 /// The page's state.
 pub struct Tester {
     desk: Entity<Desk>,
@@ -97,7 +81,7 @@ pub struct Tester {
     found: Vec<PriceShare>,
     /// What is wrong with the form.
     fault: Option<String>,
-    stage: Stage,
+    stage: Stage<TestResult>,
     /// The download a script needs, as last read.
     download: Option<ScriptDownload>,
     finding: Option<Task<()>>,
@@ -135,7 +119,7 @@ impl Tester {
             reset: 0,
             found: Vec::new(),
             fault: None,
-            stage: Stage::default(),
+            stage: Stage::Asking,
             download: None,
             finding: None,
             picking: None,
@@ -175,11 +159,6 @@ impl Tester {
 
     fn reader(&self, cx: &App) -> Option<Reader> {
         self.link(cx).read(cx).reader()
-    }
-
-    fn failed(&self, generation: u64, error: &LinkError, cx: &mut Context<'_, Self>) {
-        self.link(cx)
-            .update(cx, |link, cx| link.read_failed(generation, error, cx));
     }
 
     fn find(&mut self, text: &str, cx: &mut Context<'_, Self>) {
@@ -287,54 +266,15 @@ impl Tester {
         };
         self.fault = None;
         self.stage = Stage::Starting;
-        let generation = reader.generation;
-        self.work = Some(cx.spawn(async move |this, cx| {
-            let mut answer = {
-                let reader = reader.clone();
-                cx.background_executor()
-                    .spawn(async move { reader.client.start_strategy_test(&reader.session, &body) })
-                    .await
-            };
-            let mut lost = 0;
-            loop {
-                // One lost answer is not the end of a test that goes on.
-                let may_ask_again =
-                    matches!(answer, Err(LinkError::Unreadable(_))) && lost > 0 && lost < MOST_LOST;
-                let going = this.update(cx, |this, cx| {
-                    if !may_ask_again {
-                        if let Err(error) = &answer {
-                            this.failed(generation, error, cx);
-                        }
-                        this.stage = stage_of(answer);
-                        cx.notify();
-                    }
-                    match &this.stage {
-                        Stage::Going(test) => Some(test.id),
-                        _ => None,
-                    }
-                });
-                let Ok(Some(test)) = going else { return };
-                cx.background_executor().timer(BEAT).await;
-                let reader = reader.clone();
-                answer = cx
-                    .background_executor()
-                    .spawn(async move { reader.client.strategy_test(&reader.session, test) })
-                    .await;
-                lost = if answer.is_err() { lost + 1 } else { 0 };
-            }
-        }));
+        self.work = Some(test_run::run(
+            reader,
+            move |reader| reader.client.start_strategy_test(&reader.session, &body),
+            cx,
+        ));
     }
 
-    /// Asks the engine to stop the test that runs, if one does. The page
-    /// hears of it as it hears of any end.
-    fn stop(&self, cx: &mut Context<'_, Self>) {
-        let (Stage::Going(test), Some(reader)) = (&self.stage, self.reader(cx)) else {
-            return;
-        };
-        let test = test.id;
-        cx.background_executor()
-            .spawn(async move { reader.client.stop_strategy_test(&reader.session, test) })
-            .detach();
+    fn stop(&self, cx: &Context<'_, Self>) {
+        test_run::stop(&self.stage, self.reader(cx), cx);
     }
 
     /// Takes a press or typing, its id without [`PREFIX`].
@@ -410,18 +350,16 @@ impl Tester {
         }
         match &self.stage {
             Stage::Asking | Stage::Starting => self.form(b, target),
-            Stage::Going(test) => going(b, test),
-            Stage::Done(result) => found(b, result),
-            Stage::Ended(why) => {
-                b.heading("ended", w::NO_RESULT, None);
-                for (i, words) in why.iter().enumerate() {
-                    b.small(&format!("ended-{i}"), words, Tone::Warn);
+            Stage::Going(test) => {
+                test_run::going(b, test, w::RUNNING, &id(press::STOP));
+                if test.state == TestState::Prices {
+                    b.quiet("prices", w::PRICES_DETAIL);
+                } else if test.done.unwrap_or(0) == 0 {
+                    b.quiet("starting", w::STARTING_DETAIL);
                 }
-                b.controls(
-                    "again",
-                    vec![button(&id(press::CHANGE), w::CHANGE, Look::Outline, false)],
-                );
             }
+            Stage::Done(result) => found(b, result),
+            Stage::Ended(why) => test_run::ended(b, why, &id(press::CHANGE)),
         }
     }
 
@@ -536,33 +474,21 @@ impl Tester {
     }
 }
 
-/// Where a test is, by the engine's answer.
-fn stage_of(answer: Result<Tested<StrategyTest>, LinkError>) -> Stage {
-    let test = match answer {
-        Ok(Tested::Told(test)) => test,
-        Ok(Tested::Refused(refusal)) => return Stage::Ended(why(&refusal)),
-        Ok(Tested::NotThere) => return Stage::Ended(vec![w::NOT_THERE.to_owned()]),
-        Err(_) => return Stage::Ended(vec![w::LOST.to_owned()]),
-    };
-    match (test.state, test.result) {
-        (TestState::Prices | TestState::Running, result) => {
-            Stage::Going(StrategyTest { result, ..test })
-        }
-        (TestState::Done, Some(result)) => Stage::Done(result),
-        (TestState::Done, None) => Stage::Ended(vec![w::LOST.to_owned()]),
-        (TestState::Stopped, _) => Stage::Ended(vec![w::STOPPED.to_owned()]),
-        (TestState::Failed, _) => {
-            let mut words = vec![w::failed(test.error.as_deref().unwrap_or_default()).to_owned()];
-            words.extend(test.message);
-            Stage::Ended(words)
-        }
-    }
-}
+impl Tests for Tester {
+    type Found = TestResult;
 
-/// How long a bar is: `done` of `of`.
-#[expect(clippy::cast_precision_loss, reason = "a bar's length")]
-fn share(done: u64, of: u64) -> f32 {
-    done as f32 / of.max(1) as f32
+    fn stage(&mut self) -> &mut Stage<TestResult> {
+        &mut self.stage
+    }
+
+    fn why(refusal: &TestRefusal) -> Vec<String> {
+        why(refusal)
+    }
+
+    fn failed(&self, generation: u64, error: &LinkError, cx: &mut Context<'_, Self>) {
+        self.link(cx)
+            .update(cx, |link, cx| link.read_failed(generation, error, cx));
+    }
 }
 
 /// The download a script needs. Whether it is there.
@@ -603,50 +529,23 @@ fn download_page(b: &mut Builder, download: &ScriptDownload) -> bool {
     false
 }
 
-fn going(b: &mut Builder, test: &StrategyTest) {
-    let prices = test.state == TestState::Prices;
-    let far = test.done.zip(test.of);
-    b.add(
-        "far",
-        Part::Bars {
-            rows: vec![BarRow {
-                label: if prices { w::PRICES } else { w::RUNNING }.to_owned(),
-                share: far.map_or(0.0, |(done, of)| share(done, of)),
-                value: far
-                    .map(|(done, of)| format!("{}%", done * 100 / of.max(1)))
-                    .unwrap_or_default(),
-                ..BarRow::default()
-            }],
-        },
-    );
-    if prices {
-        b.quiet("prices", w::PRICES_DETAIL);
-    } else if test.done.unwrap_or(0) == 0 {
-        b.quiet("starting", w::STARTING_DETAIL);
-    }
-    b.controls(
-        "stop",
-        vec![button(&id(press::STOP), w::STOP, Look::Outline, false)],
-    );
-}
-
 /// A share's price, or an index's points: two places, or more where it has
 /// them.
-fn price(value: flinttrade_core::Decimal) -> String {
+pub fn price(value: flinttrade_core::Decimal) -> String {
     en_in::number(value, value.normalize().scale().max(2))
 }
 
-fn units(value: flinttrade_core::Decimal) -> String {
+pub fn units(value: flinttrade_core::Decimal) -> String {
     en_in::number(value, value.normalize().scale())
 }
 
-fn when(time: IstDateTime) -> String {
+pub fn when(time: IstDateTime) -> String {
     let shown = en_in::date_time(time);
     // Candles open on the minute.
     shown.strip_suffix(":00").unwrap_or(&shown).to_owned()
 }
 
-fn figures(title: &str, width: f32) -> Column {
+pub fn figures(title: &str, width: f32) -> Column {
     Column {
         numbers: true,
         ..column(title, width, false)
@@ -893,7 +792,9 @@ fn trades(trades: &[TestTrade]) -> Table {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_run::stage_of;
     use flinttrade_screens::tracking::page::{Control, Page};
+    use flinttrade_view::engine::StrategyTest;
 
     const TRADE: &str = r#"{"side":"sell","units":"3","entry_time":"2026-12-24T10:05:00+05:30","entry_price":"410.5","exit_time":"2026-12-24T10:10:00+05:30","exit_price":"408","exit_reason":"target"}"#;
 
@@ -948,7 +849,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn each_answer_leads_to_its_stage() {
-        let told = |state: &str| stage_of(Ok(Tested::Told(test(state))));
+        let told = |state: &str| stage_of(Ok(Tested::Told(test(state))), why);
         assert!(matches!(told(r#""state":"prices""#), Stage::Going(_)));
         assert!(matches!(told(r#""state":"running""#), Stage::Going(_)));
         assert!(matches!(
@@ -964,11 +865,11 @@ mod tests {
         );
         assert!(matches!(told(&done), Stage::Done(found) if found.trades.len() == 1));
         assert!(matches!(
-            stage_of(Ok(Tested::NotThere)),
+            stage_of::<TestResult>(Ok(Tested::NotThere), why),
             Stage::Ended(why) if why == [w::NOT_THERE]
         ));
         assert!(matches!(
-            stage_of(Err(LinkError::NotRunning)),
+            stage_of::<TestResult>(Err(LinkError::NotRunning), why),
             Stage::Ended(why) if why == [w::LOST]
         ));
     }

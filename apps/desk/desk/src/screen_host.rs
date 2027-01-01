@@ -240,7 +240,7 @@ pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
     use crate::panels::{
         agent, arbitrage, assistant, automation, basket, brief, calculator, chain, chart, coming,
         commodities, company, covered_calls, crypto, dates, depth, flow, group_stop, heatmap,
-        ladder, market_view, news, open_interest, orders, overnight_risk, parts, payoff, pnl,
+        ladder, market_view, news, open_interest, orders, overnight_risk, parts, past, payoff, pnl,
         pomodoro, portfolio, positions, price_alerts, rebalance, replay, safety, scalper, scanner,
         straddle, strategy, study, ticket, video, watchlists,
     };
@@ -284,6 +284,7 @@ pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
         orders::OrdersPanel,
         parts::PartsPanel,
         overnight_risk::OvernightRiskPanel,
+        past::PastPanel,
         payoff::PayoffPanel,
         pnl::PnlPanel,
         pomodoro::PomodoroPanel,
