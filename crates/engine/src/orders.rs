@@ -1338,18 +1338,25 @@ pub fn live_place(
 /// Why no new Live order may go at all just now, for a reason that is not
 /// about the order. Asked only of an order that is not proven to close a
 /// position or to make a resting one smaller: those always go.
-fn new_order_hold(services: &Services) -> Option<Response> {
-    let ahead = services.clock_check.ahead().filter(|a| clock::holds(*a))?;
-    let message = format!(
-        "This computer's clock is {}, so new Live orders are on hold. Turn on automatic time in \
-         the computer's settings, then try again. You can still close positions.",
-        clock::gap(ahead)
-    );
-    Some(Response::coded(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "clock_wrong",
-        &message,
-    ))
+fn new_order_hold(services: &Services, selector: &str) -> Option<Response> {
+    let held = |code, message: &str| {
+        Some(Response::coded(
+            StatusCode::SERVICE_UNAVAILABLE,
+            code,
+            message,
+        ))
+    };
+    if let Some(ahead) = services.clock_check.ahead().filter(|a| clock::holds(*a)) {
+        let message = format!(
+            "This computer's clock is {}, so new Live orders are on hold. Turn on automatic time \
+             in the computer's settings, then try again. You can still close positions.",
+            clock::gap(ahead)
+        );
+        return held("clock_wrong", &message);
+    }
+    let broker = selector.split(':').next().unwrap_or_default();
+    let why = services.makers_hold.why(broker)?;
+    held("held_by_safety_notice", &why)
 }
 
 /// The admission one Live leg runs: `Ok` when it passed every check, with
@@ -1393,7 +1400,7 @@ pub fn admit_live<'s>(
             .map_err(unread)?;
         Ok(reduces_live(services, selector, order, replaced))
     })?;
-    if !exit && let Some(refused) = new_order_hold(services) {
+    if !exit && let Some(refused) = new_order_hold(services, selector) {
         return Err(refused);
     }
     // A person's exit goes on after a stop, but doesn't wait for its turn while
@@ -2074,7 +2081,7 @@ fn check_modify<'s>(
             })
             .map_err(unread)?;
         inputs.used_margin += (proposed_margin - held_margin).max(Decimal::ZERO);
-        if !exit && let Some(refused) = new_order_hold(services) {
+        if !exit && let Some(refused) = new_order_hold(services, selector) {
             return Err(refused);
         }
         last = inputs.ltp;

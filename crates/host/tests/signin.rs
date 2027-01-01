@@ -49,6 +49,9 @@ async fn desk(sign_in: bool) -> Desk {
     );
     let wiring = Wiring {
         clock_check: Arc::default(),
+        notices: flinttrade_host::updates::safety_notices(
+            &flinttrade_store::Workspace::at(dir.path()).expect("workspace"),
+        ),
         workspace: dir.path().to_path_buf(),
         flask: Some(flask),
         prices,
