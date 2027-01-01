@@ -48,7 +48,7 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 
 use crate::{
     app::Desk,
-    gpu,
+    behind_lock, gpu,
     layouts::{self, LayoutSet, Template},
     lock::{DeskLock, LockScreen},
     logbook,
@@ -1040,12 +1040,7 @@ impl Render for Workspace {
             let last = last.clone();
             move || last.set(Instant::now())
         };
-        let (key, click, moved, scrolled) = (
-            input(&self.last_input),
-            input(&self.last_input),
-            input(&self.last_input),
-            input(&self.last_input),
-        );
+        let (key, click) = (input(&self.last_input), input(&self.last_input));
         let root = div()
             .id("desk")
             .key_context("Desk")
@@ -1059,8 +1054,7 @@ impl Render for Workspace {
             // capture phase sees keys and clicks before any panel takes them.
             .capture_key_down(move |_, _, _| key())
             .capture_any_mouse_down(move |_, _, _| click())
-            .on_mouse_move(move |_, _, _| moved())
-            .on_scroll(move |_, _, _| scrolled());
+            .child(behind_lock::pointer_counts(&self.last_input));
         // While locked, the panels are not drawn at all, so nothing in them
         // can be seen, clicked or reached with the keyboard.
         let locked = self.desk_lock.read(cx).is_locked();
