@@ -36,6 +36,7 @@ use gpui_kit::*;
 use crate::{
     account_changes::ChangesRead,
     ai_orders::AiOrders,
+    automation_notices::AutomationNews,
     automation_window::AutomationView,
     basket::BasketStore,
     behind_lock::BehindLock,
@@ -175,6 +176,8 @@ pub struct Desk {
     pub kept_stops: Entity<KeptStops>,
     /// The prices the user waits for.
     pub price_alerts: Entity<PriceAlerts>,
+    /// What automation tells: scan matches, schedules, the day's report.
+    pub automation_news: Entity<AutomationNews>,
     _safety_notices: Entity<SafetyNotices>,
     /// What changed at the brokers while FlintTrade was not looking.
     pub account_changes: Entity<ChangesRead>,
@@ -579,6 +582,10 @@ impl Desk {
                 cx.new(|cx| ChangesRead::new(engine, cx))
             },
             engine,
+            automation_news: {
+                let engine = practice.read(cx).engine().clone();
+                cx.new(|cx| AutomationNews::new(engine, cx))
+            },
             price_alerts: {
                 let engine = practice.read(cx).engine().clone();
                 cx.new(|cx| PriceAlerts::new(engine, cx))

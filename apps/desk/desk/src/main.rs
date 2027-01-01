@@ -25,6 +25,8 @@ mod account_changes;
 mod ai_orders;
 mod app;
 mod ask_model;
+mod automation_form;
+mod automation_notices;
 mod automation_view;
 mod automation_window;
 mod basket;

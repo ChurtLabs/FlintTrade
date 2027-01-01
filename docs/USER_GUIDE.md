@@ -1845,8 +1845,8 @@ cancels an order. It needs a connected broker and never runs on sample data.
 Each alert has up to 10 conditions, covers NSE or BSE, runs every 5 to 60 minutes
 (15 by default), and stays quiet about a symbol for 60 minutes after it notifies,
 unless you change that. A new alert is off until you switch it on. This app has
-no screen for scan alerts yet: use the `/v1/scan-alerts` routes in
-[API.md](API.md).
+no screen for scan alerts: the [new app](guide/new-desk.md#run-by-the-clock) has
+one, and the `/v1/scan-alerts` routes are in [API.md](API.md).
 
 ### Monitors
 

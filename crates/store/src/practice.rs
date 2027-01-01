@@ -1369,10 +1369,16 @@ pub struct JournalFill {
     pub exit_price: Option<f64>,
     /// What a closing fill made or lost, before charges.
     pub pnl: Option<f64>,
+    /// It closed something, and its result can't be worked out.
+    #[serde(skip)]
+    pub unclear: bool,
     /// Practice measures none.
     pub slippage: Option<f64>,
     /// The estimated charges.
     pub fees: f64,
+    /// Whether they could be worked out. When not, [`Self::fees`] is zero.
+    #[serde(skip)]
+    pub fees_known: bool,
     /// Always `practice`.
     pub mode: &'static str,
 }
@@ -1411,7 +1417,7 @@ pub fn journal_fills(
     let mut fills = rows(
         &view,
         "SELECT order_id, symbol, exchange, action, quantity, price, product, strategy,
-                traded_at, charges
+                traded_at, charges, charges_json LIKE '%unavailable%'
          FROM trades ORDER BY traded_at, rowid",
         |row| {
             Ok(JournalFill {
@@ -1427,8 +1433,10 @@ pub fn journal_fills(
                 entry_price: None,
                 exit_price: None,
                 pnl: None,
+                unclear: false,
                 slippage: None,
                 fees: row.get::<_, Option<f64>>(9)?.unwrap_or_default(),
+                fees_known: !row.get::<_, Option<bool>>(10)?.unwrap_or_default(),
                 mode: "practice",
             })
             .and_then(|fill| Ok((fill, row.get::<_, f64>(8)?)))
@@ -1462,6 +1470,7 @@ pub fn journal_fills(
             let contract = contract(&fill);
             let explained = books.get(&contract).map_or(0, |book| book.0);
             if explained != held.get(&contract).copied().unwrap_or_default() {
+                fill.unclear = fill.pnl.is_some();
                 (fill.entry_price, fill.exit_price, fill.pnl) = (None, None, None);
             }
             fill
