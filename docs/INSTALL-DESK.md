@@ -130,7 +130,8 @@ FlintTrade can fetch and install a new version itself, from **Settings**,
 4. The desk closes. A helper copies your workspace (not the prices you can
    download again), makes your [encrypted backup](setup/backup.md) if you set
    one up, installs, and opens the new version. On Debian and Ubuntu your
-   system asks for your password.
+   system asks for your password. Without it nothing changes, and the version
+   you had opens again.
 5. If the new version does not start within three minutes, the helper puts
    back the old one and your workspace as it was, and opens it.
 
@@ -209,3 +210,7 @@ python scripts/build-desk-installers.py --formats nsis
 The files land in `dist-desk/`. Each system builds only its own formats.
 cargo-packager fetches its own helpers the first time (linuxdeploy for the
 AppImage, NSIS on Windows, create-dmg on macOS).
+
+`scripts/try-desk-update.py` takes two versions' installers through a backup
+and a restore, an update, one that is undone, and going back.
+`nightly-cross-platform.yml` runs it every week on Windows, macOS and Linux.

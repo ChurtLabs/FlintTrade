@@ -76,6 +76,36 @@ fn app_of(program: &Path) -> Option<&Path> {
         .find(|path| path.extension() == Some(OsStr::new("app")))
 }
 
+/// Why an installer did not install.
+#[derive(Debug)]
+pub struct NotInstalled {
+    /// What went wrong.
+    pub error: io::Error,
+    /// Whether the version that was there may have been changed. When it
+    /// was not, it can simply be opened again.
+    pub changed: bool,
+}
+
+impl NotInstalled {
+    /// The version that was there still is, whole.
+    #[must_use]
+    pub fn unchanged(error: io::Error) -> Self {
+        Self {
+            error,
+            changed: false,
+        }
+    }
+
+    /// Nobody knows what the installer did before it failed.
+    #[must_use]
+    pub fn part_way(error: io::Error) -> Self {
+        Self {
+            error,
+            changed: true,
+        }
+    }
+}
+
 /// What the helper does to the computer. A test stands in for it.
 pub trait Machine {
     /// Install the file at `installer` over the FlintTrade that is there.
@@ -83,7 +113,7 @@ pub trait Machine {
     /// # Errors
     ///
     /// When the installer cannot be run, or says it failed.
-    fn install(&mut self, installer: &Path, sha256: &str) -> io::Result<()>;
+    fn install(&mut self, installer: &Path, sha256: &str) -> Result<(), NotInstalled>;
 
     /// Open the desk, which starts its engine.
     ///
@@ -132,20 +162,25 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades "$dir/flint
 "#;
 
 impl Machine for ThisComputer {
-    fn install(&mut self, installer: &Path, sha256: &str) -> io::Result<()> {
+    fn install(&mut self, installer: &Path, sha256: &str) -> Result<(), NotInstalled> {
         match self.place.package {
-            Package::AppImage => replace_file(installer, &self.place.desk),
-            Package::Deb => run(Command::new("/usr/bin/pkexec")
-                .args(["/bin/sh", "-c", INSTALL_DEB, "flinttrade-update"])
-                .arg(installer)
-                .arg(sha256)),
-            // Silent, into the folder of the installation it finds.
-            Package::Windows => run(Command::new(installer).arg("/S")),
-            Package::Mac => {
-                let app = app_of(&self.place.desk)
-                    .ok_or_else(|| io::Error::other("FlintTrade is not in an app folder"))?;
-                install_app(installer, app)
+            Package::AppImage => {
+                replace_file(installer, &self.place.desk).map_err(NotInstalled::unchanged)
             }
+            Package::Deb => {
+                let mut command = Command::new("/usr/bin/pkexec");
+                command
+                    .args(["/bin/sh", "-c", INSTALL_DEB, "flinttrade-update"])
+                    .arg(installer)
+                    .arg(sha256);
+                run(&mut command, &PKEXEC_REFUSED)
+            }
+            // Silent, into the folder of the installation it finds.
+            Package::Windows => run(Command::new(installer).arg("/S"), &[]),
+            Package::Mac => app_of(&self.place.desk)
+                .ok_or_else(|| io::Error::other("FlintTrade is not in an app folder"))
+                .and_then(|app| install_app(installer, app))
+                .map_err(NotInstalled::unchanged),
         }
     }
 
@@ -193,19 +228,42 @@ pub(crate) fn own_environment(command: &mut Command) {
     }
 }
 
-fn run(command: &mut Command) -> io::Result<()> {
-    let output = command.stdin(Stdio::null()).output()?;
+/// How pkexec ends when the user closes its password box, and when it may
+/// not ask. The installer has not run then.
+const PKEXEC_REFUSED: [i32; 2] = [126, 127];
+
+/// Runs an installer that did nothing when it ends with one of `refused`.
+fn run(command: &mut Command, refused: &[i32]) -> Result<(), NotInstalled> {
+    let output = command
+        .stdin(Stdio::null())
+        .output()
+        .map_err(NotInstalled::unchanged)?;
     if output.status.success() {
         return Ok(());
     }
+    if output
+        .status
+        .code()
+        .is_some_and(|code| refused.contains(&code))
+    {
+        return Err(NotInstalled::unchanged(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the computer's password was not given",
+        )));
+    }
     let said = String::from_utf8_lossy(&output.stderr);
     let last = said.lines().rev().find(|line| !line.trim().is_empty());
-    Err(io::Error::other(format!(
+    Err(NotInstalled::part_way(io::Error::other(format!(
         "the installer ended with {}{}",
         output.status,
         last.map(|line| format!(": {}", line.trim()))
             .unwrap_or_default()
-    )))
+    ))))
+}
+
+/// Runs one of the system's own tools.
+fn tool(command: &mut Command) -> io::Result<()> {
+    run(command, &[]).map_err(|failed| failed.error)
 }
 
 /// Puts a copy of `new` in place of `old` in one step.
@@ -232,10 +290,12 @@ fn install_app(image: &Path, app: &Path) -> io::Result<()> {
     let name = app.file_name().unwrap_or_default();
     let mount = image.with_extension("mounted");
     fs::create_dir_all(&mount)?;
-    run(Command::new("/usr/bin/hdiutil")
-        .args(["attach", "-nobrowse", "-readonly", "-mountpoint"])
-        .arg(&mount)
-        .arg(image))?;
+    tool(
+        Command::new("/usr/bin/hdiutil")
+            .args(["attach", "-nobrowse", "-readonly", "-mountpoint"])
+            .arg(&mount)
+            .arg(image),
+    )?;
     let fresh = app.with_extension("app-new");
     let old = app.with_extension("app-old");
     let copied = (|| {
@@ -244,13 +304,17 @@ fn install_app(image: &Path, app: &Path) -> io::Result<()> {
                 fs::remove_dir_all(left)?;
             }
         }
-        run(Command::new("/usr/bin/ditto")
-            .arg(mount.join(name))
-            .arg(&fresh))
+        tool(
+            Command::new("/usr/bin/ditto")
+                .arg(mount.join(name))
+                .arg(&fresh),
+        )
     })();
-    let _ = run(Command::new("/usr/bin/hdiutil")
-        .args(["detach", "-force"])
-        .arg(&mount));
+    let _ = tool(
+        Command::new("/usr/bin/hdiutil")
+            .args(["detach", "-force"])
+            .arg(&mount),
+    );
     let _ = fs::remove_dir(&mount);
     copied?;
     fs::rename(app, &old)?;
@@ -278,6 +342,26 @@ mod tests {
         let inside = mount.join("usr/bin/flinttrade-host");
         let place = Place::of(&inside, Some(&image), Some(mount)).expect("place");
         assert_eq!((place.package, place.desk), (Package::AppImage, image));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_refusal_says_that_nothing_changed() {
+        let ends = |code: &str| {
+            run(
+                Command::new("/bin/sh").args(["-c", &format!("echo no >&2; exit {code}")]),
+                &PKEXEC_REFUSED,
+            )
+        };
+        assert!(ends("0").is_ok());
+        let refused = ends("126").expect_err("refused");
+        assert!(!refused.changed);
+        assert!(refused.error.to_string().contains("password"));
+        let failed = ends("100").expect_err("failed");
+        assert!(failed.changed);
+        assert!(failed.error.to_string().ends_with(": no"));
+        let missing = run(&mut Command::new("/nowhere/pkexec"), &[]).expect_err("missing");
+        assert!(!missing.changed);
     }
 
     #[test]

@@ -37,6 +37,7 @@ def _load(name: str, filename: str) -> ModuleType:
 sums = _load("check_sha256sums", "check-sha256sums.py")
 build = _load("build_desk_installers", "build-desk-installers.py")
 trial = _load("try_desk_installer", "try-desk-installer.py")
+update = _load("try_desk_update", "try-desk-update.py")
 
 
 def _artefacts(folder: Path) -> dict[str, bytes]:
@@ -366,3 +367,35 @@ def test_every_leg_tries_its_installers_before_uploading_them() -> None:
     made = {suffix for _, suffix in build.FORMATS.values()}
     tried_kinds = {suffix for kinds in trial.INSTALL.values() for suffix in kinds}
     assert {Path(f"a{suffix}").suffix for suffix in made} == tried_kinds
+
+
+# --- trying an update -----------------------------------------------------
+
+
+def test_the_same_kinds_of_two_versions_are_tried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(update.sys, "platform", "linux")
+    older, newer = tmp_path / "older", tmp_path / "newer"
+    for folder, version in ((older, "0.0.1"), (newer, "0.0.2")):
+        folder.mkdir()
+        for suffix in (".deb", ".AppImage"):
+            (folder / f"FlintTrade-Desk-{version}-linux-x64{suffix}").write_bytes(b"")
+    found = update.pairs(older, newer)
+    assert [(update.version_of(a), update.version_of(b), a.suffix) for a, b in found] == [
+        ("0.0.1", "0.0.2", ".deb"),
+        ("0.0.1", "0.0.2", ".AppImage"),
+    ]
+    next(newer.glob("*.deb")).unlink()
+    with pytest.raises(RuntimeError, match=r"one \.deb"):
+        update.pairs(older, newer)
+
+
+def test_every_kind_of_installer_is_updated_every_week() -> None:
+    nightly = yaml.safe_load((WORKFLOW.parent / "nightly-cross-platform.yml").read_text(encoding="utf-8"))
+    job = nightly["jobs"]["desk-updates"]
+    tried = {kind for leg in job["strategy"]["matrix"]["include"] for kind in leg["formats"].split(",")}
+    assert tried == set(build.FORMATS)
+    made = {Path(f"a{suffix}").suffix for _, suffix in build.FORMATS.values()}
+    assert made == {suffix for kinds in update.SUFFIXES.values() for suffix in kinds}
+    released = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["env"]["CARGO_PACKAGER_VERSION"]
+    assert job["env"]["CARGO_PACKAGER_VERSION"] == released
+    assert "continue-on-error" not in job
