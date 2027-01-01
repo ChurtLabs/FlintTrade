@@ -484,7 +484,7 @@ impl AgentRuns {
         };
         runtime.spawn(async move {
             let clock = Arc::clone(&parts.clock);
-            let working = tokio::spawn(work_on(parts, Arc::clone(&run)));
+            let working = tokio::spawn(work_on(parts, Arc::clone(&run), now));
             // One that broke must not look as if it still ran.
             if working.await.is_err() {
                 let ended = tokio::task::spawn_blocking(move || {
@@ -583,9 +583,9 @@ struct Looked {
     choices: Option<BTreeMap<String, Choice>>,
 }
 
-/// Works `run` until it is over.
-async fn work_on(parts: Parts, run: Arc<Run>) {
-    let mut next = parts.clock.now();
+/// Works `run`, which began at `began`, until it is over.
+async fn work_on(parts: Parts, run: Arc<Run>, began: IstDateTime) {
+    let mut next = began;
     let mut looking: Option<tokio::task::JoinHandle<Option<Looked>>> = None;
     let mut every = tokio::time::interval(LOOK_EVERY);
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
