@@ -98,13 +98,25 @@ impl fmt::Debug for AccessToken {
     }
 }
 
-/// What the private route hands the host: the token and when it expires.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// An account's sign-in: what its broker needs to open a price feed.
+#[derive(Clone, PartialEq, Eq)]
 pub struct FeedCredential {
     /// The account's access token.
     pub token: AccessToken,
+    /// Who the broker says is signed in, where its feed asks for that too;
+    /// empty when it is not known.
+    pub user: String,
     /// When it expires, in seconds since the Unix epoch.
     pub expires_at: i64,
+}
+
+impl fmt::Debug for FeedCredential {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FeedCredential")
+            .field("token", &self.token)
+            .field("expires_at", &self.expires_at)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The desk's FlintTrade session, as the headers it came in, to forward on
@@ -419,6 +431,7 @@ impl EngineLink for FlaskLink {
             }
             Ok(FeedCredential {
                 token: AccessToken::new(&answer.data.access_token),
+                user: String::new(),
                 expires_at: answer.data.expires_at,
             })
         })

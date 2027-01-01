@@ -204,7 +204,7 @@ mod subscribe_tests {
     use super::HubTicks;
     use crate::link::{FlaskLink, LinkSecret};
     use crate::prices::hub::SystemClock;
-    use crate::prices::source::UpstoxConnector;
+    use crate::prices::upstox::{UpstoxConnector, UpstoxFeed};
     use crate::prices::{PriceService, ServiceConfig};
 
     #[test]
@@ -214,7 +214,7 @@ mod subscribe_tests {
                 "127.0.0.1:9".parse().expect("addr"),
                 LinkSecret::generate().expect("secret"),
             )),
-            Arc::new(UpstoxConnector::default()),
+            UpstoxFeed::only(Arc::new(UpstoxConnector::default())),
             Arc::new(SystemClock),
             ServiceConfig::default(),
         );

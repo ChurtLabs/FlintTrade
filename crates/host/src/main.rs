@@ -46,7 +46,7 @@ use flinttrade_host::nse_lists::{NSE_ARCHIVES, NseLists};
 use flinttrade_host::overnight::Overnight;
 use flinttrade_host::price_alerts::{AlertRoutes, PriceAlerts};
 use flinttrade_host::prices::hub::SystemClock;
-use flinttrade_host::prices::source::UpstoxConnector;
+use flinttrade_host::prices::upstox::{UpstoxConnector, UpstoxFeed};
 use flinttrade_host::prices::{PriceService, ServiceConfig};
 use flinttrade_host::recorder::{Recorder, RecorderConfig, RecorderRoutes};
 use flinttrade_host::reports::{self, ReportRoutes, Sender};
@@ -261,7 +261,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     }
     let prices = PriceService::new(
         link,
-        Arc::new(UpstoxConnector::default()),
+        UpstoxFeed::only(Arc::new(UpstoxConnector::default())),
         Arc::new(SystemClock),
         ServiceConfig::default(),
     );

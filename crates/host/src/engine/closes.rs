@@ -6,7 +6,7 @@
 //! waits, for three days at most; then the close stands in.
 //!
 //! The close is a read, asked with the access token a price feed holds in memory
-//! ([`crate::prices::hub::Hub::usable_token`]), or with the saved Upstox
+//! ([`crate::prices::PriceService::token_at`]), or with the saved Upstox
 //! sign-in when no price screen is open. With no account signed in, or an answer that does not read, the price is not known and the
 //! contract waits for the next check.
 //!
@@ -29,7 +29,7 @@ use tokio::runtime::Handle;
 
 use crate::link::{AccessToken, encode};
 use crate::nse_days::DailyRoutes;
-use crate::prices::PriceService;
+use crate::prices::{PriceService, upstox};
 
 /// Upstox's candles of past days.
 pub const UPSTOX_CANDLES: &str = "https://api.upstox.com/v3/historical-candle";
@@ -176,11 +176,7 @@ impl ClosingPrices for UpstoxCloses {
     }
 
     fn close_on(&self, key: &str, expiry: Date, today: Date) -> Option<Decimal> {
-        let token = self
-            .prices
-            .hubs()
-            .into_iter()
-            .find_map(|(_, hub)| hub.usable_token())?;
+        let token = self.prices.token_at(upstox::ADAPTER)?;
         self.runtime.block_on(self.ask(&token, key, expiry, today))
     }
 }
@@ -195,7 +191,7 @@ mod tests {
     use crate::link::{FlaskLink, LinkSecret};
     use crate::prices::ServiceConfig;
     use crate::prices::hub::SystemClock;
-    use crate::prices::source::UpstoxConnector;
+    use crate::prices::upstox::{UpstoxConnector, UpstoxFeed};
 
     fn answer(days: &[(&str, &str)]) -> String {
         let candles: Vec<String> = days
@@ -275,7 +271,7 @@ mod tests {
                 "127.0.0.1:9".parse().expect("addr"),
                 LinkSecret::generate().expect("secret"),
             )),
-            Arc::new(UpstoxConnector::default()),
+            UpstoxFeed::only(Arc::new(UpstoxConnector::default())),
             Arc::new(SystemClock),
             ServiceConfig::default(),
         );

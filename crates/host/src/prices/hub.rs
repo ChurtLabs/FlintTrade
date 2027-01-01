@@ -29,18 +29,14 @@ use std::time::Duration;
 use bytes::Bytes;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::session::{SpecialSession, builtin_special_sessions};
-use flinttrade_feed::decode::decode_response;
 use flinttrade_feed::flow::{Flow, FlowBook};
 use flinttrade_feed::market::{Window, window};
 use flinttrade_feed::model::{Detail, FrameKind, InstrumentId, Quote};
-use flinttrade_feed::subscribe::{
-    Method, Mode, Subscriptions, check_limits, instrument_for, key_for,
-};
 use flinttrade_view::engine::{FeedState, FeedStatus, PriceEvent, StopReason};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use super::source::{EventSink, FeedConnection, SharedConnector, SourceEvent};
+use super::source::{EventSink, FeedConnection, SharedConnector, SourceEvent, Unfit, Wants};
 use super::wire;
 use crate::link::{AccessToken, FeedCredential};
 use crate::recorder::FeedTap;
@@ -83,15 +79,6 @@ impl Default for HubConfig {
     }
 }
 
-/// Why a stream could not join.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AttachError {
-    /// The broker does not serve this instrument's exchange.
-    Unsupported(InstrumentId),
-    /// One connection could not hold the instruments with the others'.
-    OverLimit,
-}
-
 /// A joined stream: its id and what it receives, as server-sent events.
 #[derive(Debug)]
 pub struct Attached {
@@ -102,7 +89,7 @@ pub struct Attached {
 }
 
 struct Listener {
-    wants: BTreeMap<InstrumentId, Detail>,
+    wants: Wants,
     tx: mpsc::Sender<Bytes>,
 }
 
@@ -120,7 +107,7 @@ struct State {
     generation: u64,
     retry_at: Option<IstDateTime>,
     timer: Option<JoinHandle<()>>,
-    held: BTreeMap<InstrumentId, Detail>,
+    held: Wants,
     tap: Option<mpsc::UnboundedSender<Quote>>,
     recorder: Option<FeedTap>,
     specials: Vec<SpecialSession>,
@@ -204,23 +191,20 @@ impl Hub {
     ///
     /// # Errors
     ///
-    /// [`AttachError`] when the broker does not serve an instrument, or one
+    /// [`Unfit`] when the broker does not serve an instrument, or one
     /// connection could not hold it beside the others.
     pub fn attach(
         self: &Arc<Self>,
-        wants: BTreeMap<InstrumentId, Detail>,
+        wants: Wants,
         credential: FeedCredential,
-    ) -> Result<Attached, AttachError> {
-        for instrument in wants.keys() {
-            key_for(instrument).map_err(|_| AttachError::Unsupported(instrument.clone()))?;
-        }
+    ) -> Result<Attached, Unfit> {
         let mut state = self.lock();
         let mut union = union(&state);
         for (instrument, detail) in &wants {
             let held = union.entry(instrument.clone()).or_insert(*detail);
             *held = (*held).max(*detail);
         }
-        check_limits(&keys(&union)).map_err(|_| AttachError::OverLimit)?;
+        self.connector.fits(&union)?;
 
         let (tx, messages) = mpsc::channel(self.config.listener_buffer);
         if let Some(current) = &state.status {
@@ -278,10 +262,10 @@ impl Hub {
         self.lock().status.clone()
     }
 
-    /// The Upstox keys wanted now, each in its mode.
+    /// The instruments wanted now, each at its detail.
     #[must_use]
-    pub fn wanted(&self) -> BTreeMap<String, Mode> {
-        keys(&wanted(&self.lock()))
+    pub fn wanted(&self) -> Wants {
+        self.wants(&self.lock())
     }
 
     /// Whether the hub holds a broker credential it may still use: one that
@@ -312,18 +296,17 @@ impl Hub {
     ///
     /// # Errors
     ///
-    /// [`AttachError`] when the broker does not serve the instrument, or one
+    /// [`Unfit`] when the broker does not serve the instrument, or one
     /// connection could not hold it beside the rest.
     pub fn hold(
         self: &Arc<Self>,
         instrument: InstrumentId,
         tap: mpsc::UnboundedSender<Quote>,
-    ) -> Result<(), AttachError> {
-        key_for(&instrument).map_err(|_| AttachError::Unsupported(instrument.clone()))?;
+    ) -> Result<(), Unfit> {
         let mut state = self.lock();
         let mut wanted = union(&state);
         wanted.entry(instrument.clone()).or_insert(Detail::Last);
-        check_limits(&keys(&wanted)).map_err(|_| AttachError::OverLimit)?;
+        self.connector.fits(&wanted)?;
         if let Some(quote) = state.cache.get(&instrument) {
             let _ = tap.send(quote.clone());
         }
@@ -378,6 +361,25 @@ impl Hub {
         self.lock().listeners.len()
     }
 
+    /// [`union`] with the recorder's own instruments, where one connection
+    /// holds them all.
+    fn wants(&self, state: &State) -> Wants {
+        let asked = union(state);
+        let Some(recorder) = &state.recorder else {
+            return asked;
+        };
+        let mut all = asked.clone();
+        for (instrument, detail) in recorder.wants() {
+            let held = all.entry(instrument).or_insert(detail);
+            *held = (*held).max(detail);
+        }
+        if self.connector.fits(&all).is_ok() {
+            all
+        } else {
+            asked
+        }
+    }
+
     fn take_credential(state: &mut State, credential: FeedCredential) {
         if state.refused.as_ref() == Some(&credential.token) {
             // The broker already refused this very token: nothing to retry.
@@ -387,7 +389,7 @@ impl Hub {
     }
 
     fn reconcile_locked(self: &Arc<Self>, state: &mut State) {
-        let union = wanted(state);
+        let union = self.wants(state);
         if union.is_empty() {
             close(state, self.clock.now());
             state.status = None;
@@ -420,7 +422,7 @@ impl Hub {
             credential.expires_at > now.unix_millis() / 1000
                 && state.refused.as_ref() != Some(&credential.token)
         });
-        let Some(token) = usable.map(|credential| credential.token.clone()) else {
+        let Some(credential) = usable.cloned() else {
             close(state, now);
             if set_status(
                 state,
@@ -440,7 +442,7 @@ impl Hub {
             state.retry_at = None;
             state.generation += 1;
             let sink = EventSink::new(state.generation, self.events.clone());
-            state.conn = Some(self.connector.open(&token, sink));
+            state.conn = Some(self.connector.open(&credential, sink));
             state.connected = false;
             if set_status(state, status(FeedState::Connecting, None)) {
                 return self.reconcile_locked(state);
@@ -469,14 +471,11 @@ impl Hub {
                 if set_status(&mut state, status(FeedState::Connected, None)) {
                     self.reconcile_locked(&mut state);
                 } else {
-                    let union = wanted(&state);
+                    let union = self.wants(&state);
                     subscribe(&mut state, &union, now);
                 }
             }
-            SourceEvent::Message(response) => {
-                let Some(frame) = decode_response(&response) else {
-                    return;
-                };
+            SourceEvent::Frame(frame) => {
                 let snapshot = frame.kind == FrameKind::Snapshot;
                 let mut slow = Vec::new();
                 for quote in frame.quotes {
@@ -572,7 +571,7 @@ impl Hub {
 
 /// Every stream's wants and the engine's holds together, each instrument
 /// at the most detail asked.
-fn union(state: &State) -> BTreeMap<InstrumentId, Detail> {
+fn union(state: &State) -> Wants {
     let mut union = state.held.clone();
     for listener in state.listeners.values() {
         for (instrument, detail) in &listener.wants {
@@ -583,68 +582,15 @@ fn union(state: &State) -> BTreeMap<InstrumentId, Detail> {
     union
 }
 
-/// [`union`] with the recorder's own instruments, where one connection
-/// holds them all.
-fn wanted(state: &State) -> BTreeMap<InstrumentId, Detail> {
-    let asked = union(state);
-    let Some(recorder) = &state.recorder else {
-        return asked;
-    };
-    let mut all = asked.clone();
-    for (instrument, detail) in recorder.wants() {
-        let held = all.entry(instrument).or_insert(detail);
-        *held = (*held).max(detail);
-    }
-    if check_limits(&keys(&all)).is_ok() {
-        all
-    } else {
-        asked
-    }
-}
-
-/// The Upstox keys and modes for `union`; an instrument with no key was
-/// refused when its stream joined.
-fn keys(union: &BTreeMap<InstrumentId, Detail>) -> BTreeMap<String, Mode> {
-    union
-        .iter()
-        .filter_map(|(instrument, detail)| {
-            key_for(instrument)
-                .ok()
-                .map(|key| (key, Mode::for_detail(*detail)))
-        })
-        .collect()
-}
-
-/// Asks the connection for the difference between what it holds and
-/// `union`. A step that does not go through (the socket closed meanwhile)
-/// is asked again when it opens.
-fn subscribe(state: &mut State, union: &BTreeMap<InstrumentId, Detail>, now: IstDateTime) {
+/// Has the connection hold `union`, and tells the recorder what it stopped.
+fn subscribe(state: &mut State, union: &Wants, now: IstDateTime) {
     let Some(conn) = state.conn.as_ref() else {
         return;
     };
-    let Ok(plan) = Subscriptions::from_held(conn.held()).plan(&keys(union)) else {
-        return;
-    };
-    for request in plan {
-        let sent = match (request.method, request.mode) {
-            (Method::Unsubscribe, _) => conn.unsubscribe(&request.keys),
-            (Method::ChangeMode, Some(mode)) => conn.change_mode(&request.keys, mode),
-            (Method::Subscribe, Some(mode)) => conn.subscribe(&request.keys, mode),
-            (Method::ChangeMode | Method::Subscribe, None) => true,
-        };
-        if !sent {
-            return;
-        }
-        if request.method == Method::Unsubscribe
-            && let Some(recorder) = &state.recorder
-        {
-            for instrument in request
-                .keys
-                .iter()
-                .filter_map(|key| instrument_for(key).ok())
-            {
-                recorder.unsubscribed(now, instrument);
-            }
+    let stopped = conn.hold(union);
+    if let Some(recorder) = &state.recorder {
+        for instrument in stopped {
+            recorder.unsubscribed(now, instrument);
         }
     }
 }
@@ -690,7 +636,7 @@ fn broadcast(state: &State, event: &PriceEvent) -> Vec<u64> {
 
 /// Keeps the last values of what is wanted, and of others up to
 /// [`CACHE_MOST`].
-fn prune(cache: &mut BTreeMap<InstrumentId, Quote>, union: &BTreeMap<InstrumentId, Detail>) {
+fn prune(cache: &mut BTreeMap<InstrumentId, Quote>, union: &Wants) {
     if cache.len() <= CACHE_MOST {
         return;
     }

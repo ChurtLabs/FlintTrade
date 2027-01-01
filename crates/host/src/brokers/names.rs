@@ -40,7 +40,7 @@ pub struct Names {
 
 impl Names {
     /// `broker`'s.
-    pub(super) fn of(&self, broker: Broker) -> Called {
+    pub(crate) fn of(&self, broker: Broker) -> Called {
         let file = match broker {
             Broker::Upstox => &self.upstox,
             Broker::Zerodha => &self.zerodha,
@@ -72,7 +72,7 @@ impl Names {
 
 /// What one broker calls a contract.
 #[derive(Debug, Clone)]
-pub(super) enum Called {
+pub(crate) enum Called {
     /// As its own daily file says.
     File(Arc<LoadedListings>),
     /// By FlintTrade's symbol: Delta Exchange, which lists its own contracts
@@ -82,7 +82,7 @@ pub(super) enum Called {
 
 impl Called {
     /// The broker's key for FlintTrade's `symbol`.
-    pub(super) fn key(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<String> {
+    pub(crate) fn key(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<String> {
         match self {
             Self::File(names) => names.key(exchange, symbol, at),
             Self::Itself => (exchange == Exchange::Crypto.code()).then(|| symbol.to_owned()),
@@ -98,7 +98,7 @@ impl Called {
     }
 
     /// The broker's key for what an index or share option is on.
-    pub(super) fn underlying_key(&self, exchange: &str, underlying: &str) -> Option<String> {
+    pub(crate) fn underlying_key(&self, exchange: &str, underlying: &str) -> Option<String> {
         match self {
             Self::File(names) => names.underlying_key(exchange, underlying),
             Self::Itself => None,

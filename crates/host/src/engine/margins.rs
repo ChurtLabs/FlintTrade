@@ -3,7 +3,7 @@
 //!
 //! It is a read: it places nothing and changes nothing. The host asks with
 //! the access token a price feed already holds in memory
-//! ([`crate::prices::hub::Hub::usable_token`]), so no token is read from
+//! ([`crate::prices::PriceService::token_at`]), so no token is read from
 //! disk for it. With no account signed in, no answer in [`CALL_LIMIT`], or
 //! an answer that does not read, the margin is not known and the engine
 //! opens no short.
@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
 use crate::link::AccessToken;
-use crate::prices::PriceService;
+use crate::prices::{PriceService, upstox};
 
 /// Upstox's margin calculator.
 pub const UPSTOX_MARGIN: &str = "https://api.upstox.com/v2/charges/margin";
@@ -135,11 +135,7 @@ impl UpstoxMargins {
 impl BrokerMargins for UpstoxMargins {
     fn required(&self, opening: &Opening) -> Option<Decimal> {
         let question = question(opening)?;
-        let token = self
-            .prices
-            .hubs()
-            .into_iter()
-            .find_map(|(_, hub)| hub.usable_token())?;
+        let token = self.prices.token_at(upstox::ADAPTER)?;
         self.runtime.block_on(self.ask(&token, &question))
     }
 }
@@ -154,7 +150,7 @@ mod tests {
     use crate::link::{FlaskLink, LinkSecret};
     use crate::prices::ServiceConfig;
     use crate::prices::hub::SystemClock;
-    use crate::prices::source::UpstoxConnector;
+    use crate::prices::upstox::{UpstoxConnector, UpstoxFeed};
 
     fn sale(instrument: &str, product: Product, price: Option<&str>) -> Opening {
         Opening {
@@ -221,7 +217,7 @@ mod tests {
                 "127.0.0.1:9".parse().expect("addr"),
                 LinkSecret::generate().expect("secret"),
             )),
-            Arc::new(UpstoxConnector::default()),
+            UpstoxFeed::only(Arc::new(UpstoxConnector::default())),
             Arc::new(SystemClock),
             ServiceConfig::default(),
         );

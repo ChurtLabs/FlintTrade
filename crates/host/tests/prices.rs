@@ -16,7 +16,8 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_feed::subscribe::Mode;
 use flinttrade_host::link::{AccessToken, AccountRef, EngineLink, FeedCredential, LINK_HEADER};
 use flinttrade_host::prices::hub::{Clock, HubConfig};
-use flinttrade_host::prices::source::{FeedConnector, SourceEvent};
+use flinttrade_host::prices::source::SourceEvent;
+use flinttrade_host::prices::upstox::{UpstoxFeed, heard};
 use flinttrade_host::prices::{PriceService, ServiceConfig};
 use flinttrade_host::proxy::full;
 use flinttrade_host::{Host, bind_loopback};
@@ -405,7 +406,7 @@ async fn a_stream_ends_when_the_desks_session_does() {
     let link = FakeLink::new();
     let service = PriceService::new(
         Arc::clone(&link) as Arc<dyn EngineLink>,
-        Arc::clone(&connector) as Arc<dyn FeedConnector>,
+        UpstoxFeed::only(Arc::clone(&connector)),
         clock as Arc<dyn Clock>,
         ServiceConfig {
             keep_alive: Duration::from_millis(20),
@@ -534,8 +535,8 @@ async fn records_the_stream_the_desk_reads() {
     ));
     rig.connector
         .send(frame(Type::LiveFeed, vec![("NSE_FO|35000", ltpc(246.0))]));
-    rig.connector
-        .send(SourceEvent::Message(Box::new(FeedResponse {
+    rig.connector.send(
+        heard(&FeedResponse {
             r#type: Type::MarketInfo as i32,
             feeds: Default::default(),
             current_ts: 1_797_570_040_000,
@@ -543,7 +544,9 @@ async fn records_the_stream_the_desk_reads() {
                 segment_status: [("NSE_FO".to_owned(), MarketStatus::NormalOpen as i32)].into(),
                 ..MarketInfo::default()
             }),
-        })));
+        })
+        .expect("a market status"),
+    );
     rig.connector.send(SourceEvent::Reconnecting { attempt: 1 });
     rig.connector.send(SourceEvent::Rejected);
     stream
@@ -680,7 +683,7 @@ async fn a_stream_too_slow_for_a_status_is_dropped_and_its_instruments_with_it()
     let connector = Arc::new(FakeConnector::default());
     let clock = Arc::new(FakeClock(Mutex::new(trading())));
     let hub = Hub::new(
-        Arc::clone(&connector) as Arc<dyn FeedConnector>,
+        Arc::new(UpstoxFeed::new(Arc::clone(&connector))),
         Arc::clone(&clock) as Arc<dyn Clock>,
         HubConfig {
             retry_after: Duration::from_secs(30),
@@ -690,6 +693,7 @@ async fn a_stream_too_slow_for_a_status_is_dropped_and_its_instruments_with_it()
     );
     let credential = || FeedCredential {
         token: AccessToken::new(TOKEN),
+        user: String::new(),
         expires_at: 4_102_444_800,
     };
     let wants =
@@ -797,6 +801,7 @@ async fn the_hosts_own_accounts_give_prices_with_no_desk_until_they_are_removed(
     let other = AccountRef::parse("dhan/main").expect("account");
     let credential = FeedCredential {
         token: AccessToken::new(TOKEN),
+        user: String::new(),
         expires_at: 4_102_444_800,
     };
     // Accounts kept elsewhere: a desk's stream brings the sign-in, and only

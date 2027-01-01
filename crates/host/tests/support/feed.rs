@@ -14,7 +14,8 @@ use flinttrade_host::link::{
     LinkRefusal,
 };
 use flinttrade_host::prices::hub::{Clock, HubConfig};
-use flinttrade_host::prices::source::{EventSink, FeedConnection, FeedConnector, SourceEvent};
+use flinttrade_host::prices::source::{EventSink, SourceEvent};
+use flinttrade_host::prices::upstox::{KeyConnector, KeySocket, UpstoxFeed, heard};
 use flinttrade_host::prices::{PriceService, ServiceConfig};
 use flinttrade_host::proxy::Body;
 use flinttrade_view::engine::{FeedState, PriceEvent, SseReader, StopReason, route};
@@ -98,6 +99,7 @@ impl EngineLink for FakeLink {
             }
             Ok(FeedCredential {
                 token: AccessToken::new(&self.token.lock().expect("token")),
+                user: String::new(),
                 expires_at: 4_102_444_800,
             })
         })
@@ -151,7 +153,7 @@ pub struct FakeConnector {
 
 pub struct FakeConnection(Arc<Mutex<Wire>>);
 
-impl FeedConnection for FakeConnection {
+impl KeySocket for FakeConnection {
     fn held(&self) -> BTreeMap<String, Mode> {
         self.0.lock().expect("wire").held.clone()
     }
@@ -189,8 +191,8 @@ impl FeedConnection for FakeConnection {
     }
 }
 
-impl FeedConnector for FakeConnector {
-    fn open(&self, token: &AccessToken, sink: EventSink) -> Box<dyn FeedConnection> {
+impl KeyConnector for FakeConnector {
+    fn open(&self, token: &AccessToken, sink: EventSink) -> Box<dyn KeySocket> {
         let wire = Arc::new(Mutex::new(Wire::default()));
         self.opened.lock().expect("opened").push((
             token.expose().to_owned(),
@@ -241,7 +243,7 @@ pub fn rig() -> Rig {
     let link = FakeLink::new();
     let service = PriceService::new(
         Arc::clone(&link) as Arc<dyn EngineLink>,
-        Arc::clone(&connector) as Arc<dyn FeedConnector>,
+        UpstoxFeed::only(Arc::clone(&connector)),
         Arc::clone(&clock) as Arc<dyn Clock>,
         ServiceConfig {
             keep_alive: Duration::from_millis(20),
@@ -377,7 +379,7 @@ pub fn ltpc(ltp: f64) -> Feed {
 }
 
 pub fn frame(kind: Type, feeds: Vec<(&str, Feed)>) -> SourceEvent {
-    SourceEvent::Message(Box::new(FeedResponse {
+    heard(&FeedResponse {
         r#type: kind as i32,
         feeds: feeds
             .into_iter()
@@ -385,7 +387,8 @@ pub fn frame(kind: Type, feeds: Vec<(&str, Feed)>) -> SourceEvent {
             .collect(),
         current_ts: 1_797_570_040_000,
         market_info: None,
-    }))
+    })
+    .expect("a message FlintTrade reads")
 }
 
 pub async fn settle() {
