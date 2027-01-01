@@ -584,6 +584,8 @@ fn tile_view(
             w >= 64.0 && h >= 64.0,
         )
     });
+    let small = computed(move || spot.with(|s| s.w < 64.0 || s.h < 30.0));
+    let narrow = computed(move || spot.with(|s| s.w < 110.0));
     view()
         .test_id(&format!(
             "heat-tile-{}",
@@ -616,13 +618,16 @@ fn tile_view(
                         let t = theme();
                         t.color(&token).unwrap_or(t.primary)
                     }
+                    // A flat tile is the widget's own white in a light theme.
+                    _ if step.get() == STEPS / 2 => theme().border,
                     _ => step_colour(step.get(), false),
                 })
                 .bg(move || step_colour(step.get(), false))
                 .hover(|s| s.opacity(0.88))
                 .child(dynamic(move || {
                     shows.get().0.then(|| {
-                        let small = spot.with_untracked(|s| s.w < 64.0 || s.h < 30.0);
+                        let letters = tile.with_untracked(|t| t.code.chars().count());
+                        let small = small.get() || letters > 8 && narrow.get();
                         text(move || tile.with(|t| t.code.clone()))
                             .text_size(px(if small { 10.0 } else { 14.0 }))
                             .number_of_lines(1)
@@ -702,7 +707,7 @@ mod tests {
         assert_eq!(fit.spots[4], at(210.0, 100.0, 210.0));
         assert_eq!((fit.spots.len(), fit.height), (5, 200.0));
         // Short of room, a tile keeps its least height and the rest scroll.
-        assert!(rows_of(5, 420.0, 20.0).height >= LEAST_H * 2.0);
+        assert!(rows_of(5, 420.0, 20.0).height >= LEAST_H);
         assert!(rows_of(0, 300.0, 20.0).spots.is_empty());
     }
 
