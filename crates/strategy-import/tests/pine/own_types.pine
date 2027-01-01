@@ -1,0 +1,38 @@
+//@version=6
+strategy("Zones", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+type Zone
+    float top
+    float bot
+    int born
+    bool touched = false
+    box shape
+    color shade = color.red
+method holds(Zone this, float price) =>
+    price <= this.top and price >= this.bot
+middle(Zone z) => (z.top + z.bot) / 2
+var array<Zone> zones = array.new<Zone>()
+if low > high[2]
+    zones.push(Zone.new(low, high[2], bar_index, shape=box.new(bar_index[2], low, bar_index, high[2])))
+if zones.size() > 8
+    old = zones.shift()
+    box.delete(old.shape)
+bool hit = false
+if zones.size() > 0
+    for i = zones.size() - 1 to 0
+        z = zones.get(i)
+        if close < z.bot
+            box.delete(z.shape)
+            zones.remove(i)
+        else if z.holds(low) and close > middle(z) and bar_index > z.born + 2
+            if not z.touched
+                hit := true
+            z.touched := true
+            z.shape.set_right(bar_index)
+if hit
+    strategy.entry("L", strategy.long)
+untouched = 0
+for z in zones
+    if not z.touched
+        untouched += 1
+if untouched == 0
+    strategy.close("L")

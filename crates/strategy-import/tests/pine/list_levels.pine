@@ -1,0 +1,27 @@
+//@version=6
+strategy("List levels", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+// The last swing highs and lows, as two lists.
+int keep = input.int(5, "Levels kept", minval=1)
+var float[] highs = array.new_float(0)
+var lows = array.new<float>()
+ph = ta.pivothigh(high, 3, 3)
+pl = ta.pivotlow(low, 3, 3)
+if not na(ph)
+    array.push(highs, ph)
+    if array.size(highs) > keep
+        array.shift(highs)
+if not na(pl)
+    lows.unshift(pl)
+    if lows.size() > keep
+        lows.pop()
+float top = array.size(highs) > 0 ? array.max(highs) : na
+float floorLevel = lows.size() > 0 ? lows.min() : na
+middle = (highs.avg() + lows.avg()) / 2
+if close > top and strategy.position_size <= 0
+    strategy.entry("L", strategy.long)
+if close < floorLevel and strategy.position_size >= 0
+    strategy.entry("S", strategy.short)
+if strategy.position_size > 0 and close < middle
+    strategy.close("L")
+if strategy.position_size < 0 and close > middle and lows.get(0) > lows.last()
+    strategy.close("S")

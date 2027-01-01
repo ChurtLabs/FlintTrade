@@ -168,10 +168,8 @@ fn trades_at_the_next_open() {
     let (fast, slow) = (exponential(&own.close, 9), exponential(&own.close, 21));
     let (up, down) = (cross(&fast, &slow), cross(&slow, &fast));
     let none = vec![false; up.len()];
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/amibroker");
-    let formula = fs::read_to_string(folder.join("crossover.afl")).unwrap();
     let expected = regular([&up, &down, &none, &none], 1, &own.open);
-    same(&formula, 10.0, &expected);
+    same(&formula("crossover.afl"), 10.0, &expected);
 }
 
 #[test]
@@ -254,6 +252,261 @@ fn keeps_exrem_when_there_is_a_stop() {
          ApplyStop(stopTypeLoss, stopModePercent, 0.3, 2);",
         1.0,
         &trades,
+    );
+}
+
+fn formula(name: &str) -> String {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/amibroker");
+    fs::read_to_string(folder.join(name)).unwrap()
+}
+
+/// A loop over the candles, with one inside it, followed here by hand.
+#[test]
+fn a_loop_trades_as_it_does_candle_by_candle() {
+    let own = prices();
+    let count = own.close.len();
+    let up = cross(&own.close, &average(&own.close, 10));
+    let (mut buy, mut sell) = (vec![false; count], vec![false; count]);
+    let (mut steps, mut last) = (0, 0.0);
+    for at in 0..count {
+        let total: f64 = match at {
+            0 | 1 => f64::NAN,
+            at => (0..3).map(|back| own.close[at - back]).sum(),
+        };
+        if up[at] && steps == 0 {
+            buy[at] = true;
+            last = own.close[at];
+            steps += 1;
+        } else if steps > 0 {
+            steps += 1;
+            if own.close[at] < total / 3.0 && (own.close[at] > last || steps > 12) {
+                sell[at] = true;
+                steps = 0;
+            }
+        }
+    }
+    let (mut first, mut out) = (vec![false; count], vec![false; count]);
+    let (mut is_on, mut held) = (false, None);
+    for at in 0..count {
+        held = if buy[at] {
+            Some(0)
+        } else {
+            held.map(|own| own + 1)
+        };
+        first[at] = buy[at] && !is_on;
+        is_on = (is_on || buy[at]) && !sell[at];
+        out[at] = sell[at] || held.is_some_and(|own| own > 40);
+    }
+    let none = vec![false; count];
+    let expected = regular([&first, &out, &none, &none], 1, &own.open);
+    same(&formula("state.afl"), 1.0, &expected);
+}
+
+/// The Supertrend loop, with its bands carried from candle to candle.
+#[test]
+fn a_supertrend_loop_turns_where_it_should() {
+    let own = prices();
+    let count = own.close.len();
+    let range: Vec<f64> = (0..count).map(|at| own.high[at] - own.low[at]).collect();
+    let range = average(&range, 10);
+    let middle = |at: usize| f64::midpoint(own.high[at], own.low[at]);
+    let (mut low, mut high) = (vec![f64::NAN; count], vec![f64::NAN; count]);
+    let mut trend = vec![1.0; count];
+    for at in 10..count {
+        let (top, bottom) = (middle(at) + 3.0 * range[at], middle(at) - 3.0 * range[at]);
+        low[at] = if own.close[at - 1] > low[at - 1] {
+            bottom.max(low[at - 1])
+        } else {
+            bottom
+        };
+        high[at] = if own.close[at - 1] < high[at - 1] {
+            top.min(high[at - 1])
+        } else {
+            top
+        };
+        trend[at] = if own.close[at] > high[at - 1] {
+            1.0
+        } else if own.close[at] < low[at - 1] {
+            -1.0
+        } else {
+            trend[at - 1]
+        };
+    }
+    let zero = vec![0.0; count];
+    let none = vec![false; count];
+    let (up, down) = (cross(&trend, &zero), cross(&zero, &trend));
+    let expected = regular([&up, &down, &none, &none], 1, &own.open);
+    same(&formula("supertrend.afl"), 1.0, &expected);
+}
+
+fn highest(of: &[f64], at: usize, period: usize) -> f64 {
+    of[at - period..at].iter().copied().fold(f64::MIN, f64::max)
+}
+
+fn lowest(of: &[f64], at: usize, period: usize) -> f64 {
+    of[at - period..at].iter().copied().fold(f64::MAX, f64::min)
+}
+
+/// Entries and exits at the very price that is broken.
+#[test]
+fn a_breakout_trades_at_its_own_price() {
+    let own = prices();
+    let mid = average(&own.close, 50);
+    let mut trades = Vec::new();
+    let mut open: Option<(usize, f64)> = None;
+    for at in 20..own.close.len() {
+        let (top, bottom) = (highest(&own.high, at, 20), lowest(&own.low, at, 10));
+        if let Some((from, start)) = open {
+            if own.low[at] <= bottom {
+                trades.push((from, start, at, own.open[at].min(bottom), 1.0));
+                open = None;
+            }
+        } else if own.high[at] >= top && own.close[at - 1] > mid[at - 1] {
+            open = Some((at, own.open[at].max(top)));
+        }
+    }
+    same(&formula("breakout.afl"), 1.0, &trades);
+}
+
+/// The same, turning the trade round at each price.
+#[test]
+fn a_breakout_turns_round_at_its_own_price() {
+    let own = prices();
+    let count = own.close.len();
+    let up: Vec<f64> = (0..count)
+        .map(|at| {
+            if at < 12 {
+                f64::NAN
+            } else {
+                highest(&own.high, at, 12)
+            }
+        })
+        .collect();
+    let down: Vec<f64> = (0..count)
+        .map(|at| {
+            if at < 12 {
+                f64::NAN
+            } else {
+                lowest(&own.low, at, 12)
+            }
+        })
+        .collect();
+    let mut trades = Vec::new();
+    let mut open: Option<(usize, f64, f64)> = None;
+    for at in 13..count {
+        let rises = own.high[at] >= up[at] && own.high[at - 1] <= up[at - 1];
+        let falls = own.low[at] <= down[at] && own.low[at - 1] >= down[at - 1];
+        let side = open.map_or(0.0, |own| own.2);
+        let next = if rises && side <= 0.0 {
+            (at, own.open[at].max(up[at]), 1.0)
+        } else if falls && side >= 0.0 {
+            (at, own.open[at].min(down[at]), -1.0)
+        } else {
+            continue;
+        };
+        if let Some((from, start, side)) = open.replace(next) {
+            trades.push((from, start, at, next.1, side));
+        }
+    }
+    same(&formula("turning.afl"), 1.0, &trades);
+}
+
+/// A loop that looks ahead, or that can't be followed candle by candle,
+/// keeps the strategy from starting, and says why.
+#[test]
+fn a_loop_that_cannot_be_followed_is_refused() {
+    for (body, why) in [
+        ("x[i] = C[i + 1];", "candles that have not come yet"),
+        ("x[i + 1] = C[i];", "candles that have not come yet"),
+        (
+            "x[i - 1] = C[i];",
+            "another candle than the one the loop is at",
+        ),
+        ("x[i] = MA(C, 5);", "without [i]"),
+        (
+            "if (C[i] > O[i]) break; x[i] = 1;",
+            "before the last candle",
+        ),
+        (
+            "if (C[i] > O[i]) continue; x[i] = 1;",
+            "goes on with the next time",
+        ),
+        ("x[i] = C[10];", "can't be told from the loop's own"),
+        ("x[i] = C[BarCount - 1];", "have not come yet"),
+        ("while (x[i] < 3) x[i] = x[i] + 1;", "while"),
+        ("x[i] = Foreign(\"A\", \"C\");", "another instrument"),
+    ] {
+        let formula = format!(
+            "x = 0; for (i = 1; i < BarCount; i++) {{ {body} }}\nBuy = x > 0; Sell = C < O;"
+        );
+        let report = amibroker::convert(&formula, &common::options()).report;
+        let reasons: Vec<_> = report.lines.iter().flat_map(|l| &l.reasons).collect();
+        assert!(!report.can_start(), "{body}");
+        assert!(
+            reasons.iter().any(|r| r.contains(why)),
+            "{body}: {reasons:#?}"
+        );
+    }
+    for (formula, why) in [
+        (
+            "n = 0; for (i = 0; i < BarCount; i++) n = C[i]; Buy = C > n;",
+            "very last candle",
+        ),
+        (
+            "for (i = BarCount - 1; i > 0; i--) x[i] = C[i]; Buy = C > x;",
+            "counts up",
+        ),
+        (
+            "x = 0; i = 0; while (i < BarCount) { x[i] = C[i]; i++; } Buy = C > x;",
+            "another kind of loop",
+        ),
+        (
+            "x = C; for (i = 0; i < BarCount; i++) x[i] = H[i]; Buy = Cross(C, LinearReg(x, 5));",
+            "isn't read",
+        ),
+        (
+            "x = C; for (i = 0; i < BarCount; i++) x[i] = H[i]; Buy = C > StDev(x, 5);",
+            "a value that a loop makes",
+        ),
+        // The stop in the loop closes the trade inside the candle.
+        (
+            "Buy = C > O; Sell = 0; t = 0; for (i = 1; i < BarCount; i++) { if (t > 0 AND L[i] < t) { Sell[i] = 1; SellPrice[i] = t; t = 0; } if (Buy[i]) t = Max(t, H[i] * 0.97); }",
+            "ApplyStop",
+        ),
+    ] {
+        let report = amibroker::convert(formula, &common::options()).report;
+        let reasons: Vec<_> = report.lines.iter().flat_map(|l| &l.reasons).collect();
+        assert!(!report.can_start(), "{formula}");
+        assert!(
+            reasons.iter().any(|r| r.contains(why)),
+            "{formula}: {reasons:#?}"
+        );
+    }
+}
+
+/// Averages and extremes of what a loop makes, and the rules for the rest.
+#[test]
+fn what_a_loop_makes_is_averaged_too() {
+    let own = prices();
+    let count = own.close.len();
+    let typical: Vec<f64> = (0..count)
+        .map(|at| (own.high[at] + own.close[at]) / 2.0)
+        .collect();
+    let mean = average(&typical, 8);
+    let up = cross(&own.close, &mean);
+    let none = vec![false; count];
+    let out: Vec<bool> = (0..count)
+        .map(|at| {
+            at >= 5 && own.close[at] < (at - 5..at).map(|j| typical[j]).fold(f64::MAX, f64::min)
+        })
+        .collect();
+    let expected = regular([&up, &out, &none, &none], 1, &own.open);
+    same(
+        "SetTradeDelays(1,1,1,1); BuyPrice = SellPrice = Open; x = Null;
+         for (i = 0; i < BarCount; i++) x[i] = (H[i] + C[i]) / 2;
+         Buy = Cross(C, MA(x, 8)); Sell = C < Ref(LLV(x, 5), -1);",
+        1.0,
+        &expected,
     );
 }
 

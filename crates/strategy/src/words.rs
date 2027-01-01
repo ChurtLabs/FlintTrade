@@ -70,6 +70,8 @@ pub enum Takes {
     Period,
     /// A number that stays the same: a number or settings.
     Fixed,
+    /// The name of a list.
+    List,
 }
 
 /// A built-in calculation, such as `ema(close, 9)`.
@@ -254,6 +256,15 @@ const fn call(
     }
 }
 
+const fn list() -> Input {
+    Input {
+        name: "list",
+        takes: Takes::List,
+        default: None,
+    }
+}
+
+const LIST: &[Input] = &[list()];
 const SOURCE_PERIOD: &[Input] = &[number("source"), period("period")];
 const PERIOD: &[Input] = &[period("period")];
 const TWO: &[Input] = &[number("a"), number("b")];
@@ -424,6 +435,36 @@ pub const CALL_WORDS: &[CallWord] = &[
         U,
         "a, or b when a is missing",
     ),
+    // On a list.
+    call("list_size", LIST, N, "how many values the list has"),
+    call(
+        "list_item",
+        &[list(), number("place")],
+        U,
+        "the value at a place, 0 for the first and -1 for the last; missing when there is none",
+    ),
+    call(
+        "list_find",
+        &[list(), any("value")],
+        N,
+        "the first place that holds this value; missing when none does",
+    ),
+    call("list_lowest", LIST, N, "the list's lowest number"),
+    call("list_highest", LIST, N, "the list's highest number"),
+    call("list_total", LIST, N, "the list's numbers added up"),
+    call("list_average", LIST, N, "the list's average"),
+    call(
+        "list_percentile",
+        &[list(), number("percent")],
+        N,
+        "the number this percent of the way from the lowest to the highest, in order; 50 is the middle one",
+    ),
+    call(
+        "list_deviation",
+        LIST,
+        N,
+        "the standard deviation of the list's numbers",
+    ),
 ];
 
 /// Words of the writing style itself, which can't be used as names.
@@ -446,6 +487,7 @@ pub const RESERVED: &[&str] = &[
     "strategy",
     "setting",
     "remember",
+    "list",
     "larger",
     "exits",
     "test",

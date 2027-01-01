@@ -1,0 +1,69 @@
+Blank | // Supertrend, as Indian formulas write it
+Converted | Factor = Param("Factor", 3, 1, 10, 0.5);
+Converted | Pd = Param("Period", 10, 1, 50, 1);
+Converted | Up = (H + L) / 2 + Factor * MA(H - L, Pd);
+Converted | Dn = (H + L) / 2 - Factor * MA(H - L, Pd);
+Converted | TrendUp = TrendDown = Null;
+Converted | trend = 1;
+LeftOut | flag = 0;
+Converted | for (i = Pd; i < BarCount; i++)
+Blank | {
+Converted |     TrendUp[i] = Dn[i];
+Converted |     TrendDown[i] = Up[i];
+Converted |     trend[i] = trend[i - 1];
+Converted |     if (Close[i - 1] > TrendUp[i - 1]) { TrendUp[i] = Max(Dn[i], TrendUp[i - 1]); }
+Converted |     if (Close[i - 1] < TrendDown[i - 1]) { TrendDown[i] = Min(Up[i], TrendDown[i - 1]); }
+Converted |     if (Close[i] > TrendDown[i - 1])
+Converted |         trend[i] = 1;
+Converted |     else if (Close[i] < TrendUp[i - 1])
+Converted |         trend[i] = -1;
+LeftOut |     if (trend[i] != trend[i - 1]) PlotText("turn", i, Close[i], colorRed);
+Blank | }
+Converted | SetTradeDelays(1, 1, 1, 1);
+Converted | BuyPrice = SellPrice = Open;
+Converted | Buy = Cross(trend, 0);
+Converted | Sell = Cross(0, trend);
+LeftOut | Plot(IIf(trend > 0, TrendUp, Null), "Up", colorGreen);
+Converted | SetPositionSize(1, spsShares);
+* This was read from AmiBroker's guide, and AmiBroker itself has not been run beside it. Compare its trades with AmiBroker's own list before you rely on it; the first candles, while averages still start, can differ.
+
+strategy("AmiBroker formula", candle="15m", holding="overnight")
+
+Factor = setting(3.0, min=1.0, max=10.0, step=0.5, label="Factor")
+Pd = setting(10, min=1, max=50, step=1, label="Period")
+
+Up = (high + low) / 2 + Factor * sma(high - low, Pd)
+Dn = (high + low) / 2 - Factor * sma(high - low, Pd)
+
+TrendUp = remember(None)
+TrendDown = remember(None)
+trend = remember(None)
+buy_signal = remember(False)
+sell_signal = remember(False)
+
+test(fill="next_open", path="worst_first", ema_start="average", tick=0.05)
+
+def on_candle():
+    TrendUp = None
+    TrendDown = None
+    trend = 1
+    if candle_number >= Pd:
+        TrendUp = Dn
+        TrendDown = Up
+        trend = trend[1]
+        if close[1] > TrendUp[1]:
+            TrendUp = max(Dn, TrendUp[1])
+        if close[1] < TrendDown[1]:
+            TrendDown = min(Up, TrendDown[1])
+        if close > TrendDown[1]:
+            trend = 1
+        elif close < TrendUp[1]:
+            trend = -(1)
+    buy_signal = crosses_above(trend, 0)
+    sell_signal = crosses_above(0, trend)
+    if position == 0:
+        if buy_signal:
+            buy(units=1)
+    elif position > 0:
+        if sell_signal:
+            close_position()

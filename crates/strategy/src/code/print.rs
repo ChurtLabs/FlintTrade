@@ -3,8 +3,8 @@
 use std::fmt::Write as _;
 
 use crate::file::{
-    Action, Entry, Exits, Expr, Level, Loss, Part, Protection, Setting, SettingKind, Size, Step,
-    StrategyFile, TestRules,
+    Action, Change, Entry, Exits, Expr, Level, Loss, Part, Protection, Setting, SettingKind, Size,
+    Step, StrategyFile, TestRules,
 };
 
 /// The strategy as code.
@@ -63,6 +63,12 @@ pub fn write(file: &StrategyFile) -> String {
         comment(&mut out, 0, item.comment.as_ref());
         let start = expr(&item.start, 0);
         line(&mut out, 0, &format!("{} = remember({start})", item.name));
+    }
+    section(&mut out, file.lists.is_empty());
+    for item in &file.lists {
+        comment(&mut out, 0, item.comment.as_ref());
+        let of = item.of.code();
+        line(&mut out, 0, &format!("{} = list(\"{of}\")", item.name));
     }
     if file.exits != Exits::default() {
         out.push('\n');
@@ -175,6 +181,9 @@ fn exits(exits: &Exits) -> String {
     if let Some(most) = &exits.orders_per_day {
         args.push(format!("orders_per_day={}", expr(most, 0)));
     }
+    if let Some(most) = &exits.losing_days {
+        args.push(format!("losing_days={}", expr(most, 0)));
+    }
     if exits.open_entries != Exits::default().open_entries {
         args.push(format!("open_entries={}", exits.open_entries));
     }
@@ -233,6 +242,9 @@ fn action(out: &mut String, indent: usize, action: &Action) {
     match action {
         Action::Set { name, value } => {
             line(out, indent, &format!("{name} = {}", expr(value, 0)));
+        }
+        Action::Change { list, how } => {
+            line(out, indent, &format!("{list}.{}", change(how)));
         }
         Action::If {
             when,
@@ -299,6 +311,25 @@ fn action(out: &mut String, indent: usize, action: &Action) {
             );
         }
         Action::Note(text) => comment(out, indent, Some(text)),
+    }
+}
+
+fn change(how: &Change) -> String {
+    let value = |value: &Expr| expr(value, 0);
+    match how {
+        Change::Add(new) => format!("add({})", value(new)),
+        Change::Insert { at, value: new } => format!("insert({}, {})", value(at), value(new)),
+        Change::Replace { at, value: new } => format!("replace({}, {})", value(at), value(new)),
+        Change::Remove(at) => format!("remove({})", value(at)),
+        Change::Clear => "clear()".to_owned(),
+        Change::Fill { times, value: new } => format!("fill({}, {})", value(times), value(new)),
+        Change::Copy { of, from, to } => {
+            let to = to.as_ref().map(|to| format!(", {}", value(to)));
+            format!("copy({of}, {}{})", value(from), to.unwrap_or_default())
+        }
+        Change::Sort { down: false } => "sort()".to_owned(),
+        Change::Sort { down: true } => "sort(down=True)".to_owned(),
+        Change::Reverse => "reverse()".to_owned(),
     }
 }
 
