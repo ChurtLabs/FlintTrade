@@ -28,6 +28,14 @@ The order ladder shows what is bid and offered at each price. Order flow estimat
 
 A chart can carry pivots worked out five ways, candle patterns, and the gaps a day opened with. It can also show whether the 5-minute, 15-minute, hourly and daily candles agree. Compare draws a second instrument over the first, both as the change since the left edge. These describe past prices. None of them says what comes next.
 
+![A past day playing minute by minute, with its own order boxes and its own profit and loss beside the chart](../screenshots/desk-replay.png)
+
+Replay plays a past day again, one minute at a time or faster, and never shows what comes next. You can buy and sell in it with market, limit and stop orders. Its money is its own: it never touches your Practice account, nothing goes to a broker, and it is gone when you close it. Charges and margins are estimates, and one-minute candles don't say which price came first within a minute. When a minute could have hit both your stop and your target, Replay takes the stop.
+
+![The menu that opens on a right click in the chart: buy, sell, or cancel a waiting order at that price](../screenshots/desk-chart-orders.png)
+
+In Practice you can place an order from the chart. Right click at a price, choose the lots, then buy or sell. Below the last price a buy is a limit and a sell is a stop, and above it the other way round. Orders that wait and positions you hold are drawn as lines. These orders are for the same day only. In Live the chart places no orders.
+
 You can also set a price alert on an instrument. FlintTrade tells you once when the price gets there. Alerts work while FlintTrade is running, in the tray too, and stop when you quit it. They place no orders.
 
 ## Crypto
