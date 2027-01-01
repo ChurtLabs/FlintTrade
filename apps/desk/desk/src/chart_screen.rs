@@ -400,6 +400,16 @@ impl LiveChart {
         self.state.pointed(&self.series)
     }
 
+    /// The price at `(x, y)` of the chart's area, for a right click there:
+    /// none off the plot, with no price, or while a drawing is half made,
+    /// which a right click drops instead.
+    #[must_use]
+    pub fn price_at(&self, at: (f32, f32)) -> Option<f64> {
+        let view = self.state.frame(&self.series).view;
+        (self.priced && self.state.pending().is_none() && view.contains(at))
+            .then(|| view.price(at.1))
+    }
+
     /// What the pointer did on the chart's screen.
     pub fn input(&mut self, input: ChartInput) -> Changed {
         let (state, series) = (&mut self.state, &self.series);
@@ -441,7 +451,7 @@ impl LiveChart {
                     saved: false,
                 }
             }
-            ChartInput::Cancel => {
+            ChartInput::Menu { .. } => {
                 state.cancel();
                 Changed {
                     shown: true,
@@ -518,7 +528,10 @@ impl LiveChart {
                 saved: state.redo(),
             },
             // The widget's own: the chart only shows the prices.
-            ChartInput::Quote { .. } | ChartInput::Compare { .. } => Changed::default(),
+            ChartInput::Quote { .. }
+            | ChartInput::Compare { .. }
+            | ChartInput::Order { .. }
+            | ChartInput::Lots { .. } => Changed::default(),
             ChartInput::Clear => Changed {
                 shown: true,
                 saved: state.clear(),

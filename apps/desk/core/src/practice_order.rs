@@ -36,10 +36,12 @@
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{Mode, Product, Side};
+use flinttrade_core::orders::rules::stop_loss_limit_price;
 use flinttrade_core::orders::tick::{TickRounding, round_to_tick};
 use flinttrade_feed::model::InstrumentId;
 use flinttrade_view::engine::{PracticePositions, route};
 use serde::Serialize;
+use time::Date;
 
 use crate::engine::client::AccountId;
 use crate::exits::Exits;
@@ -61,6 +63,8 @@ pub enum Pricing {
     Market,
     /// A limit at the live price sent with it.
     Limit,
+    /// A stop: a limit just past the trigger, sent once the price reaches it.
+    Stop,
 }
 
 /// What an order says about the larger one it is a part of.
@@ -97,6 +101,8 @@ pub struct Ticket {
     /// The live price it goes with: the market order's fill price, or the
     /// limit.
     pub price: Decimal,
+    /// What sets a stop off.
+    pub trigger: Option<Decimal>,
     /// Why the user places it, in their own words, for the engine's decision
     /// model; empty when they wrote none. The desk never writes one itself.
     pub note: String,
@@ -176,6 +182,8 @@ struct Body<'a> {
     order_type: &'a str,
     price: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    trigger_price: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     price_basis: Option<&'a str>,
     instrument: String,
     #[serde(skip_serializing_if = "str::is_empty")]
@@ -231,6 +239,7 @@ impl Ticket {
                 Pricing::Market
             },
             price,
+            trigger: None,
             note: String::new(),
             closes: false,
             exit_only: false,
@@ -333,6 +342,33 @@ impl Ticket {
         self
     }
 
+    /// The ticket as a stop set off at `trigger`, moved to the nearest whole
+    /// step. Its limit lies past the trigger, as far as the exchange's rules
+    /// of the day `on` let it, so a quick move does not leave it unfilled.
+    /// [`Self::unpriced`] when that can't be worked out.
+    #[must_use]
+    pub fn at_stop(mut self, trigger: Decimal, on: Date) -> Self {
+        let trigger = on_step(trigger, self.price_step, TickRounding::Nearest);
+        let limit = self.price_step.and_then(|step| {
+            stop_loss_limit_price(
+                &self.symbol,
+                self.exchange,
+                self.side,
+                trigger,
+                "",
+                self.product.code(),
+                step,
+                on,
+            )
+            .ok()
+        });
+        self.pricing = Pricing::Stop;
+        self.unpriced = limit.is_none();
+        self.price = limit.unwrap_or(trigger);
+        self.trigger = Some(trigger);
+        self
+    }
+
     /// The same ticket as a part of a larger order.
     #[must_use]
     pub fn as_part(mut self, part: Option<Part>) -> Self {
@@ -375,6 +411,7 @@ impl Ticket {
         let (order_type, price_basis) = match self.pricing {
             Pricing::Market => ("MARKET", Some("ltp")),
             Pricing::Limit => ("LIMIT", None),
+            Pricing::Stop => ("SL", None),
         };
         let body = Body {
             symbol: &self.symbol,
@@ -386,6 +423,7 @@ impl Ticket {
             product: self.product.code(),
             order_type,
             price: self.price.to_string(),
+            trigger_price: self.trigger.map(|trigger| trigger.to_string()),
             price_basis,
             note: &self.note,
             exit_only: self.exit_only,

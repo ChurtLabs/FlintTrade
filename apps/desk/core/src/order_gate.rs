@@ -33,7 +33,10 @@ use flinttrade_core::{
 };
 use flinttrade_view::{
     practice::Blocked,
-    words::{crypto as crypto_words, desk, live_order as live_words, practice as practice_words},
+    words::{
+        chart_orders as chart_words, crypto as crypto_words, desk, live_order as live_words,
+        practice as practice_words,
+    },
 };
 
 use crate::practice_order::Part;
@@ -171,6 +174,8 @@ pub enum Source {
     Ladder,
     /// One part of an order sent in parts.
     Parts,
+    /// A row of the chart's menu, in Practice only.
+    Chart,
 }
 
 /// An order on its way to the gate. The gate, not the widget, decides
@@ -191,6 +196,9 @@ pub struct DeskOrder {
     pub product: Product,
     /// The limit the user set. `None`: the live price.
     pub limit: Option<Decimal>,
+    /// The price that sets it off, for a stop: it waits until the price
+    /// reaches this. In Practice only.
+    pub stop: Option<Decimal>,
     /// It only closes a position: the engine cuts it to what is open, so no
     /// halt or size limit of the desk's holds it.
     pub closes: bool,
@@ -211,6 +219,7 @@ impl DeskOrder {
             at_market: false,
             product: practice_order::PRODUCT,
             limit: None,
+            stop: None,
             closes: false,
             exits: Exits {
                 stop: None,
@@ -249,6 +258,13 @@ impl DeskOrder {
     #[must_use]
     pub const fn at_limit(mut self, limit: Option<Decimal>) -> Self {
         self.limit = limit;
+        self
+    }
+
+    /// The same order as a stop that `trigger` sets off.
+    #[must_use]
+    pub const fn at_stop(mut self, trigger: Decimal) -> Self {
+        self.stop = Some(trigger);
         self
     }
 
@@ -326,6 +342,8 @@ pub enum Refusal {
     /// A share and its future at once in Live, where a broker could fill one
     /// of them alone.
     PairInLive,
+    /// An order from the chart, or a stop of its own, in Live.
+    ChartInLive,
     /// A crypto future in Live, which the desk does not send yet.
     CryptoInLive,
     /// A crypto order for no contracts.
@@ -469,6 +487,7 @@ impl Refusal {
             Self::NoMode => desk::REFUSED_NO_MODE,
             Self::NoAccount => live_words::NO_ACCOUNT,
             Self::BasketInLive => live_words::NO_BASKET,
+            Self::ChartInLive => chart_words::PRACTICE_ONLY,
             Self::PairInLive => live_words::NO_PAIR,
             Self::CryptoInLive => crypto_words::REFUSED_LIVE,
             Self::CryptoCount => crypto_words::REFUSED_COUNT,
@@ -864,7 +883,11 @@ pub(crate) fn decide(
     // No mode sends nothing, and neither does Live while it is locked.
     match mode {
         Some(Mode::Practice) => {}
+        Some(Mode::Live) if live_open && order.stop.is_some() => {
+            return Err(Refusal::ChartInLive);
+        }
         Some(Mode::Live) if live_open => match order.source {
+            Source::Chart => return Err(Refusal::ChartInLive),
             Source::Basket => return Err(Refusal::BasketInLive),
             Source::Pair => return Err(Refusal::PairInLive),
             Source::Button | Source::Hotkey | Source::Ladder | Source::Parts => {}
@@ -963,6 +986,9 @@ pub fn ticket_of(
     let ticket = ticket_for(live, order.intent, now)?
         .for_product(order.product)
         .as_part(order.part.clone());
+    if let Some(trigger) = order.stop {
+        return Ok(ticket.at_stop(trigger, now.date()));
+    }
     if !order.at_market {
         return Ok(match order.limit {
             Some(limit) => ticket.at_limit(limit),

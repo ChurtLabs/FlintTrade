@@ -464,6 +464,20 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
+    fn the_chart_places_and_cancels_only_from_its_menu_and_through_the_gate() {
+        let source = include_str!("chart.rs");
+        let (widget, _) = source.split_once("mod tests").expect("its tests");
+        for banned in [".fill(", "account.update", "set_mode", "http"] {
+            assert!(!widget.contains(banned), "the chart uses {banned}");
+        }
+        // Both follow from a row of a menu that is then gone.
+        assert_eq!(widget.matches("order_gate::submit(").count(), 1);
+        assert_eq!(widget.matches("order_gate::cancel(").count(), 1);
+        assert!(widget.contains("let Some((_, menu)) = self.menu.take() else"));
+        assert!(widget.contains("menu.order(side, kind, self.lots)"));
+    }
+
+    #[::core::prelude::v1::test]
     fn an_order_in_parts_goes_only_through_the_gate_and_only_once_asked() {
         let source = include_str!("parts.rs");
         let (widget, _) = source.split_once("mod tests").expect("its tests");

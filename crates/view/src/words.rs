@@ -1214,6 +1214,8 @@ pub mod desk {
     pub const FROM_PAIR: &str = "Pair";
     /// Where an order came from: a row of the order ladder.
     pub const FROM_LADDER: &str = "Ladder";
+    /// Where an order came from: a chart.
+    pub const FROM_CHART: &str = "Chart";
     /// Where an order came from: a part of a larger one.
     pub const FROM_PARTS: &str = "In parts";
     /// An order of less than one whole lot, as a count.
@@ -7877,6 +7879,68 @@ pub mod ladder {
     }
 }
 
+/// Words for orders placed from a chart.
+pub mod chart_orders {
+    /// Live has none.
+    pub const PRACTICE_ONLY: &str = "Orders from the chart are for Practice only.";
+    /// The chart shows something with no contract the engine named.
+    pub const NO_CONTRACT: &str = "This can't be traded from the chart.";
+    /// The price step is not known.
+    pub const NO_STEP: &str =
+        "The step this contract's prices move in is not known, so no order can be placed here.";
+    /// One lot or share fewer: a button's name.
+    pub const FEWER: &str = "Fewer";
+    /// One more.
+    pub const MORE: &str = "More";
+
+    const fn side(buy: bool) -> &'static str {
+        if buy { "Buy" } else { "Sell" }
+    }
+
+    /// The menu's heading.
+    #[must_use]
+    pub fn title(price: &str) -> String {
+        format!("Practice order at {price}, intraday")
+    }
+
+    /// Places a limit: `Buy 2 lots at ₹24,000.05, limit`.
+    #[must_use]
+    pub fn limit(buy: bool, count: &str, price: &str) -> String {
+        format!("{} {count} at {price}, limit", side(buy))
+    }
+
+    /// Places a stop: `Sell 2 lots if it falls to ₹23,900.00, stop`.
+    #[must_use]
+    pub fn stop(buy: bool, count: &str, price: &str) -> String {
+        let moves = if buy { "rises" } else { "falls" };
+        format!("{} {count} if it {moves} to {price}, stop", side(buy))
+    }
+
+    /// Cancels a waiting order: `Cancel buy of 1 lot at ₹24,000.05`.
+    #[must_use]
+    pub fn cancel(buy: bool, count: &str, price: &str) -> String {
+        let side = if buy { "buy" } else { "sell" };
+        format!("Cancel {side} of {count} at {price}")
+    }
+
+    /// A waiting order's line: `Buy 1 lot, limit`.
+    #[must_use]
+    pub fn waits(buy: bool, count: &str, stop: bool) -> String {
+        let kind = if stop { "stop" } else { "limit" };
+        format!("{} {count}, {kind}", side(buy))
+    }
+
+    /// A position's line, at its average price: `Holding 2 lots`.
+    #[must_use]
+    pub fn held(long: bool, count: &str) -> String {
+        if long {
+            format!("Holding {count}")
+        } else {
+            format!("Sold {count}")
+        }
+    }
+}
+
 /// Words for the Order in parts widget.
 pub mod parts {
     /// The whole order: a box's label, for shares.
@@ -11490,8 +11554,7 @@ pub mod practice {
     /// Placed and filled.
     pub const FILLED: &str = "Filled in the Practice account at the live price.";
     /// Placed, resting at its limit.
-    pub const RESTING: &str =
-        "Resting at its limit in the Practice account until a price reaches it.";
+    pub const RESTING: &str = "It waits in the Practice account until the price reaches it.";
     /// A toast's heading when the answer is not known.
     pub const ORDER_UNKNOWN: &str = "Practice order status unknown";
     /// The answer is not known.
