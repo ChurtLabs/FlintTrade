@@ -1,6 +1,7 @@
 //! The system keychain, which keeps the broker vault's master password:
 //! Secret Service on Linux (GNOME Keyring, KWallet), Keychain on macOS and
-//! Credential Manager on Windows.
+//! Credential Manager on Windows. The Mac's is reached another way
+//! (`mac_keychain`).
 //!
 //! A keychain may ask its user to unlock it, so each call runs on a thread of
 //! its own and is given up on after [`PATIENCE`]. After one that failed, the
@@ -8,11 +9,10 @@
 
 use std::io;
 use std::sync::mpsc::{RecvTimeoutError, channel};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use flinttrade_store::account::Keychain;
-use keyring_core::{CredentialStore, Entry, Error};
 
 /// What every entry is filed under.
 const SERVICE: &str = "FlintTrade vault";
@@ -31,17 +31,14 @@ impl SystemKeychain {
     fn ask<T: Send + 'static>(
         &self,
         entry: &str,
-        ask: impl FnOnce(&Entry) -> keyring_core::Result<T> + Send + 'static,
+        ask: impl FnOnce(&str) -> io::Result<T> + Send + 'static,
     ) -> io::Result<T> {
         let mut failed = self.failed.lock().unwrap_or_else(PoisonError::into_inner);
         if failed.is_some_and(|at| at.elapsed() < PAUSE) {
             return Err(io::ErrorKind::WouldBlock.into());
         }
         let entry = entry.to_owned();
-        let answer = within(PATIENCE, move || {
-            let store = store()?;
-            ask(&Entry::new_in_store(&store, SERVICE, &entry)?)
-        });
+        let answer = within(PATIENCE, move || ask(&entry));
         *failed = answer.is_err().then(Instant::now);
         answer
     }
@@ -49,30 +46,23 @@ impl SystemKeychain {
 
 impl Keychain for SystemKeychain {
     fn read(&self, entry: &str) -> io::Result<Option<String>> {
-        self.ask(entry, |entry| match entry.get_password() {
-            Ok(password) => Ok(Some(password)),
-            Err(Error::NoEntry) => Ok(None),
-            Err(error) => Err(error),
-        })
+        self.ask(entry, place::read)
     }
 
     fn keep(&self, entry: &str, secret: &str) -> io::Result<()> {
         let secret = secret.to_owned();
-        self.ask(entry, move |entry| entry.set_password(&secret))
+        self.ask(entry, move |entry| place::keep(entry, &secret))
     }
 
     fn forget(&self, entry: &str) -> io::Result<()> {
-        self.ask(entry, |entry| match entry.delete_credential() {
-            Err(Error::NoEntry) => Ok(()),
-            done => done,
-        })
+        self.ask(entry, place::forget)
     }
 }
 
 /// Runs `ask` on a thread of its own, for at most `patience`.
 fn within<T: Send + 'static>(
     patience: Duration,
-    ask: impl FnOnce() -> keyring_core::Result<T> + Send + 'static,
+    ask: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
     let (tell, told) = channel();
     std::thread::Builder::new()
@@ -81,35 +71,88 @@ fn within<T: Send + 'static>(
             let _ = tell.send(ask());
         })?;
     match told.recv_timeout(patience) {
-        // The keychain's own words could name what it holds, so only the
-        // kind of failure goes on.
-        Ok(answer) => answer.map_err(|error| match error {
-            Error::NoStorageAccess(_) => io::ErrorKind::PermissionDenied.into(),
-            _ => io::Error::other("the system keychain refused"),
-        }),
+        Ok(answer) => answer,
         Err(RecvTimeoutError::Timeout) => Err(io::ErrorKind::TimedOut.into()),
         Err(RecvTimeoutError::Disconnected) => Err(io::Error::other("the keychain stopped")),
     }
 }
 
-#[cfg(target_os = "linux")]
-fn store() -> keyring_core::Result<Arc<CredentialStore>> {
-    Ok(zbus_secret_service_keyring_store::Store::new()?)
-}
-
 #[cfg(target_os = "macos")]
-fn store() -> keyring_core::Result<Arc<CredentialStore>> {
-    Ok(apple_native_keyring_store::keychain::Store::new()?)
+mod place {
+    use std::io;
+
+    use super::SERVICE;
+    use crate::mac_keychain::Security;
+
+    pub(super) fn read(entry: &str) -> io::Result<Option<String>> {
+        Security::default().read(SERVICE, entry)
+    }
+
+    pub(super) fn keep(entry: &str, secret: &str) -> io::Result<()> {
+        Security::default().keep(SERVICE, entry, secret)
+    }
+
+    pub(super) fn forget(entry: &str) -> io::Result<()> {
+        Security::default().forget(SERVICE, entry)
+    }
 }
 
-#[cfg(windows)]
-fn store() -> keyring_core::Result<Arc<CredentialStore>> {
-    Ok(windows_native_keyring_store::Store::new()?)
-}
+#[cfg(not(target_os = "macos"))]
+mod place {
+    use std::io;
+    use std::sync::Arc;
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn store() -> keyring_core::Result<Arc<CredentialStore>> {
-    Err(Error::NoDefaultStore)
+    use keyring_core::{CredentialStore, Entry, Error};
+
+    use super::SERVICE;
+
+    pub(super) fn read(entry: &str) -> io::Result<Option<String>> {
+        match open(entry)?.get_password() {
+            Ok(password) => Ok(Some(password)),
+            Err(Error::NoEntry) => Ok(None),
+            Err(error) => Err(kind(error)),
+        }
+    }
+
+    pub(super) fn keep(entry: &str, secret: &str) -> io::Result<()> {
+        open(entry)?.set_password(secret).map_err(kind)
+    }
+
+    pub(super) fn forget(entry: &str) -> io::Result<()> {
+        match open(entry)?.delete_credential() {
+            Ok(()) | Err(Error::NoEntry) => Ok(()),
+            Err(error) => Err(kind(error)),
+        }
+    }
+
+    fn open(entry: &str) -> io::Result<Entry> {
+        let store = store().map_err(kind)?;
+        Entry::new_in_store(&store, SERVICE, entry).map_err(kind)
+    }
+
+    /// The keychain's own words could name what it holds, so only the kind
+    /// of failure goes on.
+    fn kind(error: Error) -> io::Error {
+        match error {
+            Error::NoStorageAccess(_) => io::ErrorKind::PermissionDenied.into(),
+            _ => io::Error::other("the system keychain refused"),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn store() -> keyring_core::Result<Arc<CredentialStore>> {
+        Ok(zbus_secret_service_keyring_store::Store::new()?)
+    }
+
+    #[cfg(windows)]
+    fn store() -> keyring_core::Result<Arc<CredentialStore>> {
+        Ok(windows_native_keyring_store::Store::new()?)
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    fn store() -> keyring_core::Result<Arc<CredentialStore>> {
+        Err(Error::NoDefaultStore)
+    }
 }
 
 #[cfg(test)]
@@ -143,7 +186,7 @@ mod tests {
     #[ignore = "writes an entry to this computer's keychain, then removes it"]
     fn this_computers_keychain_keeps_and_forgets() {
         let keychain = SystemKeychain::default();
-        let entry = format!("try-{}", std::process::id());
+        let entry = format!("try{}", std::process::id());
         assert_eq!(keychain.read(&entry).expect("read"), None);
         keychain.keep(&entry, "a stand-in").expect("kept");
         assert_eq!(

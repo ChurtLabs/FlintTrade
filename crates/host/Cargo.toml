@@ -55,8 +55,8 @@ http-body-util = { version = "0.1.5", features = ["channel"] }
 httpdate = "1.0.3"
 hyper = { version = "1.13.1", features = ["server", "client", "http1"] }
 hyper-util = { version = "0.1.22", features = ["tokio", "client-legacy", "http1"] }
-# The system keychain, for the vault's password; each system's store is below.
-keyring-core = "1.1.1"
+# What the Mac's keychain is given, in hex. Already in the lock.
+data-encoding = "2.11.1"
 # Keeps the overnight run to half of the processor.
 rayon = { workspace = true }
 regex = "1.13.2"
@@ -93,8 +93,10 @@ rustix = { version = "1.1.6", default-features = false, features = ["std", "proc
 # Secret Service (GNOME Keyring, KWallet) over D-Bus, in Rust alone.
 zbus-secret-service-keyring-store = { version = "2.1.1", default-features = false, features = ["crypto-rust", "rt-default"] }
 
-[target.'cfg(target_os = "macos")'.dependencies]
-apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
+# The system keychain, for the vault's password. The Mac's is reached through
+# Apple's own tool, so it needs none of these.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+keyring-core = "1.1.1"
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = { version = "1.1.0", default-features = false }

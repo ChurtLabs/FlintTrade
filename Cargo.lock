@@ -205,17 +205,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fb5dfbc6d8d2675589ccbe4d0fd61df2419075625f8c1a62325e718e2b0049f9"
 
 [[package]]
-name = "apple-native-keyring-store"
-version = "1.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02e465454e78fda6f7cd9dab7eb47518ca28c59b1bc392ca865af61452741dd3"
-dependencies = [
- "keyring-core",
- "log",
- "security-framework",
-]
-
-[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1847,11 +1836,11 @@ name = "flinttrade-host"
 version = "0.0.0"
 dependencies = [
  "anyhow",
- "apple-native-keyring-store",
  "aws-lc-rs",
  "base64 0.23.1",
  "bytes",
  "clap",
+ "data-encoding",
  "flate2",
  "flinttrade-agent",
  "flinttrade-automation",
