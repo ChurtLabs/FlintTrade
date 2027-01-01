@@ -187,6 +187,17 @@ fn its_own_rules_and_the_engines_brakes_are_worded() {
 }
 
 #[test]
+fn why_the_ai_gave_no_answer_is_worded_where_the_engine_knows() {
+    let silent = json!({"operation": "analysis", "reason": "key_refused"});
+    let told = deeds(&[
+        event(1, "model_unavailable", silent),
+        event(2, "status_changed", json!({"status": "failed"})),
+    ]);
+    let whys: Vec<_> = told.iter().map(|deed| deed.why.as_str()).collect();
+    assert_eq!(whys, [flinttrade_view::words::ai_models::KEY_REFUSED; 2]);
+}
+
+#[test]
 fn a_start_is_sent_only_once_every_box_is_right() {
     let mut form = StartForm::default();
     assert_eq!(form.fault(StartBox::Symbols), Some(w::FAULT_SYMBOLS));
