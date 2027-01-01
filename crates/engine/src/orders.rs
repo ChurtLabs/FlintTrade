@@ -472,14 +472,18 @@ pub fn practice_place(
 
 /// What follows a Practice order the book answered: the guard is kept, and
 /// an entry is told what the exchange limits today.
-fn practice_done(
+pub(crate) fn practice_done(
     state: &mut Held<'_>,
     services: &Services,
     ready: &mut Ready,
     answer: Response,
 ) -> Response {
     // Not saved now, it is tried again before the next entry.
-    let _ = state.keep_practice_guard(services.clock.now());
+    let now = services.clock.now();
+    let _ = state.keep_practice_guard(now);
+    // A position this order closed takes its exits along, so the next one
+    // does not begin with them.
+    state.follow_exits(now);
     let mut warnings = std::mem::take(&mut ready.warnings);
     if !answer.status.is_success() {
         warnings.one_percent = None;
@@ -623,7 +627,7 @@ impl Ready {
 /// the quantity admission, the decision model (an exit the book proves skips
 /// it), then the layers, with `beside` margin blocked for an order placed
 /// with it. The state is let go while the model is asked.
-fn practice_admit(
+pub(crate) fn practice_admit(
     state: &mut Held<'_>,
     services: &Services,
     mut order: OrderBody,

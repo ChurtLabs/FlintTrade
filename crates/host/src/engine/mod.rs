@@ -38,6 +38,9 @@
 //! - the stops for groups of Practice positions (`/api/v1/group-stops`),
 //!   kept in the same file and watched with the day's loss.
 //!
+//! - what closes a Practice position by itself, a stop, a target or a time
+//!   (`/api/v1/position-exits`), kept and watched the same way.
+//!
 //! - the user's strategies (`/api/v1/strategy-files`), kept in the
 //!   workspace's `strategies.db`. Saving one never starts it.
 //!

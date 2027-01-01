@@ -67,7 +67,8 @@ when it's placed. The HTTP routes that submit an order are
 `POST /api/v1/positions/exit-all`, and `POST /api/v1/orders/bracket`
 when the body has exactly one stop-loss or one target. Each bracket leg
 is admitted, then placed through SafetySystem, `gate_order`, and
-`BrokerRouter`. Practice on that route is HTTP 403 `practice_unsupported`.
+`BrokerRouter`. Practice on that route is HTTP 403 `practice_unsupported`
+with the Python engine; the Rust one takes it and watches the exits itself.
 GTT, a broker-held variety, a stop-loss and a target together, and a
 trailing stop are refused before that admission. Operator and automate
 place (core `/orders/place`, strategy dispatch, and webhook place) share
@@ -797,6 +798,19 @@ no price that day. A leg with no live price is tried again until it closes, and
 after a minute the group says so. The stop is kept in `order_limits.sqlite`, so
 it goes on after a restart. AI can't set, change or remove one, and Live has
 none yet.
+
+One Practice position, or a part of it, can also close by itself
+(`/api/v1/position-exits`): at a stop-loss price, a target price, a time of day,
+or whichever of them comes first. A stop and a target can go with the entry
+(`POST /api/v1/orders/bracket`), at a price or a distance from its fill; they
+are saved before the entry is placed, start once it has filled, and are dropped
+if it never does. A price is judged only while the market is open and has given
+one in the last two minutes. Once anything is reached the position closes at its
+live price, whatever prices do next, and is tried again until it has. No check
+on a new entry can stop it. A time that passed while FlintTrade was not running
+closes the position as soon as it has a price in an open market. An exit ends
+with its position, so it never closes one opened later. AI can't set, change or
+remove one on an open position, and Live has none yet.
 
 Decided another way:
 

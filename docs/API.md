@@ -517,6 +517,29 @@ except to read. `503 group_stops_unavailable` when they can't be read or saved.
 | `group-stops/{id}` (**PUT**) | Set both amounts again: `{ "loss": "2000", "profit": null }`. `409 group_stop_over` once it is closing. |
 | `group-stops/{id}` (**DELETE**) | Take it off, also while it closes; what is still open stays open. `404 group_stop_not_found`. |
 
+### Where a position closes by itself (`/api/v1/position-exits`)
+
+Source: `crates/engine/src/position_exits.rs`. Answered only with the Rust order
+routes on. Practice only: a Live session is refused with `403
+position_exit_practice_only`, and an API key or an agent with `403 person_only`,
+except to read. `503 position_exits_unavailable` when they can't be read or
+saved.
+
+| Endpoint | Purpose |
+|---|---|
+| `position-exits` (**GET**) | `exits`, the first set first. Each has its `id`, `exchange`, `symbol`, `product`, `bought`, `quantity` (units it closes; null for the whole position), `open` (units open now, below 0 when sold), `average`, `price`, `needs_price` (no price young enough to close at), `stop`, `target`, `at_ms` (null when not set), `set_ms`, and its `state`: `waiting_for_entry`, `watching`, `waiting_for_prices`, `closing`, `not_closed` (still trying after a minute), `closed`, or `ended` (the position was closed another way). One sent with an order also has `entry`, the order's id until it fills, and `stop_gap` and `target_gap`. `reason` (`stop`, `target` or `time`), `reached_price` and `reached_ms` say what was reached, `finished_ms` when it was over. A finished exit is forgotten the next day. |
+| `position-exits` (**POST**) | Set one on an open position: `{ "exchange": "NFO", "symbol": "…", "product": "NRML", "quantity": 75, "stop": "95", "target": "140", "time": "15:10" }`, with a stop, a target, a time or several. Without `quantity` it is the whole position, which has one such exit; a part has up to 20. `time` is the next moment the clock says so while the contract's market is open, and for an intraday position later today, before its square-off. `201` with the exit. `400 position_exit_empty`, `position_exit_price`, `position_exit_order`, `position_exit_time` or `position_exit_quantity`; `409 position_exit_not_held`, `position_exit_exists`, `position_exit_many` or `position_exit_reached` (it would close at once). |
+| `position-exits/{id}` (**PUT**) | Set all three again: `{ "stop": "98", "target": null, "time": null }`. `409 position_exit_over` once it is closing, `position_exit_waiting` while its order has not filled. |
+| `position-exits/{id}` (**DELETE**) | Take it off, also while it closes; what is still open stays open. `404 position_exit_not_found`. |
+
+With the Rust order routes on, `POST /api/v1/orders/bracket` works in Practice
+too: `{ "entry": { … }, "stoploss": "95", "target": "140" }`. In place of a
+price, `stop_gap` and `target_gap` say how far from the entry's own fill each
+is. The engine watches both once the entry has filled. The answer is that of
+`orders/place` with `exit`, as listed above; `exit` is null for an order that
+closes a position, which is placed without them. `400 exit_wrong_side` or
+`exit_twice`, `422 trailing_unsupported`.
+
 ### Saved strategies (`/api/v1/strategy-files`)
 
 Source: `crates/engine/src/strategies.rs`. Answered only with the Rust order
@@ -1399,7 +1422,7 @@ Errors:
 | 400 | `mode_invalid` | The JWT `mode` claim is not `explore` (Example), `practice` or `live`. |
 | 401 | `auth_required` | No valid JWT with a `mode` claim. |
 | 403 | `mode_blocked` | Example session. `Order placement disabled for Example.` |
-| 403 | `practice_unsupported` | Practice session. `Advanced orders (basket, split, options-strategy, bracket) are not yet available in Practice mode. Switch to Live with PIN verified, or use single-leg orders which support practice.` |
+| 403 | `practice_unsupported` | Practice session on the Python engine; the Rust one takes it ([Where a position closes by itself](#where-a-position-closes-by-itself-apiv1position-exits)). `Advanced orders (basket, split, options-strategy, bracket) are not yet available in Practice mode. Switch to Live with PIN verified, or use single-leg orders which support practice.` |
 | 403 | `live_locked` | Live session without the PIN unlock. `Live mode not unlocked. Verify PIN first.` |
 | 422 | `oco_unsupported` | `stoploss` and `target` were both sent. Send one. |
 | 422 | `trailing_unsupported` | `trailing_sl` was sent. |
