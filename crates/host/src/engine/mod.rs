@@ -142,6 +142,7 @@ use crate::brokers::news::{self, OrderListener};
 use crate::brokers::orders::{Doors, LIVE_ORDERS_OPEN, LiveWriter, WRITE_LIMIT};
 use crate::brokers::seen::{self, Seen};
 use crate::brokers::trades::{self, TradeKeeper};
+use crate::clock_check::HostClockCheck;
 use crate::crypto::{self, Perpetuals};
 use crate::nse_days::DailyRoutes;
 use crate::nse_lists::NseLists;
@@ -353,6 +354,8 @@ pub fn answer(response: flinttrade_engine::Response) -> Response<Body> {
 
 /// What the engine is built on.
 pub struct Wiring {
+    /// How this computer's clock stands beside the true time.
+    pub clock_check: Arc<HostClockCheck>,
     /// The workspace the session secret, the account files, the emergency
     /// journal and the audit log are in.
     pub workspace: std::path::PathBuf,
@@ -529,6 +532,7 @@ pub fn services(
     let (ticks, quotes) = HubTicks::new(Arc::clone(&wiring.prices));
     let mut services = Services::new(Box::new(SystemClock::new()));
     services.verifier = Box::new(verifier(root));
+    services.clock_check = Box::new(Arc::clone(&wiring.clock_check));
     services.decision = Box::new(NoteModel::new(studio));
     services.market = Box::new(Arc::clone(&market));
     services.feed = Box::new(Arc::clone(&ticks));
@@ -577,7 +581,11 @@ pub fn services(
             )?;
             let writer = Arc::new(writer);
             let chain = |workspace: PathBuf| move || AuditChain::for_workspace(&workspace);
-            let orders = AuditedOrders::new(Arc::clone(&writer), chain(root.to_path_buf()));
+            let orders = AuditedOrders::new(
+                Arc::clone(&writer),
+                chain(root.to_path_buf()),
+                &root.join(live_attempts::DB_NAME),
+            );
             let brackets = Arc::new(Brackets::new(
                 orders,
                 Arc::clone(&reads),

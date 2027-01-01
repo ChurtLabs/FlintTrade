@@ -852,8 +852,14 @@ in-process caller cannot give one.
   be read is none.
 
 Practice needs no permission. Live orders are still locked in this version, so
-a permission changes nothing yet. An automation that sends the API key with a
-person's own unlocked session is not covered by it: it keeps to that session.
+a permission changes nothing yet.
+
+An API key cannot trade Live, not even with a person's own unlocked session:
+placing, changing and cancelling are refused with HTTP 403
+`api_key_practice_only` before anything is looked at. The unlock was the
+person's, for their own orders, and a permission names an AI of FlintTrade's
+own, never a key. Nor can it turn the kill switch off (`reset_screen_only`);
+it can always turn it on.
 
 ## Audit Logging
 

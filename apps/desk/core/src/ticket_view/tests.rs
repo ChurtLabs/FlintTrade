@@ -66,6 +66,8 @@ fn engine_says(claim: Mode, brokers: u32) -> Result<(), Blocked> {
     let reading = practice_view::ModeReading {
         claim: Some(claim),
         live_unlocked: Some(false),
+        clock: None,
+        risk_notice: None,
         engine_kill_switch: Some(false),
         brokers_connected: Some(brokers),
         read_at: later(-2),
@@ -401,6 +403,7 @@ fn upstox() -> crate::live_account::LiveAccount {
         },
         name: "Upstox ••••12CD".to_owned(),
         whole: false,
+        tried: true,
     }
 }
 

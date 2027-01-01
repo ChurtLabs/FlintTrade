@@ -11,6 +11,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use flinttrade_core::Decimal;
+use flinttrade_core::risk_notice::DATE;
 use flinttrade_view::engine::{Ai, Condition, DecisionLink, Traded};
 use serde_json::Value;
 
@@ -3186,26 +3187,33 @@ fn a_step_to_live_and_back_swaps_the_session_and_keeps_the_name() {
     let fake = Fake::start(vec![
         Reply::Sized(200, live.to_owned()),
         Reply::Sized(200, back.to_owned()),
+        Reply::Sized(200, live.to_owned()),
         Reply::Hang,
     ]);
     let client = fake.client();
     let mut first = Session::for_tests("first");
     first.username = Some("asha".to_owned());
-    let second = client.go_live(&first, b"4821").expect("live");
+    let second = client.go_live(&first, b"4821", None).expect("live");
     assert_eq!(second.username.as_deref(), Some("asha"));
     assert!(second.expires.is_some());
     let third = client.go_practice(&second).expect("practice");
     assert_eq!(third.username.as_deref(), Some("asha"));
+    let fourth = client
+        .go_live(&third, b"4821", Some(false))
+        .expect("live again");
     // The engine may have ended the session before the answer was lost.
     assert_eq!(
-        client.go_live(&third, b"4821").map(|_| ()),
+        client.go_live(&fourth, b"4821", None).map(|_| ()),
         Err(StepError::Lost)
     );
     let (seen, connections) = fake.finish();
-    assert_eq!(connections, 3, "nothing retried");
+    assert_eq!(connections, 4, "nothing retried");
     assert!(seen[0].starts_with("POST /v1/auth/live HTTP/1.1"));
     assert!(seen[0].contains("Bearer first"));
     assert!(seen[0].ends_with(r#"{"pin":"4821"}"#));
+    assert!(seen[2].ends_with(&format!(
+        r#"{{"pin":"4821","risk_notice":"{DATE}","undertaking_signed":false}}"#
+    )));
     assert!(seen[1].starts_with("POST /v1/auth/mode HTTP/1.1"));
     assert!(seen[1].contains("Bearer second"));
     assert!(seen[1].ends_with(r#"{"mode":"practice"}"#));
@@ -3236,7 +3244,10 @@ fn a_refused_step_says_what_to_do_next() {
     let client = fake.client();
     let session = recorded_session();
     for want in wanted {
-        assert_eq!(client.go_live(&session, b"4821").map(|_| ()), Err(want));
+        assert_eq!(
+            client.go_live(&session, b"4821", None).map(|_| ()),
+            Err(want)
+        );
     }
     fake.finish();
 }

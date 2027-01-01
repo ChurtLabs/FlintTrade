@@ -10,8 +10,10 @@
 //! ([`crate::screen_host`]): a leg is kept by its id, and every press comes
 //! back here.
 
+use std::time::Duration;
+
 use flinttrade_core::Decimal;
-use flinttrade_core::codes::Side;
+use flinttrade_core::codes::{Mode, Side};
 use flinttrade_core::options::payoff::LegKind;
 use flinttrade_screens::tracking::{
     Action, Dial, Figure, LegEdit, Notice, Screen, Stepper, Tone,
@@ -37,10 +39,12 @@ use super::payoff::{Following, option_strikes};
 use crate::basket::{self, Basket, BasketLeg, BasketStore, LegOrder, NotAdded};
 use crate::chain_view;
 use crate::charges::Costs;
+use crate::engine::client::AccountId;
 use crate::margins::Needed;
 use crate::notices::{self, Event, Tone as NoticeTone};
 use crate::order_gate::{self, DeskOrder, Intent, Outcome};
 use crate::payoff_view::Prices;
+use crate::practice::PracticeDesk;
 use crate::screen_host::{self, Mount, OnShow, ScreenPanel};
 use crate::widgets::WidgetKind;
 use flinttrade_desk_core::basket_margin::Shown;
@@ -292,6 +296,8 @@ impl BasketPanel {
             }
         };
         let store = self.h.basket.clone();
+        let practice = self.h.practice.clone();
+        let to = goes_to(practice.read(cx));
         store.update(cx, BasketStore::placing);
         let shown = window.window_handle();
         // The desk's own task, not this widget's: closing the widget half
@@ -300,15 +306,16 @@ impl BasketPanel {
             let total = orders.len();
             let (bought, sold): (Vec<_>, Vec<_>) =
                 orders.into_iter().partition(|leg| buys(&leg.order));
-            let mut legs = send_all(bought, shown, cx).await;
+            let mut legs = send_all(bought, &practice, &to, shown, cx).await;
             let mut why = legs.stopped();
             if why.is_none() && !sold.is_empty() {
+                wait_for_fills(&mut legs.answers, &practice, &to, cx).await;
                 why = basket::sells_wait(
                     legs.answers.iter().map(|a| (a.symbol.as_str(), &a.outcome)),
                 );
             }
             if why.is_none() {
-                let sold = send_all(sold, shown, cx).await;
+                let sold = send_all(sold, &practice, &to, shown, cx).await;
                 why = sold.stopped();
                 legs.answers.extend(sold.answers);
             }
@@ -363,14 +370,49 @@ struct LegAnswer {
 /// What became of some legs, sent together.
 struct Sent {
     answers: Vec<LegAnswer>,
-    /// Whether the gate refused one, so those after it were not sent.
-    refused: bool,
+    /// Why those after one were not sent.
+    stopped: Option<&'static str>,
+}
+
+/// Where orders go: the mode, and in Live the account.
+type GoesTo = (Option<Mode>, Option<AccountId>);
+
+/// Where `practice` sends orders now. Every leg of one basket goes to the
+/// same place.
+fn goes_to(practice: &PracticeDesk) -> GoesTo {
+    let mode = practice.mode();
+    let account = practice.live_account().filter(|_| practice.in_live());
+    (mode, account.map(|account| account.id.clone()))
+}
+
+/// In Live, looks at the broker's orders until every leg of `bought` has
+/// filled, one of them cannot, or [`basket::HEDGE_WAIT`] is over.
+async fn wait_for_fills(
+    bought: &mut [LegAnswer],
+    practice: &Entity<PracticeDesk>,
+    to: &GoesTo,
+    cx: &mut AsyncApp,
+) {
+    let mut waited = Duration::ZERO;
+    loop {
+        let again = cx.update(|cx| {
+            let now = practice.read(cx);
+            let outcomes = bought.iter_mut().map(|leg| &mut leg.outcome);
+            basket::look_again(outcomes, now.live_book()) && goes_to(now) == *to
+        });
+        if !again || waited >= basket::HEDGE_WAIT {
+            return;
+        }
+        cx.background_executor().timer(basket::HEDGE_LOOK).await;
+        waited += basket::HEDGE_LOOK;
+        practice.update(cx, PracticeDesk::read_live);
+    }
 }
 
 impl Sent {
     /// Why not every leg was sent, when the gate refused one.
     fn stopped(&self) -> Option<String> {
-        self.refused.then(|| desk::BASKET_STOPPED.to_owned())
+        self.stopped.map(str::to_owned)
     }
 }
 
@@ -395,16 +437,26 @@ pub(super) fn in_window<R>(
 }
 
 /// Hands `legs` to the gate, in order, stopping at the first it refuses,
-/// and waits for the engine's answer to each.
-async fn send_all(legs: Vec<LegOrder>, shown: AnyWindowHandle, cx: &mut AsyncApp) -> Sent {
+/// and waits for the engine's answer to each. None goes anywhere but `to`.
+async fn send_all(
+    legs: Vec<LegOrder>,
+    practice: &Entity<PracticeDesk>,
+    to: &GoesTo,
+    shown: AnyWindowHandle,
+    cx: &mut AsyncApp,
+) -> Sent {
     let mut waiting = Vec::new();
-    let mut refused = false;
+    let mut stopped = None;
     for leg in legs {
         let (id, symbol) = (leg.leg, symbol_of(&leg.order));
+        if cx.update(|cx| goes_to(practice.read(cx))) != *to {
+            stopped = Some(desk::BASKET_MOVED);
+            break;
+        }
         let Some(answer) = in_window(shown, cx, |window, cx| {
             order_gate::send(leg.order, window, cx)
         }) else {
-            refused = true;
+            stopped = Some(desk::BASKET_STOPPED);
             break;
         };
         waiting.push((id, symbol, answer));
@@ -418,7 +470,7 @@ async fn send_all(legs: Vec<LegOrder>, shown: AnyWindowHandle, cx: &mut AsyncApp
             outcome,
         });
     }
-    Sent { answers, refused }
+    Sent { answers, stopped }
 }
 
 /// What the desk says once the basket has been placed: how many of its

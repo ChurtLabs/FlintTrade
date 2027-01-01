@@ -795,7 +795,6 @@ pub const fn ready_words(refusal: Refusal) -> &'static str {
     match refusal {
         Refusal::NoMode => w::NOT_READY_NO_MODE,
         Refusal::NoAccount => live_words::NO_ACCOUNT,
-        Refusal::BasketInLive => live_words::NO_BASKET,
         Refusal::PairInLive => live_words::NO_PAIR,
         Refusal::CryptoInLive => crypto_words::REFUSED_LIVE,
         Refusal::CryptoCount => crypto_words::REFUSED_COUNT,

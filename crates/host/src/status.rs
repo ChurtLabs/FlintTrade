@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use flinttrade_core::safety::clock;
+use flinttrade_engine::ClockCheck as _;
 use flinttrade_engine::session::{ModeClaim, Session, mode_claim};
 use flinttrade_store::Workspace;
 use flinttrade_store::emergency_journal::{EVERY_ACCOUNT, EmergencyJournal, EmergencySource};
@@ -18,6 +20,7 @@ use serde_json::{Value, json};
 use sysinfo::{MemoryRefreshKind, Networks, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use crate::brokers::accounts::Accounts;
+use crate::clock_check::HostClockCheck;
 use crate::engine;
 use crate::engine::studio::StudioModel;
 use crate::local::{SignedIn, refuse};
@@ -35,6 +38,7 @@ pub struct StatusRoutes {
     accounts: Option<Arc<Accounts>>,
     signed_in: SignedIn,
     decision_model: Option<Arc<StudioModel>>,
+    clock_check: Option<Arc<HostClockCheck>>,
 }
 
 impl std::fmt::Debug for StatusRoutes {
@@ -52,6 +56,7 @@ impl StatusRoutes {
             accounts,
             signed_in: SignedIn::new(workspace.root()),
             decision_model: None,
+            clock_check: None,
         }
     }
 
@@ -59,6 +64,13 @@ impl StatusRoutes {
     #[must_use]
     pub fn with_decision_model(mut self, model: Arc<StudioModel>) -> Self {
         self.decision_model = Some(model);
+        self
+    }
+
+    /// Also says how this computer's clock stands.
+    #[must_use]
+    pub fn with_clock_check(mut self, check: Arc<HostClockCheck>) -> Self {
+        self.clock_check = Some(check);
         self
     }
 
@@ -96,6 +108,11 @@ impl StatusRoutes {
         let mut data = operator(session, stopped);
         if let Some(model) = &self.decision_model {
             data["decision_model"] = model.told();
+        }
+        let accepted = flinttrade_engine::risk_notice::accepted(&self.root);
+        data["risk_notice"] = json!({"status": "ok", "value": accepted});
+        if let Some(check) = &self.clock_check {
+            data["clock"] = clock_standing(check.ahead());
         }
         json!({"status": "success", "data": data})
     }
@@ -166,6 +183,18 @@ fn operator(session: &Session, stopped: Option<bool>) -> Value {
         "strategy": unknown(),
         "migration_blocked": unknown(),
     })
+}
+
+/// How the clock stands: how far off it is, once that is worth telling, and
+/// whether new Live orders wait for it.
+fn clock_standing(ahead: Option<f64>) -> Value {
+    ahead.map_or_else(
+        || json!({"status": "unknown", "reason": "unavailable"}),
+        |ahead| {
+            let gap = clock::warns(ahead).then(|| clock::gap(ahead));
+            json!({"status": "ok", "gap": gap, "holds": clock::holds(ahead)})
+        },
+    )
 }
 
 fn unavailable(note: &str) -> Value {
@@ -383,6 +412,26 @@ mod tests {
         assert_eq!(read(&session, Some(true)).kill_switch.active, Some(true));
         let unread = read(&session, None).kill_switch;
         assert_eq!((unread.status.as_str(), unread.active), ("unknown", None));
+    }
+
+    #[test]
+    fn a_wrong_clock_is_told_before_it_holds_an_order() {
+        let told = |ahead: Option<f64>| {
+            let mut data = operator(&session(json!({"mode": "practice"})), Some(false));
+            data["clock"] = clock_standing(ahead);
+            let read: OperatorStatus = serde_json::from_value(data).expect("the desk reads it");
+            read.clock.expect("clock")
+        };
+        let right = told(Some(0.4));
+        assert_eq!((right.gap.as_deref(), right.holds), (None, false));
+        let small = told(Some(3.0));
+        assert_eq!(small.gap.as_deref(), Some("3 seconds ahead"));
+        assert!(!small.holds);
+        let large = told(Some(-120.0));
+        assert_eq!(large.gap.as_deref(), Some("2 minutes behind"));
+        assert!(large.holds);
+        let unknown = told(None);
+        assert_eq!((unknown.status.as_str(), unknown.holds), ("unknown", false));
     }
 
     #[test]

@@ -39,7 +39,8 @@ is by default on Linux and macOS:
 - **One order size limit, in lots.** On the engine's order routes an F&O order
   that adds risk is held to 5 lots from the user, unless they change that or
   switch it off, and 1 lot from AI (an API-key or in-process caller counts as
-  AI, and so does the web terminal while it has an API key set), and never
+  AI, and so does the web terminal while it has an API key set; in Live a key
+  is refused outright, `api_key_practice_only`), and never
   above the exchange's freeze quantity. It is refused with 400
   `order_lots_limit`. This replaces the unit caps of L1 for those contracts and
   the decision model's 100 units; AI's share orders keep L1's 50,000 and the
@@ -199,8 +200,10 @@ is by default on Linux and macOS:
   that what it opens is closed too. Each write that may have reached the
   broker is in the audit log with its outcome (accepted, refused or
   unknown), who sent it and the order; a write that never left is not. The
-  record is written after the answer, so a crash in between loses it. Tried
-  only against a stand-in for each broker.
+  record is kept in `live_attempts.sqlite` before the order goes and until the
+  log has it. After a crash the next start writes what was left: an order
+  with no answer by then as `ORDER_OUTCOME_UNKNOWN`, `stopped_before_answer`,
+  whether or not it had left. Tried only against a stand-in for each broker.
 
   An order is saved in `live_attempts.sqlite` before it is sent and removed
   once the broker has answered. One with no clear answer, or in flight at a crash,
@@ -355,6 +358,27 @@ is by default on Linux and macOS:
   order that filled in the last minute before FlintTrade was shut is listed
   too, as nothing proves who made a change.
 
+  A wrong clock holds new Live orders. `flinttrade_host::clock_check` compares
+  this computer's clock every 15 minutes with the `Date` a web server answers
+  with (an empty request to raw.githubusercontent.com, where the rule files
+  come from). From 2 seconds the desk tells the user; beyond 5 seconds a Live
+  order that opens or adds to a position is refused with `clock_wrong`
+  (`new_order_hold` in `crates/engine/src/orders.rs`). An order proven to
+  close, a smaller order, a cancel, a stop and the kill switch always go, and
+  Practice is not held. A clock that could not be compared, or was changed
+  since, holds nothing.
+
+  The first Live, and the first after its words change, needs the risk notice
+  (`flinttrade_core::risk_notice`). Without Python, `POST /v1/auth/live`
+  answers `risk_notice_needed` until the PIN comes with the notice's date and
+  with the user's yes or no on the undertaking the exchange has brokers take
+  (`self-built-algo-undertaking` in
+  [the rules](BROKER_AND_EXCHANGE_RULES.md)). Either answer goes on:
+  FlintTrade asks, and judges nothing. The Go Live window also says whether
+  orders at the chosen broker were tried with real money, and compares this
+  computer's internet address with the one registered there; a different
+  address warns and stops nothing. No lawyer has read the notice.
+
   Before `LIVE_ORDERS_OPEN` may be true: the desk's screens for the two routes
   that settle an order, for a bracket whose units are unprotected and for the
   stops and targets the broker keeps; the
@@ -378,7 +402,9 @@ is by default on Linux and macOS:
   not used: the previous close comes from the exchanges' own files (below).
   Its prices need
   Dhan's paid data plan, without which a new order is refused too. Dhan's
-  sign-in in Rust is not switched on, so no account reaches the sender yet.
+  sign-in in Rust is used where FlintTrade runs without Python, as the
+  installers run it; beside Python, Flask signs in and no Dhan account reaches
+  the sender.
 - **What Groww's documents leave open.** Not tried with a real account:
   whether a short position's net is below zero, so its sign is worked out from
   its parts; what a trigger order's list counts its month from and how long

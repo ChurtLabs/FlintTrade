@@ -2538,6 +2538,10 @@ pub struct AccountState {
     /// one; missing when it is not signed in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exits_with_entry: Option<bool>,
+    /// Whether orders through FlintTrade's connection to its broker were
+    /// tried with real money; missing when it is not signed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tried_with_real_money: Option<bool>,
 }
 
 /// The counts over the accounts.
@@ -3636,6 +3640,26 @@ pub struct OperatorStatus {
     pub live_unlocked: StatusSection<bool>,
     /// The engine's own kill switch.
     pub kill_switch: KillSwitchSection,
+    /// This computer's clock; `None` from an engine that doesn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<ClockSection>,
+    /// Whether the risk notice was accepted as it reads now; `None` from an
+    /// engine that doesn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_notice: Option<StatusSection<bool>>,
+}
+
+/// [`OperatorStatus`]'s clock.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClockSection {
+    /// `ok`, or `unknown` when it was not compared.
+    pub status: String,
+    /// How far off it is, in words, once that is worth telling.
+    #[serde(default)]
+    pub gap: Option<String>,
+    /// Whether new Live orders wait for it.
+    #[serde(default)]
+    pub holds: bool,
 }
 
 /// [`route::DECISION_STUDIO`]'s data. The key is never in it.

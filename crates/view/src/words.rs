@@ -1579,8 +1579,8 @@ pub mod desk {
         strategy from the strategy builder.";
     /// What the basket does.
     pub const BASKET_DETAIL: &str = "Each leg goes as its own order through the desk order \
-        gate, which in Practice sends it to the engine's Practice account. Legs you buy are \
-        sent first, and legs you sell wait until those have filled, so nothing is sold \
+        gate, which sends it to the engine's Practice account in Practice and to your broker \
+        in Live. Legs you buy are sent first, and legs you sell wait until those have filled, so nothing is sold \
         without its hedge. A leg that was not sent stays in the basket. Only the nearest \
         expiry trades. The basket \
         is kept for this run of the desk and is not saved.";
@@ -1604,6 +1604,9 @@ pub mod desk {
     /// Nobody knows whether a leg bought first was placed.
     pub const HEDGE_UNKNOWN: &str = "Nobody knows whether this leg was placed, so the legs to \
         sell were not sent. Check your orders and positions before you place them.";
+    /// Live began or ended, or another account was picked, half way.
+    pub const BASKET_MOVED: &str = "The mode or the account for orders changed meanwhile, so the \
+        legs left were not sent. They stay in the basket.";
     /// The engine refused a leg after the others went.
     pub const LEG_REFUSED_STAYS: &str = "A leg that was refused stays in the basket.";
     /// The basket's legs are on their way.
@@ -11005,6 +11008,61 @@ pub mod go_live {
     /// While Live is locked in this version.
     pub const LOCKED: &str = "Live is locked in this version of FlintTrade.";
 
+    // The risk notice, before the first Live.
+    /// Its heading, with its date.
+    #[must_use]
+    pub fn risk_notice(date: &str) -> String {
+        format!("Before you trade with real money ({date})")
+    }
+    /// Above the exchange's own words.
+    pub const UNDERTAKING: &str = "The exchange has brokers take this undertaking from everyone \
+        who trades through an API:";
+    /// The question about it.
+    pub const UNDERTAKING_ASKS: &str = "Have you signed it with your broker?";
+    /// Yes.
+    pub const SIGNED: &str = "Yes, I have signed it";
+    /// Not yet.
+    pub const NOT_SIGNED: &str = "Not yet, or I am not sure";
+    /// What the last answer means.
+    pub const NOT_SIGNED_DETAIL: &str = "Ask your broker before you trade. It can refuse orders \
+        sent through its API without this.";
+    /// Goes on to the PIN.
+    pub const NOTICE_READ: &str = "I have read this";
+    /// Above the PIN, after the notice.
+    pub const PIN_ACCEPTS: &str = "Your PIN also accepts the risk notice you just read.";
+    /// A broker FlintTrade has traded through with real money.
+    pub const TRIED: &str = "FlintTrade's orders at this broker were tried with real money.";
+    /// One it has not.
+    pub const NOT_TRIED: &str = "FlintTrade's orders at this broker were not yet tried with real \
+        money. Start with the smallest order, and check it in your broker's own app.";
+
+    // What is checked before Live.
+    /// The notice's heading on a wrong clock.
+    pub const CLOCK: &str = "This computer's clock is wrong";
+    /// How far off the clock is, and what follows from it.
+    #[must_use]
+    pub fn clock_wrong(gap: &str, holds: bool) -> String {
+        let then = if holds {
+            "New Live orders are on hold until it is right. You can still close positions."
+        } else {
+            "If it gets worse, new Live orders are put on hold."
+        };
+        format!("It is {gap}. {then} Turn on automatic time in the computer's settings.")
+    }
+    /// The broker expects this computer's address.
+    pub const ADDRESS_SAME: &str = "This computer's internet address is the one you registered \
+        with this broker.";
+    /// It expects another.
+    pub const ADDRESS_DIFFERENT: &str = "This computer's internet address is not the one you \
+        registered with this broker, so it may refuse every order, one that closes a position \
+        too. A VPN or a new connection changes it.";
+    /// None was typed in.
+    pub const ADDRESS_NOT_TOLD: &str = "Most brokers take orders only from an internet address \
+        you registered with them. Type yours in Settings, and FlintTrade compares it here.";
+    /// It could not be compared.
+    pub const ADDRESS_NOT_CHECKED: &str = "This computer's internet address could not be compared \
+        with the one you registered.";
+
     // Why a step was not made.
     /// The PIN is wrong.
     pub const WRONG_PIN: &str = "That PIN is not right. Nothing changed.";
@@ -11138,8 +11196,6 @@ pub mod live_order {
     /// Refused: no account to send it to.
     pub const NO_ACCOUNT: &str = "No signed-in account is picked for Live orders. Sign in to it \
         in Brokers, or go Live again and pick one. Nothing was sent.";
-    /// Refused: a basket in Live.
-    pub const NO_BASKET: &str = "Baskets work in Practice only for now. Nothing was sent.";
     /// Refused: a share and its future at once in Live.
     pub const NO_PAIR: &str = "Both orders at once work in Practice only. A broker can fill one \
         and not the other. Nothing was sent.";
@@ -15202,6 +15258,7 @@ mod tests {
             desk::BASKET_LATER_EXPIRY,
             desk::BASKET_TOO_MANY_LOTS,
             desk::BASKET_STOPPED,
+            desk::BASKET_MOVED,
             desk::HEDGE_OPEN,
             desk::LEG_REFUSED_STAYS,
             desk::HEDGE_REFUSED,
