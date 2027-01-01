@@ -59,6 +59,15 @@ jobs:
         env:
           FLINTTRADE_SPEED_OUT: ${{ runner.temp }}/orders.json
         run: cargo test --release --locked -p flinttrade-engine --test speed -- --ignored --nocapture
+      - name: Time a price through the engine
+        env:
+          FLINTTRADE_SPEED_OUT: ${{ runner.temp }}/prices.json
+        run: cargo test --release --locked -p flinttrade-host --test price_speed -- --ignored --nocapture
+      - name: Time the option chain
+        working-directory: apps/desk
+        env:
+          FLINTTRADE_SPEED_OUT: ${{ runner.temp }}/chain.json
+        run: cargo test --release --locked -p flinttrade-screens --test speed -- --ignored --nocapture
       - name: The last good figures
         if: ${{ !inputs.accept }}
         env:
@@ -78,7 +87,7 @@ jobs:
             python3 scripts/measure-desk.py "$RUNNER_TEMP/installed/usr/bin" \
               --installer dist-desk/*.deb --installer dist-desk/*.AppImage \
               --backtest target/release/examples/year_of_minutes \
-              --orders "$RUNNER_TEMP/orders.json" \
+              --timed "$RUNNER_TEMP/orders.json" --timed "$RUNNER_TEMP/prices.json" --timed "$RUNNER_TEMP/chain.json" \
               --last "$RUNNER_TEMP/last.json" --out speed.json \
             | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Keep the good figures
