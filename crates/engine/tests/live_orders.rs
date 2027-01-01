@@ -567,6 +567,38 @@ fn an_account_is_paused_only_from_a_screen() {
 }
 
 #[test]
+fn a_makers_hold_stops_what_opens_a_position_at_that_broker_and_nothing_that_closes_one() {
+    let (engine, world) = engine_sending();
+    world.with(|w| {
+        w.positions = vec![position("RELIANCE", "10")];
+        w.held_at = Some(("upstox", "On hold at Upstox."));
+    });
+    let refused = ask(&engine, &world, PLACE, &limit_buy(1));
+    assert_eq!(refused.code(), "held_by_safety_notice");
+    assert_eq!(refused.body["message"], "On hold at Upstox.");
+    world.with(|w| w.open_order = Some(resting(10, "2500")));
+    let more = ask(&engine, &world, MODIFY, &named(&json!({"quantity": 12})));
+    assert_eq!(more.code(), "held_by_safety_notice", "{:?}", more.body);
+    assert_eq!(world.with(|w| w.sent.len()), 0);
+
+    let fewer = ask(&engine, &world, MODIFY, &named(&json!({"quantity": 5})));
+    assert_eq!(fewer.status, StatusCode::OK, "{:?}", fewer.body);
+    for (path, body) in [(CANCEL, named(&json!({}))), (PLACE, sell(10))] {
+        let answer = ask(&engine, &world, path, &body);
+        assert_eq!(answer.status, StatusCode::OK, "{path} {:?}", answer.body);
+    }
+    // Another broker's orders go, and so do all of them once it is lifted.
+    for (held_at, symbol) in [(Some(("zerodha", "On hold.")), "TCS"), (None, "INFY")] {
+        world.with(|w| w.held_at = held_at);
+        let answer = ask(&engine, &world, PLACE, &on(symbol));
+        assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    }
+    world.with(|w| w.held_at = Some(("upstox", "On hold at Upstox.")));
+    let practice = engine.handle(&post(PLACE, Some(&practice_token()), &limit_buy(1)));
+    assert_eq!(practice.status, StatusCode::OK, "{:?}", practice.body);
+}
+
+#[test]
 fn a_wrong_clock_holds_no_practice_order() {
     let (engine, world) = engine_sending();
     world.with(|w| w.clock_ahead = Some(3600.0));

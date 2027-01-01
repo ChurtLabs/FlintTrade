@@ -34,6 +34,7 @@ use flinttrade_host::charges::ChargeRoutes;
 use flinttrade_host::child::{Backend, ChildSpec, exit_code};
 use flinttrade_host::clock_check::{self, HostClockCheck};
 use flinttrade_host::coming::ComingRoutes;
+use flinttrade_host::companies::CompanyRoutes;
 use flinttrade_host::crypto::{CryptoRoutes, DELTA_INDIA, Perpetuals};
 use flinttrade_host::daily_backup::DailyBackup;
 use flinttrade_host::engine::{self, Wiring};
@@ -397,6 +398,11 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         Arc::new(SystemClock),
         workspace.root(),
     )?);
+    host = host.with_companies(CompanyRoutes::new(
+        NSE_ARCHIVES,
+        Arc::new(SystemClock),
+        workspace.root(),
+    )?);
     let mut status = alone.then(|| StatusRoutes::new(&workspace, signed_in.clone()));
     if alone {
         host = host.with_journal(JournalRoutes::new(&workspace));
@@ -416,6 +422,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         status = status.map(|status| status.with_clock_check(Arc::clone(&clock_check)));
         let wiring = Wiring {
             clock_check,
+            notices: notices.clone(),
             workspace: workspace.root().to_path_buf(),
             flask,
             prices,

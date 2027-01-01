@@ -1,0 +1,9 @@
+//@version=6
+strategy("Prev", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+var float state = 0
+old = state
+state := close > ta.sma(close, 20) ? 1 : 2
+if old == 2 and state == 1
+    strategy.entry("L", strategy.long)
+if old == 1 and state == 2
+    strategy.close("L")

@@ -39,7 +39,7 @@ use flinttrade_engine::mode_switch::ScreenModeSwitch;
 use flinttrade_engine::pin::{PinAnswer, PinCheck};
 use flinttrade_engine::session::TokenVerifier;
 use flinttrade_engine::settlement::{ClosingPrices, FinalLevel};
-use flinttrade_engine::{Clock, ClockCheck, Engine, Market, Services, TickFeed};
+use flinttrade_engine::{Clock, ClockCheck, Engine, MakersHold, Market, Services, TickFeed};
 use flinttrade_store::EmergencyJournal;
 use flinttrade_store::emergency_journal::EmergencySource;
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
@@ -65,6 +65,8 @@ pub struct World {
     pub clock_ahead: Option<f64>,
     /// Today's profit or loss over every Live account, when known.
     pub together: Option<Decimal>,
+    /// The broker new Live orders are on hold at, and why.
+    pub held_at: Option<(&'static str, &'static str)>,
     pub decision: Option<Verdict>,
     pub proposals: Vec<Proposal>,
     pub positions: Vec<LivePosition>,
@@ -196,6 +198,14 @@ impl Clock for Shared {
 impl ClockCheck for Shared {
     fn ahead(&self) -> Option<f64> {
         self.with(|w| w.clock_ahead)
+    }
+}
+
+impl MakersHold for Shared {
+    fn why(&self, broker: &str) -> Option<String> {
+        let held = self.with(|w| w.held_at);
+        held.filter(|(at, _)| *at == broker)
+            .map(|(_, why)| why.to_owned())
     }
 }
 
@@ -728,6 +738,7 @@ fn build(
     let mut services = Services::new(Box::new(shared.clone()));
     services.verifier = Box::new(Tokens);
     services.clock_check = Box::new(shared.clone());
+    services.makers_hold = Box::new(shared.clone());
     services.decision = decision.unwrap_or_else(|| Box::new(shared.clone()));
     services.live = Box::new(shared.clone());
     if sending {

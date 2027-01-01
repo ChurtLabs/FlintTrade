@@ -1,0 +1,73 @@
+Converted | SetTradeDelays(1, 1, 1, 1);
+Converted | BuyPrice = ShortPrice = SellPrice = CoverPrice = Open;
+Converted | up = Cross(C, MA(C, 10));
+Converted | Buy = Sell = 0;
+Converted | steps = 0;
+Converted | last = 0;
+Converted | for (i = 0; i < BarCount; i++)
+Blank | {
+Converted |     total = 0;
+Converted |     for (j = 0; j < 3; j++) total += C[i - j];
+Converted |     if (up[i] && steps == 0)
+Blank |     {
+Converted |         Buy[i] = 1;
+Converted |         last = C[i];
+Converted |         steps++;
+Blank |     }
+Converted |     else if (steps > 0)
+Blank |     {
+Converted |         steps++;
+Converted |         if (C[i] < total / 3 && (C[i] > last || steps > 12))
+Blank |         {
+Converted |             Sell[i] = True;
+Converted |             steps = 0;
+Blank |         }
+Blank |     }
+Blank | }
+Converted | held = BarsSince(Buy);
+Converted | Buy = ExRem(Buy, Sell);
+Converted | Sell = Sell OR held > 40;
+Converted | SetPositionSize(1, spsShares);
+* This was read from AmiBroker's guide, and AmiBroker itself has not been run beside it. Compare its trades with AmiBroker's own list before you rely on it; the first candles, while averages still start, can differ.
+
+strategy("AmiBroker formula", candle="15m", holding="overnight")
+
+up = crosses_above(close, sma(close, 10))
+
+total_ = remember(None)
+buy_signal = remember(False)
+last = remember(0)
+steps = remember(0)
+sell_signal = remember(False)
+candles_since_ = remember(None)
+is_on = remember(False)
+buy_signal_2 = remember(False)
+sell_signal_2 = remember(False)
+
+test(fill="next_open", path="worst_first", ema_start="average", tick=0.05)
+
+def on_candle():
+    buy_signal = False
+    sell_signal = False
+    total_ = 0
+    for j in range(0, 3):
+        total_ = total_ + close[j]
+    if up and steps == 0:
+        buy_signal = True
+        last = close
+        steps = steps + 1
+    elif steps > 0:
+        steps = steps + 1
+        if close < total_ / 3 and (close > last or steps > 12):
+            sell_signal = True
+            steps = 0
+    candles_since_ = 0 if buy_signal else candles_since_ + 1
+    is_on = (is_on or buy_signal) and not sell_signal
+    buy_signal_2 = buy_signal and not is_on[1]
+    sell_signal_2 = sell_signal or candles_since_ > 40
+    if position == 0:
+        if buy_signal_2 and not sell_signal_2:
+            buy(units=1)
+    elif position > 0:
+        if sell_signal_2:
+            close_position()

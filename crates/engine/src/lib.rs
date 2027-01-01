@@ -167,6 +167,24 @@ impl ClockCheck for NotCompared {
     }
 }
 
+/// Holds that FlintTrade's makers put on new Live orders, for a version that
+/// reads one broker wrongly.
+pub trait MakersHold: Send + Sync {
+    /// Why new Live orders at `broker` (its code) are on hold, in words for
+    /// the user; `None` when they are not.
+    fn why(&self, broker: &str) -> Option<String>;
+}
+
+/// Nothing is on hold.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoHold;
+
+impl MakersHold for NoHold {
+    fn why(&self, _: &str) -> Option<String> {
+        None
+    }
+}
+
 /// The market calendar the Practice routes read.
 pub trait Market: Send + Sync {
     /// Whether the session (with its exit window) is open for `symbol` on
@@ -236,6 +254,8 @@ pub struct Services {
     pub clock: Box<dyn Clock>,
     /// Whether that clock is right.
     pub clock_check: Box<dyn ClockCheck>,
+    /// The makers' holds on new Live orders.
+    pub makers_hold: Box<dyn MakersHold>,
     /// The mode change behind the screen-only guard.
     pub mode_switch: Box<dyn ScreenModeSwitch>,
     /// The kill switch's emergency writes.
@@ -284,6 +304,7 @@ impl Services {
             verifier: Box::new(NoSessions),
             clock,
             clock_check: Box::new(NotCompared),
+            makers_hold: Box::new(NoHold),
             mode_switch: Box::new(NoModeSwitch),
             emergency: Box::new(NoEmergency),
             audit: Box::new(NoAudit),

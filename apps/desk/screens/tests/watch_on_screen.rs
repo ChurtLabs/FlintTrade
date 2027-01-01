@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use flinttrade_screens::tracking::{
     ACT_POST, Act, Action, SCREEN_EVENT, Screen, Shown, Tone,
     heatmap::{self, Heatmap, Map, Source, Tile},
+    options::Choice,
     watchlists::{
         AddMenu, Find, Group, Item, ListMenu, Lists, WatchBody, WatchRow, WatchTable, Watchlists,
     },
@@ -335,10 +336,12 @@ fn heat(step: usize, ltp: &str) -> Screen {
             Source {
                 label: "Every symbol".into(),
                 chosen: true,
+                list: false,
             },
             Source {
                 label: "Main".into(),
                 chosen: false,
+                list: true,
             },
         ],
         lists_heading: "Watchlists".into(),
@@ -349,6 +352,8 @@ fn heat(step: usize, ltp: &str) -> Screen {
                 ltp: ltp.into(),
                 change_pct: "+0.05%".into(),
                 step,
+                size: 900,
+                ..Tile::default()
             },
             Tile {
                 key: "amber".into(),
@@ -356,8 +361,20 @@ fn heat(step: usize, ltp: &str) -> Screen {
                 ltp: "\u{2014}".into(),
                 change_pct: "\u{2014}".into(),
                 step: 3,
+                size: 400,
+                ..Tile::default()
             },
         ],
+        sizes: [("Equal", true), ("By size", false)]
+            .map(|(label, chosen)| Choice {
+                label: label.into(),
+                chosen,
+            })
+            .into(),
+        by_sector_label: "By sector".into(),
+        by_sector: false,
+        groups: vec![],
+        sized: false,
         chosen: None,
         link: None,
         empty: "Nothing to show.".into(),
@@ -403,6 +420,31 @@ fn the_heatmap_shows_its_tiles_legend_and_menu_and_keeps_tiles_on_a_tick() {
             Action::Source { index: 1 },
         ]
     );
+}
+
+#[test]
+fn the_heatmap_stands_by_size_and_sector_and_keeps_its_tiles() {
+    let (mut app, host, acts) = start(heat(4, "24,012.35"));
+    app.wait_for("text:FUT").expect("a tile");
+    let tile = app.screen().id("id:heat-tile-FUT").expect("the tile");
+    app.press("text:By size").expect("the sizes");
+    app.press("id:heat-by-sector").expect("the switch");
+    assert_eq!(
+        acts_after(&mut app, &acts, 2),
+        [
+            Action::TileSize { by_size: true },
+            Action::BySector { on: true },
+        ]
+    );
+    let Screen::Heatmap(Heatmap::Map(mut map)) = heat(4, "24,012.35") else {
+        panic!("a map");
+    };
+    map.groups = vec!["Banks".into(), "Power".into()];
+    map.tiles[1].group = 1;
+    map.sized = true;
+    show(&host, Screen::Heatmap(Heatmap::Map(map)));
+    app.wait_for("text:Power").expect("a sector's name");
+    assert_eq!(app.screen().id("id:heat-tile-FUT").expect("the tile"), tile);
 }
 
 #[test]

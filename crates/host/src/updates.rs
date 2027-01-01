@@ -125,6 +125,16 @@ pub fn safety_notices(workspace: &Workspace) -> SafetyNotices {
     SafetyNotices::open(workspace, version())
 }
 
+/// The makers' holds on new Live orders, from `notices`.
+#[derive(Debug, Clone)]
+pub struct NoticeHolds(pub SafetyNotices);
+
+impl flinttrade_engine::MakersHold for NoticeHolds {
+    fn why(&self, broker: &str) -> Option<String> {
+        self.0.holds_live(broker)
+    }
+}
+
 /// Look for a new version, and for newer rules and charges, once a day, and
 /// for safety notices every half hour, if the user lets it.
 pub async fn keep_looking(workspace: Workspace, rules: RuleUpdates, notices: SafetyNotices) {

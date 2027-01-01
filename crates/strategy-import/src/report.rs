@@ -71,6 +71,8 @@ pub struct Marks {
     lines: Vec<Line>,
     /// How deeply nested the statement was that marked each line; 0 for none.
     depths: Vec<u32>,
+    /// Whether a statement of that line alone could not be converted.
+    lost: Vec<bool>,
 }
 
 impl Marks {
@@ -88,6 +90,7 @@ impl Marks {
             .collect();
         Self {
             depths: vec![0; lines.len()],
+            lost: vec![false; lines.len()],
             lines,
         }
     }
@@ -105,11 +108,12 @@ impl Marks {
     ) {
         for index in first.max(1) - 1..last.min(self.lines.len()) {
             let line = &mut self.lines[index];
-            if is_blank(&line.source) || self.depths[index] > depth {
+            let is_lost = mark == Mark::NotConverted && first == last;
+            if is_blank(&line.source) || self.depths[index] > depth && !is_lost {
                 continue;
             }
             // Of two statements on one line, the worse mark counts.
-            if self.depths[index] < depth {
+            if self.depths[index] < depth && !self.lost[index] {
                 line.reasons.clear();
                 line.mark = mark;
             }
@@ -119,7 +123,8 @@ impl Marks {
                     line.reasons.push(reason.clone());
                 }
             }
-            self.depths[index] = depth;
+            self.lost[index] |= is_lost;
+            self.depths[index] = self.depths[index].max(depth);
         }
     }
 

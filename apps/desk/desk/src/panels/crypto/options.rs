@@ -1,23 +1,31 @@
 //! The options side of the Crypto widget: one coin's options that expire on
 //! one day, calls and puts on either side of their strikes. A press on a
 //! price shows what buying it, or selling it first, would block, cost and
-//! risk ([`flinttrade_view::crypto_options`]).
+//! risk ([`flinttrade_view::crypto_options`]). Its other page is the coin's
+//! volatility surface over several of its days
+//! ([`flinttrade_desk_core::surface_view::of_coin`]).
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use flinttrade_core::codes::Side;
 use flinttrade_core::practice::crypto_options::OptionName;
+use flinttrade_desk_core::engine::{Reader, client::LinkError};
+use flinttrade_desk_core::surface_view::{self, Surface};
 use flinttrade_view::crypto_options::{OptionRow, OptionTable, Plan, strike, title};
 use flinttrade_view::engine::ListedDay;
 use flinttrade_view::words::crypto_options as o;
+use flinttrade_view::words::study as v;
 use time::Date;
 
 use super::*;
+use crate::panels::study_pages;
 
 /// The strikes shown on either side of the coin's price.
 const NEAR: usize = 8;
 /// The days offered.
 const DAYS: usize = 8;
+/// How long a surface stands: it takes one read for each day.
+const SURFACE_FRESH: Duration = Duration::from_secs(30);
 
 pub(super) mod press {
     pub const FUTURES: &str = "side-futures";
@@ -25,6 +33,8 @@ pub(super) mod press {
     pub const BACK: &str = "back-options";
     pub const COIN: &str = "coin-";
     pub const DAY: &str = "day-";
+    pub const ONE_DAY: &str = "view-day";
+    pub const SURFACE: &str = "view-surface";
 }
 
 /// The options of a day, `None` while they are read.
@@ -32,6 +42,9 @@ pub(super) type Known = Option<CompanyRead<OptionTable>>;
 
 /// The coin and the expiry the prices are read for.
 type Wanted = (Option<String>, Option<Date>);
+
+/// A coin's surface and when it was read, `None` while it is.
+type Over = Option<CompanyRead<(Option<Surface>, IstDateTime)>>;
 
 /// Which options are looked at, and what was read.
 #[derive(Default)]
@@ -45,6 +58,11 @@ pub(super) struct Chain {
     known: Known,
     asked: Option<(Instant, Wanted, bool)>,
     reading: Option<Task<()>>,
+    /// The surface is shown in place of one day.
+    surface: bool,
+    over: Over,
+    asked_over: Option<(Instant, Option<String>, bool)>,
+    reading_over: Option<Task<()>>,
 }
 
 /// What the page shows of them.
@@ -54,6 +72,8 @@ pub struct Shown<'a> {
     pub known: &'a Known,
     /// The option looked at.
     pub on: Option<&'a str>,
+    /// The surface, where it is shown in place of one day.
+    pub surface: Option<&'a Over>,
 }
 
 impl Chain {
@@ -61,6 +81,7 @@ impl Chain {
         self.open.then_some(Shown {
             known: &self.known,
             on: self.on.as_deref(),
+            surface: self.surface.then_some(&self.over),
         })
     }
 
@@ -69,6 +90,13 @@ impl Chain {
         self.known = None;
         self.asked = None;
         self.reading = None;
+        self.forget_surface();
+    }
+
+    fn forget_surface(&mut self) {
+        self.over = None;
+        self.asked_over = None;
+        self.reading_over = None;
     }
 
     fn table(&self) -> Option<&OptionTable> {
@@ -90,11 +118,14 @@ impl Chain {
             // The days of another coin are its own.
             (self.coin, self.expiry) = (Some(coin.to_owned()), None);
             self.known = None;
+            self.forget_surface();
         } else if let Some(day) = id.strip_prefix(press::DAY) {
             let days = self.table().map(|table| table.expiries.as_slice());
             let day = days.and_then(|days| days.iter().find(|one| one.0.to_string() == day));
             self.expiry = day.map(|day| day.0);
             self.known = None;
+        } else if [press::ONE_DAY, press::SURFACE].contains(&id) {
+            self.surface = id == press::SURFACE;
         } else {
             return false;
         }
@@ -102,9 +133,44 @@ impl Chain {
     }
 }
 
+/// Every day of `coin`'s that the surface shows, one after the other; a day
+/// that can't be read is left out. Slow, for a background thread.
+fn read_surface(
+    reader: &Reader,
+    coin: Option<&str>,
+) -> Result<CompanyRead<(Option<Surface>, IstDateTime)>, LinkError> {
+    let read = |expiry| {
+        reader
+            .client
+            .price_crypto_options(&reader.session, coin, expiry)
+    };
+    let first = match read(None)? {
+        CompanyRead::Read(table) => table,
+        CompanyRead::None => return Ok(CompanyRead::None),
+        CompanyRead::SignIn => return Ok(CompanyRead::SignIn),
+        CompanyRead::Later => return Ok(CompanyRead::Later),
+        CompanyRead::Never => return Ok(CompanyRead::Never),
+    };
+    let days: Vec<Date> = first.expiries.iter().map(|day| day.0).collect();
+    let (as_of, near) = (first.as_of, first.expiry.map(|day| day.0));
+    let mut tables = vec![first];
+    for day in surface_view::shown_days(&days) {
+        if Some(day) == near {
+            continue;
+        }
+        if let CompanyRead::Read(table) = read(Some(day))? {
+            tables.push(table);
+        }
+    }
+    Ok(CompanyRead::Read((surface_view::of_coin(&tables), as_of)))
+}
+
 impl CryptoPanel {
     /// Asks for the options when they were not read lately.
     pub(super) fn ask_options(&mut self, cx: &mut Context<'_, Self>) {
+        if self.chain.on.is_none() {
+            self.ask_surface(cx);
+        }
         let wanted = (self.chain.coin.clone(), self.chain.expiry);
         let stands = self.chain.asked.as_ref().is_some_and(|(at, of, came)| {
             *of == wanted && at.elapsed() < if *came { FRESH_ONE } else { super::AGAIN }
@@ -146,6 +212,52 @@ impl CryptoPanel {
                 }
                 this.chain.asked = Some((Instant::now(), wanted, came));
                 this.ask(cx);
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Asks for the surface while it is the one shown.
+    fn ask_surface(&mut self, cx: &mut Context<'_, Self>) {
+        let coin = self.chain.coin.clone();
+        let stands = self
+            .chain
+            .asked_over
+            .as_ref()
+            .is_some_and(|(at, of, came)| {
+                *of == coin && at.elapsed() < if *came { SURFACE_FRESH } else { super::AGAIN }
+            });
+        if !self.chain.surface || stands || self.chain.reading_over.is_some() {
+            return;
+        }
+        let Some(reader) = self.engine.read(cx).reader() else {
+            return;
+        };
+        let generation = reader.generation;
+        let job = cx.background_executor().spawn({
+            let coin = coin.clone();
+            async move { read_surface(&reader, coin.as_deref()) }
+        });
+        self.chain.reading_over = Some(cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.generation != Some(generation) {
+                    return;
+                }
+                this.chain.reading_over = None;
+                let read = result.unwrap_or_else(|error| {
+                    let engine = this.engine.clone();
+                    engine.update(cx, |link, cx| link.read_failed(generation, &error, cx));
+                    CompanyRead::Later
+                });
+                let came = matches!(read, CompanyRead::Read(_));
+                // As for one day: one that fails keeps the one before.
+                let kept = matches!(this.chain.over, Some(CompanyRead::Read(_)))
+                    && matches!(read, CompanyRead::Later);
+                if !kept {
+                    this.chain.over = Some(read);
+                }
+                this.chain.asked_over = Some((Instant::now(), coin, came));
                 cx.notify();
             });
         }));
@@ -256,11 +368,11 @@ pub(super) fn sides(b: &mut Builder, options: bool) {
 pub(super) fn shown(
     b: &mut Builder,
     table: &OptionTable,
-    on: Option<&str>,
+    options: &Shown<'_>,
     view: &View<'_>,
     now: IstDateTime,
 ) {
-    if let Some(on) = on {
+    if let Some(on) = options.on {
         b.controls(
             "back",
             vec![button(press::BACK, o::BACK, Look::Outline, false)],
@@ -284,6 +396,28 @@ pub(super) fn shown(
         )
     });
     b.controls("coins", coins.collect());
+    b.controls(
+        "views",
+        vec![
+            tab(press::ONE_DAY, o::ONE_DAY, options.surface.is_none()),
+            tab(press::SURFACE, v::SURFACE, options.surface.is_some()),
+        ],
+    );
+    if let Some(over) = options.surface {
+        match over {
+            Some(CompanyRead::Read((surface, as_of))) => {
+                if surface.is_some() {
+                    study_pages::surface(b, surface.as_ref());
+                    b.quiet("surface-note", o::SURFACE_NOTE);
+                } else {
+                    b.empty("none", o::NO_SURFACE, o::NO_SURFACE_DETAIL);
+                }
+                b.quiet("read", w::read_at(&at(*as_of, now)));
+            }
+            other => unread(b, other.as_ref()),
+        }
+        return;
+    }
     holdings(b, view);
     waits(b, None, view);
     let (Some(coin), Some(index)) = (&table.coin, table.index) else {
@@ -503,7 +637,10 @@ fn order(
 }
 
 /// The lines both sides end with.
-fn ending(plan: &Plan) -> [Line; 2] {
+fn ending(plan: &Plan) -> [Line; 3] {
+    let closed = plan
+        .even_closed
+        .map_or_else(|| w::NOT_GIVEN.to_owned(), dollars);
     [
         line(
             o::EVEN,
@@ -511,6 +648,11 @@ fn ending(plan: &Plan) -> [Line; 2] {
             Some(o::EVEN_DETAIL.to_owned()),
         ),
         line(o::FEE, sized(plan.fee), Some(w::FEES_DETAIL.to_owned())),
+        line(
+            o::EVEN_CLOSED,
+            closed,
+            Some(o::EVEN_CLOSED_DETAIL.to_owned()),
+        ),
     ]
 }
 
@@ -590,7 +732,11 @@ mod tests {
     fn page_of(on: Option<&str>, change: impl Fn(&mut View<'_>)) -> String {
         let known = known();
         let mut view = View {
-            options: Some(Shown { known: &known, on }),
+            options: Some(Shown {
+                known: &known,
+                on,
+                surface: None,
+            }),
             ..super::super::tests::VIEW
         };
         change(&mut view);
@@ -671,5 +817,52 @@ mod tests {
         assert!(chain.choose("coin-ETH"));
         assert_eq!((chain.coin.as_deref(), chain.expiry), (Some("ETH"), None));
         assert!(!chain.choose("buy"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_coins_surface_stands_beside_one_day() {
+        let mut chain = Chain {
+            open: true,
+            known: known(),
+            ..Chain::default()
+        };
+        let drawn = |chain: &Chain| {
+            let view = View {
+                options: chain.shown(),
+                ..super::super::tests::VIEW
+            };
+            let now = IstDateTime::new(date!(2026 - 12 - 31), time!(23:10));
+            format!("{:?}", page(Some(&None), &view, now).blocks)
+        };
+        assert!(drawn(&chain).contains(press::SURFACE));
+        assert!(chain.choose(press::SURFACE));
+        assert!(drawn(&chain).contains(w::READING));
+        let surface = |points: Vec<(f64, f64)>| {
+            (!points.is_empty()).then(|| Surface {
+                strikes: vec![80_000.0, 90_000.0, 100_000.0],
+                centre: 90_000.0,
+                slices: vec![surface_view::Slice {
+                    day: date!(2027 - 01 - 31),
+                    money: 90_000.0,
+                    points,
+                }],
+            })
+        };
+        let now = IstDateTime::new(date!(2026 - 12 - 31), time!(23:10));
+        let mut read = |points| {
+            chain.over = Some(CompanyRead::Read((surface(points), now)));
+            drawn(&chain)
+        };
+        assert!(read(vec![]).contains(o::NO_SURFACE));
+        let grid = read(vec![(80_000.0, 61.0), (100_000.0, 48.0)]);
+        // The strike between them is on the line.
+        for words in ["31 Jan", "90,000", "54.5", o::SURFACE_NOTE, "coin-ETH"] {
+            assert!(grid.contains(words), "{words}: {grid}");
+        }
+        assert!(!grid.contains("$5,400.00"));
+        // Another coin's is read anew.
+        assert!(chain.choose("coin-ETH"));
+        assert!(chain.over.is_none());
+        assert!(chain.choose(press::ONE_DAY) && !chain.surface);
     }
 }

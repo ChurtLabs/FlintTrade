@@ -451,7 +451,10 @@ fn symbol_bar(
                 .pb_2()
                 .child(dynamic(move || {
                     if finds.get() {
-                        find_field(k2.clone(), find, typed)
+                        let hint = move || {
+                            find.with(|f| f.as_ref().map(|f| f.hint.clone()).unwrap_or_default())
+                        };
+                        find_field(k2.clone(), hint, typed)
                     } else {
                         view().into_element()
                     }
@@ -470,14 +473,17 @@ fn symbol_bar(
         .into_element()
 }
 
-/// The field that finds a share.
-fn find_field(key: String, find: Memo<Option<Find>>, typed: Signal<String>) -> AnyElement {
-    let hint = move || find.with(|f| f.as_ref().map(|f| f.hint.clone()).unwrap_or_default());
+/// The field that finds a share, saying `hint` while it is empty.
+pub(super) fn find_field(
+    key: String,
+    hint: impl Fn() -> String + Clone + 'static,
+    typed: Signal<String>,
+) -> AnyElement {
     let field = input()
         .test_id("watch-find")
         .label(hint())
         .value(move || typed.get())
-        .placeholder(hint)
+        .placeholder(hint.clone())
         .auto_correct(false)
         .flex_1()
         .min_w_0()

@@ -180,6 +180,9 @@ async fn host_with(rust_routes: bool, link: Option<Arc<dyn EngineLink>>) -> Runn
     if rust_routes {
         let wiring = Wiring {
             clock_check: Arc::default(),
+            notices: flinttrade_host::updates::safety_notices(
+                &flinttrade_store::Workspace::at(dir.path()).expect("workspace"),
+            ),
             workspace: dir.path().to_path_buf(),
             flask: Some(flask_addr),
             prices,

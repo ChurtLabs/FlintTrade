@@ -192,6 +192,10 @@ pub mod route {
     /// days, and as slow as [`PRICE_EVENTS`] on a first ask. Answers with
     /// [`Calendar`](crate::dates::Calendar).
     pub const PRICE_CALENDAR: &str = "/api/v1/prices/calendar";
+    /// How large each company on NSE is and its sector, from NSE's own
+    /// files: a full session, and a first ask can take some seconds. Answers
+    /// with [`Companies`](crate::company::Companies).
+    pub const PRICE_COMPANIES: &str = "/api/v1/prices/companies";
     /// Companies going public ([`price_ipos`]), from an Upstox account that
     /// is signed in. Answers with [`IpoList`](crate::dates::IpoList).
     pub const PRICE_IPOS: &str = "/api/v1/prices/ipos";
@@ -825,6 +829,8 @@ pub mod route {
     /// The [`account_reading`] of what the broker has lent on margin-funded
     /// shares, as an estimate.
     pub const MTF_LOANS: &str = "mtf-loans";
+    /// The [`account_reading`] of the shares the broker lends money to buy.
+    pub const FUNDED_SHARES: &str = "funded-shares";
     /// What the broker would block for orders placed together (POST; as
     /// [`account_reading`]). Nothing is placed. Answers with
     /// [`BasketMargin`](crate::basket_margin::BasketMargin).
@@ -1199,6 +1205,25 @@ pub struct MtfLoan {
     /// Why the loan isn't known, in the engine's code.
     #[serde(default)]
     pub reason: Option<String>,
+}
+
+/// The shares a broker lends money to buy (MTF), as its own list has them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FundedShares {
+    /// The day the list is from, which need not be today.
+    #[serde(with = "iso_day")]
+    pub as_of: time::Date,
+    /// The shares.
+    pub shares: Vec<FundedShare>,
+}
+
+/// A share a broker lends money to buy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FundedShare {
+    /// The exchange.
+    pub exchange: String,
+    /// The trading symbol.
+    pub symbol: String,
 }
 
 /// An order of the day at the broker.

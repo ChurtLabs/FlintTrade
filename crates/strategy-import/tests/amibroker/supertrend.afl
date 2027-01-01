@@ -1,0 +1,27 @@
+// Supertrend, as Indian formulas write it
+Factor = Param("Factor", 3, 1, 10, 0.5);
+Pd = Param("Period", 10, 1, 50, 1);
+Up = (H + L) / 2 + Factor * MA(H - L, Pd);
+Dn = (H + L) / 2 - Factor * MA(H - L, Pd);
+TrendUp = TrendDown = Null;
+trend = 1;
+flag = 0;
+for (i = Pd; i < BarCount; i++)
+{
+    TrendUp[i] = Dn[i];
+    TrendDown[i] = Up[i];
+    trend[i] = trend[i - 1];
+    if (Close[i - 1] > TrendUp[i - 1]) { TrendUp[i] = Max(Dn[i], TrendUp[i - 1]); }
+    if (Close[i - 1] < TrendDown[i - 1]) { TrendDown[i] = Min(Up[i], TrendDown[i - 1]); }
+    if (Close[i] > TrendDown[i - 1])
+        trend[i] = 1;
+    else if (Close[i] < TrendUp[i - 1])
+        trend[i] = -1;
+    if (trend[i] != trend[i - 1]) PlotText("turn", i, Close[i], colorRed);
+}
+SetTradeDelays(1, 1, 1, 1);
+BuyPrice = SellPrice = Open;
+Buy = Cross(trend, 0);
+Sell = Cross(0, trend);
+Plot(IIf(trend > 0, TrendUp, Null), "Up", colorGreen);
+SetPositionSize(1, spsShares);

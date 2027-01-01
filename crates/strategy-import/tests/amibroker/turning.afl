@@ -1,0 +1,7 @@
+up = Ref(HHV(H, 12), -1);
+down = Ref(LLV(L, 12), -1);
+Buy = Cover = Cross(H, up);
+Short = Sell = Cross(down, L);
+BuyPrice = CoverPrice = up;
+ShortPrice = SellPrice = down;
+SetPositionSize(1, spsShares);

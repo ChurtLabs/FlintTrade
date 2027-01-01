@@ -4,15 +4,12 @@ use std::collections::HashMap;
 
 use flinttrade_strategy::file::{CompareOp, Expr, MathOp, Setting, SettingKind};
 use flinttrade_strategy::words::Kind;
-use pinewasm_syntax::ast::{CallArg, Expr as Pine, FuncDef, Stmt};
+use pinewasm_syntax::ast::{CallArg, Expr as Pine, FieldTypeKind, FuncDef, Ident, Stmt};
 
 use super::value::{
     self, Moment, Val, above, add, below, call, choose, compare, div, mul, name, num, past, sub,
 };
 use super::{Block, Bound, Read, Reader, larger, names, words};
-
-pub const NO_LISTS: &str =
-    "it uses arrays, maps or types of its own, which FlintTrade's strategies can't hold yet";
 
 const ANOTHER: &str = "it reads another instrument, which FlintTrade's strategies can't do yet";
 
@@ -125,14 +122,84 @@ impl Reader<'_> {
         }
     }
 
+    /// Any call: of one of the script's own functions, of a method or of one
+    /// of Pine's. `is_value` says whether what it gives is used.
+    pub fn any_call(
+        &mut self,
+        callee: &Ident,
+        args: &[CallArg],
+        types: &[Ident],
+        is_value: bool,
+    ) -> Read<Val> {
+        if let Some((of, method)) = callee.name.rsplit_once('.') {
+            if self.look_up(super::live::head(of)).is_some() {
+                let receiver = Pine::Ident(Ident {
+                    name: of.to_owned(),
+                    span: callee.span,
+                });
+                return self.method_call(&receiver, method, args, is_value);
+            }
+            if self.types.contains_key(of) {
+                return match (method, args) {
+                    ("new", args) => self.make_object(of, args),
+                    ("copy", [object]) => {
+                        let object = self.value(&object.value)?;
+                        self.copy_object(object)
+                    }
+                    _ => Err(format!("its type {of} has no {method}")),
+                };
+            }
+            if of == "array" {
+                return if method == "new" || method.starts_with("new_") {
+                    self.new_array(&callee.name, types, args)
+                } else {
+                    self.array_call(&callee.name, args, is_value)
+                };
+            }
+        }
+        self.call(&callee.name, args)
+    }
+
+    /// A call of something a value can do.
+    pub fn method_call(
+        &mut self,
+        receiver: &Pine,
+        method: &str,
+        args: &[CallArg],
+        is_value: bool,
+    ) -> Read<Val> {
+        if let Some(function) = self.functions.get(method).copied()
+            && let Some(of) = &function.receiver
+        {
+            // Pine's own methods keep their names for what they work on.
+            let is_list = matches!(
+                of.kind,
+                FieldTypeKind::Array(_) | FieldTypeKind::Map(..) | FieldTypeKind::Matrix(_)
+            );
+            let own = match receiver {
+                Pine::Ident(word) => match self.look_up(&word.name) {
+                    Some(Bound::Value(Val::List(_))) => is_list,
+                    Some(Bound::Value(Val::Object(_))) => !is_list,
+                    _ => true,
+                },
+                _ => true,
+            };
+            if own {
+                return self.call_own(function, &with_receiver(receiver, args));
+            }
+        }
+        let value = self.value(receiver)?;
+        match value {
+            Val::Object(_) if method == "copy" => self.copy_object(value),
+            Val::List(_) | Val::Style => self.list_method(value, method, args, is_value),
+            Val::Object(_) => Err(format!("its own type has no {method}")),
+            _ => Err(format!("it asks a plain value for its {method}")),
+        }
+    }
+
     pub fn call(&mut self, callee: &str, args: &[CallArg]) -> Read<Val> {
         if let Some(function) = self.functions.get(callee).copied() {
             return self.call_own(function, args);
-        }
-        if let Some((head, _)) = callee.split_once('.')
-            && self.look_up(head).is_some()
-        {
-            return Err(NO_LISTS.to_owned());
         }
         let word = names::modern(callee, self.version);
         if let Some(calculation) = word.strip_prefix("ta.") {
@@ -148,6 +215,7 @@ impl Reader<'_> {
                     None => Expr::Missing,
                     Some(Val::Session(on)) => value::not(on),
                     Some(Val::Moment(_)) => Expr::Truth(false),
+                    Some(value @ (Val::List(_) | Val::Object(_))) => self.is_absent(&value)?,
                     Some(value) => call("is_missing", [self.expr(value)?]),
                 }
             }
@@ -548,7 +616,8 @@ impl Reader<'_> {
                     "crossunder" => "crosses_below",
                     _ => "crosses",
                 };
-                call(to, [self.expr(a)?, self.expr(b)?])
+                let (a, b) = (self.expr(a)?, self.expr(b)?);
+                call(to, [self.settle(a)?, self.settle(b)?])
             }
             "change" | "mom" => {
                 let mut given = self.given(word, args, &["source", "length"])?;
@@ -560,6 +629,7 @@ impl Reader<'_> {
                     }
                     source => {
                         let source = self.expr(source)?;
+                        let source = self.settle(source)?;
                         if self.kind(&source) == Kind::Truth {
                             compare(CompareOp::NotEqual, source.clone(), past(source, length))
                         } else if length == num(1.0) {
@@ -1018,6 +1088,11 @@ impl Reader<'_> {
         if args.len() > function.params.len() {
             return Err(format!("{called} is given too many inputs"));
         }
+        if self.twice.contains(called) {
+            return Err(format!("the script has several functions called {called}"));
+        }
+        let changes = self.live.is_changing(called);
+        let read = std::mem::take(&mut self.reads);
         let mut scope = std::collections::HashMap::new();
         for (index, param) in function.params.iter().enumerate() {
             let named = |arg: &&CallArg| {
@@ -1032,14 +1107,25 @@ impl Reader<'_> {
                 .map(|arg| &arg.value)
                 .or(param.default.as_ref())
                 .ok_or_else(|| format!("{called} is missing its {}", param.name.name))?;
-            let value = self.value(given)?;
+            let own = param.ty.as_ref().and_then(|ty| match &ty.kind {
+                FieldTypeKind::Named(own) => Some(own),
+                _ => None,
+            });
+            let mut value = self.typed(given, own)?;
+            if changes {
+                value = self.hold(value, &param.name.name)?;
+            }
             scope.insert(param.name.name.clone(), Bound::Value(value));
         }
         let outer = std::mem::replace(&mut self.base, self.scopes.len());
         let depth = self.scopes.len();
         self.scopes.push(scope);
         self.calls += 1;
+        let pending = self.pending.clone();
+        self.pending.extend(read.iter().cloned());
         let done = work(self);
+        self.pending = pending;
+        self.reads.extend(read);
         self.calls -= 1;
         self.scopes.truncate(depth);
         self.base = outer;
@@ -1051,16 +1137,25 @@ impl Reader<'_> {
         if self.live.ordering.contains(&function.name.name) {
             return Err("it takes a value from a function that places orders".to_owned());
         }
-        if !keeps(function, &self.text.text) {
+        let keeps = keeps(function, &self.text.text);
+        let steps = self.live.is_changing(&function.name.name)
+            || function.body.iter().any(super::loops::is_open_ended);
+        if !keeps && !steps {
             return self.enter(function, args, |reader| reader.body(&function.body));
         }
         let called = &function.name.name;
-        if self.conditions > self.standing || self.turns > 0 {
-            return Err(format!(
-                "{called} keeps a value from candle to candle, and is called only on some candles"
-            ));
+        // One that only reads may as well be worked out every time.
+        let is_reached = self.conditions <= self.standing && self.turns == 0;
+        if !is_reached && (keeps || self.live.is_changing(called)) {
+            return Err(if keeps {
+                format!(
+                    "{called} keeps a value from candle to candle, and is called only on some candles"
+                )
+            } else {
+                format!("{called} is called in a part of a value Pine does not always work out")
+            });
         }
-        if self.conditions > 0 && looks_back(&function.body, &self.text.text) {
+        if keeps && self.conditions > 0 && looks_back(&function.body, &self.text.text) {
             return Err(format!(
                 "{called} reads its own earlier values, and is called only on some candles"
             ));
@@ -1070,6 +1165,8 @@ impl Reader<'_> {
                 return Err(format!("{called} is empty"));
             };
             let mut steps = Block::default();
+            // What its inputs need comes before all of it.
+            let inputs = std::mem::take(&mut reader.before);
             for statement in others {
                 reader.statement(statement, &mut steps, 1);
             }
@@ -1086,7 +1183,7 @@ impl Reader<'_> {
                 return Err(reason);
             }
             // Functions called by the last line come after the lines above it.
-            let inner = std::mem::take(&mut reader.before);
+            let inner = std::mem::replace(&mut reader.before, inputs);
             let at = reader.before.steps.len();
             reader.before.put_before(at, steps);
             let at = reader.before.steps.len();
@@ -1113,6 +1210,16 @@ impl Reader<'_> {
             }
         })
     }
+}
+
+/// A method's inputs with what it was called on in front.
+pub fn with_receiver(receiver: &Pine, args: &[CallArg]) -> Vec<CallArg> {
+    let first = CallArg {
+        name: None,
+        value: receiver.clone(),
+        span: receiver.span(),
+    };
+    std::iter::once(first).chain(args.iter().cloned()).collect()
 }
 
 /// Whether a function keeps a value from one candle to the next: a `var`, or

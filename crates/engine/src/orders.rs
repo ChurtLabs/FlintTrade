@@ -1339,39 +1339,45 @@ pub fn live_place(
 /// about the order. Asked only of an order that is not proven to close a
 /// position or to make a resting one smaller: those always go.
 fn new_order_hold(state: &mut State, services: &Services, selector: &str) -> Option<Response> {
+    let held = |status, code, message: &str| Some(Response::coded(status, code, message));
     if let Some(ahead) = services.clock_check.ahead().filter(|a| clock::holds(*a)) {
         let message = format!(
             "This computer's clock is {}, so new Live orders are on hold. Turn on automatic time \
              in the computer's settings, then try again. You can still close positions.",
             clock::gap(ahead)
         );
-        return Some(Response::coded(
+        return held(StatusCode::SERVICE_UNAVAILABLE, "clock_wrong", &message);
+    }
+    let broker = selector.split(':').next().unwrap_or_default();
+    if let Some(why) = services.makers_hold.why(broker) {
+        return held(
             StatusCode::SERVICE_UNAVAILABLE,
-            "clock_wrong",
-            &message,
-        ));
+            "held_by_safety_notice",
+            &why,
+        );
     }
     let now = services.clock.now();
     if let Err(refused) = state.limits_ready(now) {
         return Some(refused);
     }
     if state.remembered.is_paused(selector) {
-        return Some(Response::coded(
+        return held(
             StatusCode::FORBIDDEN,
             "account_paused",
             "You paused this account, so it takes no new Live orders. Let them in again in \
              Settings, Risk and safety. You can still close positions.",
-        ));
+        );
     }
     let together = services.live.together();
-    (state.remembered.lost_together(together, now.date())).then(|| {
-        Response::coded(
+    if state.remembered.lost_together(together, now.date()) {
+        return held(
             StatusCode::FORBIDDEN,
             "loss_all_accounts",
             "Your Live accounts together have lost the amount you set for a day, so new Live \
              orders are on hold until tomorrow. You can still close positions.",
-        )
-    })
+        );
+    }
+    None
 }
 
 /// The admission one Live leg runs: `Ok` when it passed every check, with

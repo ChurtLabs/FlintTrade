@@ -10,9 +10,9 @@
 use flinttrade_strategy::StrategyFile;
 use flinttrade_strategy::code::{self, Lines, Mistake};
 use flinttrade_strategy::file::{
-    Action, Branch, Calculation, CandleSize, Clock, CompareOp, EmaStart, Entry, Expr, FillTime,
-    Holding, InstrumentRef, Larger, Level, Part, PricePath, Protection, Remembered, Setting,
-    SettingKind, Side, Size, Step, Trail,
+    Action, Branch, Calculation, CandleSize, Change, Clock, CompareOp, EmaStart, Entry, Expr,
+    FillTime, Holding, InstrumentRef, Item, Larger, Level, List, Part, PricePath, Protection,
+    Remembered, Setting, SettingKind, Side, Size, Step, Trail,
 };
 use flinttrade_strategy::words::{ACCOUNT_WORDS, CALL_WORDS, CANDLE_WORDS};
 use flinttrade_view::words::strategy_editor as w;
@@ -122,6 +122,8 @@ pub enum New {
     Value,
     /// A value the rules keep.
     Kept,
+    /// A list the rules keep.
+    List,
     /// A question.
     If,
     /// A further question of the one chosen.
@@ -140,11 +142,13 @@ pub enum New {
     Cancel,
     /// A value to give.
     Set,
+    /// A change to a list.
+    Change,
 }
 
 impl New {
     /// What always can be, in the order shown.
-    pub const ALWAYS: [Self; 10] = [
+    pub const ALWAYS: [Self; 12] = [
         Self::If,
         Self::Buy,
         Self::Sell,
@@ -152,9 +156,11 @@ impl New {
         Self::Protect,
         Self::Cancel,
         Self::Set,
+        Self::Change,
         Self::Setting,
         Self::Value,
         Self::Kept,
+        Self::List,
     ];
 
     /// Its words.
@@ -173,6 +179,8 @@ impl New {
             Self::Close => w::CLOSE,
             Self::Cancel => w::CANCEL,
             Self::Set => w::ADD_SET,
+            Self::List => w::ADD_LIST,
+            Self::Change => w::CHANGE_LIST,
         }
     }
 }
@@ -525,6 +533,9 @@ impl Draft {
         for kept in &self.file.remembered {
             known.push(own(&kept.name, w::ADD_KEPT));
         }
+        for list in &self.file.lists {
+            known.push(own(&list.name, w::ADD_LIST));
+        }
         known.extend(
             CANDLE_WORDS
                 .iter()
@@ -851,6 +862,13 @@ fn rows(file: &StrategyFile) -> Vec<Row> {
             named(format!("/remembered/{i}"), &r.name, detail, &r.comment)
         }));
     }
+    if !file.lists.is_empty() {
+        rows.push(heading("", w::LISTS, String::new()));
+        rows.extend(file.lists.iter().enumerate().map(|(i, list)| {
+            let detail = kind_words(&ITEMS, list.of.code());
+            named(format!("/lists/{i}"), &list.name, detail, &list.comment)
+        }));
+    }
     let mut exits = protection_words(&file.exits.protection);
     for (words, clock) in [
         (w::SQUARE_OFF, file.exits.square_off),
@@ -858,6 +876,12 @@ fn rows(file: &StrategyFile) -> Vec<Row> {
     ] {
         exits.extend(clock.map(|clock| format!("{} {clock}", words.to_lowercase())));
     }
+    exits.extend(
+        file.exits
+            .losing_days
+            .as_ref()
+            .map(|days| w::after_losing_days(&code::write_value(days))),
+    );
     rows.push(Row {
         comment: file.exits.comment.clone(),
         ..heading(
@@ -946,6 +970,12 @@ fn step_rows(rows: &mut Vec<Row>, list: &str, depth: usize, steps: &[Step]) {
                 let value = code::write_value(value);
                 rows.push(row(w::SET, format!("{name} = {value}")));
             }
+            Action::Change { list, how } => {
+                rows.push(row(
+                    w::CHANGE_LIST,
+                    format!("{list}: {}", change_words(how)),
+                ));
+            }
             Action::Leave => rows.push(row(w::LEAVE, String::new())),
             Action::Enter(entry) => {
                 let lead = match entry.side {
@@ -1011,6 +1041,25 @@ fn count_words(size: &Expr, kind: &str, kinds: &[(&'static str, &'static str)]) 
     }
 }
 
+/// What a list is made to do, in words.
+fn change_words(how: &Change) -> String {
+    let value = code::write_value;
+    match how {
+        Change::Add(new) => w::list_add(&value(new)),
+        Change::Insert { at, value: new } => w::list_insert(&value(new), &value(at)),
+        Change::Replace { at, value: new } => w::list_replace(&value(at), &value(new)),
+        Change::Remove(at) => w::list_remove(&value(at)),
+        Change::Clear => w::LIST_CLEAR.to_lowercase(),
+        Change::Fill { times, value: new } => w::list_fill(&value(new), &value(times)),
+        Change::Copy { of, from, to } => {
+            w::list_copy(of, &value(from), to.as_ref().map(value).as_deref())
+        }
+        Change::Sort { down: false } => w::LIST_SORT_UP.to_lowercase(),
+        Change::Sort { down: true } => w::LIST_SORT_DOWN.to_lowercase(),
+        Change::Reverse => w::LIST_REVERSE.to_lowercase(),
+    }
+}
+
 fn entry_words(entry: &Entry) -> String {
     let (kind, size) = size_of(&entry.size);
     let mut words = vec![count_words(size, kind, &SIZES)];
@@ -1062,6 +1111,76 @@ const SIZES: [(&str, &str); 4] = [
     ("money", w::MONEY),
     ("equity_percent", w::EQUITY),
 ];
+const ITEMS: [(&str, &str); 4] = [
+    (Item::Number.code(), w::NUMBERS),
+    (Item::YesNo.code(), w::YES_OR_NO),
+    (Item::Word.code(), w::TEXTS),
+    (Item::Time.code(), w::TIMES),
+];
+
+const CHANGES: [(&str, &str); 10] = [
+    ("add", w::LIST_ADD),
+    ("insert", w::LIST_INSERT),
+    ("replace", w::LIST_REPLACE),
+    ("remove", w::LIST_REMOVE),
+    ("clear", w::LIST_CLEAR),
+    ("fill", w::LIST_FILL),
+    ("copy", w::LIST_COPY),
+    ("sort_up", w::LIST_SORT_UP),
+    ("sort_down", w::LIST_SORT_DOWN),
+    ("reverse", w::LIST_REVERSE),
+];
+
+const fn change_of(how: &Change) -> &'static str {
+    match how {
+        Change::Add(_) => "add",
+        Change::Insert { .. } => "insert",
+        Change::Replace { .. } => "replace",
+        Change::Remove(_) => "remove",
+        Change::Clear => "clear",
+        Change::Fill { .. } => "fill",
+        Change::Copy { .. } => "copy",
+        Change::Sort { down: false } => "sort_up",
+        Change::Sort { down: true } => "sort_down",
+        Change::Reverse => "reverse",
+    }
+}
+
+/// Another change to `list`, with the value and place `how` has.
+fn change_as(kind: &str, how: &Change, list: &str) -> Option<Change> {
+    let value = match how {
+        Change::Add(value)
+        | Change::Insert { value, .. }
+        | Change::Replace { value, .. }
+        | Change::Fill { value, .. } => value.clone(),
+        _ => Expr::Name("close".to_owned()),
+    };
+    let at = match how {
+        Change::Insert { at, .. } | Change::Replace { at, .. } | Change::Remove(at) => at.clone(),
+        _ => Expr::Number(0.0),
+    };
+    Some(match kind {
+        "add" => Change::Add(value),
+        "insert" => Change::Insert { at, value },
+        "replace" => Change::Replace { at, value },
+        "remove" => Change::Remove(at),
+        "clear" => Change::Clear,
+        "fill" => Change::Fill {
+            times: Expr::Number(1.0),
+            value,
+        },
+        "copy" => Change::Copy {
+            of: list.to_owned(),
+            from: Expr::Number(0.0),
+            to: None,
+        },
+        "sort_up" => Change::Sort { down: false },
+        "sort_down" => Change::Sort { down: true },
+        "reverse" => Change::Reverse,
+        _ => return None,
+    })
+}
+
 const PARTS: [(&str, &str); 5] = [
     ("all", w::ALL_OF_IT),
     ("percent", w::PART_PERCENT),
@@ -1346,6 +1465,12 @@ fn boxes(file: &StrategyFile, place: &str) -> Vec<Line> {
                     exits.open_entries.to_string(),
                 ),
             ]));
+            lines.push(line(vec![slot(
+                "losing_days",
+                w::LOSING_DAYS,
+                Takes::Value,
+                value_or_empty(exits.losing_days.as_ref()),
+            )]));
             lines.push(comment_line(exits.comment.as_ref()));
             return lines;
         }
@@ -1433,6 +1558,20 @@ fn boxes(file: &StrategyFile, place: &str) -> Vec<Line> {
             comment_line(kept.comment.as_ref()),
         ];
     }
+    if let Some(list) = item(place, "/lists").and_then(|i| file.lists.get(i)) {
+        return vec![
+            line(vec![
+                name(&list.name),
+                slot(
+                    "of",
+                    w::LIST_OF,
+                    Takes::Choice(ITEMS.to_vec()),
+                    list.of.code().to_owned(),
+                ),
+            ]),
+            comment_line(list.comment.as_ref()),
+        ];
+    }
     if let Some(branch) = branch(file, place) {
         let mut lines = question_lines(&branch.when);
         lines.push(comment_line(branch.comment.as_ref()));
@@ -1516,6 +1655,7 @@ fn step_lines(step: &Step) -> Vec<Line> {
             slot("from", w::FROM, Takes::Value, code::write_value(from)),
             slot("to", w::TO, Takes::Value, code::write_value(to)),
         ])],
+        Action::Change { list, how } => change_lines(list, how),
         Action::Leave => Vec::new(),
         Action::Enter(entry) => entry_lines(entry),
         Action::Protect {
@@ -1568,6 +1708,45 @@ fn step_lines(step: &Step) -> Vec<Line> {
         }
     };
     lines.push(comment_line(step.comment.as_ref()));
+    lines
+}
+
+fn change_lines(list: &str, how: &Change) -> Vec<Line> {
+    let value =
+        |id: &str, label, value: &Expr| slot(id, label, Takes::Value, code::write_value(value));
+    let place = |at: &Expr| noted(value("at", w::LIST_PLACE, at), w::LIST_PLACE_NOTE);
+    let more = match how {
+        Change::Add(new) => vec![value("value", w::VALUE, new)],
+        Change::Insert { at, value: new } | Change::Replace { at, value: new } => {
+            vec![place(at), value("value", w::VALUE, new)]
+        }
+        Change::Remove(at) => vec![place(at)],
+        Change::Fill { times, value: new } => vec![
+            value("value", w::VALUE, new),
+            value("times", w::LIST_TIMES, times),
+        ],
+        Change::Copy { of, from, to } => vec![
+            slot("from_list", w::LIST_COPY_OF, Takes::Text, of.clone()),
+            value("from", w::FROM, from),
+            noted(
+                slot("to", w::TO, Takes::Value, value_or_empty(to.as_ref())),
+                w::LIST_END_NOTE,
+            ),
+        ],
+        Change::Clear | Change::Sort { .. } | Change::Reverse => Vec::new(),
+    };
+    let mut lines = vec![line(vec![
+        slot("list", w::LIST, Takes::Text, list.to_owned()),
+        slot(
+            "how",
+            w::LIST_HOW,
+            Takes::Choice(CHANGES.to_vec()),
+            change_of(how).to_owned(),
+        ),
+    ])];
+    if !more.is_empty() {
+        lines.push(line(more));
+    }
     lines
 }
 
@@ -1869,6 +2048,7 @@ fn set(file: &mut StrategyFile, place: &str, slot: &str, text: &str) -> Result<(
                 "open_entries" => {
                     exits.open_entries = count(text)?.ok_or_else(|| w::EMPTY.to_owned())?;
                 }
+                "losing_days" => exits.losing_days = maybe_value(text)?,
                 _ if is_comment => exits.comment = maybe_text(text),
                 _ => return Err(gone()),
             }
@@ -1927,6 +2107,15 @@ fn set(file: &mut StrategyFile, place: &str, slot: &str, text: &str) -> Result<(
         }
         return Ok(());
     }
+    if let Some(index) = item(place, "/lists") {
+        let list = file.lists.get_mut(index).ok_or_else(gone)?;
+        match slot {
+            "of" => list.of = Item::from_code(text).ok_or_else(gone)?,
+            _ if is_comment => list.comment = maybe_text(text),
+            _ => return Err(gone()),
+        }
+        return Ok(());
+    }
     if let Some(branch) = branch_mut(file, place) {
         if is_comment {
             branch.comment = maybe_text(text);
@@ -1946,6 +2135,7 @@ fn set_step(action: &mut Action, slot: &str, text: &str) -> Result<(), String> {
     let refused = || Err(gone());
     match action {
         Action::Set { value: found, .. } if slot == "value" => *found = value(text)?,
+        Action::Change { list, how } => return set_change(list, how, slot, text),
         Action::If { when, .. } => {
             return set_question(when, slot, text).unwrap_or_else(refused);
         }
@@ -2003,6 +2193,37 @@ fn set_step(action: &mut Action, slot: &str, text: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn set_change(list: &mut String, how: &mut Change, slot: &str, text: &str) -> Result<(), String> {
+    let name = || maybe_text(text).ok_or_else(|| w::EMPTY.to_owned());
+    match (slot, how) {
+        ("list", _) => *list = name()?,
+        ("how", how) => {
+            if text != change_of(how) {
+                *how = change_as(text, how, list).ok_or_else(gone)?;
+            }
+        }
+        (
+            "value",
+            Change::Add(found)
+            | Change::Insert { value: found, .. }
+            | Change::Replace { value: found, .. }
+            | Change::Fill { value: found, .. },
+        )
+        | (
+            "at",
+            Change::Insert { at: found, .. }
+            | Change::Replace { at: found, .. }
+            | Change::Remove(found),
+        )
+        | ("times", Change::Fill { times: found, .. })
+        | ("from", Change::Copy { from: found, .. }) => *found = value(text)?,
+        ("from_list", Change::Copy { of, .. }) => *of = name()?,
+        ("to", Change::Copy { to, .. }) => *to = maybe_value(text)?,
+        _ => return Err(gone()),
+    }
+    Ok(())
+}
+
 // Names.
 
 fn name_at(file: &StrategyFile, place: &str) -> Option<String> {
@@ -2014,6 +2235,9 @@ fn name_at(file: &StrategyFile, place: &str) -> Option<String> {
     }
     if let Some(index) = item(place, "/remembered") {
         return file.remembered.get(index).map(|found| found.name.clone());
+    }
+    if let Some(index) = item(place, "/lists") {
+        return file.lists.get(index).map(|found| found.name.clone());
     }
     match &step(file, place)?.action {
         Action::Set { name, .. } => Some(name.clone()),
@@ -2132,6 +2356,35 @@ fn each_name(file: &mut StrategyFile, see: &mut dyn FnMut(&mut String)) {
                     protect(protection, see);
                 }
                 Action::Close { part: size, .. } => part(size, see),
+                Action::Change { list, how } => {
+                    see(list);
+                    match how {
+                        Change::Add(value) | Change::Remove(value) => expr(value, see),
+                        Change::Insert {
+                            at: one,
+                            value: two,
+                        }
+                        | Change::Replace {
+                            at: one,
+                            value: two,
+                        }
+                        | Change::Fill {
+                            times: one,
+                            value: two,
+                        } => {
+                            expr(one, see);
+                            expr(two, see);
+                        }
+                        Change::Copy { of, from, to } => {
+                            see(of);
+                            expr(from, see);
+                            if let Some(to) = to {
+                                expr(to, see);
+                            }
+                        }
+                        Change::Clear | Change::Sort { .. } | Change::Reverse => {}
+                    }
+                }
                 Action::Leave
                 | Action::Cancel { .. }
                 | Action::NotConverted { .. }
@@ -2150,7 +2403,13 @@ fn each_name(file: &mut StrategyFile, see: &mut dyn FnMut(&mut String)) {
         see(&mut kept.name);
         expr(&mut kept.start, see);
     }
+    for list in &mut file.lists {
+        see(&mut list.name);
+    }
     protect(&mut file.exits.protection, see);
+    if let Some(days) = &mut file.exits.losing_days {
+        expr(days, see);
+    }
     steps(&mut file.rules, see);
 }
 
@@ -2272,6 +2531,23 @@ fn add(file: &mut StrategyFile, new: New, chosen: &str) -> Result<String, String
             });
             return Ok(format!("/remembered/{}", file.remembered.len() - 1));
         }
+        New::List => {
+            file.lists.push(new_list(file));
+            return Ok(format!("/lists/{}", file.lists.len() - 1));
+        }
+        New::Change => {
+            if file.lists.is_empty() {
+                file.lists.push(new_list(file));
+            }
+            let list = &file.lists[0];
+            Action::Change {
+                list: list.name.clone(),
+                how: match list.of {
+                    Item::Number => Change::Add(name("close")),
+                    _ => Change::Clear,
+                },
+            }
+        }
         New::ElseIf | New::Else => {
             let owner = chosen
                 .split("/action/if/otherwise")
@@ -2344,6 +2620,14 @@ fn add(file: &mut StrategyFile, new: New, chosen: &str) -> Result<String, String
     Ok(format!("{list}/{index}"))
 }
 
+fn new_list(file: &StrategyFile) -> List {
+    List {
+        name: free_name(file, "list"),
+        comment: None,
+        of: Item::Number,
+    }
+}
+
 fn remove(file: &mut StrategyFile, place: &str) -> Result<(), String> {
     fn from<T>(list: &mut Vec<T>, index: usize) -> Result<(), String> {
         if index < list.len() {
@@ -2361,6 +2645,9 @@ fn remove(file: &mut StrategyFile, place: &str) -> Result<(), String> {
     }
     if let Some(index) = item(place, "/remembered") {
         return from(&mut file.remembered, index);
+    }
+    if let Some(index) = item(place, "/lists") {
+        return from(&mut file.lists, index);
     }
     if let Some((owner, index)) = branch_of(place) {
         let Some(Action::If { otherwise_if, .. }) =

@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use flinttrade_desk_core::{
-    engine::client::{AccountId, LinkError, PortfolioSnapshot},
+    engine::client::{AccountId, Held, LinkError, PortfolioSnapshot},
     portfolio_view::{self as view, Tab},
 };
 use flinttrade_screens::tracking::{
@@ -17,6 +17,8 @@ use flinttrade_screens::tracking::{
     options::Figure,
 };
 use flinttrade_view::{
+    en_in,
+    engine::FundedShares,
     theme::LinkColour,
     words::{desk, portfolio as w},
 };
@@ -46,7 +48,12 @@ pub struct PortfolioPanel {
     /// The account the person chose, until the desk closes.
     picked: Option<AccountId>,
     tab: Tab,
+    /// The shares an account's broker lends on, read once its tab is open.
+    funded: Option<(AccountId, Held<FundedShares>)>,
+    /// What is typed to look one of them up.
+    find: String,
     reading: Option<Task<()>>,
+    reading_funded: Option<Task<()>>,
     on_show: OnShow,
     mount: Option<Mount>,
     focus: FocusHandle,
@@ -79,7 +86,10 @@ impl PortfolioPanel {
             read: None,
             picked: None,
             tab: Tab::default(),
+            funded: None,
+            find: String::new(),
             reading: None,
+            reading_funded: None,
             on_show: OnShow::default(),
             mount: None,
             focus: cx.focus_handle(),
@@ -106,6 +116,7 @@ impl PortfolioPanel {
                 self.read = None;
                 self.reading = None;
                 self.picked = None;
+                self.forget_funded();
             }
         }
         cx.notify();
@@ -133,6 +144,45 @@ impl PortfolioPanel {
         }));
     }
 
+    fn forget_funded(&mut self) {
+        self.funded = None;
+        self.reading_funded = None;
+    }
+
+    /// Reads the shares the broker lends on, while they are shown and not in.
+    fn read_funded(&mut self, cx: &mut Context<'_, Self>) {
+        let shown = self.read.as_ref();
+        let Some(id) = shown.and_then(|(_, read)| view::listed_account(read)) else {
+            return;
+        };
+        let stands = matches!(&self.funded, Some((of, Held::Read(_))) if of == id);
+        if self.tab != Tab::Fundable || stands || self.reading_funded.is_some() {
+            return;
+        }
+        let Some(reader) = self.engine.read(cx).reader() else {
+            return;
+        };
+        let (generation, id) = (reader.generation, id.clone());
+        let job = cx.background_executor().spawn(async move {
+            let told = reader.client.funded_shares(&reader.session, &id);
+            told.map(|told| (id, told))
+        });
+        self.reading_funded = Some(cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.reading_funded = None;
+                match result {
+                    Ok(told) => this.funded = Some(told),
+                    Err(error) => {
+                        let engine = this.engine.clone();
+                        engine.update(cx, |link, cx| link.read_failed(generation, &error, cx));
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
     fn answer(
         &mut self,
         generation: u64,
@@ -143,7 +193,10 @@ impl PortfolioPanel {
             return;
         }
         match result {
-            Ok(snapshot) => self.read = Some((generation, snapshot)),
+            Ok(snapshot) => {
+                self.read = Some((generation, snapshot));
+                self.read_funded(cx);
+            }
             Err(error) => {
                 let engine = self.engine.clone();
                 engine.update(cx, |link, cx| link.read_failed(generation, &error, cx));
@@ -152,11 +205,19 @@ impl PortfolioPanel {
     }
 
     fn view(&self) -> view::View {
-        view::view(
-            self.read.as_ref().map(|(_, read)| read),
-            self.picked.as_ref(),
-            self.tab,
-        )
+        let read = self.read.as_ref().map(|(_, read)| read);
+        let mut shown = view::view(read, self.picked.as_ref(), self.tab);
+        let held = read.and_then(|read| read.held.as_ref());
+        if let (Tab::Fundable, Some((id, told)), Some(held)) = (self.tab, &self.funded, held)
+            && *id == held.id
+            && !shown.tabs.is_empty()
+        {
+            shown.sheet = view::fundable(told, held, &self.find);
+            if let Held::Read(list) = told {
+                shown.read_at = Some(w::list_of(&en_in::date(list.as_of)));
+            }
+        }
+        shown
     }
 }
 
@@ -274,6 +335,8 @@ fn board(view: view::View, tab: Tab) -> Board {
         .map(|(label, one)| (label, one == tab))
         .collect();
     Board {
+        find: (tab == Tab::Fundable && view.sheet.summary.is_some())
+            .then(|| w::FUNDABLE_FIND.to_owned()),
         tabs: choices(Group::Tab, tabs),
         account: choices(Group::Account, view.accounts),
         ..sheet_board(view.sheet, view.read_at, Art::Box)
@@ -301,6 +364,8 @@ impl ScreenPanel for PortfolioPanel {
             } => {
                 if let Some(&tab) = Tab::ALL.get(index) {
                     self.tab = tab;
+                    self.find.clear();
+                    self.read_funded(cx);
                     cx.notify();
                 }
             }
@@ -314,9 +379,18 @@ impl ScreenPanel for PortfolioPanel {
                     .and_then(|(_, read)| view::account_at(read, index));
                 if picked.is_some() && picked != self.picked {
                     self.picked = picked;
+                    self.forget_funded();
+                    if self.tab == Tab::Fundable {
+                        // Another broker may have no such list.
+                        self.tab = Tab::default();
+                    }
                     self.refresh(cx);
                     cx.notify();
                 }
+            }
+            Action::FindShare { text } => {
+                self.find = text;
+                cx.notify();
             }
             _ => {}
         }

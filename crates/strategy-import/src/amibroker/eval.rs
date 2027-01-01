@@ -1,13 +1,14 @@
 //! Follows a formula's statements and works out what each value is here.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use flinttrade_strategy::file::{
-    Calculation, CandleSize, Clock, CompareOp, Expr, Larger, MathOp, Setting, StrategyFile,
+    Calculation, CandleSize, Clock, CompareOp, Expr, Larger, MathOp, Setting, Step, StrategyFile,
 };
 use flinttrade_strategy::words::{self, CANDLE_WORDS, Kind};
 
 use super::Read;
+use super::loops::{AFTER, Loop};
 use super::syntax::{Does, Node, Stmt};
 use super::trades::Stop;
 use crate::pine::names;
@@ -67,8 +68,8 @@ struct Function<'a> {
 }
 
 #[derive(Default)]
-struct Scope {
-    names: HashMap<String, Val>,
+pub struct Scope {
+    pub names: HashMap<String, Val>,
     local: BTreeSet<String>,
     answer: Option<What>,
 }
@@ -80,7 +81,7 @@ pub struct Reader<'a> {
     pub settings: HashMap<String, f64>,
     pub fates: Vec<Fate>,
     globals: HashMap<String, Val>,
-    scopes: Vec<Scope>,
+    pub scopes: Vec<Scope>,
     functions: HashMap<String, Function<'a>>,
     calls: u32,
     /// The statement being read.
@@ -100,6 +101,16 @@ pub struct Reader<'a> {
     pub options: HashMap<String, (What, usize)>,
     /// The four delays, and their statement.
     pub delays: Option<([f64; 4], usize)>,
+    /// What the loops do on every candle, before the orders.
+    pub steps: Vec<Step>,
+    /// The names those steps change.
+    pub kept: HashSet<String>,
+    /// What those that change once on every candle are given.
+    pub made: HashMap<String, Expr>,
+    /// Names as they were first written.
+    pub written: HashMap<String, String>,
+    /// The loop over the candles being read.
+    pub inside: Option<Loop>,
 }
 
 impl<'a> Reader<'a> {
@@ -123,6 +134,11 @@ impl<'a> Reader<'a> {
             stops: Vec::new(),
             options: HashMap::new(),
             delays: None,
+            steps: Vec::new(),
+            kept: HashSet::new(),
+            made: HashMap::new(),
+            written: HashMap::new(),
+            inside: None,
         }
     }
 
@@ -147,7 +163,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn refuse(&mut self, id: usize, reason: String) {
+    pub fn refuse(&mut self, id: usize, reason: String) {
         self.fates[id].refused.get_or_insert(reason);
     }
 
@@ -216,11 +232,17 @@ impl<'a> Reader<'a> {
                 if *is_outside {
                     self.outside();
                 }
-                let reason = "it goes through the candles in a loop, which isn't read yet";
+                let reason = "only a for over all candles is read, and this is another kind of loop or a switch";
                 for own in names {
                     self.give(own, What::Unknown(reason.to_owned()));
                 }
                 self.refuse(id, reason.to_owned());
+            }
+            Does::For(first, still, after, inside) => {
+                self.over_candles(statement, [first, still, after], inside);
+            }
+            Does::Break | Does::Continue => {
+                self.refuse(id, "it is not inside a loop that is read here".to_owned());
             }
             Does::If(when, then, otherwise) => self.branch(when, then, otherwise),
         }
@@ -267,7 +289,7 @@ impl<'a> Reader<'a> {
         self.asked = asked;
     }
 
-    fn names(&mut self) -> &mut HashMap<String, Val> {
+    pub fn names(&mut self) -> &mut HashMap<String, Val> {
         match self.scopes.last_mut() {
             Some(scope) => &mut scope.names,
             None => &mut self.globals,
@@ -320,6 +342,9 @@ impl<'a> Reader<'a> {
     /// Gives a name a value, as a calculation of its own when it is one.
     fn give(&mut self, own: &str, what: What) {
         let key = own.to_lowercase();
+        self.written
+            .entry(key.clone())
+            .or_insert_with(|| own.to_owned());
         let what = match what {
             What::Expr(expr) if size(&expr) > LARGEST => {
                 What::Unknown("this is too long to be read".to_owned())
@@ -338,22 +363,29 @@ impl<'a> Reader<'a> {
             from: self.reading.clone(),
             frame: self.frame,
         };
+        self.give_all(&key, val);
+    }
+
+    /// Puts a value under a name, in the function or for the whole formula.
+    pub fn give_all(&mut self, key: &str, val: Val) {
         let is_local = self.scopes.last().is_some_and(|scope| {
-            scope.names.contains_key(&key)
-                || scope.local.contains(&key)
-                || !self.globals.contains_key(&key) && !super::trades::is_own(&key)
+            scope.names.contains_key(key)
+                || scope.local.contains(key)
+                || !self.globals.contains_key(key) && !super::trades::is_own(key)
         });
         if is_local {
-            self.names().insert(key, val);
+            self.names().insert(key.to_owned(), val);
         } else {
-            self.globals.insert(key, val);
+            self.globals.insert(key.to_owned(), val);
         }
     }
 
     /// A name no other value has.
     pub fn fresh(&self, base: &str) -> String {
         let is_free = |own: &str| {
-            !self.kinds.contains_key(own) && !self.file.settings.iter().any(|set| set.name == own)
+            !self.kinds.contains_key(own)
+                && !self.kept.contains(own)
+                && !self.file.settings.iter().any(|set| set.name == own)
         };
         if is_free(base) {
             return base.to_owned();
@@ -385,6 +417,15 @@ impl<'a> Reader<'a> {
     }
 
     fn keep(&mut self, base: &str, value: Expr, larger: Option<Larger>) -> Expr {
+        if self.is_kept(&value) {
+            if larger.is_none() {
+                return self.kept_as(base, value);
+            }
+            let reason =
+                "it puts a value that a loop makes on larger candles, which isn't read yet";
+            self.refuse(self.at, reason.to_owned());
+            return Expr::Missing;
+        }
         let mut known = self.file.calculations.iter();
         if let Some(known) = known.find(|own| own.value == value && own.larger == larger) {
             return name(&known.name);
@@ -414,6 +455,9 @@ impl<'a> Reader<'a> {
             let Expr::Name(own) = part else {
                 return Ok(None);
             };
+            if let Some(made) = self.made.get(own) {
+                return Ok(Some(self.written_out(made)));
+            }
             let mut known = self.file.calculations.iter();
             let known = known.find(|known| known.name == *own && known.larger.is_none());
             Ok(known.map(|known| self.written_out(&known.value)))
@@ -438,7 +482,7 @@ impl<'a> Reader<'a> {
     }
 
     /// What a name holds, noting where that comes from.
-    fn known(&mut self, own: &str) -> Read<Option<What>> {
+    pub fn known(&mut self, own: &str) -> Read<Option<What>> {
         let key = own.to_lowercase();
         let local = self.scopes.last().and_then(|scope| scope.names.get(&key));
         let Some(val) = local.or_else(|| self.globals.get(&key)).cloned() else {
@@ -446,6 +490,7 @@ impl<'a> Reader<'a> {
         };
         self.reading.extend(val.from.iter().copied());
         match val.what {
+            What::Unknown(reason) if reason == AFTER => Err(format!("it uses {own} {AFTER}")),
             What::Unknown(_) => Err(format!("it uses {own}, which could not be converted")),
             What::Expr(expr) if val.frame != self.frame && self.is_data(&expr) => {
                 // A calculation of the strategy's own candles, read again
@@ -465,10 +510,16 @@ impl<'a> Reader<'a> {
         Ok(match node {
             Node::Number(number) => num(*number).into(),
             Node::Text(text) => What::Text(text.clone()),
+            Node::Name(own) if self.is_inside() => self.name_inside(own)?,
             Node::Name(own) => match self.known(own)? {
                 Some(what) => what,
                 None => super::library::word(own)?,
             },
+            Node::Give(own, value) if self.is_inside() => self.give_inside(own, None, value)?,
+            Node::GiveOne(own, at, value) if self.is_inside() => {
+                self.give_inside(own, Some(at), value)?
+            }
+            Node::One(of, at) if self.is_inside() => self.one_inside(of, at)?,
             Node::Give(own, value) => {
                 self.naming = Some(own.clone());
                 let value = self.value(value);
@@ -489,12 +540,12 @@ impl<'a> Reader<'a> {
                     other => other,
                 }
             }
-            Node::GiveOne(own) => {
+            Node::GiveOne(own, ..) => {
                 let reason = "it changes one certain candle by itself";
                 self.give(own, What::Unknown(reason.to_owned()));
                 return Err(reason.to_owned());
             }
-            Node::One => return Err("it reads one certain candle by itself".to_owned()),
+            Node::One(..) => return Err("it reads one certain candle by itself".to_owned()),
             Node::Outside => {
                 self.outside();
                 return Err("it asks another program".to_owned());
@@ -516,7 +567,11 @@ impl<'a> Reader<'a> {
                 if self.functions.contains_key(&key) {
                     self.own_function(own, &key, inputs)?
                 } else {
-                    self.library(own, &key, inputs)?
+                    let what = self.library(own, &key, inputs)?;
+                    if let What::Expr(expr) = &what {
+                        self.check_kept(expr)?;
+                    }
+                    what
                 }
             }
         })

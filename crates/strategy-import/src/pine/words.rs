@@ -6,7 +6,6 @@ use flinttrade_strategy::file::{
 use flinttrade_strategy::words::Kind;
 use pinewasm_syntax::ast::{BinaryOp, Expr as Pine, ForStmt, IfExpr, Stmt, SwitchStmt, UnaryOp};
 
-use super::calls::NO_LISTS;
 use super::value::{self, Moment, Unit, Val, name, num};
 use super::{Bound, MOST_PARTS, Read, Reader, dates, names, steps};
 
@@ -75,7 +74,12 @@ impl Reader<'_> {
                     (Err(reason), Err(_)) => Err(reason),
                 }
             }
-            Pine::Call { callee, args, .. } => self.call(&callee.name, args),
+            Pine::Call {
+                callee,
+                args,
+                type_args,
+                ..
+            } => self.any_call(callee, args, type_args, true),
             Pine::History { target, offset, .. } => self.history(target, offset),
             Pine::Tuple { elements, .. } => Ok(Val::Tuple(
                 elements
@@ -85,7 +89,18 @@ impl Reader<'_> {
             )),
             Pine::If(choice) => self.if_value(choice),
             Pine::Switch(choice) => self.switch_value(choice),
-            Pine::MethodCall { .. } | Pine::FieldAccess { .. } => Err(NO_LISTS.to_owned()),
+            Pine::MethodCall {
+                receiver,
+                method,
+                args,
+                ..
+            } => self.method_call(receiver, &method.name, args, true),
+            Pine::FieldAccess {
+                receiver, field, ..
+            } => {
+                let of = self.value(receiver)?;
+                self.field(of, &field.name)
+            }
             Pine::Loop(_) => Err("it takes its value from a loop".to_owned()),
         }
     }
@@ -103,7 +118,10 @@ impl Reader<'_> {
     fn way(&mut self, when: &Expr, read: impl FnOnce(&mut Self) -> Read<Val>) -> Read<Val> {
         let notes = self.notes.len();
         let done = if self.is_fixed(when) {
-            read(self)
+            self.ways += 1;
+            let done = read(self);
+            self.ways -= 1;
+            done
         } else {
             self.maybe(read)
         };
@@ -126,6 +144,10 @@ impl Reader<'_> {
             }
             Val::Side(_) | Val::SideIf(..) | Val::Sides(..) => {
                 return Err("it uses a direction as a number".to_owned());
+            }
+            Val::List(_) => return Err("it uses a whole list as one value".to_owned()),
+            Val::Object(_) => {
+                return Err("it uses an object of its own type as one value".to_owned());
             }
             Val::Tuple(_) => return Err("it uses several values as one".to_owned()),
             Val::ChartCandle | Val::ChartInstrument | Val::HeikinAshi => {
@@ -170,6 +192,7 @@ impl Reader<'_> {
             Some(Bound::Value(value)) => return Ok(value.clone()),
             Some(Bound::Changing(name)) => return Ok(value::name(name).into()),
             Some(Bound::Lost) => return Err(steps::lost(word)),
+            Some(Bound::Gone) => return Err(super::lists::GONE.to_owned()),
             None => {}
         }
         if let Some((head, member)) = word.split_once('.') {
@@ -180,8 +203,8 @@ impl Reader<'_> {
             {
                 return Ok(Expr::Text(member.to_owned()).into());
             }
-            if self.look_up(head).is_some() {
-                return Err(NO_LISTS.to_owned());
+            if let Some(value) = self.path(word) {
+                return value;
             }
         }
         self.built_in(&names::modern(word, self.version))
@@ -287,7 +310,7 @@ impl Reader<'_> {
             }
             // The rules only run on finished candles.
             "barstate.isconfirmed" | "barstate.isnew" | "session.ismarket" => Expr::Truth(true),
-            "barstate.isfirst" => value::equal(name("candle_number"), num(0.0)),
+            "barstate.isfirst" => self.first_run(),
             "session.isfirstbar" | "session.isfirstbar_regular" => name("new_day"),
             "session.islastbar" | "session.islastbar_regular"
                 if !matches!(self.options.candle, CandleSize::Minutes(_)) =>
@@ -353,8 +376,8 @@ impl Reader<'_> {
         let family = word.split('.').next().unwrap_or(word);
         if style.contains(&family) && word.contains('.') {
             "it uses a drawing or a style as a value".to_owned()
-        } else if matches!(family, "array" | "map" | "matrix") {
-            NO_LISTS.to_owned()
+        } else if matches!(family, "map" | "matrix") {
+            super::lists::NO_MAPS.to_owned()
         } else if word.contains('.') {
             format!("FlintTrade's strategies have no {word} yet")
         } else {
@@ -509,6 +532,17 @@ impl Reader<'_> {
                 Box::new(value::choose_truth(when, *buys, *or_buys)),
                 Box::new(value::choose_truth(when, *sells, *or_sells)),
             ),
+            (Val::Object(then), Val::Object(otherwise)) => {
+                return self.choose_object(when, then, otherwise);
+            }
+            (Val::Object(then), Val::Expr(Expr::Missing)) => {
+                let absent = self.absent_like(&then)?;
+                return self.choose_object(when, then, absent);
+            }
+            (Val::Expr(Expr::Missing), Val::Object(otherwise)) => {
+                let absent = self.absent_like(&otherwise)?;
+                return self.choose_object(when, absent, otherwise);
+            }
             (then, otherwise) => {
                 let (then, otherwise) = (self.expr(then)?, self.expr(otherwise)?);
                 value::choose(when.clone(), then, otherwise).into()
@@ -619,6 +653,7 @@ impl Reader<'_> {
             Val::Session(on) | Val::Flag(on) => Ok(Val::Flag(value::past(on, back))),
             target => {
                 let target = self.expr(target)?;
+                let target = self.settle(target)?;
                 Ok(value::past(target, back).into())
             }
         }
@@ -779,7 +814,7 @@ impl Reader<'_> {
             Stmt::While(_) | Stmt::Break { .. } | Stmt::Continue { .. } => {
                 Err("a function works out its value in a loop that may stop early".to_owned())
             }
-            Stmt::ForIn(_) => Err(NO_LISTS.to_owned()),
+            Stmt::ForIn(_) => Err("a function goes through a list where it can't".to_owned()),
         }
     }
 

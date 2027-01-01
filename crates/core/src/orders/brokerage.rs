@@ -192,12 +192,12 @@ struct ExtraRate {
 }
 
 #[derive(Debug, Clone)]
-struct DeltaRates {
-    futures_taker: Decimal,
+pub(super) struct DeltaRates {
+    pub(super) futures_taker: Decimal,
     futures_maker: Decimal,
-    options: Decimal,
-    option_cap: Decimal,
-    gst: Decimal,
+    pub(super) options: Decimal,
+    pub(super) option_cap: Decimal,
+    pub(super) gst: Decimal,
 }
 
 #[derive(Debug, Clone)]
@@ -528,6 +528,10 @@ pub fn estimate(
         brokerage_known: fee.is_some(),
         rate,
     })
+}
+
+pub(super) fn delta_rates() -> Result<&'static DeltaRates, OrderError> {
+    Ok(&table()?.delta)
 }
 
 /// Delta Exchange India's fee on one fill, with GST, in the currency of
