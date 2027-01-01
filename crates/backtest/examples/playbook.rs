@@ -4,7 +4,8 @@
 //! cargo run --release -p flinttrade-backtest --example playbook -- PLAYBOOK FOLDER SYMBOL...
 //! ```
 //!
-//! PLAYBOOK is `opening_range` or `daily_trend`. FOLDER holds `SYMBOL.json` for each exchange-traded fund of Indian shares on NSE: a list of
+//! PLAYBOOK is `opening_range` or `daily_trend`. FOLDER holds `SYMBOL.json`
+//! for each share, or exchange-traded fund of Indian shares, on NSE: a list of
 //! five-minute candles as `[time, open, high, low, close, volume, ...]`, the
 //! oldest first. The record of tries is kept there too, in
 //! `backtest_tries.db`. The year 2026 is sealed, and opened once, only if
@@ -112,7 +113,8 @@ fn setup(symbol: &str, product: Product) -> Result<Setup, Failure> {
             broker_quantities: Vec::new(),
         },
         product,
-        fund: Some(FundKind::Equity),
+        // NSE's exchange-traded funds of Indian shares by the name most have.
+        fund: symbol.ends_with("BEES").then_some(FundKind::Equity),
         capital: Decimal::from(100_000),
         margin: Margin::Full,
         brokerage: Brokerage::Published {
@@ -129,6 +131,7 @@ fn setup(symbol: &str, product: Product) -> Result<Setup, Failure> {
         late_candles: 0,
         trade_from: None,
         rules_on: None,
+        perpetual: None,
         facts: Default::default(),
     })
 }
@@ -143,15 +146,17 @@ fn read(path: &Path) -> Result<Vec<Candle>, Failure> {
             let at = row.first().and_then(Value::as_str).ok_or("no time")?;
             let open_at = OffsetDateTime::parse(at, &Rfc3339)?;
             let end_at = IstDateTime::from_offset(open_at + Duration::minutes(5));
+            let (open, close) = (number(1)?, number(4)?);
             Ok(Candle {
                 open_at: IstDateTime::from_offset(open_at),
                 end_at,
                 known_at: end_at,
                 bar: Bar {
-                    open: number(1)?,
-                    high: number(2)?,
-                    low: number(3)?,
-                    close: number(4)?,
+                    open,
+                    // An opening trade can lie outside the range given.
+                    high: number(2)?.max(open).max(close),
+                    low: number(3)?.min(open).min(close),
+                    close,
                     volume: Some(number(5)?),
                     oi: None,
                 },

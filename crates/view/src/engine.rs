@@ -305,6 +305,9 @@ pub mod route {
     /// One stop for a group of Practice positions: the groups (GET), and one
     /// more (POST).
     pub const GROUP_STOPS: &str = "/api/v1/group-stops";
+    /// Where Practice positions close by themselves: the exits set
+    /// ([`crate::position_exits::PositionExits`]), and one more (POST).
+    pub const POSITION_EXITS: &str = "/api/v1/position-exits";
     /// Price alerts, at any hour: the list
     /// ([`crate::price_alerts::PriceAlertList`]), and one more (POST).
     pub const PRICE_ALERTS: &str = "/api/v1/price-alerts";
@@ -312,6 +315,8 @@ pub mod route {
     pub const PRICE_ALERT_REMOVE: &str = "/api/v1/price-alerts/remove";
     /// New versions of FlintTrade, as [`BACKUPS`].
     pub const UPDATES: &str = "/v1/updates";
+    /// What "Delete everything" deletes, as [`BACKUPS`].
+    pub const ERASE: &str = "/v1/erase";
     /// Problem and crash reports, as [`BACKUPS`].
     pub const REPORTS: &str = "/v1/reports";
     /// This computer's internet address, and the ones registered with brokers.
@@ -2552,6 +2557,10 @@ pub struct AccountState {
     /// one; missing when it is not signed in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exits_with_entry: Option<bool>,
+    /// Whether orders through FlintTrade's connection to its broker were
+    /// tried with real money; missing when it is not signed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tried_with_real_money: Option<bool>,
 }
 
 /// The counts over the accounts.
@@ -3294,6 +3303,14 @@ pub struct OvernightSettings {
     pub broker: Option<String>,
     /// Rupees for each share.
     pub money: Decimal,
+    /// How much of a share's price is the user's own, in percent, when it is
+    /// kept overnight; the broker lends the rest.
+    #[serde(default = "in_full")]
+    pub own_percent: u8,
+}
+
+const fn in_full() -> u8 {
+    100
 }
 
 /// What [`route::OVERNIGHT_REPORTS`] is read as.
@@ -3826,6 +3843,26 @@ pub struct OperatorStatus {
     pub live_unlocked: StatusSection<bool>,
     /// The engine's own kill switch.
     pub kill_switch: KillSwitchSection,
+    /// This computer's clock; `None` from an engine that doesn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<ClockSection>,
+    /// Whether the risk notice was accepted as it reads now; `None` from an
+    /// engine that doesn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_notice: Option<StatusSection<bool>>,
+}
+
+/// [`OperatorStatus`]'s clock.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClockSection {
+    /// `ok`, or `unknown` when it was not compared.
+    pub status: String,
+    /// How far off it is, in words, once that is worth telling.
+    #[serde(default)]
+    pub gap: Option<String>,
+    /// Whether new Live orders wait for it.
+    #[serde(default)]
+    pub holds: bool,
 }
 
 /// [`route::DECISION_STUDIO`]'s data. The key is never in it.

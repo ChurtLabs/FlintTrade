@@ -24,6 +24,8 @@ A layout is yours to change. Add widgets, drag them where you want them, and kee
 
 The order ladder shows what is bid and offered at each price. Order flow estimates who was in the hurry, buyers or sellers. Your broker sends prices, not every trade, so it is an estimate and the app says so.
 
+In Practice, **Manage** beside a position closes some of its lots or all of them. It can also have FlintTrade close the position by itself at a stop-loss, at a target or at a time you choose. The Scalper can keep one stop-loss distance and add it to each new order. FlintTrade watches the prices only while it is running, and a price can jump past your stop, so the loss can be larger than you set.
+
 You can also set a price alert on an instrument. FlintTrade tells you once when the price gets there. Alerts work while FlintTrade is running, in the tray too, and stop when you quit it. They place no orders.
 
 ## Crypto
@@ -79,7 +81,7 @@ All [29 lessons](../learn/README.md) are inside the app, with the word list. The
 | The AI agent | In Practice only. Tried with a pretend model, not a real one |
 | Live, with real money | Locked for everyone |
 | Sign in to a broker | Built for all eight [brokers](brokers/README.md). None has been tried with a real account |
-| Live prices | Indian markets from an Upstox, Zerodha or TradeSmart account, so Practice needs one of them for now. Each has been tried against a pretend server only. Crypto from Delta Exchange, with no account there |
+| Live prices | Indian markets from an account at Upstox, Zerodha, TradeSmart, Dhan, Groww, INDmoney or Kotak Neo, so Practice needs one of them for now. Each has been tried against a pretend server only. Dhan gives twenty levels of depth for NSE, the others five. Crypto from Delta Exchange, with no account there |
 | Sample data to look around with | None. Without a broker you can open Learn and the settings, and prices stay empty |
 | Windows, macOS and Linux | Built for all three. Nobody has used it on Windows or a Mac yet |
 | Phones | Not built |

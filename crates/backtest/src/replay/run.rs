@@ -9,7 +9,7 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::charges::{ChargeExchange, Segment, classify_fill};
 
 use super::market::{Done, Market};
-use super::{Brokerage, Candle, Cause, Margin, PlayError, Replay, Setup};
+use super::{Brokerage, Candle, Cause, Margin, Perpetual, PlayError, Replay, Setup};
 use crate::money;
 
 /// A moment at which a strategy decides.
@@ -45,7 +45,10 @@ pub(super) trait Desk {
     fn finish(&mut self, at: IstDateTime);
 }
 
-fn check(setup: &Setup, candles: &[Candle]) -> Result<(ChargeExchange, Segment), PlayError> {
+fn check(
+    setup: &Setup,
+    candles: &[Candle],
+) -> Result<Option<(ChargeExchange, Segment)>, PlayError> {
     let instrument = &setup.instrument;
     instrument.validate()?;
     if instrument.kind == InstrumentKind::Index {
@@ -53,9 +56,8 @@ fn check(setup: &Setup, candles: &[Candle]) -> Result<(ChargeExchange, Segment),
     }
     let fits = match setup.product {
         Product::Mis => true,
-        Product::Cnc => instrument.kind == InstrumentKind::Equity,
+        Product::Cnc | Product::Mtf => instrument.kind == InstrumentKind::Equity,
         Product::Nrml => instrument.kind.is_derivative(),
-        Product::Mtf => false,
     };
     if !fits {
         return Err(PlayError::Product(setup.product));
@@ -84,13 +86,28 @@ fn check(setup: &Setup, candles: &[Candle]) -> Result<(ChargeExchange, Segment),
     {
         return Err(PlayError::Setting("margin must be above zero"));
     }
-    let (exchange, segment) = classify_fill(
-        &instrument.symbol,
-        instrument.id.exchange().code(),
-        setup.product.code(),
-    )
-    .map_err(PlayError::NoCharges)?;
-    let segment = setup.fund.map_or(segment, |kind| segment.of_fund(kind));
+    let charge = match &setup.perpetual {
+        // The exchange's own fee is all there is.
+        Some(perpetual) if Perpetual::is_traded(setup) => {
+            perpetual.check(setup)?;
+            None
+        }
+        None if !Perpetual::is_traded(setup) => {
+            let (exchange, segment) = classify_fill(
+                &instrument.symbol,
+                instrument.id.exchange().code(),
+                setup.product.code(),
+            )
+            .map_err(PlayError::NoCharges)?;
+            let segment = setup.fund.map_or(segment, |kind| segment.of_fund(kind));
+            Some((exchange, segment))
+        }
+        _ => {
+            return Err(PlayError::Setting(
+                "a perpetual needs its terms, and nothing else has them",
+            ));
+        }
+    };
 
     if candles.is_empty() {
         return Err(PlayError::NoCandles);
@@ -119,7 +136,7 @@ fn check(setup: &Setup, candles: &[Candle]) -> Result<(ChargeExchange, Segment),
             return Err(PlayError::AfterExpiry { candle: index });
         }
     }
-    Ok((exchange, segment))
+    Ok(charge)
 }
 
 /// Plays the first `length` candles. The rest only tell the replay which
@@ -207,7 +224,11 @@ fn step(
     // Some sources fill a quiet minute with a candle that repeats the last
     // price. Nothing can trade in it or be set off by it.
     let quiet = candle.is_quiet();
+    market.begin(candle)?;
     desk.begin(candle);
+    if let Some(done) = market.take_over(candle.open_at, (candle.bar.open, candle.bar.open))? {
+        desk.flattened(&done);
+    }
 
     let squared = intraday
         && market
@@ -225,7 +246,13 @@ fn step(
         desk.pass(candle);
     } else {
         desk.trade(market, candle)?;
+        // A stop that lay nearer has closed the position by now.
+        let range = (candle.bar.low, candle.bar.high);
+        if let Some(done) = market.take_over(candle.end_at, range)? {
+            desk.flattened(&done);
+        }
     }
+    market.fund(candle.end_at, candle.bar.close)?;
 
     if !day_ends {
         return Ok(());

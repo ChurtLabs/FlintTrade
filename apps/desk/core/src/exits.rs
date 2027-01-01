@@ -1,8 +1,10 @@
-//! A stop-loss, a target, or both, sent together with a Live order.
+//! A stop-loss, a target, or both, sent together with an order.
 //!
-//! The engine takes the order and its exits in one call. With one exit it
-//! sends that as the order fills; with both, the broker holds them from the
-//! start, where it takes the three in one order. Nothing here sends one.
+//! The engine takes the order and its exits in one call. In Live, with one
+//! exit it sends that as the order fills; with both, the broker holds them
+//! from the start, where it takes the three in one order. In Practice the
+//! engine watches them itself once the order has filled, and drops them when
+//! the order turns out to close a position. Nothing here sends one.
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Side;
@@ -18,6 +20,9 @@ pub struct Exits {
     pub target: Option<Decimal>,
     /// The step in rupees in which the stop follows the price.
     pub trail: Option<Decimal>,
+    /// How far from the order's own fill the loss is stopped, in place of
+    /// [`Self::stop`]. In Practice alone.
+    pub stop_gap: Option<Decimal>,
 }
 
 /// Why an order can't go with its exits.
@@ -25,8 +30,10 @@ pub struct Exits {
 pub enum ExitProblem {
     /// One of them does not read as a price above zero.
     NotRead,
-    /// Practice takes no exit with an order.
-    LiveOnly,
+    /// A stop that far from the fill, in Live.
+    GapInLive,
+    /// A stop that follows the price, in Practice.
+    TrailInPractice,
     /// This broker does not take both with an order.
     OneOnly,
     /// This broker's stop does not follow the price.
@@ -47,7 +54,8 @@ impl ExitProblem {
     pub const fn words(self) -> &'static str {
         match self {
             Self::NotRead => w::EXIT_NOT_READ,
-            Self::LiveOnly => w::EXIT_LIVE_ONLY,
+            Self::GapInLive => w::EXIT_GAP_IN_LIVE,
+            Self::TrailInPractice => w::EXIT_TRAIL_IN_PRACTICE,
             Self::OneOnly => w::EXIT_ONE_ONLY,
             Self::NoTrail => w::EXIT_NO_TRAIL,
             Self::TrailNeedsBoth => w::EXIT_TRAIL_NEEDS_BOTH,
@@ -64,7 +72,10 @@ impl Exits {
     /// Whether there is none.
     #[must_use]
     pub const fn is_none(&self) -> bool {
-        self.stop.is_none() && self.target.is_none() && self.trail.is_none()
+        self.stop.is_none()
+            && self.target.is_none()
+            && self.trail.is_none()
+            && self.stop_gap.is_none()
     }
 
     /// Both a stop and a target.
@@ -90,6 +101,7 @@ impl Exits {
             stop: on(self.stop),
             target: on(self.target),
             trail: on(self.trail),
+            stop_gap: on(self.stop_gap),
         }
     }
 
@@ -155,6 +167,7 @@ mod tests {
             stop: read(stop),
             target: read(target),
             trail: read(trail),
+            stop_gap: None,
         }
     }
 

@@ -600,6 +600,11 @@ fn scalper(hotkeys: bool) -> Screen {
             hint: "Why you are placing it".into(),
             ..flinttrade_screens::tracking::order_note::OrderNote::default()
         },
+        stop: Some(flinttrade_screens::tracking::order_note::OrderNote {
+            label: "Stop, rupees from the fill".into(),
+            hint: "None".into(),
+            ..flinttrade_screens::tracking::order_note::OrderNote::default()
+        }),
         foot: "Every order goes through the order gate.".into(),
     }))
 }
@@ -613,6 +618,7 @@ fn the_past_shows_its_charts_cards_and_mode() {
         "24000 CE",
         "24000 PE · Not available",
         "No live price",
+        "Stop, rupees from the fill",
         "Value ₹16,852.50",
         "Lots (Lot size 75)",
         "Hotkeys off",

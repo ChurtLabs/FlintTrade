@@ -25,11 +25,11 @@ use flinttrade_core::orders::status::OrderStatus;
 
 use crate::en_in;
 use crate::engine::{
-    AccountSummary, OperatorStatus, PracticeFunds, PracticeOrder, PracticeOrders, PracticePosition,
-    PracticePositions,
+    AccountSummary, ClockSection, OperatorStatus, PracticeFunds, PracticeOrder, PracticeOrders,
+    PracticePosition, PracticePositions,
 };
 use crate::system::Tone;
-use crate::words::{self, practice as w};
+use crate::words::{self, go_live, practice as w};
 
 /// How long a reading of the session's mode counts as current.
 pub const FRESH_FOR_SECONDS: i64 = 30;
@@ -39,7 +39,7 @@ pub const FRESH_FOR_SECONDS: i64 = 30;
 const CLOCK_SLACK_SECONDS: i64 = 5;
 
 /// What the engine said about the session, and when the desk read it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModeReading {
     /// The mode the session's signed claim carries, when the engine knew it
     /// and it was one of the two codes.
@@ -51,6 +51,11 @@ pub struct ModeReading {
     /// How many broker sessions are signed in now, when the engine's
     /// account status was read with the claim.
     pub brokers_connected: Option<u32>,
+    /// How this computer's clock stands, when the engine said.
+    pub clock: Option<ClockSection>,
+    /// Whether the risk notice was accepted as it reads now, when the engine
+    /// said.
+    pub risk_notice: Option<bool>,
     /// When the desk read it.
     pub read_at: IstDateTime,
 }
@@ -78,6 +83,11 @@ impl ModeReading {
             live_unlocked: status.live_unlocked.known().copied(),
             engine_kill_switch,
             brokers_connected: brokers.map(|summary| summary.connected),
+            clock: status.clock.clone(),
+            risk_notice: status
+                .risk_notice
+                .as_ref()
+                .and_then(|section| section.known().copied()),
             read_at,
         }
     }
@@ -242,6 +252,16 @@ pub fn figures(funds: &PracticeFunds, positions: &PracticePositions) -> Vec<Figu
         pnl(w::OPEN, open),
         pnl(w::MTM, total),
     ]
+}
+
+/// What to tell the user of this computer's clock, when it went wrong since
+/// `before`, or went so wrong that new Live orders wait.
+#[must_use]
+pub fn clock_notice(before: Option<&ClockSection>, now: Option<&ClockSection>) -> Option<String> {
+    let now = now?;
+    let gap = now.gap.as_deref()?;
+    let known = before.is_some_and(|b| b.gap.is_some() && (b.holds || !now.holds));
+    (!known).then(|| go_live::clock_wrong(gap, now.holds))
 }
 
 /// The engine's own kill switch, in words, from a reading.
@@ -424,7 +444,39 @@ mod tests {
                 active: Some(false),
                 reason: None,
             },
+            clock: None,
+            risk_notice: None,
         }
+    }
+
+    fn clock(gap: Option<&str>, holds: bool) -> ClockSection {
+        ClockSection {
+            status: "ok".to_owned(),
+            gap: gap.map(str::to_owned),
+            holds,
+        }
+    }
+
+    #[test]
+    fn a_wrong_clock_is_told_once_and_again_when_it_holds_orders() {
+        let small = clock(Some("3 seconds ahead"), false);
+        let large = clock(Some("12 seconds ahead"), true);
+        let right = clock(None, false);
+        let told = clock_notice(None, Some(&small)).expect("told");
+        assert!(told.contains("3 seconds ahead") && !told.contains("still close"));
+        let held = clock_notice(Some(&small), Some(&large)).expect("told again");
+        assert!(held.contains("on hold") && held.contains("still close"));
+        for (before, now) in [
+            (Some(&small), Some(&small)),
+            (Some(&large), Some(&large)),
+            (Some(&large), Some(&small)),
+            (Some(&large), Some(&right)),
+            (Some(&right), None),
+            (None, None),
+        ] {
+            assert_eq!(clock_notice(before, now), None, "{before:?} {now:?}");
+        }
+        assert!(clock_notice(Some(&right), Some(&small)).is_some());
     }
 
     fn brokers(connected: u32) -> AccountSummary {

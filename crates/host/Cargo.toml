@@ -72,6 +72,10 @@ kiteconnect = { workspace = true }
 # already in the lock.
 tokio-tungstenite = { version = "=0.30.0", features = ["rustls-tls-webpki-roots"] }
 futures-util = { version = "=0.3.34", default-features = false, features = ["sink"] }
+# Groww's price socket: its messages, and the key it is signed in to with.
+# Both are already in the lock.
+aws-lc-rs = "=1.20.0"
+prost = { workspace = true }
 # Unpacks NSE's daily futures and options file. Deflate only.
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
 

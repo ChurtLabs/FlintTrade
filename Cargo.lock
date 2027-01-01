@@ -1830,6 +1830,7 @@ name = "flinttrade-host"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
  "base64 0.23.1",
  "bytes",
  "clap",
@@ -1862,6 +1863,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "kiteconnect",
+ "prost",
  "rayon",
  "regex",
  "reqwest",

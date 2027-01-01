@@ -124,6 +124,10 @@ pub const SQUARE_OFF_STRATEGY: &str = "SQUAREOFF";
 /// The strategy name on the closing trades of a group's own stop.
 pub const GROUP_STOP_STRATEGY: &str = "GROUPSTOP";
 
+/// What the strategy name on the closing trade of one position's own exit
+/// begins with; its number follows.
+pub const EXIT_STRATEGY: &str = "EXIT";
+
 /// The oldest tick, in seconds, the intraday square-off closes a position
 /// at; a position without a tick this fresh stays open and is tried again.
 pub const SQUARE_OFF_MARK_MAX_AGE_SECONDS: i64 = 120;

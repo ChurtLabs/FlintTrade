@@ -286,6 +286,17 @@ fn the_kill_switch_post_latches_layer_5_first_and_delete_resets_it() {
     assert_eq!(again.status, StatusCode::OK);
     assert_eq!(again.body["data"]["reason"], "Manual kill switch via API");
     assert_eq!(world.with(|w| w.emergency_runs), 1);
+    // Not automation, even with the person's own unlocked session.
+    let keyed = engine.handle(&request(
+        Method::DELETE,
+        KILL,
+        Some(&live_token()),
+        &[("X-API-Key", "k")],
+        &json!({}),
+    ));
+    assert_eq!(keyed.status, StatusCode::FORBIDDEN, "{:?}", keyed.body);
+    assert_eq!(keyed.code(), "reset_screen_only");
+    assert!(active());
     let reset = engine.handle(&request(
         Method::DELETE,
         KILL,

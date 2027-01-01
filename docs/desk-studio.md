@@ -482,7 +482,7 @@ panel is frozen by a comment in its source: fixes only.
 | Training method and format as free text | Merge | Method buttons; format `auto` | The desk offers only what Unsloth Studio takes; Unsloth Studio works the format out |
 | Decision training choice | Keep | Decision model toggle | Same choice; the desk also turns QLoRA off for it |
 | Request cancellation | Merge | Stop | Stop keeps the model so far and names the job |
-| Registered remote (Hugging Face) dataset | Later | Stays in React | The desk takes a local file first; the datasets crate (`crates/datasets`) is not wired in yet |
+| Registered remote (Hugging Face) dataset | Later | Stays in React | The desk takes a local file first |
 | Prepared request with batch and run lineage | Later | Stays in React | Lineage moves with evaluation |
 | Reconcile an exact training job | Later | Stays in React | Moves with evaluation |
 | Training job evidence reads | Later | Stays in React | Moves with evaluation |

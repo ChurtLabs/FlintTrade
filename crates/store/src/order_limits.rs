@@ -23,10 +23,12 @@
 //!   ([`GuardRecord`]), so a restart does not end a wait or a day's count.
 //! - `group_stops`: each stop set for a group of positions, and how far its
 //!   closing is ([`GroupStop`]).
+//! - `position_exits`: each stop, target and time at which one position, or a
+//!   part of it, closes ([`PositionExit`]).
 //!
 //! Anything unreadable is an error, never a default: the caller then refuses
 //! new entries. Times come from the caller. Rust owns the schema from the
-//! start (`user_version` 4), and a commit waits for the disk.
+//! start (`user_version` 5), and a commit waits for the disk.
 
 use std::fs;
 use std::io;
@@ -50,7 +52,7 @@ use crate::sqlite::{self, Durability, OpenOptions};
 pub const DB_NAME: &str = "order_limits.sqlite";
 
 /// The schema version this store writes.
-pub const USER_VERSION: i64 = 4;
+pub const USER_VERSION: i64 = 5;
 
 /// How long a statement waits for another process's lock. An order or a tick
 /// waits with it, so it is short.
@@ -105,6 +107,10 @@ CREATE TABLE IF NOT EXISTS guard_state (
     record  TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS group_stops (
+    id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    record TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS position_exits (
     id     INTEGER PRIMARY KEY AUTOINCREMENT,
     record TEXT NOT NULL
 );
@@ -191,6 +197,63 @@ pub struct GroupStop {
     /// Set once either was reached. It then closes, whatever prices do.
     pub reached: Option<GroupReached>,
     /// When none of its positions was left, in milliseconds.
+    pub finished_ms: Option<i64>,
+}
+
+/// What a position's exit reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExitReason {
+    /// Its stop-loss.
+    Stop,
+    /// Its target.
+    Target,
+    /// Its time.
+    Time,
+}
+
+/// An exit reached.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ExitReached {
+    /// What it reached.
+    pub reason: ExitReason,
+    /// The price then, when a price reached it.
+    pub price: Option<Decimal>,
+    /// When, in milliseconds.
+    pub at_ms: i64,
+}
+
+/// Where one position, or a part of it, closes by itself.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PositionExit {
+    /// The exchange.
+    pub exchange: String,
+    /// The contract.
+    pub symbol: String,
+    /// The product.
+    pub product: Product,
+    /// Whether the position was bought.
+    pub bought: bool,
+    /// The units it closes; `None` for the whole position, whatever its size
+    /// then.
+    pub units: Option<u64>,
+    /// The order it waits for, until that has filled.
+    pub entry: Option<String>,
+    /// The price at which it closes at a loss.
+    pub stop: Option<Decimal>,
+    /// The price at which it closes at a profit.
+    pub target: Option<Decimal>,
+    /// How far from the entry's own fill the stop is set, once it has one.
+    pub stop_gap: Option<Decimal>,
+    /// How far from it the target is set.
+    pub target_gap: Option<Decimal>,
+    /// When it closes whatever its price, in milliseconds.
+    pub at_ms: Option<i64>,
+    /// When it was set, in milliseconds.
+    pub set_ms: i64,
+    /// Set once any of them was reached. It then closes, whatever prices do.
+    pub reached: Option<ExitReached>,
+    /// When it was over, in milliseconds.
     pub finished_ms: Option<i64>,
 }
 
@@ -739,19 +802,7 @@ impl OrderLimitsDb {
     ///
     /// When SQLite fails or a record does not read.
     pub fn group_stops(&self) -> Result<Vec<(i64, GroupStop)>> {
-        let mut query = self
-            .connection
-            .prepare("SELECT id, record FROM group_stops ORDER BY id")?;
-        let rows = query.query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-        })?;
-        rows.map(|row| {
-            let (id, record) = row?;
-            let record = serde_json::from_str(&record)
-                .map_err(|_| OrderLimitsError::Unreadable("group stop"))?;
-            Ok((id, record))
-        })
-        .collect()
+        self.records("group_stops", "group stop")
     }
 
     /// Saves a new group's stop and answers its number, which no other gets.
@@ -760,11 +811,7 @@ impl OrderLimitsDb {
     ///
     /// When SQLite fails.
     pub fn add_group_stop(&self, stop: &GroupStop) -> Result<i64> {
-        self.connection.execute(
-            "INSERT INTO group_stops (record) VALUES (?)",
-            [group_record(stop)?],
-        )?;
-        Ok(self.connection.last_insert_rowid())
+        self.add_record("group_stops", "group stop", stop)
     }
 
     /// Saves a change to one, or removes it.
@@ -773,19 +820,90 @@ impl OrderLimitsDb {
     ///
     /// When SQLite fails.
     pub fn save_group_stop(&self, id: i64, stop: Option<&GroupStop>) -> Result<()> {
-        match stop {
-            Some(stop) => self.connection.execute(
-                "UPDATE group_stops SET record = ? WHERE id = ?",
-                rusqlite::params![group_record(stop)?, id],
+        self.save_record("group_stops", "group stop", id, stop)
+    }
+
+    /// The exits of single positions, the first set first.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails or a record does not read.
+    pub fn position_exits(&self) -> Result<Vec<(i64, PositionExit)>> {
+        self.records("position_exits", "position exit")
+    }
+
+    /// Saves a new exit and answers its number, which no other gets.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails.
+    pub fn add_position_exit(&self, exit: &PositionExit) -> Result<i64> {
+        self.add_record("position_exits", "position exit", exit)
+    }
+
+    /// Saves a change to one, or removes it.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails.
+    pub fn save_position_exit(&self, id: i64, exit: Option<&PositionExit>) -> Result<()> {
+        self.save_record("position_exits", "position exit", id, exit)
+    }
+
+    /// Every record of `table`, one of the two kept as JSON.
+    fn records<T: serde::de::DeserializeOwned>(
+        &self,
+        table: &'static str,
+        what: &'static str,
+    ) -> Result<Vec<(i64, T)>> {
+        let mut query = self
+            .connection
+            .prepare(&format!("SELECT id, record FROM {table} ORDER BY id"))?;
+        let rows = query.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.map(|row| {
+            let (id, record) = row?;
+            let record =
+                serde_json::from_str(&record).map_err(|_| OrderLimitsError::Unreadable(what))?;
+            Ok((id, record))
+        })
+        .collect()
+    }
+
+    fn add_record<T: serde::Serialize>(
+        &self,
+        table: &'static str,
+        what: &'static str,
+        record: &T,
+    ) -> Result<i64> {
+        self.connection.execute(
+            &format!("INSERT INTO {table} (record) VALUES (?)"),
+            [written(what, record)?],
+        )?;
+        Ok(self.connection.last_insert_rowid())
+    }
+
+    fn save_record<T: serde::Serialize>(
+        &self,
+        table: &'static str,
+        what: &'static str,
+        id: i64,
+        record: Option<&T>,
+    ) -> Result<()> {
+        match record {
+            Some(record) => self.connection.execute(
+                &format!("UPDATE {table} SET record = ? WHERE id = ?"),
+                rusqlite::params![written(what, record)?, id],
             )?,
             None => self
                 .connection
-                .execute("DELETE FROM group_stops WHERE id = ?", [id])?,
+                .execute(&format!("DELETE FROM {table} WHERE id = ?"), [id])?,
         };
         Ok(())
     }
 }
 
-fn group_record(stop: &GroupStop) -> Result<String> {
-    serde_json::to_string(stop).map_err(|_| OrderLimitsError::Unreadable("group stop"))
+fn written<T: serde::Serialize>(what: &'static str, record: &T) -> Result<String> {
+    serde_json::to_string(record).map_err(|_| OrderLimitsError::Unreadable(what))
 }

@@ -327,6 +327,22 @@ impl PracticeDesk {
         self.book.order(number(&order_id(body)?, ids))
     }
 
+    /// The order known outside the book as `id`.
+    #[must_use]
+    pub fn order_by_id(&self, id: &str) -> Option<&PracticeOrder> {
+        let ids = self.store.as_ref().and_then(PracticeStore::ids);
+        self.book.order(number(id, ids))
+    }
+
+    /// Whether the saved account has been read, so that an order it does not
+    /// know is not there.
+    #[must_use]
+    pub fn knows_orders(&self) -> bool {
+        self.store
+            .as_ref()
+            .is_none_or(|store| store.ids().is_some())
+    }
+
     /// Whether a market order in this contract has a price to fill at.
     #[must_use]
     pub fn has_market_price(&self, order: &OrderBody, now: IstDateTime) -> bool {
@@ -467,6 +483,24 @@ impl PracticeDesk {
         work(&mut self.store, &mut self.book, now, None, |book, _| {
             let open = |exchange: &str, symbol: &str| market.session_open(exchange, symbol, now);
             book.close_group(group, &marks, open, now)
+        })
+        .unwrap_or_default()
+    }
+
+    /// Closes `units` of one position, or all of it, under `label`
+    /// ([`PracticeBook::close_part`]).
+    pub fn close_part(
+        &mut self,
+        label: &str,
+        contract: (&str, &str, Product),
+        units: Option<u64>,
+        market: &dyn Market,
+        now: IstDateTime,
+    ) -> IntradaySquareOff {
+        let marks = self.latest_marks();
+        work(&mut self.store, &mut self.book, now, None, |book, _| {
+            let open = |exchange: &str, symbol: &str| market.session_open(exchange, symbol, now);
+            book.close_part(label, contract, units, &marks, open, now)
         })
         .unwrap_or_default()
     }

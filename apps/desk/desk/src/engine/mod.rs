@@ -342,8 +342,14 @@ impl EngineLink {
     /// Asks the engine for a session in Live, with the account's PIN, or in
     /// Practice with none. The answer's session replaces this one, which is
     /// over. When the answer is lost the desk signs out: the person signs in
-    /// again, in Practice. Only [`crate::practice::PracticeDesk`] asks.
-    pub fn step(&mut self, pin: Option<Zeroizing<Vec<u8>>>, cx: &mut Context<'_, Self>) {
+    /// again, in Practice. `signed` goes with accepting the risk notice
+    /// ([`Client::go_live`]). Only [`crate::practice::PracticeDesk`] asks.
+    pub fn step(
+        &mut self,
+        pin: Option<Zeroizing<Vec<u8>>>,
+        signed: Option<bool>,
+        cx: &mut Context<'_, Self>,
+    ) {
         let Some(reader) = self.reader().filter(|_| self.stepping.is_none()) else {
             return;
         };
@@ -353,7 +359,7 @@ impl EngineLink {
         let generation = self.generation;
         let job = cx.background_executor().spawn(async move {
             match &pin {
-                Some(pin) => reader.client.go_live(&reader.session, pin),
+                Some(pin) => reader.client.go_live(&reader.session, pin, signed),
                 None => reader.client.go_practice(&reader.session),
             }
         });

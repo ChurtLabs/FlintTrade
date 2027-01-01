@@ -30,6 +30,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use flinttrade_core::risk_notice::DATE;
 use flinttrade_store::account::{
     NewAccount, Standing, VaultPassword, keep_vault_password, vault_open,
 };
@@ -43,6 +44,7 @@ use crate::http::{Request, Response};
 use crate::jwt::{self, JwtVerifier, SecretSource, WorkspaceSecret, unix_now};
 use crate::ledger::WorkspaceLedger;
 use crate::mode_switch::screen_switch_refusal;
+use crate::risk_notice;
 
 /// One route: its method, its path, the name its rate budget is kept under
 /// (shared with the Python) and the budget, calls in seconds.
@@ -139,6 +141,7 @@ pub struct SignIn {
     secret: Arc<WorkspaceSecret>,
     verifier: JwtVerifier,
     now: Arc<dyn Fn() -> f64 + Send + Sync>,
+    asks_risk_notice: bool,
 }
 
 impl fmt::Debug for SignIn {
@@ -203,7 +206,16 @@ impl SignIn {
             ),
             secret,
             now,
+            asks_risk_notice: false,
         })
+    }
+
+    /// The same, going Live only once the risk notice was accepted. Beside
+    /// Flask its own page asks for that.
+    #[must_use]
+    pub fn asking_risk_notice(mut self) -> Self {
+        self.asks_risk_notice = true;
+        self
     }
 
     /// Whether `method` on `path` is answered here.
@@ -507,6 +519,7 @@ impl SignIn {
         let claims = self.pin_session(request)?;
         self.check_pin(request, now)?;
         self.needs_authenticator(now)?;
+        self.needs_risk_notice(request, now)?;
         self.replace_session(
             &claims,
             "live",
@@ -855,6 +868,30 @@ impl SignIn {
             "totp_required",
             "Authenticator enrolment is required before Live. Confirm a one-time code from your authenticator app, then retry.",
         )))
+    }
+
+    /// Passes once the risk notice is accepted, here or before. Accepting it
+    /// takes the date of the words that were shown and a yes or no on the
+    /// broker's undertaking.
+    fn needs_risk_notice(&self, request: &Request, now: f64) -> Result<(), Box<Response>> {
+        if !self.asks_risk_notice || risk_notice::accepted(&self.root) {
+            return Ok(());
+        }
+        let body = request.json_object();
+        let signed = body.get("undertaking_signed").and_then(Value::as_bool);
+        let Some(signed) = signed.filter(|_| text(&body, "risk_notice") == DATE) else {
+            return Err(Box::new(Response::coded(
+                StatusCode::CONFLICT,
+                "risk_notice_needed",
+                "Read and accept the risk notice before you go Live. Nothing changed.",
+            )));
+        };
+        risk_notice::accept(&self.root, now, signed).map_err(|error| {
+            Box::new(Response::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Your answer could not be saved, so Live stays off: {error}"),
+            ))
+        })
     }
 
     /// Ends the session behind `old`, then makes its replacement in `mode`:

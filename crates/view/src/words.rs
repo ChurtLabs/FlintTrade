@@ -411,6 +411,17 @@ pub mod desk {
     /// The footnote in Live.
     pub const ORDERS_FOOTNOTE_LIVE: &str = "Each press sends a LIMIT just past the best price to \
         your broker, with real money.";
+    /// The footnote in Live while a preset stop is set.
+    pub const ORDERS_FOOTNOTE_LIVE_NO_STOP: &str = "Each press sends a LIMIT just past the best \
+        price to your broker, with real money. Your preset stop works in Practice only for now, \
+        so no stop goes with these orders.";
+    /// The label of the stop that goes with every order.
+    pub const PRESET_STOP: &str = "Preset stop, in \u{20b9}";
+    /// In it while empty.
+    pub const PRESET_STOP_HINT: &str = "From the fill";
+    /// What was typed there is not an amount.
+    pub const PRESET_STOP_NOT_READ: &str = "The preset stop must be a number of rupees above 0, \
+        such as 10. Nothing was sent.";
     /// The label over an order's note.
     pub const ORDER_NOTE: &str = "Note for the decision model";
     /// In the empty note field.
@@ -1579,8 +1590,8 @@ pub mod desk {
         strategy from the strategy builder.";
     /// What the basket does.
     pub const BASKET_DETAIL: &str = "Each leg goes as its own order through the desk order \
-        gate, which in Practice sends it to the engine's Practice account. Legs you buy are \
-        sent first, and legs you sell wait until those have filled, so nothing is sold \
+        gate, which sends it to the engine's Practice account in Practice and to your broker \
+        in Live. Legs you buy are sent first, and legs you sell wait until those have filled, so nothing is sold \
         without its hedge. A leg that was not sent stays in the basket. Only the nearest \
         expiry trades. The basket \
         is kept for this run of the desk and is not saved.";
@@ -1604,6 +1615,9 @@ pub mod desk {
     /// Nobody knows whether a leg bought first was placed.
     pub const HEDGE_UNKNOWN: &str = "Nobody knows whether this leg was placed, so the legs to \
         sell were not sent. Check your orders and positions before you place them.";
+    /// Live began or ended, or another account was picked, half way.
+    pub const BASKET_MOVED: &str = "The mode or the account for orders changed meanwhile, so the \
+        legs left were not sent. They stay in the basket.";
     /// The engine refused a leg after the others went.
     pub const LEG_REFUSED_STAYS: &str = "A leg that was refused stays in the basket.";
     /// The basket's legs are on their way.
@@ -6409,7 +6423,7 @@ pub mod kept_stops {
 pub mod upkeep {
     use crate::en_in;
     use crate::upkeep::{
-        AddressState, BackupReason, ReportChoice, RestoredAccounts, UpdateOutcome,
+        AddressState, BackupReason, Erased, ReportChoice, RestoredAccounts, UpdateOutcome,
     };
     use flinttrade_core::Decimal;
 
@@ -6494,6 +6508,8 @@ pub mod upkeep {
     pub const UPDATES: &str = "Updates";
     /// The section for problem reports.
     pub const REPORTS: &str = "Problem reports";
+    /// The section that deletes it all, and its button.
+    pub const ERASE: &str = "Delete everything";
 
     // Shared.
     /// The heading when the engine is not signed in.
@@ -6761,8 +6777,11 @@ pub mod upkeep {
     /// Whether it looks by itself.
     pub const BY_ITSELF: &str = "Look once a day";
     /// Under it.
-    pub const BY_ITSELF_DETAIL: &str = "Looking only asks GitHub for the list of versions. \
-        Nothing is ever downloaded or installed until you say so.";
+    pub const BY_ITSELF_DETAIL: &str = "Looking only asks GitHub for the list of versions and, \
+        every half hour, for warnings about the version you have. Nothing is ever downloaded or \
+        installed until you say so.";
+    /// The title over a warning about the version that runs.
+    pub const SAFETY_NOTICE: &str = "A warning about this version";
     /// It waits for the desk to close.
     pub const WAITS_FOR_CLOSE: &str = "An update waits for FlintTrade to close.";
     /// How the last one ended.
@@ -6793,6 +6812,52 @@ pub mod upkeep {
     }
     /// A newer set needs a newer version.
     pub const RULES_NEED_UPDATE: &str = "A newer set is out, and needs a newer FlintTrade.";
+
+    // Delete everything.
+    /// What it does.
+    pub const ERASE_DETAIL: &str = "Deletes all that FlintTrade keeps on this computer, then \
+        closes: broker keys, your account, journal, Practice account, strategies, prices, \
+        layouts and logs. It can't be undone.";
+    /// What it does not touch at a broker.
+    pub const ERASE_BROKERS: &str = "Nothing changes at your brokers. Open positions and orders \
+        stay there, and FlintTrade no longer watches them or places their exits. Close them \
+        first if you don't want that.";
+    /// Backups in the workspace go too.
+    pub const ERASE_BACKUPS: &str = "Your backups are in FlintTrade's own folder, so they are \
+        deleted too. To keep them, copy them to another folder first.";
+    /// Over the folders that go.
+    pub const ERASE_GOES: &str = "What is deleted";
+    /// Over the folders that stay.
+    pub const ERASE_STAYS: &str = "What stays";
+    /// Under it.
+    pub const ERASE_STAYS_DETAIL: &str = "You chose these folders for backups, prices or \
+        records. Delete them yourself if you want them gone.";
+    /// The program itself.
+    pub const ERASE_APP: &str = "FlintTrade itself stays installed. Remove it as you would any \
+        other app.";
+    /// The folder column.
+    pub const ERASE_FOLDER: &str = "Folder";
+    /// The column of what is in it.
+    pub const ERASE_HOLDS: &str = "Holds";
+    /// The PIN's box.
+    pub const ERASE_PIN: &str = "Your account's PIN";
+    /// Asked before it begins.
+    pub const ERASE_SURE: &str = "All of the above is deleted for good as soon as FlintTrade \
+        closes. Nobody can bring it back.";
+    /// The last press.
+    pub const ERASE_NOW: &str = "Delete it all and close";
+    /// It waits for the desk to close.
+    pub const ERASE_WAITS: &str = "Everything is deleted once FlintTrade closes.";
+    /// What a folder holds.
+    #[must_use]
+    pub const fn erased(what: Erased) -> &'static str {
+        match what {
+            Erased::Workspace => "Keys, account and records",
+            Erased::Desk => "Layouts and look",
+            Erased::Logs => "Logs",
+            Erased::Other => "Other files",
+        }
+    }
 
     // Problem reports.
     /// What a report is.
@@ -7457,6 +7522,12 @@ pub mod overnight {
     pub const BROKER: &str = "Broker's charges to count";
     /// The money's box.
     pub const MONEY: &str = "Money for each share, in rupees";
+    /// The own part's box.
+    pub const OWN: &str = "Your own part of a share's price, in percent";
+    /// Under it.
+    pub const OWN_DETAIL: &str = "For strategies that hold overnight. At 100 you pay in full. \
+        Below it the broker lends the rest (MTF) and its interest is counted. A broker selling \
+        your shares after a large fall is not.";
     /// The start's box.
     pub const START: &str = "Start time";
     /// Under it.
@@ -7471,6 +7542,8 @@ pub mod overnight {
     pub const NEEDS_BROKER: &str = "Choose a broker, so its charges are counted.";
     /// The money does not read.
     pub const NEEDS_MONEY: &str = "Write the money as a number above zero.";
+    /// The own part does not read, or is out of range.
+    pub const NEEDS_OWN: &str = "Write your own part as a whole number from 20 to 100.";
     /// The time does not read, or is too early.
     pub const NEEDS_START: &str = "Write a time from 16:00 to 23:59, such as 18:00.";
     /// Too many shares.
@@ -9971,6 +10044,166 @@ pub mod study {
     }
 }
 
+/// Words for the window of one open position.
+pub mod position {
+    /// The window's title.
+    pub const TITLE: &str = "Position";
+    /// The button on the position's row.
+    pub const MANAGE: &str = "Manage";
+    /// The position the window was opened for is no longer open.
+    pub const GONE: &str = "This position is closed";
+    /// What to do then.
+    pub const GONE_DETAIL: &str = "Choose Manage beside an open one in Positions.";
+    /// The desk is not in Practice.
+    pub const PRACTICE_ONLY: &str = "Only in Practice for now";
+    /// What to use in Live.
+    pub const PRACTICE_ONLY_DETAIL: &str = "In Live, leave a position its stop at the broker, \
+        from Positions.";
+    /// The heading over closing some or all of it.
+    pub const CLOSE_NOW: &str = "Close some or all now";
+    /// The box for how many lots to close.
+    pub const LOTS: &str = "Lots to close";
+    /// The same for a share, or where the lot is not known.
+    pub const UNITS: &str = "Quantity to close";
+    /// Closes what the box says.
+    pub const CLOSE: &str = "Close at the market";
+    /// An order to close is on its way.
+    pub const ON_ITS_WAY: &str = "An order to close it is on its way.";
+    /// The desk can't make the order.
+    pub const NO_ORDER: &str = "To close part of it, place an order on the other side.";
+    /// The heading over the exits.
+    pub const BY_ITSELF: &str = "Close by itself";
+    /// How that works.
+    pub const HOW: &str = "FlintTrade watches the price and the time while it runs, also with \
+        every window closed. At the first one reached it closes at the market. Prices can jump, \
+        so it can close at a worse price than the stop.";
+    /// The stop's box.
+    pub const STOP: &str = "Stop-loss price";
+    /// The target's box.
+    pub const TARGET: &str = "Target price";
+    /// The time's box.
+    pub const TIME: &str = "Time, such as 15:10";
+    /// A box that may stay empty.
+    pub const NONE: &str = "None";
+    /// The quantity's box while empty.
+    pub const ALL: &str = "All";
+    /// Sets it.
+    pub const SET: &str = "Set";
+    /// Changes its prices and time.
+    pub const CHANGE: &str = "Change";
+    /// Saves them.
+    pub const SAVE: &str = "Save";
+    /// Puts the boxes away.
+    pub const NOT_NOW: &str = "Not now";
+    /// Takes it off.
+    pub const REMOVE: &str = "Take off";
+    /// Puts away one that is over.
+    pub const CLEAR: &str = "Clear";
+    /// It is on its way to the engine.
+    pub const ASKING: &str = "Saving\u{2026}";
+    /// None of the boxes has anything.
+    pub const EMPTY: &str = "Type a stop-loss, a target or a time.";
+    /// A price does not read.
+    pub const NOT_A_PRICE: &str = "Type a price above 0, such as 175.50.";
+    /// A time does not read.
+    pub const NOT_A_TIME: &str = "Type the time as hours and minutes, such as 15:10.";
+    /// Exits can't be read.
+    pub const NOT_READ: &str = "Where it closes by itself can't be read now.";
+    /// Nothing says whether a change was made.
+    pub const LOST: &str = "No answer came, so check the list before trying again.";
+    /// Refused with no reason given.
+    pub const REFUSED: &str = "FlintTrade did not take that, and nothing was changed.";
+    /// The order it came with has not filled.
+    pub const WAITING_FOR_ENTRY: &str = "Starts once its order has filled.";
+    /// No price young enough.
+    pub const WAITING: &str = "Waiting for a price.";
+    /// It was closed another way.
+    pub const ENDED: &str = "Over: the position was closed another way.";
+    /// A state this version doesn't know.
+    pub const UNKNOWN: &str = "Its state is not known. Look at Positions.";
+    /// It could not close.
+    pub const NOT_CLOSED: &str = "Could not close yet. FlintTrade goes on trying; look at \
+        Positions.";
+
+    /// The quantity has to be from 1 to what is open.
+    #[must_use]
+    pub fn not_a_quantity(most: &str) -> String {
+        format!("Type a whole number from 1 to {most}.")
+    }
+
+    /// What is held: `Bought 130 (2 lots), NRML, at ₹112.35`.
+    #[must_use]
+    pub fn held(bought: bool, units: &str, lots: Option<&str>, product: &str, at: &str) -> String {
+        let side = if bought { "Bought" } else { "Sold" };
+        let lots = lots.map_or_else(String::new, |lots| format!(" ({lots})"));
+        format!("{side} {units}{lots}, {product}, at {at}")
+    }
+
+    /// The last price: `Last price ₹118.20`.
+    #[must_use]
+    pub fn last(price: &str) -> String {
+        format!("Last price {price}")
+    }
+
+    /// When it closes: `All of it: at ₹98.00 or below, or at 15:10.`
+    #[must_use]
+    pub fn closes(units: Option<&str>, when: &[String]) -> String {
+        let what = units.unwrap_or("All of it");
+        format!("{what}: {}.", when.join(", or "))
+    }
+
+    /// A stop's price.
+    #[must_use]
+    pub fn stop_at(price: &str) -> String {
+        format!("stop-loss at {price}")
+    }
+
+    /// A target's price.
+    #[must_use]
+    pub fn target_at(price: &str) -> String {
+        format!("target at {price}")
+    }
+
+    /// A stop that far from the fill.
+    #[must_use]
+    pub fn stop_gap(points: &str) -> String {
+        format!("stop-loss {points} from the fill")
+    }
+
+    /// A target that far from the fill.
+    #[must_use]
+    pub fn target_gap(points: &str) -> String {
+        format!("target {points} from the fill")
+    }
+
+    /// A time of day, or a day and a time.
+    #[must_use]
+    pub fn time_at(at: &str) -> String {
+        format!("at {at}")
+    }
+
+    /// What was reached, as a sentence's start.
+    const fn reached(reason: crate::position_exits::ExitReason) -> &'static str {
+        match reason {
+            crate::position_exits::ExitReason::Stop => "Its stop-loss was reached",
+            crate::position_exits::ExitReason::Target => "Its target was reached",
+            crate::position_exits::ExitReason::Time => "Its time came",
+        }
+    }
+
+    /// It is being closed.
+    #[must_use]
+    pub fn closing(reason: crate::position_exits::ExitReason) -> String {
+        format!("{}. Closing now.", reached(reason))
+    }
+
+    /// It has closed.
+    #[must_use]
+    pub fn closed(reason: crate::position_exits::ExitReason) -> String {
+        format!("{}, and it closed.", reached(reason))
+    }
+}
+
 /// Words for the group stop widget.
 pub mod group_stop {
     /// The heading over the boxes for another one.
@@ -11302,6 +11535,61 @@ pub mod go_live {
     /// While Live is locked in this version.
     pub const LOCKED: &str = "Live is locked in this version of FlintTrade.";
 
+    // The risk notice, before the first Live.
+    /// Its heading, with its date.
+    #[must_use]
+    pub fn risk_notice(date: &str) -> String {
+        format!("Before you trade with real money ({date})")
+    }
+    /// Above the exchange's own words.
+    pub const UNDERTAKING: &str = "The exchange has brokers take this undertaking from everyone \
+        who trades through an API:";
+    /// The question about it.
+    pub const UNDERTAKING_ASKS: &str = "Have you signed it with your broker?";
+    /// Yes.
+    pub const SIGNED: &str = "Yes, I have signed it";
+    /// Not yet.
+    pub const NOT_SIGNED: &str = "Not yet, or I am not sure";
+    /// What the last answer means.
+    pub const NOT_SIGNED_DETAIL: &str = "Ask your broker before you trade. It can refuse orders \
+        sent through its API without this.";
+    /// Goes on to the PIN.
+    pub const NOTICE_READ: &str = "I have read this";
+    /// Above the PIN, after the notice.
+    pub const PIN_ACCEPTS: &str = "Your PIN also accepts the risk notice you just read.";
+    /// A broker FlintTrade has traded through with real money.
+    pub const TRIED: &str = "FlintTrade's orders at this broker were tried with real money.";
+    /// One it has not.
+    pub const NOT_TRIED: &str = "FlintTrade's orders at this broker were not yet tried with real \
+        money. Start with the smallest order, and check it in your broker's own app.";
+
+    // What is checked before Live.
+    /// The notice's heading on a wrong clock.
+    pub const CLOCK: &str = "This computer's clock is wrong";
+    /// How far off the clock is, and what follows from it.
+    #[must_use]
+    pub fn clock_wrong(gap: &str, holds: bool) -> String {
+        let then = if holds {
+            "New Live orders are on hold until it is right. You can still close positions."
+        } else {
+            "If it gets worse, new Live orders are put on hold."
+        };
+        format!("It is {gap}. {then} Turn on automatic time in the computer's settings.")
+    }
+    /// The broker expects this computer's address.
+    pub const ADDRESS_SAME: &str = "This computer's internet address is the one you registered \
+        with this broker.";
+    /// It expects another.
+    pub const ADDRESS_DIFFERENT: &str = "This computer's internet address is not the one you \
+        registered with this broker, so it may refuse every order, one that closes a position \
+        too. A VPN or a new connection changes it.";
+    /// None was typed in.
+    pub const ADDRESS_NOT_TOLD: &str = "Most brokers take orders only from an internet address \
+        you registered with them. Type yours in Settings, and FlintTrade compares it here.";
+    /// It could not be compared.
+    pub const ADDRESS_NOT_CHECKED: &str = "This computer's internet address could not be compared \
+        with the one you registered.";
+
     // Why a step was not made.
     /// The PIN is wrong.
     pub const WRONG_PIN: &str = "That PIN is not right. Nothing changed.";
@@ -11435,8 +11723,6 @@ pub mod live_order {
     /// Refused: no account to send it to.
     pub const NO_ACCOUNT: &str = "No signed-in account is picked for Live orders. Sign in to it \
         in Brokers, or go Live again and pick one. Nothing was sent.";
-    /// Refused: a basket in Live.
-    pub const NO_BASKET: &str = "Baskets work in Practice only for now. Nothing was sent.";
     /// Refused: a share and its future at once in Live.
     pub const NO_PAIR: &str = "Both orders at once work in Practice only. A broker can fill one \
         and not the other. Nothing was sent.";
@@ -11858,9 +12144,19 @@ pub mod ticket {
     /// One of them does not read.
     pub const EXIT_NOT_READ: &str = "Enter the stop-loss, target and trail step in rupees above \
         zero, such as 175.50.";
-    /// Practice takes none.
-    pub const EXIT_LIVE_ONLY: &str = "A stop-loss or a target goes with a Live order only. \
-        Nothing was sent.";
+    /// The exits' note in Practice, with nothing typed.
+    pub const EXITS_PRACTICE: &str = "Optional. A stop-loss, a target or both to go with this \
+        order.";
+    /// The same with one typed.
+    pub const EXITS_WATCHED: &str = "FlintTrade watches the price once this order has filled, \
+        and closes at the market when it is reached. Keep FlintTrade running. See Manage in \
+        Positions.";
+    /// A stop measured from the fill goes with no Live order.
+    pub const EXIT_GAP_IN_LIVE: &str = "The preset stop works in Practice only for now. Nothing \
+        was sent.";
+    /// A stop that follows the price goes with no Practice order.
+    pub const EXIT_TRAIL_IN_PRACTICE: &str = "A stop that follows the price isn't available in \
+        Practice. Nothing was sent.";
     /// The broker takes one.
     pub const EXIT_ONE_ONLY: &str = "This broker takes a stop-loss or a target with an order, not \
         both. Clear one of them.";
@@ -15499,6 +15795,7 @@ mod tests {
             desk::BASKET_LATER_EXPIRY,
             desk::BASKET_TOO_MANY_LOTS,
             desk::BASKET_STOPPED,
+            desk::BASKET_MOVED,
             desk::HEDGE_OPEN,
             desk::LEG_REFUSED_STAYS,
             desk::HEDGE_REFUSED,

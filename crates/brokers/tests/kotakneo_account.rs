@@ -146,6 +146,38 @@ fn a_code_and_then_the_pin_open_a_trading_session() {
 }
 
 #[test]
+fn where_the_accounts_prices_are_is_kept_when_it_is_kotaks() {
+    let place = "https://e43.kotaksecurities.com";
+    for (said, kept) in [
+        (
+            "https://sfeed.kotaksecurities.com/apifeed",
+            " wss://sfeed.kotaksecurities.com/apifeed",
+        ),
+        (
+            "wss://e43.kotaksecurities.com/realtime",
+            " wss://e43.kotaksecurities.com/realtime",
+        ),
+        ("https://kotaksecurities.com.example.net/apifeed", ""),
+        ("https://x@sfeed.kotaksecurities.com/apifeed", ""),
+        ("https://sfeed.kotaksecurities.com:8443/apifeed", ""),
+        ("not an address", ""),
+    ] {
+        let mut answer = body(&format!("\r\n\r\n{}", validated(place, "trade-token")));
+        answer["data"]["feedUrl"] = json!(said);
+        let server = stand_in(&[(200, VIEW), (200, &answer.to_string()), (200, &good(&[]))]);
+        let account = server.kotak();
+        let session = sign_in(&account, GIVEN).expect("session");
+        assert_eq!(
+            session.token.expose_secret(),
+            format!("{place} trade-sid app-key trade-token{kept}"),
+            "{said}"
+        );
+        // And the account can still be read with it.
+        assert!(account.wire(&session).is_ok());
+    }
+}
+
+#[test]
 fn a_number_with_its_country_goes_as_it_is() {
     let server = stand_in(&[(400, "{}")]);
     let mut fields = GIVEN.to_vec();

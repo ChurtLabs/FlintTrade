@@ -16,6 +16,7 @@ use flinttrade_store::workspace::DATA_FORMAT;
 use flinttrade_store::{Workspace, WorkspaceLease};
 use flinttrade_update::helper::{self, Waits};
 use flinttrade_update::machine::{Place, ThisComputer};
+use flinttrade_update::notices::SafetyNotices;
 use flinttrade_update::rules::RuleUpdates;
 use flinttrade_update::{HELPER_ARGUMENT, Settings, Stage, UpdateError, Updates};
 use http::{Method, Request, Response, StatusCode};
@@ -32,6 +33,8 @@ const VERSION: &str = include_str!("../../../VERSION");
 const SETTLED: Duration = Duration::from_secs(15);
 /// How often it is asked whether it is time to look for a new version.
 const EVERY: Duration = Duration::from_secs(30 * 60);
+/// How long after the start the safety notices are first asked for.
+const SOON: Duration = Duration::from_secs(60);
 
 /// This version, without the `v`.
 #[must_use]
@@ -43,6 +46,7 @@ pub fn version() -> &'static str {
 pub struct UpdateRoutes {
     updates: Updates,
     rules: RuleUpdates,
+    notices: SafetyNotices,
     signed_in: SignedIn,
     now: fn() -> OffsetDateTime,
 }
@@ -115,12 +119,23 @@ pub fn start_rules(workspace: &Workspace) -> RuleUpdates {
     rules
 }
 
-/// Look for a new version, and for newer rules and charges, once a day, if
-/// the user lets it.
-pub async fn keep_looking(workspace: Workspace, rules: RuleUpdates) {
+/// The safety notices for this version that `workspace` keeps.
+#[must_use]
+pub fn safety_notices(workspace: &Workspace) -> SafetyNotices {
+    SafetyNotices::open(workspace, version())
+}
+
+/// Look for a new version, and for newer rules and charges, once a day, and
+/// for safety notices every half hour, if the user lets it.
+pub async fn keep_looking(workspace: Workspace, rules: RuleUpdates, notices: SafetyNotices) {
     let updates = Updates::new(&workspace, version(), DATA_FORMAT);
+    let mut wait = SOON;
     loop {
-        tokio::time::sleep(EVERY).await;
+        tokio::time::sleep(wait).await;
+        wait = EVERY;
+        if updates.can_update() && updates.settings().look {
+            look_for_notices(&notices).await;
+        }
         if updates.is_due(OffsetDateTime::now_utc())
             && let Err(error) = updates.look().await
         {
@@ -141,14 +156,22 @@ async fn look_for_rules(rules: &RuleUpdates) {
     }
 }
 
+async fn look_for_notices(notices: &SafetyNotices) {
+    if let Err(error) = notices.look().await {
+        eprintln!("flinttrade-host: looking for safety notices: {error}");
+    }
+}
+
 impl UpdateRoutes {
-    /// The routes on `workspace`, whose rules and charges are `rules`.
+    /// The routes on `workspace`, whose rules and charges are `rules` and
+    /// whose safety notices are `notices`.
     #[must_use]
-    pub fn new(workspace: &Workspace, rules: RuleUpdates) -> Self {
+    pub fn new(workspace: &Workspace, rules: RuleUpdates, notices: SafetyNotices) -> Self {
         Self::with(
             workspace.root(),
             Updates::new(workspace, version(), DATA_FORMAT),
             rules,
+            notices,
             OffsetDateTime::now_utc,
         )
     }
@@ -160,11 +183,13 @@ impl UpdateRoutes {
         root: &Path,
         updates: Updates,
         rules: RuleUpdates,
+        notices: SafetyNotices,
         now: fn() -> OffsetDateTime,
     ) -> Self {
         Self {
             updates,
             rules,
+            notices,
             signed_in: SignedIn::new(root),
             now,
         }
@@ -198,6 +223,7 @@ impl UpdateRoutes {
                 let looked = self.updates.look().await.map(|_| ());
                 if self.updates.can_update() {
                     look_for_rules(&self.rules).await;
+                    look_for_notices(&self.notices).await;
                 }
                 looked
             }
@@ -245,6 +271,8 @@ impl UpdateRoutes {
                 "last": updates.last(),
                 // The numbers of the rule and charge tables.
                 "rules": self.rules.standing(),
+                // Warnings about this version, from its makers.
+                "safety_notices": self.notices.here(),
                 // The desk closes when this turns true.
                 "waiting_for_close": helper::job(updates.dir())
                     .is_some_and(|job| job.stage == Stage::Waiting),

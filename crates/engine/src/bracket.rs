@@ -1,11 +1,11 @@
 //! Row 28: `POST /api/v1/orders/bracket`, an entry with its stop, its target
 //! or, where the broker holds them, both.
 //!
-//! In order, as the engine's route:
+//! In Practice the engine watches the stop and the target itself
+//! ([`crate::position_exits`]). In Live, in order, as the engine's route:
 //!
 //! 1. The advanced-order guard ([`advanced_guard`]): no session is 401
-//!    `auth_required`; the retired Example claim 403 `mode_blocked`;
-//!    Practice 403 `practice_unsupported` (the book has no bracket); Live
+//!    `auth_required`; the retired Example claim 403 `mode_blocked`; Live
 //!    without the PIN unlock 403 `live_locked`; anything else 400
 //!    `mode_invalid`. A disagreeing `X-FlintTrade-Mode` header is 403 too.
 //! 2. The bracket budget (10 a second per user).
@@ -42,15 +42,15 @@ use crate::kept::{KeptOrder, Stop, WithEntry};
 use crate::live::{Check, OrderBody, live_path_locked, live_target, price_of, with_warnings};
 use crate::mode_switch::trader;
 use crate::orders::{add_day_limits, admit_live, identity, rate_identity, send, step};
-use crate::session::{ModeClaim, header_mismatch, mode_claim, session};
-use crate::{Held, Services};
+use crate::session::{Mode, ModeClaim, header_mismatch, mode_claim, order_mode, session};
+use crate::{Held, Services, position_exits};
 
 /// The price step a stop's limit is rounded to when the contract's own is not
 /// known.
 pub(crate) const STEP: Decimal = Decimal::from_parts(5, 0, 0, false, 2);
 
-/// The guard of the routes the Practice book cannot serve (brackets, named
-/// option strategies): Live with the PIN unlock only.
+/// The guard of the routes the Practice book cannot serve (named option
+/// strategies, and what a broker keeps): Live with the PIN unlock only.
 ///
 /// # Errors
 ///
@@ -78,7 +78,7 @@ pub fn advanced_guard(
         ModeClaim::Mode(crate::session::Mode::Practice) => Err(Response::coded(
             StatusCode::FORBIDDEN,
             "practice_unsupported",
-            "Advanced orders (basket, split, options-strategy, bracket) are not available in Practice mode. Use single-leg orders, which Practice supports.",
+            "Advanced orders (basket, split, options-strategy) are not available in Practice mode. Use single-leg orders, which Practice supports.",
         )),
         ModeClaim::Mode(crate::session::Mode::Live) if !session.live_unlocked() => {
             Err(Response::coded(
@@ -155,6 +155,12 @@ fn misplaced(exit: &OrderBody, from: Decimal, trail: Option<Decimal>) -> Option<
 
 /// `POST /api/v1/orders/bracket`.
 pub fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Response {
+    if matches!(
+        order_mode(services.verifier.as_ref(), request),
+        Ok((Mode::Practice, _))
+    ) {
+        return position_exits::bracket(state, services, request);
+    }
     let session = match advanced_guard(services, request) {
         Ok(session) => session,
         Err(refused) => return refused,

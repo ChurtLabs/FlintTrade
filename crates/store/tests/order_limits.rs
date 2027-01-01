@@ -8,8 +8,9 @@ use flinttrade_core::safety::daily::{Effect, Latch, State};
 use flinttrade_core::safety::limits::OrderLimits;
 use flinttrade_core::safety::overtrading::{GuardRecord, SymbolRecord};
 use flinttrade_store::order_limits::{
-    AiEnd, AiEnding, AiPermission, DB_NAME, GroupLeg, GroupReached, GroupReason, GroupStop,
-    KillPress, OrderLimitsDb, OrderLimitsError, SavedLimits, USER_VERSION, ai_account,
+    AiEnd, AiEnding, AiPermission, DB_NAME, ExitReached, ExitReason, GroupLeg, GroupReached,
+    GroupReason, GroupStop, KillPress, OrderLimitsDb, OrderLimitsError, PositionExit, SavedLimits,
+    USER_VERSION, ai_account,
 };
 use time::macros::date;
 
@@ -170,6 +171,54 @@ fn a_file_from_before_group_stops_opens() {
     drop(db);
     let db = OrderLimitsDb::open(&path).expect("open again");
     assert_eq!(db.group_stops().expect("read"), vec![]);
+}
+
+#[test]
+fn a_positions_exit_is_kept_and_its_number_is_never_used_again() {
+    let (_dir, path) = file();
+    let db = OrderLimitsDb::open(&path).expect("open");
+    let mut exit = PositionExit {
+        exchange: "NSE".to_owned(),
+        symbol: "TCS".to_owned(),
+        product: Product::Mis,
+        bought: true,
+        units: Some(5),
+        entry: Some("SB-1".to_owned()),
+        stop: None,
+        target: Some(Decimal::from(3_200)),
+        stop_gap: Some(Decimal::new(1_250, 2)),
+        target_gap: None,
+        at_ms: Some(1_000),
+        set_ms: 1,
+        reached: None,
+        finished_ms: None,
+    };
+    let id = db.add_position_exit(&exit).expect("add");
+    exit.reached = Some(ExitReached {
+        reason: ExitReason::Time,
+        price: None,
+        at_ms: 1_001,
+    });
+    db.save_position_exit(id, Some(&exit)).expect("save");
+    drop(db);
+
+    let db = OrderLimitsDb::open(&path).expect("open again");
+    assert_eq!(db.position_exits().expect("read"), vec![(id, exit.clone())]);
+    db.save_position_exit(id, None).expect("remove");
+    assert_eq!(db.position_exits().expect("read"), vec![]);
+    assert!(db.add_position_exit(&exit).expect("add") > id);
+}
+
+#[test]
+fn a_file_from_before_position_exits_opens() {
+    let (_dir, path) = file();
+    let db = OrderLimitsDb::open(&path).expect("open");
+    db.connection()
+        .execute_batch("DROP TABLE position_exits; PRAGMA user_version = 4")
+        .expect("write");
+    drop(db);
+    let db = OrderLimitsDb::open(&path).expect("open again");
+    assert_eq!(db.position_exits().expect("read"), vec![]);
 }
 
 #[test]

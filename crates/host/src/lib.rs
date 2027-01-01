@@ -28,14 +28,17 @@ pub mod arbitrage;
 pub mod automation;
 pub mod backups;
 pub mod brief;
+pub mod broker_charges;
 pub mod brokers;
 pub mod charges;
 pub mod child;
+pub mod clock_check;
 pub mod coming;
 pub mod crypto;
 pub mod daily_backup;
 mod economic_days;
 pub mod engine;
+pub mod erase;
 pub mod flow;
 pub mod history;
 pub mod holidays;
@@ -81,11 +84,13 @@ use crate::arbitrage::ArbitrageRoutes;
 use crate::automation::Automation;
 use crate::backups::BackupRoutes;
 use crate::brief::BriefRoutes;
+use crate::broker_charges::BrokerChargesRoutes;
 use crate::brokers::BrokerRoutes;
 use crate::charges::ChargeRoutes;
 use crate::coming::ComingRoutes;
 use crate::crypto::CryptoRoutes;
 use crate::engine::EngineRoutes;
+use crate::erase::EraseRoutes;
 use crate::flow::FlowRoutes;
 use crate::history::HistoryRoutes;
 use crate::journal::JournalRoutes;
@@ -122,10 +127,12 @@ pub struct Host {
     recorder: Option<RecorderRoutes>,
     brokers: Option<Arc<BrokerRoutes>>,
     updates: Option<Arc<UpdateRoutes>>,
+    erase: Option<Arc<EraseRoutes>>,
     listed: Option<ListedRoutes>,
     history: Option<HistoryRoutes>,
     daily: Option<DailyRoutes>,
     results: Option<ResultsRoutes>,
+    broker_charges: Option<BrokerChargesRoutes>,
     coming: Option<ComingRoutes>,
     scan: Option<ScanRoutes>,
     arbitrage: Option<ArbitrageRoutes>,
@@ -168,10 +175,12 @@ impl Host {
             recorder: None,
             brokers: None,
             updates: None,
+            erase: None,
             listed: None,
             history: None,
             daily: None,
             results: None,
+            broker_charges: None,
             coming: None,
             scan: None,
             arbitrage: None,
@@ -242,6 +251,13 @@ impl Host {
     #[must_use]
     pub fn upstream(&self) -> Upstream {
         self.upstream.clone()
+    }
+
+    /// Serves "Delete everything" too.
+    #[must_use]
+    pub fn with_erase(mut self, routes: EraseRoutes) -> Self {
+        self.erase = Some(Arc::new(routes));
+        self
     }
 
     /// Serves the update routes too.
@@ -350,6 +366,13 @@ impl Host {
         self
     }
 
+    /// Serves what a broker says it charged.
+    #[must_use]
+    pub fn with_broker_charges(mut self, routes: BrokerChargesRoutes) -> Self {
+        self.broker_charges = Some(routes);
+        self
+    }
+
     /// Serves what is coming: ex-days, results days and IPOs.
     #[must_use]
     pub fn with_coming(mut self, routes: ComingRoutes) -> Self {
@@ -448,6 +471,11 @@ impl Host {
         {
             return updates.handle(request, peer).await;
         }
+        if let Some(erase) = &self.erase
+            && EraseRoutes::serves(request.uri().path())
+        {
+            return erase.handle(request, peer).await;
+        }
         if let Some(charges) = &self.charges
             && ChargeRoutes::serves(request.uri().path())
         {
@@ -487,6 +515,11 @@ impl Host {
             && DailyRoutes::serves(request.method(), request.uri().path())
         {
             return daily.handle(request, peer).await;
+        }
+        if let Some(charges) = &self.broker_charges
+            && BrokerChargesRoutes::serves(request.method(), request.uri().path())
+        {
+            return charges.handle(request, peer).await;
         }
         if let Some(results) = &self.results
             && ResultsRoutes::serves(request.method(), request.uri().path())

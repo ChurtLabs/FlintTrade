@@ -26,10 +26,10 @@ use crate::snapshot::{
 use crate::sqlite;
 use crate::swap::{self, Change};
 use crate::vault::VAULT_FILE;
+use crate::workspace::WAITING_LIST;
 
-/// The files of a restore that waits, and what says that it does.
+/// The files of a restore that waits.
 const WAITING: &str = ".waiting";
-const WAITING_LIST: &str = "waiting.json";
 const LAST_RESTORE: &str = "last-restore.json";
 const WORKSPACE_JSON: &str = "workspace.json";
 /// The settings that belong with this computer's keys: they name the vault's
@@ -217,12 +217,7 @@ impl Backups {
     /// is in the answer, and in [`Backups::last_restore`].
     pub fn finish_restore(&self, lease: &WorkspaceLease) -> Result<Option<LastRestore>> {
         let here = Self::new(lease.workspace(), self.desk.clone());
-        if here
-            .own_dir()
-            .join(WAITING_LIST)
-            .symlink_metadata()
-            .is_err()
-        {
+        if !lease.workspace().restore_waits() {
             return Ok(None);
         }
         let _lock = here.lock()?;

@@ -9,7 +9,7 @@ mod support;
 
 use std::collections::{BTreeSet, HashMap};
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
@@ -75,7 +75,7 @@ use flinttrade_store::emergency_journal::{
 };
 use flinttrade_store::live_attempts::{self, LiveAttemptsDb};
 use flinttrade_store::order_limits::{self, OrderLimitsDb};
-use flinttrade_store::{AuditChain, Workspace, WorkspaceLease};
+use flinttrade_store::{AuditChain, AuditError, Workspace, WorkspaceLease};
 use futures_util::{SinkExt as _, StreamExt as _};
 use http::{HeaderMap, HeaderValue, Method, Request, Response};
 use http_body_util::BodyExt as _;
@@ -1087,7 +1087,7 @@ async fn an_account_at_a_broker_flask_does_not_know_is_listed_too() {
                "connected": true, "authenticated": true, "needs_reauth": false,
                "login_retryable": false, "latency_ms": 0, "error": "",
                "checked_at": null, "expires_at": ends, "read_only": false,
-               "exits_with_entry": false})
+               "exits_with_entry": false, "tried_with_real_money": false})
     );
     assert_eq!(
         page["data"]["summary"],
@@ -2061,9 +2061,12 @@ async fn every_live_order_that_left_is_in_the_audit_log() {
     let live = writing().await;
     let log = live.dir.path().join("audit");
     let folder = log.clone();
-    let audited = Arc::new(AuditedOrders::new(Arc::clone(&live.writer), move || {
-        Ok(AuditChain::at(&folder))
-    }));
+    let attempts = live.dir.path().join("live_attempts.sqlite");
+    let audited = Arc::new(AuditedOrders::new(
+        Arc::clone(&live.writer),
+        move || Ok(AuditChain::at(&folder)),
+        &attempts,
+    ));
     let write = |pressed: bool, f: fn(&dyn LiveOrders, &LiveWrite<'_>) -> EngineResponse| {
         let audited = Arc::clone(&audited);
         live.write(person(), pressed, move |_, write| f(&*audited, write))
@@ -2128,6 +2131,147 @@ async fn every_live_order_that_left_is_in_the_audit_log() {
     }
     assert_eq!(records[2]["orderid"], "7");
     assert_eq!(records[5]["operation"], "place");
+    live.desk.stop().await;
+}
+
+/// What the audit log at `folder` holds, oldest first.
+fn audit_records(folder: &Path) -> Vec<Value> {
+    let Ok(days) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    days.map(|entry| entry.expect("entry").path())
+        .filter(|path| path.extension().is_some_and(|kind| kind == "jsonl"))
+        .flat_map(|day| {
+            let text = std::fs::read_to_string(day).expect("text");
+            text.lines()
+                .map(|line| serde_json::from_str(line).expect("json"))
+                .collect::<Vec<Value>>()
+        })
+        .collect()
+}
+
+/// Sends an order and notes what was kept about it while it was on its way.
+struct Peeks {
+    attempts: PathBuf,
+    seen: Arc<Mutex<Vec<String>>>,
+    answer: EngineResponse,
+}
+
+impl LiveOrders for Peeks {
+    fn place(&self, _: &LiveWrite<'_>, _: &OrderBody, _: Option<Decimal>) -> EngineResponse {
+        let db = LiveAttemptsDb::open(&self.attempts).expect("open");
+        let kept = db.audit_records().expect("read");
+        *self.seen.lock().expect("seen") = kept.into_iter().map(|kept| kept.1).collect();
+        self.answer.clone()
+    }
+
+    fn modify(
+        &self,
+        _: &LiveWrite<'_>,
+        _: &OpenOrder,
+        _: &OrderBody,
+        _: Option<Decimal>,
+    ) -> EngineResponse {
+        unreachable!("only places")
+    }
+
+    fn cancel(&self, _: &LiveWrite<'_>, _: &str) -> EngineResponse {
+        unreachable!("only places")
+    }
+
+    fn cancel_all(&self, _: &LiveWrite<'_>) -> EngineResponse {
+        unreachable!("only places")
+    }
+
+    fn exit_all(&self, _: &LiveWrite<'_>) -> EngineResponse {
+        unreachable!("only places")
+    }
+
+    fn unclear(&self, _: &LiveWrite<'_>) -> EngineResponse {
+        unreachable!("only places")
+    }
+
+    fn settle(&self, _: &LiveWrite<'_>, _: &Settle) -> EngineResponse {
+        unreachable!("only places")
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_while_an_order_is_on_its_way_leaves_it_in_the_audit_log() {
+    let live = writing().await;
+    let log = live.dir.path().join("audit");
+    let attempts = live.dir.path().join("live_attempts.sqlite");
+    let chain = |folder: PathBuf| move || Ok(AuditChain::at(&folder));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let answered = EngineResponse::new(
+        http::StatusCode::OK,
+        json!({"status": "success", "order_id": "51"}),
+    );
+    let peeks = Peeks {
+        attempts: attempts.clone(),
+        seen: Arc::clone(&seen),
+        answer: answered,
+    };
+    let audited = AuditedOrders::new(peeks, chain(log.clone()), &attempts);
+    live.write(person(), false, move |_, write| {
+        audited.place(write, &call(Side::Buy, 65), Some(number("90")))
+    })
+    .await;
+    let kept = seen.lock().expect("seen").clone();
+    assert_eq!(kept.len(), 1, "kept before it went");
+    assert_eq!(audit_records(&log).len(), 1);
+    let left = || {
+        let db = LiveAttemptsDb::open(&attempts).expect("open");
+        db.audit_records().expect("read").len()
+    };
+    assert_eq!(left(), 0, "and forgotten once it was in the log");
+
+    // The same, had the app stopped there: the next start writes it.
+    LiveAttemptsDb::open(&attempts)
+        .and_then(|db| db.keep_audit_record(&kept[0]))
+        .expect("kept");
+    drop(AuditedOrders::new(
+        Arc::clone(&live.writer),
+        chain(log.clone()),
+        &attempts,
+    ));
+    let records = audit_records(&log);
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[1]["event_type"], "ORDER_OUTCOME_UNKNOWN");
+    assert_eq!(records[1]["code"], "stopped_before_answer");
+    for (field, value) in [
+        ("adapter_id", "upstox"),
+        ("account_id", "main"),
+        ("actor_id", "owner"),
+        ("operation", "place"),
+        ("symbol", CALL),
+        ("quantity", "65"),
+    ] {
+        assert_eq!(records[1][field], value, "{field}");
+    }
+    assert_eq!(left(), 0);
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_record_the_log_did_not_take_waits_for_the_next_start() {
+    let live = writing().await;
+    let attempts = live.dir.path().join("live_attempts.sqlite");
+    let full = || Err(AuditError::Io(std::io::Error::other("no space")));
+    let audited = AuditedOrders::new(Arc::clone(&live.writer), full, &attempts);
+    live.write(person(), false, move |_, write| audited.cancel(write, "7"))
+        .await;
+    let log = live.dir.path().join("audit");
+    let folder = log.clone();
+    drop(AuditedOrders::new(
+        Arc::clone(&live.writer),
+        move || Ok(AuditChain::at(&folder)),
+        &attempts,
+    ));
+    let records = audit_records(&log);
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0]["event_type"], "ORDER_CANCELLED");
+    assert_eq!(records[0]["orderid"], "7");
     live.desk.stop().await;
 }
 
@@ -2740,10 +2884,14 @@ async fn a_person_settles_an_order_with_no_answer_and_new_orders_go_again() {
     live.upstox
         .will(ORDERS_PATH, 200, &data(&json!([working(65)])));
     let log = live.dir.path().join("audit");
-    let audited = AuditedOrders::new(Arc::clone(&live.writer), {
-        let log = log.clone();
-        move || Ok(AuditChain::at(&log))
-    });
+    let audited = AuditedOrders::new(
+        Arc::clone(&live.writer),
+        {
+            let log = log.clone();
+            move || Ok(AuditChain::at(&log))
+        },
+        &live.dir.path().join("live_attempts.sqlite"),
+    );
     let said = Settle {
         id: id.as_str().expect("id").to_owned(),
         seen: vec!["7".to_owned()],

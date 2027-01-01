@@ -40,6 +40,7 @@ use flinttrade_store::notices::Category;
 use flinttrade_view::en_in;
 use flinttrade_view::engine::{KillSwitchPage, OrderLimitsPage, PracticeOrders, PracticePositions};
 use flinttrade_view::group_stops::GroupState;
+use flinttrade_view::position_exits::ExitState;
 use flinttrade_view::practice::{self, Blocked, ModeReading};
 use flinttrade_view::words::settings;
 use flinttrade_view::words::top_bar::NO_MODE;
@@ -53,6 +54,7 @@ use flinttrade_desk_core::{
     live_account::{self, LiveAccount},
     live_sheet,
     pnl_view::DayLine,
+    position_exits,
 };
 use zeroize::Zeroizing;
 
@@ -383,15 +385,22 @@ impl PracticeDesk {
     }
 
     /// Asks the engine for Live with the account's `pin`, typed by the
-    /// person in the Go Live window. Nothing happens while Live is locked,
-    /// or with no account for its orders.
-    pub fn go_live(&mut self, pin: Zeroizing<Vec<u8>>, cx: &mut Context<'_, Self>) {
+    /// person in the Go Live window, and with `signed` their acceptance of
+    /// the risk notice. Nothing happens while Live is locked, or with no
+    /// account for its orders.
+    pub fn go_live(
+        &mut self,
+        pin: Zeroizing<Vec<u8>>,
+        signed: Option<bool>,
+        cx: &mut Context<'_, Self>,
+    ) {
         if !LIVE_OPEN || self.wanted.is_some() || self.live_account().is_none() {
             return;
         }
         self.wanted = Some(Mode::Live);
         logbook::note("mode: asked for Live");
-        self.engine.update(cx, |link, cx| link.step(Some(pin), cx));
+        self.engine
+            .update(cx, |link, cx| link.step(Some(pin), signed, cx));
         cx.notify();
     }
 
@@ -643,7 +652,7 @@ impl PracticeDesk {
                 if self.wanted.is_none() {
                     self.wanted = Some(Mode::Practice);
                     logbook::note("mode: asked for Practice");
-                    self.engine.update(cx, |link, cx| link.step(None, cx));
+                    self.engine.update(cx, |link, cx| link.step(None, None, cx));
                     cx.notify();
                 }
                 Ok(())
@@ -816,6 +825,29 @@ impl PracticeDesk {
         }
     }
 
+    /// Says which positions closed by themselves, or are closing, since the
+    /// last read.
+    fn tell_exits(&self, now: &PracticeSnapshot, cx: &mut Context<'_, Self>) {
+        let before = self.book.as_ref().and_then(|book| book.exits.read());
+        let (Some(before), Some(now)) = (before, now.exits.read()) else {
+            return;
+        };
+        for exit in position_exits::news(before, now) {
+            let tone = match exit.state {
+                ExitState::Closed => Tone::Info,
+                ExitState::NotClosed => Tone::Error,
+                _ => Tone::Warning,
+            };
+            let text = position_exits::state_words(exit, 1, crate::engine::now_ist().date());
+            logbook::note("safety: a position's own exit moved on");
+            say(
+                Event::new(Category::Safety, tone, exit.symbol.as_str(), text)
+                    .link(WidgetKind::Positions),
+                cx,
+            );
+        }
+    }
+
     /// Says which crypto positions were liquidated since the last read.
     fn tell_liquidations(&self, now: &PracticeSnapshot, cx: &mut Context<'_, Self>) {
         let before = self.book.as_ref().and_then(|book| book.orders.read());
@@ -839,6 +871,18 @@ impl PracticeDesk {
                     text,
                 )
                 .link(WidgetKind::Orders),
+                cx,
+            );
+        }
+    }
+
+    /// Tells once of a clock that went wrong.
+    fn tell_clock(&self, now: &ModeReading, cx: &mut Context<'_, Self>) {
+        let before = self.reading.as_ref().and_then(|r| r.clock.as_ref());
+        if let Some(text) = practice::clock_notice(before, now.clock.as_ref()) {
+            logbook::note("safety: this computer's clock is wrong");
+            say(
+                Event::new(Category::Safety, Tone::Warning, go_live::CLOCK, text),
                 cx,
             );
         }
@@ -890,6 +934,7 @@ impl PracticeDesk {
                 this.busy = None;
                 match result {
                     Ok((reading, accounts, book, limits, kill)) => {
+                        this.tell_clock(&reading, cx);
                         this.reading = Some(reading);
                         this.accounts = accounts;
                         if let Ok(limits) = limits {
@@ -902,6 +947,7 @@ impl PracticeDesk {
                             if let Some(book) = &book {
                                 this.line.add(book);
                                 this.tell_groups(book, cx);
+                                this.tell_exits(book, cx);
                                 this.tell_liquidations(book, cx);
                             }
                             this.book = book;
@@ -925,6 +971,24 @@ impl PracticeDesk {
                 cx.notify();
             });
         }));
+    }
+}
+
+/// What decides whether a position can be closed from its row or its window
+/// now.
+pub fn closer_of<'a>(
+    practice: &'a PracticeDesk,
+    market: &'a crate::market::Market,
+    account: &'a crate::order_gate::Account,
+) -> flinttrade_desk_core::close_position::Closer<'a> {
+    flinttrade_desk_core::close_position::Closer {
+        book: market.live.book(),
+        account,
+        read_at: if practice.in_live() {
+            practice.live_book().map(|book| book.read_at)
+        } else {
+            practice.book().map(|book| book.read_at)
+        },
     }
 }
 

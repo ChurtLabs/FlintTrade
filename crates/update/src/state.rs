@@ -25,6 +25,8 @@ pub(crate) const RESULT: &str = "result.json";
 pub(crate) const STARTED: &str = "started.json";
 /// The newest rule and charge tables. Written by the running FlintTrade.
 pub(crate) const RULES: &str = "rules.json";
+/// The safety notices. Written by the running FlintTrade.
+pub(crate) const NOTICES: &str = "safety-notices.json";
 /// Held by the helper for as long as it works.
 pub(crate) const LOCK: &str = "helper.lock";
 

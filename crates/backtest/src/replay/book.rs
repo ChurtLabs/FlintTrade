@@ -67,6 +67,22 @@ impl Book {
         })
     }
 
+    /// What the units held now were bought for.
+    pub fn cost(&self, per_unit: Decimal) -> Result<Decimal, PlayError> {
+        let cost = self.running.as_ref().map_or(Decimal::ZERO, |of| of.cost);
+        cost.checked_mul(per_unit).ok_or(PlayError::Overflow)
+    }
+
+    /// Takes a cost of holding the position, which belongs to its trade.
+    pub fn carry(&mut self, cost: Decimal) -> Result<(), PlayError> {
+        if let Some(running) = &mut self.running {
+            running.charges = add(running.charges, cost)?;
+            self.charges = add(self.charges, cost)?;
+            self.cash = sub(self.cash, cost)?;
+        }
+        Ok(())
+    }
+
     /// The open trade as if what is held had been sold at `price` at `at`,
     /// without the cost of selling it.
     pub fn unfinished(

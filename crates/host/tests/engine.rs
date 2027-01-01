@@ -179,6 +179,7 @@ async fn host_with(rust_routes: bool, link: Option<Arc<dyn EngineLink>>) -> Runn
     let mut host = Host::new(None, flask_addr).with_prices(Arc::clone(&prices));
     if rust_routes {
         let wiring = Wiring {
+            clock_check: Arc::default(),
             workspace: dir.path().to_path_buf(),
             flask: Some(flask_addr),
             prices,

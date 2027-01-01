@@ -379,6 +379,10 @@ mod tests {
                 assert!(!source.contains(banned), "{name} uses {banned}");
             }
         }
+        // A position's own window hands the gate the part to close, once.
+        let position = include_str!("../position_window.rs");
+        assert_eq!(position.matches("order_gate").count(), 1);
+        assert!(position.contains("crate::order_gate::submit(order, window, cx)"));
         // The safety widget places no order; it turns the kill switch
         // through the gate.
         let safety = sources[1].1;
@@ -391,6 +395,7 @@ mod tests {
         assert_eq!(basket.matches("order_gate::send(").count(), 1);
         assert!(basket.contains("order_gate::send(leg.order, window, cx)"));
         assert!(basket.contains("basket::sells_wait("));
+        assert!(basket.contains("basket::look_again("));
         assert!(basket.contains(".orders(&tradable)"));
         for (name, source) in [sources[0]]
             .iter()

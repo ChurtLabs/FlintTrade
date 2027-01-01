@@ -327,6 +327,9 @@ async fn only_settings_that_can_run_are_kept() {
         json!({"broker": null}),
         json!({"broker": "nobody"}),
         json!({"money": "0"}),
+        json!({"own_percent": 19}),
+        json!({"own_percent": 101}),
+        json!({"own_percent": 25, "broker": "kotakneo"}),
         json!({"live": true}),
     ] {
         let (status, answer) = host.ask("PUT", "", &settings(id, &wrong)).await;
@@ -341,4 +344,8 @@ async fn only_settings_that_can_run_are_kept() {
     assert_eq!(status, 401);
     let (_, answer) = host.ask("GET", "", &json!({})).await;
     assert_eq!(answer["data"]["settings"]["on"], false);
+    assert_eq!(answer["data"]["settings"]["own_percent"], 100);
+    host.set(&settings(id, &json!({"own_percent": 25}))).await;
+    let (_, answer) = host.ask("GET", "", &json!({})).await;
+    assert_eq!(answer["data"]["settings"]["own_percent"], 25);
 }

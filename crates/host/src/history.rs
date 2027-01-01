@@ -14,7 +14,12 @@
 //!
 //! Upstox's SDK describes these calls as open to anyone and its pages show
 //! them with a token. They are sent without one; should Upstox refuse that,
-//! the answer is `history_sign_in_needed`.
+//! the answer is `history_sign_in_needed`. Those of contracts that have
+//! expired need an account; see `history/expired.rs`. A coin's come from Delta
+//! Exchange; see `history/crypto.rs`.
+
+mod crypto;
+mod expired;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -41,11 +46,14 @@ use crate::engine;
 use crate::link::decode;
 use crate::listed::{ListedBook, refuse, success};
 use crate::prices::hub::Clock;
-use crate::prices::query;
+use crate::prices::{PriceService, query};
 use crate::proxy::Body;
+use crate::upstox::Upstox;
 
 /// The candles' path.
 pub const HISTORY_PATH: &str = "/api/v1/prices/history";
+/// The path of the lists of contracts that have expired.
+pub const EXPIRED_PATH: &str = "/api/v1/prices/expired";
 /// Where Upstox answers.
 pub const UPSTOX_API: &str = "https://api.upstox.com";
 /// The source's name in the store.
@@ -74,8 +82,12 @@ const ADJUSTED_FOR: [&str; 2] = ["split", "bonus"];
 enum Fault {
     /// Upstox did not answer, or not in its shape.
     Unavailable,
+    /// What was asked for does not read.
+    Invalid,
     /// Upstox wants a signed-in user.
     SignIn,
+    /// Upstox gives it to users of its Plus plan only.
+    Plan,
     /// Upstox's limit on asks is reached.
     TooMany,
     /// No list names this future or option, so it can't be kept safely.
@@ -95,7 +107,9 @@ impl Fault {
     const fn code(self) -> (StatusCode, &'static str) {
         match self {
             Self::Unavailable => (StatusCode::BAD_GATEWAY, "history_unavailable"),
+            Self::Invalid => (StatusCode::BAD_REQUEST, "history_invalid"),
             Self::SignIn => (StatusCode::CONFLICT, "history_sign_in_needed"),
+            Self::Plan => (StatusCode::CONFLICT, "history_plan_needed"),
             Self::TooMany => (StatusCode::TOO_MANY_REQUESTS, "history_busy"),
             Self::Unlisted | Self::Unknown => (StatusCode::NOT_FOUND, "no_history"),
             Self::Store => (StatusCode::INTERNAL_SERVER_ERROR, "history_not_kept"),
@@ -122,22 +136,31 @@ struct Ask {
 impl Ask {
     fn parse(text: Option<&str>, today: Date) -> Option<Self> {
         let values = query(text)?;
-        let value = |name| decode(values.get(name)?, true);
-        let day = |name| Date::parse(&value(name)?, &Iso8601::DATE).ok();
-        let (length, most) = match value("interval")?.as_str() {
-            "1m" => (Length::Minute, MINUTE_DAYS),
-            "1d" => (Length::Day, DAILY_DAYS),
-            _ => return None,
+        let (length, from, to) = Self::days(&values)?;
+        let most = match length {
+            Length::Minute => MINUTE_DAYS,
+            Length::Day => DAILY_DAYS,
         };
-        let (from, to) = (day("from")?, day("to")?);
         let fits = from <= to && to <= today && (to - from).whole_days() < most;
         fits.then_some(())?;
         Some(Self {
-            instrument: value("instrument")?.parse().ok()?,
+            instrument: decode(values.get("instrument")?, true)?.parse().ok()?,
             length,
             from,
             to,
         })
+    }
+
+    /// The length of the candles asked for, and the first and last day.
+    fn days(values: &std::collections::BTreeMap<String, String>) -> Option<(Length, Date, Date)> {
+        let value = |name| decode(values.get(name)?, true);
+        let day = |name| Date::parse(&value(name)?, &Iso8601::DATE).ok();
+        let length = match value("interval")?.as_str() {
+            "1m" => Length::Minute,
+            "1d" => Length::Day,
+            _ => return None,
+        };
+        Some((length, day("from")?, day("to")?))
     }
 }
 
@@ -150,6 +173,10 @@ pub struct History {
     workspace: PathBuf,
     /// Opened on the first ask.
     store: Arc<std::sync::Mutex<Option<Candles>>>,
+    /// The contracts that have expired, once an account can be asked with.
+    expired: Option<expired::Expired>,
+    /// Where a coin's candles come from.
+    crypto: Option<String>,
     /// One download at a time, so two charts never ask for the same days.
     downloading: tokio::sync::Mutex<()>,
 }
@@ -183,8 +210,28 @@ impl History {
             clock,
             workspace: workspace.to_path_buf(),
             store: Arc::default(),
+            expired: None,
+            crypto: None,
             downloading: tokio::sync::Mutex::default(),
         })
+    }
+
+    /// Gives the candles of contracts that have expired too, with an Upstox
+    /// account signed in at `prices`.
+    ///
+    /// # Errors
+    ///
+    /// When the secure connection cannot be set up on this computer.
+    pub fn with_accounts(mut self, prices: Arc<PriceService>) -> anyhow::Result<Self> {
+        self.expired = Some(expired::Expired::new(Upstox::new(&self.base, prices)?));
+        Ok(self)
+    }
+
+    /// Gives coins' candles too, from Delta Exchange at `base`.
+    #[must_use]
+    pub fn with_crypto(mut self, base: &str) -> Self {
+        self.crypto = Some(base.trim_end_matches('/').to_owned());
+        self
     }
 
     /// Runs `work` on the store, off the runtime.
@@ -207,10 +254,11 @@ impl History {
         .map_err(Fault::from)
     }
 
-    async fn get(&self, path: &str) -> Result<Vec<u8>, Fault> {
+    /// The answer at `url`, asked for without a sign-in.
+    async fn ask(&self, url: &str) -> Result<Vec<u8>, Fault> {
         let request = self
             .http
-            .get(format!("{}{path}", self.base))
+            .get(url)
             .header(http::header::ACCEPT, "application/json");
         let mut response = request.send().await.map_err(|_| Fault::Unavailable)?;
         match response.status() {
@@ -241,10 +289,24 @@ impl History {
     ) -> Result<(), Fault> {
         // Taken before the ask: what finishes meanwhile was not yet final.
         let asked_at = self.clock.now();
-        let answer = self.get(path).await;
+        let answer = self.ask(&format!("{}{path}", self.base)).await;
         tokio::time::sleep(PACE).await;
+        self.keep(name, instrument, length, days, (asked_at, &answer?))
+            .await
+    }
+
+    /// Keeps the candles of `days` that Upstox answered with when asked at
+    /// `asked_at`, under `name`.
+    async fn keep(
+        &self,
+        name: &str,
+        instrument: &InstrumentId,
+        length: Length,
+        days: (Date, Date),
+        (asked_at, answer): (IstDateTime, &[u8]),
+    ) -> Result<(), Fault> {
         let Page { candles, unread } =
-            history::read(&answer?, instrument, length, days).ok_or(Fault::Unavailable)?;
+            history::read(answer, instrument, length, days).ok_or(Fault::Unavailable)?;
         if unread > 0 {
             eprintln!("flinttrade-host: price history: {unread} candles of {name} not read");
             if candles.is_empty() {
@@ -423,9 +485,18 @@ impl History {
     async fn candles(&self, ask: &Ask) -> Result<Vec<Kept>, Fault> {
         let name = self.name(&ask.instrument)?;
         self.fill(&name, ask).await?;
-        let length = ask.length;
-        let from = IstDateTime::new(ask.from, Time::MIDNIGHT);
-        let to = ask.to.next_day().ok_or(Fault::Unknown)?;
+        self.kept(name, ask.length, (ask.from, ask.to)).await
+    }
+
+    /// The finished candles kept under `name` for the days `from` to `to`.
+    async fn kept(
+        &self,
+        name: String,
+        length: Length,
+        (from, to): (Date, Date),
+    ) -> Result<Vec<Kept>, Fault> {
+        let from = IstDateTime::new(from, Time::MIDNIGHT);
+        let to = to.next_day().ok_or(Fault::Unknown)?;
         let to = IstDateTime::new(to, Time::MIDNIGHT);
         let as_of = self.clock.now();
         self.with_store(move |store| store.read(series(&name, length), (from, to), as_of))
@@ -492,12 +563,13 @@ impl HistoryRoutes {
     /// Whether `method` on `path` is answered here.
     #[must_use]
     pub fn serves(method: &Method, path: &str) -> bool {
-        method == Method::GET && path == HISTORY_PATH
+        method == Method::GET && matches!(path, HISTORY_PATH | EXPIRED_PATH)
     }
 
     /// Answers the route for a client at `peer`.
     pub async fn handle(&self, request: Request<Incoming>, peer: SocketAddr) -> Response<Body> {
         let query = request.uri().query().map(str::to_owned);
+        let listing = request.uri().path() == EXPIRED_PATH;
         let request = match engine::read(request, &peer.ip().to_string()).await {
             Ok(request) => request,
             Err(refused) => return *refused,
@@ -511,19 +583,34 @@ impl HistoryRoutes {
         .await
         .unwrap_or(false);
         engine::answer(if signed_in {
-            self.answer(query.as_deref()).await
+            self.answer(listing, query.as_deref()).await
         } else {
             refuse(StatusCode::UNAUTHORIZED, "Unauthorized")
         })
     }
 
-    async fn answer(&self, query: Option<&str>) -> Answer {
+    async fn answer(&self, listing: bool, query: Option<&str>) -> Answer {
+        let names_contract =
+            |text| crate::prices::query(text).is_some_and(|q| q.contains_key("contract"));
+        let told =
+            |told: Result<Value, Fault>| told.map_or_else(Fault::answer, |data| success(&data));
+        if listing {
+            return told(self.history.expired_list(query).await);
+        }
+        if names_contract(query) {
+            return told(self.history.of_expired(query).await);
+        }
         let today = self.history.clock.now().date();
         let Some(mut ask) = Ask::parse(query, today) else {
             return refuse(StatusCode::BAD_REQUEST, "history_invalid");
         };
         ask.instrument = self.history.book.index_by_name(ask.instrument);
-        match self.history.candles(&ask).await {
+        let candles = if ask.instrument.exchange() == Exchange::Crypto {
+            self.history.of_crypto(&ask).await
+        } else {
+            self.history.candles(&ask).await
+        };
+        match candles {
             Ok(candles) => success(&json!({
                 "instrument": ask.instrument.to_string(),
                 "adjusted_for": if is_share(&ask.instrument) { &ADJUSTED_FOR[..] } else { &[] },

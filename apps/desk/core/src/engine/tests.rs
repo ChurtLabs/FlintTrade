@@ -11,6 +11,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use flinttrade_core::Decimal;
+use flinttrade_core::risk_notice::DATE;
 use flinttrade_view::engine::{Ai, Condition, DecisionLink, Traded};
 use serde_json::Value;
 
@@ -1247,6 +1248,48 @@ fn a_group_stop_says_why_the_engine_refused_it() {
 }
 
 #[test]
+fn a_change_to_a_positions_exits_goes_once_marked_practice() {
+    use super::client::Kept;
+    use crate::position_exits::ExitChange;
+    use serde_json::json;
+
+    let refused = r#"{"status":"error","code":"position_exit_reached","message":"Not set."}"#;
+    let fake = Fake::start(vec![
+        Reply::Sized(201, r#"{"status":"success","data":{}}"#.to_owned()),
+        Reply::Sized(409, refused.to_owned()),
+        Reply::Sized(200, r#"{"status":"success","data":{"id":4}}"#.to_owned()),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let ask = |change: ExitChange| client.change_position_exit(&session, &change);
+    assert_eq!(
+        ask(ExitChange::Set(json!({"stop": "90"}))),
+        Ok(Kept::Done(()))
+    );
+    assert_eq!(
+        ask(ExitChange::Amounts(4, json!({"stop": "99"}))),
+        Ok(Kept::Refused(Some("Not set.".to_owned())))
+    );
+    assert_eq!(ask(ExitChange::Remove(4)), Ok(Kept::Done(())));
+    let (seen, _) = fake.finish();
+    let lines: Vec<&str> = seen.iter().filter_map(|r| r.lines().next()).collect();
+    assert_eq!(
+        lines,
+        [
+            "POST /api/v1/position-exits HTTP/1.1",
+            "PUT /api/v1/position-exits/4 HTTP/1.1",
+            "DELETE /api/v1/position-exits/4 HTTP/1.1",
+        ]
+    );
+    let practice = |request: &String| {
+        request
+            .to_lowercase()
+            .contains("x-flinttrade-mode: practice")
+    };
+    assert!(seen.iter().all(practice));
+}
+
+#[test]
 fn practice_reads_the_sessions_mode_and_the_practice_account_and_writes_nothing() {
     use flinttrade_core::codes::Mode;
     use flinttrade_view::practice::{self, ModeReading};
@@ -1257,6 +1300,7 @@ fn practice_reads_the_sessions_mode_and_the_practice_account_and_writes_nothing(
         recorded("practice_funds"),
         recorded("practice_positions"),
         recorded("practice_orders"),
+        Reply::Sized(404, "{}".to_owned()),
         Reply::Sized(404, "{}".to_owned()),
         recorded("operator_status_live"),
         recorded("operator_status"),
@@ -1282,8 +1326,9 @@ fn practice_reads_the_sessions_mode_and_the_practice_account_and_writes_nothing(
     let Part::Read(orders) = &snapshot.orders else {
         panic!("orders");
     };
-    // An engine that knows no groups still tells of the account.
+    // An engine that knows no groups and no exits still tells of the account.
     assert_eq!(snapshot.groups, Part::NotOpen);
+    assert_eq!(snapshot.exits, Part::NotOpen);
     assert_eq!(positions.positions.len(), 1);
     assert_eq!(orders.orders.len(), 3);
     assert_eq!(practice::mtm(&funds.funds, positions).to_string(), "840.00");
@@ -1303,7 +1348,7 @@ fn practice_reads_the_sessions_mode_and_the_practice_account_and_writes_nothing(
         Err(practice::Blocked::NoBroker)
     );
     let (seen, connections) = fake.finish();
-    assert_eq!(connections, 9);
+    assert_eq!(connections, 10);
     let lines: Vec<&str> = seen
         .iter()
         .map(|r| r.lines().next().unwrap_or_default())
@@ -1317,6 +1362,7 @@ fn practice_reads_the_sessions_mode_and_the_practice_account_and_writes_nothing(
             "GET /v1/sandbox/positions HTTP/1.1",
             "GET /v1/sandbox/orders HTTP/1.1",
             "GET /api/v1/group-stops HTTP/1.1",
+            "GET /api/v1/position-exits HTTP/1.1",
             "GET /api/v1/operator/status HTTP/1.1",
             "GET /api/v1/operator/status HTTP/1.1",
             "GET /api/v1/accounts/status HTTP/1.1",
@@ -1401,6 +1447,7 @@ fn an_unreadable_mode_never_reads_as_practice() {
         Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
         Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
         Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
+        Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
     ]);
     let client = fake.client();
     let session = recorded_session();
@@ -1421,8 +1468,9 @@ fn an_unreadable_mode_never_reads_as_practice() {
     assert_eq!(snapshot.positions, Part::NotOpen);
     assert_eq!(snapshot.orders, Part::NotOpen);
     assert_eq!(snapshot.groups, Part::NotOpen);
+    assert_eq!(snapshot.exits, Part::NotOpen);
     let (_, connections) = fake.finish();
-    assert_eq!(connections, 7);
+    assert_eq!(connections, 8);
 }
 
 #[test]
@@ -3032,6 +3080,10 @@ fn backups_updates_and_reports_are_read_and_acted_on() {
         told(404, r#"{"status":"error","message":"Not found"}"#),
         told(502, "<html>"),
         told(401, r#"{"status":"error","message":"Sign in first."}"#),
+        told(
+            401,
+            r#"{"status":"error","code":"pin_wrong","message":"Not changed. Wrong PIN."}"#,
+        ),
     ]);
     let client = fake.client();
     let session = recorded_session();
@@ -3066,6 +3118,10 @@ fn backups_updates_and_reports_are_read_and_acted_on() {
     assert_eq!(ask(Part::Backup, None), Ok(Local::NotThere));
     assert_eq!(ask(Part::Backup, None), Err(LinkError::NotRunning));
     assert_eq!(ask(Part::Backup, None), Err(LinkError::SessionEnded));
+    assert_eq!(
+        ask(Part::Erase, Some(act("start"))),
+        refused(Some("pin_wrong"), "Not changed. Wrong PIN.")
+    );
 
     let (seen, _) = fake.finish();
     assert!(seen[0].starts_with("GET /v1/reports "));
@@ -3287,26 +3343,33 @@ fn a_step_to_live_and_back_swaps_the_session_and_keeps_the_name() {
     let fake = Fake::start(vec![
         Reply::Sized(200, live.to_owned()),
         Reply::Sized(200, back.to_owned()),
+        Reply::Sized(200, live.to_owned()),
         Reply::Hang,
     ]);
     let client = fake.client();
     let mut first = Session::for_tests("first");
     first.username = Some("asha".to_owned());
-    let second = client.go_live(&first, b"4821").expect("live");
+    let second = client.go_live(&first, b"4821", None).expect("live");
     assert_eq!(second.username.as_deref(), Some("asha"));
     assert!(second.expires.is_some());
     let third = client.go_practice(&second).expect("practice");
     assert_eq!(third.username.as_deref(), Some("asha"));
+    let fourth = client
+        .go_live(&third, b"4821", Some(false))
+        .expect("live again");
     // The engine may have ended the session before the answer was lost.
     assert_eq!(
-        client.go_live(&third, b"4821").map(|_| ()),
+        client.go_live(&fourth, b"4821", None).map(|_| ()),
         Err(StepError::Lost)
     );
     let (seen, connections) = fake.finish();
-    assert_eq!(connections, 3, "nothing retried");
+    assert_eq!(connections, 4, "nothing retried");
     assert!(seen[0].starts_with("POST /v1/auth/live HTTP/1.1"));
     assert!(seen[0].contains("Bearer first"));
     assert!(seen[0].ends_with(r#"{"pin":"4821"}"#));
+    assert!(seen[2].ends_with(&format!(
+        r#"{{"pin":"4821","risk_notice":"{DATE}","undertaking_signed":false}}"#
+    )));
     assert!(seen[1].starts_with("POST /v1/auth/mode HTTP/1.1"));
     assert!(seen[1].contains("Bearer second"));
     assert!(seen[1].ends_with(r#"{"mode":"practice"}"#));
@@ -3337,7 +3400,10 @@ fn a_refused_step_says_what_to_do_next() {
     let client = fake.client();
     let session = recorded_session();
     for want in wanted {
-        assert_eq!(client.go_live(&session, b"4821").map(|_| ()), Err(want));
+        assert_eq!(
+            client.go_live(&session, b"4821", None).map(|_| ()),
+            Err(want)
+        );
     }
     fake.finish();
 }
