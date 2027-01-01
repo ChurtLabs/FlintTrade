@@ -379,10 +379,12 @@ mod tests {
                 assert!(!source.contains(banned), "{name} uses {banned}");
             }
         }
-        // A position's own window hands the gate the part to close, once.
+        // A position's own window hands the gate the part to close, once, and
+        // a move to a later expiry, once.
         let position = include_str!("../position_window.rs");
-        assert_eq!(position.matches("order_gate").count(), 1);
+        assert_eq!(position.matches("order_gate").count(), 2);
         assert!(position.contains("crate::order_gate::submit(order, window, cx)"));
+        assert!(position.contains("crate::order_gate::submit_roll(roll, done, window, cx)"));
         // The safety widget places no order; it turns the kill switch
         // through the gate.
         let safety = sources[1].1;

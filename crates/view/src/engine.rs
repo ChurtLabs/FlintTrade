@@ -369,6 +369,12 @@ pub mod route {
     /// Places a share and its own future, one bought and one sold, both or
     /// neither. Practice only: no broker takes two orders as one.
     pub const ORDER_PAIR: &str = "/api/v1/orders/pair";
+    /// Closes a future or option and opens the same one at a later expiry,
+    /// both or neither. Practice only, as [`ORDER_PAIR`].
+    pub const ORDER_ROLL: &str = "/api/v1/orders/roll";
+    /// The later expiries of a contract ([`crate::position_exits::LaterExpiries`]):
+    /// a read, and no order.
+    pub const ROLL_EXPIRIES: &str = "/api/v1/orders/roll-expiries";
     /// Cancels one order that has not filled, in Practice or at the broker,
     /// by the session's mode as [`ORDER_PLACE`] does. Needs a session.
     pub const ORDER_CANCEL: &str = "/api/v1/orders/cancel";
@@ -991,7 +997,7 @@ impl FeedContract {
 }
 
 /// `2026-12-22` both ways, for the feed instruments' expiries.
-mod iso_day {
+pub(crate) mod iso_day {
     use serde::{Deserialize, Deserializer, Serializer, de::Error as _};
 
     const FORMAT: &[time::format_description::BorrowedFormatItem<'_>] =
@@ -1253,6 +1259,10 @@ pub struct PriceInstruments {
     pub index: PriceInstrument,
     /// The nearest future on or after today.
     pub future: PriceFuture,
+    /// The futures that end after it, nearest first. Empty from an engine
+    /// that names only the nearest.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub later_futures: Vec<PriceFuture>,
     /// The nearest option expiry on or after today, and its contracts.
     pub options: PriceOptions,
 }
@@ -1264,7 +1274,7 @@ pub struct PriceInstrument {
     pub instrument: String,
 }
 
-/// The nearest future.
+/// A future.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PriceFuture {
     /// `NFO:49229`.

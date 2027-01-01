@@ -586,6 +586,31 @@ pub fn read_answer(mode: Mode, status: u16, body: &[u8]) -> Option<Answer> {
     })
 }
 
+/// A Practice position to move to a later expiry, for [`route::ORDER_ROLL`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Roll {
+    /// Its exchange.
+    pub exchange: String,
+    /// Its contract.
+    pub symbol: String,
+    /// The contract to go to.
+    pub to: String,
+    /// How many units; `None` for all of them.
+    pub units: Option<u64>,
+}
+
+impl Roll {
+    /// The body the route reads.
+    #[must_use]
+    pub fn body(&self) -> Vec<u8> {
+        let body = serde_json::json!({
+            "exchange": self.exchange, "symbol": self.symbol,
+            "to": self.to, "quantity": self.units,
+        });
+        body.to_string().into_bytes()
+    }
+}
+
 /// The body [`route::ORDER_PAIR`] reads: both orders.
 #[must_use]
 pub fn pair_body(tickets: &[Ticket; 2]) -> Vec<u8> {
@@ -594,7 +619,8 @@ pub fn pair_body(tickets: &[Ticket; 2]) -> Vec<u8> {
     serde_json::to_vec(&serde_json::json!({ "legs": legs })).unwrap_or_default()
 }
 
-/// What an answer from [`route::ORDER_PAIR`] means for each of the two.
+/// What an answer from [`route::ORDER_PAIR`] or [`route::ORDER_ROLL`] means
+/// for each of the two.
 /// `None` when it says the session has ended: nothing was placed.
 #[must_use]
 pub fn read_pair(status: u16, body: &[u8]) -> Option<[Answer; 2]> {
@@ -655,6 +681,24 @@ mod tests {
             instrument: "NFO:50110".parse().expect("id"),
             price_step: "0.05".parse().ok(),
         }
+    }
+
+    #[test]
+    fn a_roll_names_both_contracts_and_leaves_all_to_the_engine() {
+        let mut roll = Roll {
+            exchange: "NFO".to_owned(),
+            symbol: "NIFTY29DEC26FUT".to_owned(),
+            to: "NIFTY26JAN27FUT".to_owned(),
+            units: None,
+        };
+        let body = |roll: &Roll| -> serde_json::Value {
+            serde_json::from_slice(&roll.body()).expect("json")
+        };
+        let whole = serde_json::json!({"exchange": "NFO", "symbol": "NIFTY29DEC26FUT",
+            "to": "NIFTY26JAN27FUT", "quantity": null});
+        assert_eq!(body(&roll), whole);
+        roll.units = Some(75);
+        assert_eq!(body(&roll)["quantity"], 75);
     }
 
     fn json(ticket: &Ticket) -> serde_json::Value {

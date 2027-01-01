@@ -9715,6 +9715,43 @@ pub mod position {
     pub const ON_ITS_WAY: &str = "An order to close it is on its way.";
     /// The desk can't make the order.
     pub const NO_ORDER: &str = "To close part of it, place an order on the other side.";
+    /// The heading over moving it to a later expiry.
+    pub const ROLL: &str = "Roll to a later expiry";
+    /// What that does.
+    pub const ROLL_HOW: &str = "Closes this contract and opens the same one at the later expiry, \
+        both or neither, at the market. It counts as a new entry. A stop, target or time set here \
+        does not move along, so set it again on the new one.";
+    /// The box for how many lots to roll.
+    pub const ROLL_LOTS: &str = "Lots to roll";
+    /// The same where the lot is not known or is one unit.
+    pub const ROLL_UNITS: &str = "Quantity to roll";
+    /// Rolls it.
+    pub const ROLL_NOW: &str = "Roll at the market";
+    /// It is on its way.
+    pub const ROLLING: &str = "Rolling\u{2026}";
+    /// No expiry is chosen.
+    pub const CHOOSE_EXPIRY: &str = "Choose the expiry to roll to.";
+    /// None is listed.
+    pub const NO_LATER: &str = "No later expiry of this contract is in today's list.";
+    /// The expiries are being read.
+    pub const LATER_READING: &str = "Reading the later expiries\u{2026}";
+    /// They can't be read.
+    pub const LATER_NOT_READ: &str = "The later expiries can't be read now.";
+    /// Reads them again.
+    pub const TRY_AGAIN: &str = "Try again";
+    /// Both orders filled.
+    pub const ROLLED: &str = "Position rolled";
+    /// Neither was placed.
+    pub const NOT_ROLLED: &str = "Position not rolled";
+    /// No answer says which.
+    pub const ROLL_UNKNOWN: &str = "No answer to the roll";
+    /// What to do then.
+    pub const ROLL_UNKNOWN_DETAIL: &str = "Look at Positions before trying again.";
+    /// What was rolled.
+    #[must_use]
+    pub fn rolled(from: &str, to: &str) -> String {
+        format!("{from} closed and {to} opened.")
+    }
     /// The heading over the exits.
     pub const BY_ITSELF: &str = "Close by itself";
     /// How that works.

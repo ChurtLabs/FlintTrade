@@ -19,8 +19,8 @@ use flinttrade_core::orders::freeze::{ContractUnderlying, contract_underlying, u
 use flinttrade_core::orders::lots::Trader;
 use flinttrade_core::orders::nse_daily::Measures;
 use flinttrade_core::orders::symbol::parse_option_symbol;
-use flinttrade_core::practice::PlaceRequest;
 use flinttrade_core::practice::crypto::EXCHANGE as CRYPTO;
+use flinttrade_core::practice::{PlaceRequest, PracticeBook};
 use flinttrade_core::safety::SafetyConfig;
 use flinttrade_core::safety::clock;
 use flinttrade_core::safety::closed::{Net, closed_results};
@@ -48,7 +48,7 @@ use crate::order_limits::{PRACTICE_ACCOUNT, loss_steps};
 use crate::practice::{FIRST_PRICE_WAIT, MARKET_TICK_MAX_AGE_SECONDS};
 use crate::session::{Mode, Session, live_session, order_mode, session};
 use crate::{
-    Body, Held, Services, State, ai_permission, bracket, crypto, gtt, kept, loss_exit, words,
+    Body, Held, Services, State, ai_permission, bracket, crypto, gtt, kept, loss_exit, roll, words,
 };
 
 /// Every order route starts with this.
@@ -116,6 +116,9 @@ pub fn route(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
         }),
         "pair" => limited(state, services, request, |state| {
             pair(state, services, request)
+        }),
+        "roll" | "roll-expiries" => limited(state, services, request, |state| {
+            roll::route(state, services, request, rest)
         }),
         "modify" | "cancel" | "cancel-all" => limited(state, services, request, |state| {
             dispatch(state, services, request, rest)
@@ -493,7 +496,7 @@ pub fn practice_place(
     trader: Trader,
 ) -> Response {
     let ready = OrderBody::read(body)
-        .and_then(|order| practice_admit(state, services, order, trader, Decimal::ZERO));
+        .and_then(|order| practice_admit(state, services, order, trader, Beside::Nothing));
     let mut ready = match ready {
         Ok(ready) => ready,
         Err(refused) => return refused,
@@ -565,19 +568,36 @@ fn pair(state: &mut Held<'_>, services: &Services, request: &Request) -> Respons
         );
     };
     let trader = trader(request);
-    let of_leg = |leg: usize, mut refused: Response| {
-        refused.body["leg"] = Value::from(leg);
-        refused
-    };
-    let first = match practice_admit(state, services, first, trader, Decimal::ZERO) {
+    let first = match practice_admit(state, services, first, trader, Beside::Nothing) {
         Ok(first) => first,
         Err(refused) => return of_leg(0, refused),
     };
-    let second = match practice_admit(state, services, second, trader, first.blocks) {
+    let second = match practice_admit(
+        state,
+        services,
+        second,
+        trader,
+        Beside::Blocks(first.blocks),
+    ) {
         Ok(second) => second,
         Err(refused) => return of_leg(1, refused),
     };
-    let mut legs = [first, second];
+    place_both(state, services, [first, second], trader)
+}
+
+/// `refused` with the leg it is about.
+pub(crate) fn of_leg(leg: usize, mut refused: Response) -> Response {
+    refused.body["leg"] = Value::from(leg);
+    refused
+}
+
+/// Has the book take both admitted legs or neither.
+pub(crate) fn place_both(
+    state: &mut Held<'_>,
+    services: &Services,
+    mut legs: [Ready; 2],
+    trader: Trader,
+) -> Response {
     let answers = state.practice.place_pair(
         &legs,
         trader,
@@ -661,16 +681,26 @@ impl Ready {
     }
 }
 
+/// What goes with a Practice order while its limits are checked.
+#[derive(Clone, Copy)]
+pub(crate) enum Beside<'a> {
+    /// Nothing.
+    Nothing,
+    /// An order that blocks this much margin.
+    Blocks(Decimal),
+    /// An order that closes what it replaces, done first.
+    After(&'a Ready),
+}
+
 /// The checks on a Practice order: order rules, Practice's own order budget,
 /// the quantity admission, the decision model (an exit the book proves skips
-/// it), then the layers, with `beside` margin blocked for an order placed
-/// with it. The state is let go while the model is asked.
+/// it), then the layers, with what is placed `beside` it. The state is let go while the model is asked.
 pub(crate) fn practice_admit(
     state: &mut Held<'_>,
     services: &Services,
     mut order: OrderBody,
     trader: Trader,
-    beside: Decimal,
+    beside: Beside<'_>,
 ) -> Result<Ready, Response> {
     let now = services.clock.now();
     if let Some(refused) = rule_refusal(&order, "practice", now.date(), minutes_of(now)) {
@@ -814,8 +844,22 @@ pub(crate) fn practice_admit(
                 .unwrap_or_default();
         }
         blocks = state.practice.book.margin_for(&request).unwrap_or_default();
-        let used = state.practice.book.capital.used_margin + beside + blocks;
-        if let Some(refused) = practice_limits(state, services, &order, trader, used, now) {
+        let after = match beside {
+            Beside::After(first) => {
+                let market = services.market.as_ref();
+                let after = state.practice.after(first, trader, market, now);
+                Some(after.map_err(|refused| of_leg(0, refused))?)
+            }
+            Beside::Nothing | Beside::Blocks(_) => None,
+        };
+        let held = after.as_ref().unwrap_or(&state.practice.book);
+        let mut used = held.capital.used_margin + blocks;
+        if let Beside::Blocks(more) = beside {
+            used += more;
+        }
+        if let Some(refused) =
+            practice_limits(state, services, &order, trader, used, now, after.as_ref())
+        {
             return Err(refused);
         }
         warnings.one_percent = practice_move_warning(state, &order, now);
@@ -851,7 +895,8 @@ fn commodity_margin(state: &State, order: &OrderBody) -> Option<Decimal> {
 
 /// The five layers on a Practice order that is not an exit, with `used`
 /// margin blocked once it is placed. They are the ones Live runs; the book's
-/// own overtrading guard follows them.
+/// own overtrading guard follows them. `after` is the account as an order
+/// placed with it leaves it, when one is.
 fn practice_limits(
     state: &mut State,
     services: &Services,
@@ -859,6 +904,7 @@ fn practice_limits(
     trader: Trader,
     used: Decimal,
     now: IstDateTime,
+    after: Option<&PracticeBook>,
 ) -> Option<Response> {
     if let Some(refused) = journal_block(state, services, PRACTICE_ACCOUNT) {
         return Some(refused);
@@ -867,7 +913,7 @@ fn practice_limits(
         return Some(refused);
     }
     let loss = state.practice_loss(now, trader);
-    let book = &state.practice.book;
+    let book = after.unwrap_or(&state.practice.book);
     let inputs = LiveInputs {
         rupees: true,
         ltp: state.practice.ticks.fresh(
@@ -1226,7 +1272,7 @@ fn practice_modify_check(
     else {
         return Ok(None);
     };
-    match practice_limits(state, services, &order, trader, used, now) {
+    match practice_limits(state, services, &order, trader, used, now, None) {
         Some(refused) => Err(refused),
         None => Ok(Some(order)),
     }
