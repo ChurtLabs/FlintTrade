@@ -17,6 +17,7 @@
 
 pub(crate) mod ask;
 mod falls;
+mod options;
 mod python;
 mod result;
 
@@ -49,9 +50,10 @@ use serde_json::{Value, json};
 use time::{Date, Time};
 
 use self::ask::{Ask, What};
+use self::options::Options;
 use self::python::PythonBox;
 use crate::engine;
-use crate::history::History;
+use crate::history::{Chains, History};
 use crate::listed::{ListedBook, refuse, success};
 use crate::nse_days::DailyRoutes;
 use crate::proxy::Body;
@@ -360,6 +362,14 @@ struct Traded {
 
 /// Runs one test to its end.
 async fn run(shared: Arc<Shared>, test: Arc<Test>, ask: Ask) -> State {
+    // Asked first: a day that can't be tested downloads nothing.
+    let chains = match &ask.what {
+        What::Strategy(file) if file.picks_options() => match chains_of(&shared, &ask).await {
+            Ok(chains) => Some(chains),
+            Err(state) => return state,
+        },
+        _ => None,
+    };
     let prices = match candles_for(&shared.history, &test, &ask, &ask.instrument).await {
         Ok(prices) => prices,
         Err(code) => return State::Failed(code, None),
@@ -378,12 +388,15 @@ async fn run(shared: Arc<Shared>, test: Arc<Test>, ask: Ask) -> State {
                 Ok(others) => others,
                 Err(state) => return state,
             };
+            let runtime = tokio::runtime::Handle::current();
             let work = move || {
                 let What::Strategy(file) = &ask.what else {
                     return Err(State::Failed("test_failed", None));
                 };
+                let options = chains.map(|chains| Options::new(&shared, &ask, chains, runtime));
                 let step = shared.book.price_step(&ask.instrument);
-                let (result, updates) = strategy(&test, &ask, file, step, (&prices, &others))?;
+                let (result, updates) =
+                    strategy(&test, &ask, file, step, (&prices, &others), options)?;
                 let traded = Traded {
                     instrument: ask.instrument.clone(),
                     updates,
@@ -453,12 +466,24 @@ async fn others_of(
     Ok(others)
 }
 
+/// The options on what is tested.
+async fn chains_of(shared: &Shared, ask: &Ask) -> Result<Chains, State> {
+    let chains = shared.history.chains(&ask.instrument, ask.from).await;
+    chains.map_err(|(code, first)| {
+        State::Failed(
+            code,
+            first.map(|first| format!("The first day is {first}.")),
+        )
+    })
+}
+
 fn strategy(
     test: &Test,
     ask: &Ask,
     file: &StrategyFile,
     step: Option<Decimal>,
     (prices, others): (&Prices, &[Vec<Candle>]),
+    options: Option<Options<'_>>,
 ) -> Result<(Value, Vec<OrderUpdate>), State> {
     let (candles, quiet) = (&prices.candles, &prices.quiet);
     test.stage(State::Running, candles.len());
@@ -470,6 +495,9 @@ fn strategy(
         for candle in candles {
             runner.give(other, candle);
         }
+    }
+    if let Some(options) = options {
+        return options::test(test, file, runner, prices, options);
     }
     let mut rules = PlainRules::of(file, ask.lot_size, ask.money);
     // Most platforms' scripts don't say it.

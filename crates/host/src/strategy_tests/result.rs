@@ -46,10 +46,19 @@ pub fn of(updates: &[OrderUpdate], candles: &[Candle], fill: FillTime, ask: &Ask
         "trades": shown,
         "open_units": open,
         "refused": refused,
-        "comparison": ask.list.as_ref().map(|list| {
-            let found = compare(&list.trades, &ours, candles, ask.price_step);
-            compared(&found, list.still_open)
-        }),
+        "comparison": compared_with(&ours, candles, ask),
+    })
+}
+
+/// How the trades of `updates` compare with the other platform's.
+pub fn comparison(updates: &[OrderUpdate], candles: &[Candle], fill: FillTime, ask: &Ask) -> Value {
+    compared_with(&our_trades(updates, candles, fill), candles, ask)
+}
+
+fn compared_with(ours: &[ListedTrade], candles: &[Candle], ask: &Ask) -> Value {
+    ask.list.as_ref().map_or(Value::Null, |list| {
+        let found = compare(&list.trades, ours, candles, ask.price_step);
+        compared(&found, list.still_open)
     })
 }
 
@@ -88,6 +97,10 @@ pub fn add(result: &mut Value, its: &Value) {
     if let (Some(open), Some(more)) = (decimal(&result["open_units"]), decimal(&its["open_units"]))
     {
         result["open_units"] = json!(open + more);
+    }
+    for (code, more) in its["refused"].as_object().into_iter().flatten() {
+        let before = result["refused"][code].as_u64().unwrap_or(0);
+        result["refused"][code] = json!(before + more.as_u64().unwrap_or(0));
     }
     let (Some(trades), Some(more)) = (result["trades"].as_array_mut(), its["trades"].as_array())
     else {

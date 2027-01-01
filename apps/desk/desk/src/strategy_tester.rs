@@ -842,7 +842,7 @@ fn trades(trades: &[TestTrade]) -> Table {
             column(
                 w::COL_SIDE,
                 if trades.iter().any(|t| t.symbol.is_some()) {
-                    150.0
+                    230.0
                 } else {
                     60.0
                 },

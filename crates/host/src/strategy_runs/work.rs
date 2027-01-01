@@ -7,14 +7,17 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_engine::Engine;
 use flinttrade_engine::practice::MARKET_TICK_MAX_AGE_SECONDS;
 use flinttrade_strategy::file::{CandleSize, Side};
-use flinttrade_strategy::orders::{Ask, Candle, Filler as _, OrderState, OrderUpdate};
+use flinttrade_strategy::legs::{Legs, OptionContract};
+use flinttrade_strategy::orders::{
+    Account, Ask, Candle, Filler as _, OptionAsk, OrderState, OrderUpdate,
+};
 use flinttrade_strategy::plain::PlainFiller;
 use flinttrade_strategy::runner::Runner;
 use serde_json::{Value, json};
-use time::Duration;
 use time::format_description::well_known::Rfc3339;
+use time::{Date, Duration};
 
-use super::desk::PracticeAccount;
+use super::desk::{Contract, PracticeAccount};
 
 /// The lines kept of what it did.
 const KEPT_LINES: usize = 200;
@@ -37,6 +40,8 @@ pub enum End {
 #[derive(Debug, Clone, Default)]
 pub struct Shown {
     pub position: Value,
+    /// The options it holds, when it chooses its own.
+    pub legs: Vec<Value>,
     pub waiting: usize,
     pub last_candle: Option<String>,
     pub price: Option<String>,
@@ -45,10 +50,42 @@ pub struct Shown {
     pub lines: VecDeque<Value>,
 }
 
+/// Finds the option an entry asks for on a day, and where its orders go.
+pub type Choose =
+    dyn Fn(&OptionAsk, Date) -> Result<(OptionContract, PracticeAccount), String> + Send;
+
+/// What a strategy trades.
+pub enum Book {
+    /// The contract or share it was started on.
+    One(Box<PlainFiller<PracticeAccount>>),
+    /// The options its entries choose.
+    Options(Legs<PracticeAccount>, Box<Choose>),
+}
+
+impl Book {
+    fn account(&self) -> Account {
+        match self {
+            Self::One(filler) => filler.account(),
+            Self::Options(legs, _) => legs.account(),
+        }
+    }
+
+    /// What each contract's orders go through.
+    fn fillers(&mut self) -> Vec<&mut PlainFiller<PracticeAccount>> {
+        match self {
+            Self::One(filler) => vec![filler],
+            Self::Options(legs, _) => {
+                let legs = legs.legs().iter_mut();
+                legs.map(|leg| &mut leg.filler).collect()
+            }
+        }
+    }
+}
+
 /// A strategy, its account and what they have done.
 pub struct Work {
     pub runner: Runner,
-    pub filler: PlainFiller<PracticeAccount>,
+    book: Book,
     pub size: CandleSize,
     /// The days of candles its calculations start from.
     pub days_before: i64,
@@ -75,17 +112,12 @@ const fn word(side: Side) -> &'static str {
 }
 
 impl Work {
-    pub fn new(
-        runner: Runner,
-        filler: PlainFiller<PracticeAccount>,
-        days_before: i64,
-        money: Option<Decimal>,
-    ) -> Self {
+    pub fn new(runner: Runner, book: Book, days_before: i64, money: Option<Decimal>) -> Self {
         Self {
             size: runner.file().prices.candle,
             last_others: vec![None; runner.others().len()],
             runner,
-            filler,
+            book,
             days_before,
             shown: Shown::default(),
             news: Vec::new(),
@@ -135,10 +167,12 @@ impl Work {
         self.let_go(now);
         let new = candles.partition_point(|candle| Some(candle.open_time) <= self.last_candle);
         for (index, candle) in candles.iter().enumerate().skip(new) {
-            let given_up = self.filler.give_up_market_entries("no_price");
-            self.take(given_up, now);
+            for leg in 0..self.book.fillers().len() {
+                let given_up = self.filler(leg).give_up_market_entries("no_price");
+                self.take(given_up, Some(leg), now);
+            }
             let news = std::mem::take(&mut self.news);
-            let account = self.filler.account();
+            let account = self.book.account();
             let decision = self
                 .runner
                 .on_candle(candle, &account, &news)
@@ -165,8 +199,14 @@ impl Work {
                     },
                 })
                 .collect();
-            updates.extend(self.filler.submit(candle, &asked));
-            self.take(updates, now);
+            match &mut self.book {
+                Book::One(filler) => updates.extend(filler.submit(candle, &asked)),
+                Book::Options(legs, choose) => {
+                    let day = now.date();
+                    updates.extend(legs.submit(candle, &asked, &mut |ask| choose(ask, day)));
+                }
+            }
+            self.take(updates, None, now);
         }
         self.show();
         Ok(())
@@ -189,19 +229,27 @@ impl Work {
             return Err(End::Stopped("kill_switch"));
         }
         self.let_go(now);
-        let price = self.price(now);
-        if let Some(price) = price
-            && self.wait_until.is_none_or(|until| until <= now)
-        {
-            let desk = self.filler.desk();
-            desk.refusal = None;
-            let updates = self.filler.tick(price, now);
+        let waits = self.wait_until.is_some_and(|until| until > now);
+        if !waits {
+            self.wait_until = None;
+        }
+        self.shown.price = None;
+        for leg in 0..self.book.fillers().len() {
+            let Some(price) = self.price(leg, now) else {
+                continue;
+            };
+            self.shown.price = Some(price.to_string());
+            if waits {
+                continue;
+            }
+            let filler = self.filler(leg);
+            filler.desk().refusal = None;
+            let updates = filler.tick(price, now);
             let is_told = updates
                 .iter()
                 .any(|update| matches!(update.state, OrderState::Refused { .. }));
-            self.take(updates, now);
-            self.wait_until = None;
-            let desk = self.filler.desk();
+            self.take(updates, Some(leg), now);
+            let desk = self.filler(leg).desk();
             if desk.unclear {
                 return Err(End::Failed(
                     "order_unclear",
@@ -211,20 +259,43 @@ impl Work {
             }
             if !is_told && let Some((code, why)) = desk.refusal.take() {
                 self.wait_until = Some(IstDateTime::from_offset(now.as_offset() + TRY_AGAIN));
-                self.line(
-                    now,
-                    json!({"state": "not_done", "code": code, "message": why}),
-                );
+                let mut line = json!({"state": "not_done", "code": code, "message": why});
+                self.name(leg, &mut line);
+                self.line(now, line);
             }
         }
-        self.shown.price = price.map(|price| price.to_string());
+        if let Book::Options(legs, _) = &mut self.book {
+            legs.note_opening(now);
+        }
         self.show();
         Ok(())
     }
 
+    fn filler(&mut self, leg: usize) -> &mut PlainFiller<PracticeAccount> {
+        self.book.fillers().swap_remove(leg)
+    }
+
+    /// The contracts it follows besides the one it was started on.
+    pub fn options(&mut self) -> Vec<Contract> {
+        let Book::Options(legs, _) = &mut self.book else {
+            return Vec::new();
+        };
+        let legs = legs.legs().iter_mut();
+        legs.filter(|leg| !leg.filler.is_idle())
+            .map(|leg| leg.filler.desk().contract.clone())
+            .collect()
+    }
+
+    /// Says in `line` which option it is about.
+    fn name(&mut self, leg: usize, line: &mut Value) {
+        if matches!(self.book, Book::Options(..)) {
+            line["symbol"] = json!(self.filler(leg).desk().contract.symbol);
+        }
+    }
+
     /// The contract's live price, when it is new enough to trade at.
-    fn price(&mut self, now: IstDateTime) -> Option<Decimal> {
-        let desk = self.filler.desk();
+    fn price(&mut self, leg: usize, now: IstDateTime) -> Option<Decimal> {
+        let desk = self.filler(leg).desk();
         let contract = &desk.contract;
         desk.engine.with_state(|state| {
             let ticks = &state.practice.ticks;
@@ -236,20 +307,27 @@ impl Work {
     /// Forgets what the account no longer holds: the user, the kill switch,
     /// the day's end or an expiry closed it.
     pub fn let_go(&mut self, now: IstDateTime) {
-        let Some(held) = self.filler.account().position else {
+        for leg in 0..self.book.fillers().len() {
+            self.let_go_of(leg, now);
+        }
+    }
+
+    fn let_go_of(&mut self, leg: usize, now: IstDateTime) {
+        let filler = self.filler(leg);
+        let Some(held) = filler.account().position else {
             return;
         };
-        let net = Decimal::from(self.filler.desk().net());
+        let net = Decimal::from(filler.desk().net());
         let there = match held.side {
             Side::Buy => net,
             Side::Sell => -net,
         };
-        if self.filler.hold_at_most(there.max(Decimal::ZERO)) {
+        if filler.hold_at_most(there.max(Decimal::ZERO)) {
             let gone = held.units - there.max(Decimal::ZERO);
-            self.line(
-                now,
-                json!({"state": "closed_elsewhere", "units": gone.normalize().to_string()}),
-            );
+            let gone = gone.normalize().to_string();
+            let mut line = json!({"state": "closed_elsewhere", "units": gone});
+            self.name(leg, &mut line);
+            self.line(now, line);
         }
     }
 
@@ -257,11 +335,18 @@ impl Work {
     /// is still there.
     pub fn close(&mut self, now: IstDateTime) {
         self.let_go(now);
-        if self.filler.account().position.is_none() {
+        for leg in 0..self.book.fillers().len() {
+            self.close_leg(leg, now);
+        }
+    }
+
+    fn close_leg(&mut self, leg: usize, now: IstDateTime) {
+        if self.filler(leg).account().position.is_none() {
             return;
         }
-        let price = self.price(now);
-        let desk = self.filler.desk();
+        let price = self.price(leg, now);
+        let filler = self.filler(leg);
+        let desk = filler.desk();
         desk.refusal = None;
         let mut left = Some((
             "no_live_price".to_owned(),
@@ -269,41 +354,51 @@ impl Work {
         ));
         if let Some(price) = price {
             desk.closing = true;
-            let updates = self.filler.close_all(price, now);
-            self.take(updates, now);
-            let desk = self.filler.desk();
+            let updates = filler.close_all(price, now);
+            self.take(updates, Some(leg), now);
+            let desk = self.filler(leg).desk();
             desk.closing = false;
             left = desk.refusal.take();
         }
-        if self.filler.account().position.is_some()
+        if self.filler(leg).account().position.is_some()
             && let Some((code, why)) = left
         {
-            self.line(
-                now,
-                json!({"state": "not_done", "code": code, "message": why}),
-            );
+            let mut line = json!({"state": "not_done", "code": code, "message": why});
+            self.name(leg, &mut line);
+            self.line(now, line);
         }
     }
 
     /// Keeps `updates` for the rules and shows them.
-    fn take(&mut self, updates: Vec<OrderUpdate>, now: IstDateTime) {
-        let refusal = self.filler.desk().refusal.clone();
+    /// They came from the contract `leg`, when from one alone.
+    fn take(&mut self, updates: Vec<OrderUpdate>, leg: Option<usize>, now: IstDateTime) {
+        let refusal = match (&mut self.book, leg) {
+            (Book::One(filler), _) => filler.desk().refusal.clone(),
+            (Book::Options(..), Some(leg)) => self.filler(leg).desk().refusal.clone(),
+            (Book::Options(..), None) => None,
+        };
         for update in &updates {
             match &update.state {
-                OrderState::Filled(fill) => self.line(
-                    now,
-                    json!({
+                OrderState::Filled(fill) => {
+                    let mut line = json!({
                         "state": "filled",
                         "side": word(fill.side),
                         "units": fill.units.normalize().to_string(),
                         "price": fill.price.normalize().to_string(),
                         "reason": fill.reason,
-                    }),
-                ),
+                    });
+                    if let Some(leg) = leg {
+                        self.name(leg, &mut line);
+                    }
+                    self.line(now, line);
+                }
                 OrderState::Refused { code } => {
                     let mut line = json!({"state": "refused", "code": code});
                     if let Some((_, why)) = refusal.as_ref().filter(|(other, _)| other == code) {
                         line["message"] = json!(why);
+                    }
+                    if let Some(leg) = leg {
+                        self.name(leg, &mut line);
                     }
                     self.line(now, line);
                 }
@@ -328,8 +423,23 @@ impl Work {
 
     /// Brings what a reader is told up to date.
     pub fn show(&mut self) {
-        let account = self.filler.account();
-        self.shown.position = account.position.map_or(Value::Null, |held| {
+        let account = self.book.account();
+        self.shown.legs.clear();
+        let is_one = matches!(self.book, Book::One(_));
+        let position = account.position.filter(|_| is_one);
+        for leg in (0..self.book.fillers().len()).filter(|_| !is_one) {
+            let filler = self.filler(leg);
+            if let Some(held) = filler.account().position {
+                let leg = json!({
+                    "symbol": filler.desk().contract.symbol,
+                    "side": word(held.side),
+                    "units": held.units.normalize().to_string(),
+                    "average_price": held.average_price.normalize().to_string(),
+                });
+                self.shown.legs.push(leg);
+            }
+        }
+        self.shown.position = position.map_or(Value::Null, |held| {
             json!({
                 "side": word(held.side),
                 "units": held.units.normalize().to_string(),

@@ -91,6 +91,14 @@ The rules:
 - buy(...) and sell(...) open a position. The size is one of lots=, units=, \
 money= or equity_percent=. limit= and trigger= are prices to wait for. sell \
 opens a short position when nothing is held, and turns a bought one round.
+- option=call(0, \"week\") or option=put(2, \"month\") makes an entry trade an \
+option on the strategy's index or share, picked as it is sent: the number is \
+strikes out of the money (0 at the money, -1 one in), then \"week\", \
+\"next_week\", \"month\" or \"next_month\". Give each such entry an id. Every \
+entry of the strategy picks one or none does, sized by lots= or units=, and \
+limit=, trigger= and stops are then the option's own prices. leg_price(id), \
+leg_entry_price(id) and leg_units(id) read one. An option picked by premium or \
+delta, or by one fixed strike or date, is not_converted.
 - stop=, target= and trail= are distances in rupees, stop_percent= and the \
 like in percent, stop_price= and the like prices.
 - close_position(id) closes at market, with percent=, units= or lots= for a \

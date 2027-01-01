@@ -14,12 +14,12 @@ use time::Date;
 use crate::file::{CandleSize, Problem, Side, StrategyFile, SymbolRef};
 use crate::larger::Builder;
 use crate::orders::{
-    Account, Ask, Candle, ExitLevel, ExitLevels, FillReason, Filler, OrderRequest, OrderState,
-    OrderUpdate, Part, Quantity, TrailLevel,
+    Account, Ask, Candle, ExitLevel, ExitLevels, FillReason, Filler, Leg, OptionAsk, OrderRequest,
+    OrderState, OrderUpdate, Part, Quantity, TrailLevel,
 };
 use crate::program::{
-    ACCOUNT_COLUMN, Code, Do, EQUITY_COLUMN, Edit, Enter, LargerValue, MAX_ITEMS, Measure, PartOf,
-    Placed, Prepare, Program, Protect, Share, Sheet, Table, Unit, Value, place,
+    ACCOUNT_COLUMN, Code, Do, EQUITY_COLUMN, Edit, Enter, LargerValue, MAX_ITEMS, Measure, OfLeg,
+    PartOf, Placed, Prepare, Program, Protect, Share, Sheet, Table, Unit, Value, place,
 };
 use crate::series::{Bar, Engine};
 
@@ -32,6 +32,8 @@ const MAX_REQUESTS: usize = 100;
 /// Prices worked out in doubles are rounded to this many places, so
 /// 101.30000000000001 is 101.3 before anyone rounds it to a tick.
 const PRICE_PLACES: usize = 8;
+/// The furthest a strike may be from the one nearest to the price.
+const MOST_STRIKES: u32 = 100;
 
 /// What a strategy asks for on one candle.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -61,6 +63,9 @@ pub enum SkipReason {
     NoPrice,
     /// Its size needs the account's money, which was not given.
     NoEquity,
+    /// How many strikes from the price its option is was missing, or more
+    /// than any exchange lists.
+    NoStrike,
     /// As many entries are open as the strategy allows.
     TooManyOpen,
     /// The day's entries or orders are used up.
@@ -643,6 +648,16 @@ impl Runner {
         let today = candle.open_time.date();
         self.progress.entries_today += count_entries(updates, today);
         self.progress.closed_trades += count_exits(updates);
+        for (id, what, column) in &self.program.legs {
+            let leg = account.legs.iter().find(|leg| leg.id == *id);
+            let value = match (what, leg) {
+                (OfLeg::Units, None) => Some(0.0),
+                (OfLeg::Units, Some(leg)) => Some(to_f64(leg.units) * sign(leg.side)),
+                (OfLeg::EntryPrice, leg) => leg.map(|leg| to_f64(leg.average_price)),
+                (OfLeg::Price, leg) => leg.map(|leg| to_f64(leg.price)),
+            };
+            self.table.set(*column, Value::from_number(value));
+        }
         let equity = account.equity.map(to_f64);
         self.table.set(EQUITY_COLUMN, Value::from_number(equity));
         #[allow(clippy::cast_precision_loss)] // far below 2^53
@@ -685,19 +700,18 @@ impl Runner {
             _ => 0,
         };
         self.progress.trade = Some((position.opened_at, candles));
-        let sign = match position.side {
-            Side::Buy => 1.0,
-            Side::Sell => -1.0,
-        };
-        let units = to_f64(position.units) * sign;
+        let units = to_f64(position.units) * sign(position.side);
         let entry = to_f64(position.average_price);
+        let profit = if self.file.picks_options() {
+            let gain = |leg: &Leg| {
+                (to_f64(leg.price) - to_f64(leg.average_price)) * to_f64(leg.units) * sign(leg.side)
+            };
+            account.legs.iter().map(gain).sum()
+        } else {
+            (to_f64(candle.close) - entry) * units
+        };
         #[allow(clippy::cast_precision_loss)] // far below 2^53
-        let values = [
-            units,
-            entry,
-            (to_f64(candle.close) - entry) * units,
-            candles as f64,
-        ];
+        let values = [units, entry, profit, candles as f64];
         for (offset, value) in values.into_iter().enumerate() {
             self.table
                 .set(ACCOUNT_COLUMN + offset, Value::from_number(Some(value)));
@@ -887,10 +901,15 @@ impl Runner {
     }
 
     fn ask(&mut self, turn: &mut Turn<'_>, ask: Ask) {
+        self.ask_for(turn, None, ask);
+    }
+
+    fn ask_for(&mut self, turn: &mut Turn<'_>, option: Option<OptionAsk>, ask: Ask) {
         self.progress.requests += 1;
         turn.asked.requests.push(OrderRequest {
             number: self.progress.requests,
             instrument: self.instrument.clone(),
+            option,
             asked_at: turn.candle.close_time,
             ask,
         });
@@ -913,12 +932,17 @@ impl Runner {
             return Err(SkipReason::TooLate);
         }
         let open_entries = rules.open_entries;
-        let same_side = turn
-            .account
-            .position
-            .as_ref()
-            .filter(|position| position.side == entry.side)
-            .map_or(0, |position| position.entries);
+        // Each option is a position of its own.
+        let same_side = if entry.option.is_some() {
+            let legs = turn.account.legs.iter();
+            u32::from(legs.into_iter().any(|leg| leg.id == entry.id)) * open_entries
+        } else {
+            turn.account
+                .position
+                .as_ref()
+                .filter(|position| position.side == entry.side)
+                .map_or(0, |position| position.entries)
+        };
         if same_side >= open_entries {
             return Err(SkipReason::TooManyOpen);
         }
@@ -934,6 +958,20 @@ impl Runner {
                 return Err(SkipReason::TooManyToday);
             }
         }
+        let option = match &entry.option {
+            None => None,
+            Some((right, strikes, expiry)) => Some(OptionAsk {
+                right: *right,
+                strikes: self
+                    .decimal(strikes)
+                    .map(|strikes| strikes.round())
+                    .filter(|strikes| strikes.abs() <= Decimal::from(MOST_STRIKES))
+                    .and_then(|strikes| i32::try_from(strikes).ok())
+                    .ok_or(SkipReason::NoStrike)?,
+                expiry: *expiry,
+                price: turn.candle.close,
+            }),
+        };
         let price = |code: &Option<Code>| match code {
             None => Ok(None),
             Some(code) => self
@@ -964,7 +1002,7 @@ impl Runner {
             exits,
             open_entries,
         };
-        self.ask(turn, ask);
+        self.ask_for(turn, option, ask);
         Ok(())
     }
 
@@ -1270,6 +1308,13 @@ fn minute_of(moment: IstDateTime) -> u16 {
 }
 
 /// The double nearest `value`.
+const fn sign(side: Side) -> f64 {
+    match side {
+        Side::Buy => 1.0,
+        Side::Sell => -1.0,
+    }
+}
+
 fn to_f64(value: Decimal) -> f64 {
     value.to_string().parse().unwrap_or(f64::NAN)
 }

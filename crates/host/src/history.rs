@@ -20,6 +20,7 @@
 
 mod crypto;
 mod expired;
+mod options;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -49,6 +50,8 @@ use crate::prices::hub::Clock;
 use crate::prices::{PriceService, query};
 use crate::proxy::Body;
 use crate::upstox::Upstox;
+
+pub(crate) use self::options::{Chains, order_code};
 
 /// The candles' path.
 pub const HISTORY_PATH: &str = "/api/v1/prices/history";
@@ -453,6 +456,16 @@ impl History {
         days: (Date, Date),
     ) -> Result<(flinttrade_lab::History, IstDateTime), &'static str> {
         let name = self.name(instrument).map_err(|fault| fault.code().1)?;
+        self.seen(name, interval, days).await
+    }
+
+    /// The same of what is kept under `name`.
+    async fn seen(
+        &self,
+        name: String,
+        interval: BarInterval,
+        days: (Date, Date),
+    ) -> Result<(flinttrade_lab::History, IstDateTime), &'static str> {
         let as_of = self.clock.now();
         let read = move |store: &mut Candles| {
             let ask = flinttrade_lab::Ask {

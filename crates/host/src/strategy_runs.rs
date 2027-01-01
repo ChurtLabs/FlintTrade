@@ -33,6 +33,7 @@ use flinttrade_engine::{Engine, Response as Answer};
 use flinttrade_feed::history::Length;
 use flinttrade_feed::model::InstrumentId;
 use flinttrade_strategy::file::{CandleSize, FillTime, Holding};
+use flinttrade_strategy::legs::Legs;
 use flinttrade_strategy::orders::Candle;
 use flinttrade_strategy::plain::{PlainFiller, PlainRules};
 use flinttrade_strategy::{Runner, StrategyFile, candles_of};
@@ -43,9 +44,9 @@ use serde_json::{Value, json};
 use time::{Date, Duration};
 
 use self::desk::{Contract, PracticeAccount};
-use self::work::{End, Shown, Work, text};
+use self::work::{Book, End, Shown, Work, text};
 use crate::engine;
-use crate::history::History;
+use crate::history::{History, order_code};
 use crate::listed::{refuse, success};
 use crate::prices::hub::Clock;
 use crate::proxy::Body;
@@ -99,6 +100,8 @@ struct Run {
     instrument: InstrumentId,
     /// The others its rules read, in the runner's order.
     others: Vec<InstrumentId>,
+    /// Whether it trades options on its instrument, which it chooses itself.
+    chooses: bool,
     /// Nothing is sent once this is set.
     stop: Arc<AtomicBool>,
     state: Mutex<State>,
@@ -181,6 +184,9 @@ impl Run {
         shown["problem"] = json!(problem);
         let work = lock(&self.shown);
         shown["position"] = work.position.clone();
+        if self.chooses {
+            shown["legs"] = json!(work.legs);
+        }
         shown["waiting_entries"] = json!(work.waiting);
         shown["last_candle"] = json!(work.last_candle);
         shown["price"] = json!(work.price);
@@ -378,25 +384,42 @@ impl StrategyRuns {
             product,
         };
         let mut contract = contract(String::new(), Product::Mis);
+        // An option is never held as delivery.
+        let chooses = file.picks_options();
         contract.product = match &asked.product {
             Some(code) => Product::from_code(&code.trim().to_uppercase())
                 .map_err(|_| wrong("run_invalid", "The product is not known."))?,
             None => match file.prices.holding {
                 Holding::Intraday => Product::Mis,
-                Holding::Overnight if matches!(&*contract.exchange, "NSE" | "BSE") => Product::Cnc,
+                Holding::Overnight if !chooses && matches!(&*contract.exchange, "NSE" | "BSE") => {
+                    Product::Cnc
+                }
                 Holding::Overnight => Product::Nrml,
             },
         };
+        if chooses && contract.product == Product::Cnc {
+            return Err(wrong("run_invalid", "An option can't be held as delivery."));
+        }
         let conflict = |code: &str| Box::new(refuse(StatusCode::CONFLICT, code));
         let engine = &shared.engine;
         if engine.with_state(|state| state.kill.switch.is_active()) {
             return Err(conflict("kill_switch_active"));
         }
         let unknown = || Box::new(refuse(StatusCode::NOT_FOUND, "contract_unknown"));
-        let (instrument, lot) = engine
-            .watch_contract(&contract.exchange, &contract.symbol)
-            .map_err(|_| conflict("prices_unavailable"))?
-            .ok_or_else(unknown)?;
+        let (instrument, lot) = if chooses {
+            let book = shared.history.book();
+            let spot = book.named(&contract.exchange, &contract.symbol);
+            let spot = spot.ok_or_else(unknown)?;
+            if book.coming_expiries(&spot, now.date()).is_none() {
+                return Err(conflict("no_options"));
+            }
+            (spot.to_string(), 1)
+        } else {
+            engine
+                .watch_contract(&contract.exchange, &contract.symbol)
+                .map_err(|_| conflict("prices_unavailable"))?
+                .ok_or_else(unknown)?
+        };
         let id: InstrumentId = instrument.parse().map_err(|_| unknown())?;
         contract.instrument = instrument;
         let mut others = Vec::new();
@@ -447,6 +470,7 @@ impl StrategyRuns {
             size: file.prices.candle,
             instrument: id,
             others,
+            chooses,
             stop,
             state: Mutex::new(State::Preparing),
             shown: Mutex::default(),
@@ -498,18 +522,53 @@ impl StrategyRuns {
         rules.tick = engine
             .price_step(&contract.exchange, &contract.symbol)
             .or(rules.tick);
-        let account = PracticeAccount {
-            engine: Arc::clone(engine),
-            contract: contract.clone(),
-            name: file.name.clone(),
-            note: None,
-            stopped: Arc::clone(stop),
-            closing: false,
-            refusal: None,
-            unclear: false,
+        let book = if file.picks_options() {
+            let choose = self.choose(instrument.clone(), contract.product, &file.name, stop);
+            Book::Options(Legs::new(rules), choose)
+        } else {
+            let account = PracticeAccount::new(engine, contract.clone(), &file.name, stop);
+            Book::One(Box::new(PlainFiller::through(rules, account)))
         };
-        let filler = PlainFiller::through(rules, account);
-        Ok(Work::new(runner, filler, days_before(file), money))
+        Ok(Work::new(runner, book, days_before(file), money))
+    }
+
+    /// Finds options on `spot` among those that trade, and asks for their
+    /// live prices.
+    fn choose(
+        &self,
+        spot: InstrumentId,
+        product: Product,
+        name: &str,
+        stop: &Arc<AtomicBool>,
+    ) -> Box<work::Choose> {
+        let engine = Arc::clone(&self.0.engine);
+        let history = Arc::clone(&self.0.history);
+        let (name, stop) = (name.to_owned(), Arc::clone(stop));
+        Box::new(move |asked, today| {
+            let book = history.book();
+            let expiries = book.coming_expiries(&spot, today).unwrap_or_default();
+            let expiry = asked.expiry.on(today, &expiries);
+            let trading = expiry.and_then(|expiry| book.options_trading(&spot, expiry, today));
+            let trading = trading.into_iter().flatten().map(|one| one.contract);
+            let trading: Vec<_> = trading.filter(|one| one.right == asked.right).collect();
+            let strikes: Vec<_> = trading.iter().map(|one| one.strike).collect();
+            let strike = asked.strike(&strikes);
+            let found = trading.into_iter().find(|one| Some(one.strike) == strike);
+            let found = found.and_then(|option| Some((order_code(&option)?, option)));
+            let ((exchange, symbol), option) = found.ok_or("no_such_option")?;
+            let (instrument, _) = engine
+                .watch_contract(&exchange, &symbol)
+                .map_err(|_| "no_price")?
+                .ok_or("no_such_option")?;
+            let contract = Contract {
+                exchange,
+                symbol,
+                instrument,
+                product,
+            };
+            let account = PracticeAccount::new(&engine, contract, &name, &stop);
+            Ok((option, account))
+        })
     }
 }
 
@@ -523,7 +582,12 @@ fn warnings(engine: &Engine, file: &StrategyFile, contract: &Contract) -> Vec<Va
     if contract.product == Product::Cnc && file.can_sell_first() {
         found.push(json!({ "code": "no_short_in_delivery" }));
     }
-    let held = desk::net(engine, contract);
+    // Which options it will trade is not known yet.
+    let held = if file.picks_options() {
+        0
+    } else {
+        desk::net(engine, contract)
+    };
     if held != 0 {
         found.push(json!({
             "code": "position_held",
@@ -734,7 +798,9 @@ async fn work_on(parts: Parts, run: Arc<Run>) {
         if tokio::task::spawn_blocking(step).await.is_err() {
             run.end(End::Failed("run_failed", "It broke off.".to_owned()));
         }
-        if lock(&run.shown).price.is_some() {
+        // With no option open there is no price to go by.
+        let is_open = || run.chooses && parts.engine.session_open("NFO", "", now);
+        if lock(&run.shown).price.is_some() || is_open() {
             if later(looks.last_price, QUIET) < now {
                 looks.next = now;
             }
@@ -759,10 +825,21 @@ async fn ask(
     let (engine, watched) = (Arc::clone(&parts.engine), Arc::clone(&run));
     let watch = tokio::task::spawn_blocking(move || {
         let last = lock(&watched.work).last_candle();
-        let Contract {
+        let mut follows = vec![watched.contract.clone()];
+        if watched.chooses {
+            follows = lock(&watched.work).options();
+        }
+        let mut told = Ok(Some(()));
+        for Contract {
             exchange, symbol, ..
-        } = &watched.contract;
-        (last, engine.watch_contract(exchange, symbol))
+        } in &follows
+        {
+            match engine.watch_contract(exchange, symbol) {
+                Ok(Some(_)) => {}
+                other => told = other.map(|_| None),
+            }
+        }
+        (last, told)
     });
     let Ok((last, watching)) = watch.await else {
         return (now, Err("history_unavailable"), None);

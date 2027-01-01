@@ -41,7 +41,7 @@ const DAILY_PART: i64 = 365;
 
 /// What a contract is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Kind {
+pub(super) enum Kind {
     Future,
     Option { strike: Decimal, put: bool },
 }
@@ -62,8 +62,8 @@ impl Kind {
 /// What a future or option is on, as `NFO:NIFTY`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Underlying {
-    venue: &'static str,
-    symbol: String,
+    pub(super) venue: &'static str,
+    pub(super) symbol: String,
 }
 
 impl Underlying {
@@ -103,14 +103,14 @@ impl std::fmt::Display for Underlying {
 /// An expired contract, by what it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Contract {
-    on: Underlying,
-    expiry: Date,
-    kind: Kind,
+    pub(super) on: Underlying,
+    pub(super) expiry: Date,
+    pub(super) kind: Kind,
 }
 
 impl Contract {
     /// Reads the name [`ListedBook::lasting_name`] gives one.
-    fn read(text: &str) -> Option<Self> {
+    pub(super) fn read(text: &str) -> Option<Self> {
         let mut parts = text.split(':');
         let on = Underlying::read(parts.next()?, parts.next()?)?;
         let expiry = Date::parse(parts.next()?, &Iso8601::DATE).ok()?;
@@ -156,11 +156,11 @@ impl std::fmt::Display for Contract {
 
 /// One contract as Upstox lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Known {
-    kind: Kind,
+pub(super) struct Known {
+    pub(super) kind: Kind,
     /// Upstox's key, ready for a path.
     key: String,
-    lot_size: u32,
+    pub(super) lot_size: u32,
 }
 
 impl Known {
@@ -230,6 +230,27 @@ impl Expired {
         answer["data"].as_array().cloned().ok_or(Fault::Unavailable)
     }
 
+    /// The days before `today` that contracts of `on` expired on.
+    async fn expiries(
+        &self,
+        on: &InstrumentId,
+        today: Date,
+        token: &AccessToken,
+    ) -> Result<Vec<Date>, Fault> {
+        let key = encoded_key(on).map_err(|_| Fault::Unknown)?;
+        let path = format!("{EXPIRED}/expiries?instrument_key={key}");
+        let rows = self.rows(&path, token).await?;
+        let days = rows.iter().filter_map(Value::as_str);
+        let days = days.filter_map(|day| Date::parse(day, &Iso8601::DATE).ok());
+        let mut days: Vec<_> = days.filter(|day| *day < today).collect();
+        days.sort_unstable();
+        days.dedup();
+        if days.is_empty() {
+            return Err(Fault::Unknown);
+        }
+        Ok(days)
+    }
+
     /// The futures, or the options, of `on` that expired on `expiry`.
     async fn contracts(
         &self,
@@ -271,8 +292,27 @@ impl Expired {
 }
 
 impl History {
+    /// The days before today that contracts of `on` expired on, by the
+    /// account that is signed in.
+    pub(super) async fn past_expiries(&self, on: &InstrumentId) -> Result<Vec<Date>, Fault> {
+        let expired = self.expired.as_ref().ok_or(Fault::SignIn)?;
+        let token = expired.upstox.token().map_err(|_| Fault::SignIn)?;
+        expired.expiries(on, self.today(), &token).await
+    }
+
+    /// The options of `on` that expired on `expiry`, likewise.
+    pub(super) async fn expired_options(
+        &self,
+        on: &InstrumentId,
+        expiry: Date,
+    ) -> Result<Arc<Vec<Known>>, Fault> {
+        let expired = self.expired.as_ref().ok_or(Fault::SignIn)?;
+        let token = expired.upstox.token().map_err(|_| Fault::SignIn)?;
+        expired.contracts(on, expiry, false, &token).await
+    }
+
     /// Downloads what is missing of `days` of `contract`.
-    async fn fill_expired(
+    pub(super) async fn fill_expired(
         &self,
         contract: &Contract,
         length: Length,
@@ -363,19 +403,7 @@ impl History {
         let instrument = on.instrument(&self.book).ok_or(Fault::Unlisted)?;
         let token = expired.upstox.token().map_err(|_| Fault::SignIn)?;
         let Some(expiry) = expiry else {
-            let key = encoded_key(&instrument).map_err(|_| Fault::Unknown)?;
-            let path = format!("{EXPIRED}/expiries?instrument_key={key}");
-            let rows = expired.rows(&path, &token).await?;
-            let mut days: Vec<_> = rows
-                .iter()
-                .filter_map(Value::as_str)
-                .filter_map(past)
-                .collect();
-            days.sort_unstable();
-            days.dedup();
-            if days.is_empty() {
-                return Err(Fault::Unknown);
-            }
+            let days = expired.expiries(&instrument, today, &token).await?;
             let days: Vec<_> = days.iter().map(Date::to_string).collect();
             return Ok(json!({ "underlying": on.to_string(), "expiries": days }));
         };

@@ -75,6 +75,17 @@ def on_candle():
         buy(units=1)
 "#;
 
+/// Buys the call nearest the index's price, with a stop five rupees below
+/// its own price, and a put that is not listed.
+const CHOOSES: &str = r#"strategy("Calls", candle="5m", holding="overnight")
+
+def on_candle():
+    if close > open and position == 0:
+        buy(lots=1, option=call(0, "month"), stop=5, id="call")
+        buy(lots=1, option=put(0, "month"), id="put")
+"#;
+
+const INDEX: (&str, &str) = ("NSE_INDEX", "NIFTY");
 const SHARE: (&str, &str) = ("NSE", "ITC");
 /// Seventy-five units a lot.
 const OPTION: (&str, &str) = ("NFO", "NIFTY29DEC2626000CE");
@@ -226,6 +237,9 @@ async fn upstox(rows: Rows, behind: Arc<AtomicBool>) -> SocketAddr {
 /// The day's file, with a share and an option.
 fn listed() -> ListedBook {
     let file = json!([{
+        "segment": "NSE_INDEX", "instrument_type": "INDEX", "name": "Nifty 50",
+        "trading_symbol": "NIFTY", "instrument_key": "NSE_INDEX|Nifty 50",
+    }, {
         "segment": "NSE_EQ", "isin": "INE154A01025", "name": "ITC LTD", "trading_symbol": "ITC",
         "instrument_key": "NSE_EQ|INE154A01025",
     }, {
@@ -493,6 +507,41 @@ async fn a_candle_waits_for_the_other_instruments() {
             .is_some_and(|t| t.contains("09:25"))
     })
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_option_it_chooses_has_its_own_price_and_stop() {
+    let dir = signed_in_workspace();
+    let rig = host_for(dir.path(), CHOOSES, INDEX).await;
+    let run = rig.start().await;
+    rig.candle(20, true);
+    rig.now.set(25, 3);
+    let (exchange, symbol) = OPTION;
+    let tick = |price: i64| {
+        let price = Decimal::from(price);
+        let _ = rig.engine.on_tick(exchange, symbol, price, rig.now.get());
+    };
+    let shown = rig
+        .until(run, "refused", |s| s["orders"][0]["state"] == "refused")
+        .await;
+    assert_eq!(shown["orders"][0]["code"], "no_such_option", "{shown}");
+    tick(200);
+    let shown = rig
+        .until(run, "bought", |s| s["legs"][0]["units"] == "75")
+        .await;
+    assert_eq!(shown["legs"][0]["symbol"], symbol, "{shown}");
+    assert_eq!(shown["orders"][0]["symbol"], symbol, "{shown}");
+    assert!(shown["position"].is_null(), "{shown}");
+    assert_eq!(shown["product"], "NRML");
+    tick(190);
+    let shown = rig
+        .until(run, "sold", |s| s["orders"][0]["reason"] == "stop")
+        .await;
+    assert_eq!(shown["legs"], json!([]), "{shown}");
+    assert_eq!(
+        (rig.orders(), shown["state"].as_str()),
+        (2, Some("running"))
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

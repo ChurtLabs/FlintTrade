@@ -6,10 +6,10 @@ use flinttrade_core::Decimal;
 
 use super::lex::{Kind, Token, lex, problem};
 use crate::file::{
-    Action, Branch, Calculation, CandleSize, Change, Clock, CompareOp, EmaStart, Entry, Expr,
-    FillTime, Holding, InstrumentRef, Item, Larger, Level, List, Loss, MAX_FILE_BYTES, MathOp,
-    Part, PricePath, Problem, Protection, Remembered, Setting, SettingKind, Side, Size, Step,
-    StrategyFile, SymbolRef, Trail,
+    Action, Branch, Calculation, CandleSize, Change, Clock, CompareOp, EmaStart, Entry, Expiry,
+    Expr, FillTime, Holding, InstrumentRef, Item, Larger, Level, List, Loss, MAX_FILE_BYTES,
+    MathOp, OptionPick, Part, PricePath, Problem, Protection, Remembered, Right, Setting,
+    SettingKind, Side, Size, Step, StrategyFile, SymbolRef, Trail,
 };
 use crate::words;
 
@@ -205,6 +205,43 @@ impl Inputs {
 
     fn text(&mut self, name: &str) -> Read<Option<String>> {
         self.take(name).map(into_text).transpose()
+    }
+
+    /// The option of an entry, such as `call(0, "week")`.
+    fn option(&mut self) -> Read<Option<OptionPick>> {
+        let line = self.line;
+        let wrong = || {
+            let expiries = Expiry::ALL.map(|expiry| format!("{:?}", expiry.code()));
+            problem(
+                line,
+                format!(
+                    "option is call(strikes, expiry) or put(strikes, expiry), such as call(0, \"week\"); the expiry is {}",
+                    expiries.join(", ")
+                ),
+            )
+        };
+        let Some(given) = self.expr("option")? else {
+            return Ok(None);
+        };
+        let Expr::Call { name, mut inputs } = given else {
+            return Err(wrong());
+        };
+        let right = [Right::Call, Right::Put];
+        let right = right.into_iter().find(|right| right.code() == name);
+        let expiry = match inputs.pop() {
+            Some(Expr::Text(code)) => Expiry::from_code(&code),
+            _ => None,
+        };
+        match (right, inputs.pop(), expiry) {
+            (Some(right), Some(strikes), Some(expiry)) if inputs.is_empty() => {
+                Ok(Some(OptionPick {
+                    right,
+                    strikes,
+                    expiry,
+                }))
+            }
+            _ => Err(wrong()),
+        }
     }
 
     /// A word read with `read`, or what it should have been.
@@ -1090,6 +1127,7 @@ impl Reader {
             trigger: inputs.expr("trigger")?,
             id: inputs.text("id")?,
             group: inputs.text("group")?,
+            option: inputs.option()?,
             protection: inputs.protection()?,
         };
         inputs.done()?;
@@ -1358,6 +1396,18 @@ impl Reader {
         let mut inputs = self.call()?;
         let name = inputs.of.clone();
         let Some(word) = words::find_call(&name) else {
+            // An entry's option is written as a calculation. Anywhere else
+            // the check refuses it.
+            if [Right::Call, Right::Put].map(Right::code).contains(&&*name) {
+                let given = inputs.unnamed(2)?.into_iter();
+                let given = given.map(|given| given.value.into_expr(given.line));
+                let values = given.collect::<Read<_>>()?;
+                inputs.done()?;
+                return Ok(Expr::Call {
+                    name,
+                    inputs: values,
+                });
+            }
             return Err(problem(
                 inputs.line,
                 format!("there is no calculation called {name}"),

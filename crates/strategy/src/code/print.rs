@@ -361,6 +361,14 @@ fn enter(entry: &Entry) -> String {
     if let Some(trigger) = &entry.trigger {
         args.push(format!("trigger={}", expr(trigger, 0)));
     }
+    if let Some(option) = &entry.option {
+        args.push(format!(
+            "option={}({}, {})",
+            option.right.code(),
+            expr(&option.strikes, 0),
+            text(option.expiry.code())
+        ));
+    }
     protection(&mut args, &entry.protection);
     if let Some(id) = &entry.id {
         args.push(format!("id={}", text(id)));

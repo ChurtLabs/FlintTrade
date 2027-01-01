@@ -61,6 +61,11 @@ impl StrategyReplay {
                 "the strategy reads another instrument, and this has only its own candles",
             ));
         }
+        if file.picks_options() {
+            return Err(PlayError::Setting(
+                "the strategy chooses options, and this has only its instrument's own candles",
+            ));
+        }
         check_size(file.prices.candle, candles)?;
         let mut desk = Orders {
             runner,
@@ -413,6 +418,7 @@ impl Orders {
             waiting,
             equity: Some(equity),
             lot_size: Decimal::from(lot(market, day)),
+            legs: Vec::new(),
         })
     }
 
@@ -868,7 +874,9 @@ impl Orders {
             FillReason::Stop => Cause::Stop,
             FillReason::Target => Cause::Target,
             FillReason::Trail => Cause::Trail,
-            FillReason::Entry | FillReason::Close | FillReason::Reverse => Cause::Order,
+            FillReason::Entry | FillReason::Close | FillReason::Reverse | FillReason::Expired => {
+                Cause::Order
+            }
         };
         let named = number.or_else(|| parts.first().map(|(entry, _)| *entry));
         let fill = Fill {

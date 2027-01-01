@@ -30,6 +30,7 @@ fn account() -> Account {
         waiting: Vec::new(),
         equity: None,
         lot_size: Decimal::ONE,
+        legs: Vec::new(),
     }
 }
 

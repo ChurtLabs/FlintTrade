@@ -72,6 +72,8 @@ pub enum Takes {
     Fixed,
     /// The name of a list.
     List,
+    /// The name of an entry that trades an option, in quotes.
+    Entry,
 }
 
 /// A built-in calculation, such as `ema(close, 9)`.
@@ -265,6 +267,11 @@ const fn list() -> Input {
 }
 
 const LIST: &[Input] = &[list()];
+const LEG: &[Input] = &[Input {
+    name: "entry",
+    takes: Takes::Entry,
+    default: None,
+}];
 const SOURCE_PERIOD: &[Input] = &[number("source"), period("period")];
 const PERIOD: &[Input] = &[period("period")];
 const TWO: &[Input] = &[number("a"), number("b")];
@@ -464,6 +471,25 @@ pub const CALL_WORDS: &[CallWord] = &[
         LIST,
         N,
         "the standard deviation of the list's numbers",
+    ),
+    // On an option the strategy holds.
+    call(
+        "leg_units",
+        LEG,
+        N,
+        "units held of the option this entry opened: below zero when sold, 0 without one",
+    ),
+    call(
+        "leg_entry_price",
+        LEG,
+        N,
+        "what the option this entry opened was bought or sold at; missing without one",
+    ),
+    call(
+        "leg_price",
+        LEG,
+        N,
+        "the last price of the option this entry opened; missing without one",
     ),
 ];
 

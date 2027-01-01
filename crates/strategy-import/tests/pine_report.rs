@@ -317,6 +317,7 @@ fn enters(file: &StrategyFile, candle: &Candle) -> bool {
         waiting: Vec::new(),
         equity: None,
         lot_size: Decimal::ONE,
+        legs: Vec::new(),
     };
     let decision = Runner::new(file, instrument)
         .unwrap()
@@ -781,6 +782,7 @@ if n > 3
         waiting: Vec::new(),
         equity: None,
         lot_size: Decimal::ONE,
+        legs: Vec::new(),
     };
     let candle = common::candles().remove(0);
     let answer = runner.on_candle(&candle, &account, &[]);

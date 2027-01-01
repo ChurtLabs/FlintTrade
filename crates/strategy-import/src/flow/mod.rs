@@ -12,6 +12,7 @@
 mod data;
 mod graph;
 mod indicators;
+mod options;
 mod orders;
 pub(crate) mod position;
 mod text;

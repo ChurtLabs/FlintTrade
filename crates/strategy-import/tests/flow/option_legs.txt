@@ -1,0 +1,31 @@
+1 start s: Changed
+  OpenAlgo also runs as the market opens, before the day has a candle; here the first run is when the first candle closes
+2 positionCheck p: Changed
+  OpenAlgo looks for a position in the index or share itself; here it asks about the options that the strategy has open
+3 optionsMultiOrder o: Changed
+  after a month's last expiry, this month's option is the next month's here; OpenAlgo finds none until the month ends
+4 optionsMultiOrder w: Converted
+5 timeCondition t: Converted
+6 closePositions c: Changed
+  in live trading OpenAlgo closes every position in the account here; this closes only the strategy's own
+* It trades NIFTY on NSE_INDEX: pick that instrument when you test or start it.
+* OpenAlgo runs a workflow about two seconds after the clock time and orders at once. Here the rules run when the candle closes, and a test fills their orders at the next candle's open.
+* Its orders are MIS, so everything is closed at 15:15, as OpenAlgo's practice account does. Your broker may close at another time.
+
+strategy("Short straddle with wings", candle="15m", holding="intraday")
+
+exits(square_off="15:15")
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    if position == 0:
+        buy(lots=1, option=call(4, "week"), id="buy OTM4 CE")
+        buy(lots=2, limit=12.5, option=put(4, "next_month"), id="buy OTM4 PE")
+        sell(lots=1, option=call(0, "week"), id="sell ATM CE")
+        sell(lots=1, option=put(0, "week"), id="sell ATM PE")
+        sell(lots=2, option=call(6, "week"), id="sell OTM6 CE")
+        sell(lots=2, option=put(6, "week"), id="sell OTM6 PE")
+    else:
+        if close_time >= "15:00":
+            close_position()

@@ -120,6 +120,11 @@ impl Settings {
                         "Strategy {id}: it reads the prices of {of}, and a test overnight has only each share's own"
                     ));
                 }
+                if file.picks_options() {
+                    return Err(format!(
+                        "Strategy {id}: it chooses options, and a test overnight trades the share itself"
+                    ));
+                }
             }
         }
         Ok(settings)

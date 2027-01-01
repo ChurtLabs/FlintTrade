@@ -1,0 +1,136 @@
+{
+  "name": "Short straddle with wings",
+  "nodes": [
+    {
+      "id": "s",
+      "type": "start",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "scheduleType": "interval",
+        "intervalValue": 15
+      }
+    },
+    {
+      "id": "p",
+      "type": "positionCheck",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "symbol": "NIFTY",
+        "exchange": "NSE_INDEX",
+        "product": "MIS",
+        "condition": "not_exists"
+      }
+    },
+    {
+      "id": "o",
+      "type": "optionsMultiOrder",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "underlying": "NIFTY",
+        "quantity": 1,
+        "strategy": "custom",
+        "product": "MIS",
+        "legs": [
+          {
+            "offset": "ATM",
+            "optionType": "CE",
+            "action": "SELL",
+            "quantity": 1
+          },
+          {
+            "offset": "ATM",
+            "optionType": "PE",
+            "action": "SELL",
+            "quantity": 1
+          },
+          {
+            "offset": "OTM4",
+            "optionType": "CE",
+            "action": "BUY",
+            "quantity": 1
+          },
+          {
+            "offset": "OTM4",
+            "optionType": "PE",
+            "action": "BUY",
+            "quantity": 2,
+            "expiryType": "next_month",
+            "priceType": "LIMIT",
+            "price": 12.5
+          }
+        ]
+      }
+    },
+    {
+      "id": "w",
+      "type": "optionsMultiOrder",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "underlying": "NIFTY",
+        "quantity": 2,
+        "strategy": "strangle",
+        "strangleWidth": "OTM6",
+        "action": "SELL",
+        "product": "MIS"
+      }
+    },
+    {
+      "id": "t",
+      "type": "timeCondition",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "operator": ">=",
+        "targetTime": "15:00"
+      }
+    },
+    {
+      "id": "c",
+      "type": "closePositions",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {}
+    }
+  ],
+  "edges": [
+    {
+      "source": "s",
+      "target": "p"
+    },
+    {
+      "source": "p",
+      "target": "o",
+      "sourceHandle": "yes"
+    },
+    {
+      "source": "o",
+      "target": "w"
+    },
+    {
+      "source": "p",
+      "target": "t",
+      "sourceHandle": "no"
+    },
+    {
+      "source": "t",
+      "target": "c",
+      "sourceHandle": "yes"
+    }
+  ]
+}

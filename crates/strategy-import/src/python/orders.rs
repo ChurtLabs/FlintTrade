@@ -389,6 +389,7 @@ impl Reader<'_> {
             self.file.exits.open_entries = 1000;
         }
         Action::Enter(Box::new(Entry {
+            option: None,
             side: ask.side,
             size: match amount {
                 Amount::Units(units) => Size::Units(units),

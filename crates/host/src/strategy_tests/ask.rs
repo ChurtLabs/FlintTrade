@@ -190,7 +190,9 @@ impl Ask {
                 ),
             ));
         }
-        if matches!(ask.what, What::Strategy(_)) && asked.lot_size.is_none() && !ask.is_share() {
+        // An option has the lot its own list says.
+        let needs_lot = matches!(&ask.what, What::Strategy(file) if !file.picks_options());
+        if needs_lot && asked.lot_size.is_none() && !ask.is_share() {
             return Err(wrong(
                 "lot_size_needed",
                 "Give the units in one lot of this contract.",

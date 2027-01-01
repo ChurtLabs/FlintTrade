@@ -446,3 +446,39 @@ fn a_list_is_shown_and_changed_as_blocks() {
     assert!(draft.remove("/lists/0").is_err());
     assert!(draft.known().iter().any(|word| word.name == "tops"));
 }
+
+#[test]
+fn an_entry_picks_an_option_and_the_others_follow() {
+    let mut draft = draft(
+        "strategy(\"Index\", candle=\"5m\", holding=\"intraday\")\n\nfar = setting(2, min=0, max=10)\n\ndef on_candle():\n    if close > open:\n        buy(money=50000, id=\"up\")\n    else:\n        sell(lots=2, id=\"down\")\n",
+    );
+    let up = "/rules/0/action/if/do/0";
+    let down = "/rules/0/action/if/otherwise/0";
+    draft.set(up, "option", "call").unwrap();
+    let code = draft.code().to_owned();
+    for line in [
+        "buy(lots=1, option=call(0, \"week\"), id=\"up\")",
+        "sell(lots=2, option=call(0, \"week\"), id=\"down\")",
+    ] {
+        assert!(code.contains(line), "{code}");
+    }
+    // Once all pick one, each is its own.
+    draft.set(down, "option", "put").unwrap();
+    draft.set(down, "strikes", "far").unwrap();
+    draft.set(down, "expiry", "next_month").unwrap();
+    assert!(draft.code().contains("option=put(far, \"next_month\")"));
+    assert!(
+        draft
+            .rows()
+            .iter()
+            .any(|row| row.detail == "2 lots, put far strikes out, next month")
+    );
+    // A setting's new name reaches the strikes.
+    draft.set("/settings/0", "name", "away").unwrap();
+    assert!(draft.code().contains("option=put(away, "));
+    // What is added fits what is there.
+    draft.add(New::Buy, Some(down)).unwrap();
+    assert_eq!(draft.code().matches("option=").count(), 3);
+    draft.set(up, "option", "").unwrap();
+    assert!(!draft.code().contains("option="));
+}

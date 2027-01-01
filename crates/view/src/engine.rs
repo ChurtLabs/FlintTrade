@@ -3200,6 +3200,9 @@ pub struct StrategyRun {
     /// What it holds.
     #[serde(default)]
     pub position: Option<RunPosition>,
+    /// The options it holds, for one that chooses them itself.
+    #[serde(default)]
+    pub legs: Option<Vec<RunLeg>>,
     /// Its entries that wait for their price.
     #[serde(default)]
     pub waiting_entries: u64,
@@ -3245,6 +3248,16 @@ pub struct RunPosition {
     pub average_price: Decimal,
 }
 
+/// An option a strategy at work holds.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RunLeg {
+    /// The option's code: `NIFTY29DEC2626000CE`.
+    pub symbol: String,
+    /// Its side, units and average price.
+    #[serde(flatten)]
+    pub held: RunPosition,
+}
+
 /// One thing a strategy at work did, or did not do.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct RunOrder {
@@ -3252,6 +3265,9 @@ pub struct RunOrder {
     pub at: flinttrade_core::ist::IstDateTime,
     /// `filled`, `refused`, `skipped`, `not_done` or `closed_elsewhere`.
     pub state: String,
+    /// The option it was in, for a strategy that chooses them itself.
+    #[serde(default)]
+    pub symbol: Option<String>,
     /// Bought or sold, once filled.
     #[serde(default)]
     pub side: Option<TestSide>,

@@ -112,24 +112,35 @@ impl StrategyFile {
     /// Whether one of its rules can sell what it does not hold.
     #[must_use]
     pub fn can_sell_first(&self) -> bool {
-        fn any(steps: &[Step]) -> bool {
+        self.any_entry(|entry| entry.side == Side::Sell)
+    }
+
+    /// Whether it trades options that it chooses itself, and not its own
+    /// instrument.
+    #[must_use]
+    pub fn picks_options(&self) -> bool {
+        self.any_entry(|entry| entry.option.is_some())
+    }
+
+    fn any_entry(&self, is_it: fn(&Entry) -> bool) -> bool {
+        fn any(steps: &[Step], is_it: fn(&Entry) -> bool) -> bool {
             steps.iter().any(|step| match &step.action {
-                Action::Enter(entry) => entry.side == Side::Sell,
+                Action::Enter(entry) => is_it(entry),
                 Action::If {
                     then,
                     otherwise_if,
                     otherwise,
                     ..
                 } => {
-                    any(then)
-                        || otherwise_if.iter().any(|branch| any(&branch.then))
-                        || any(otherwise)
+                    any(then, is_it)
+                        || otherwise_if.iter().any(|branch| any(&branch.then, is_it))
+                        || any(otherwise, is_it)
                 }
-                Action::Repeat { body, .. } => any(body),
+                Action::Repeat { body, .. } => any(body, is_it),
                 _ => false,
             })
         }
-        any(&self.rules)
+        any(&self.rules, is_it)
     }
 
     /// Reads a saved strategy and checks it.
@@ -1155,9 +1166,108 @@ pub struct Entry {
     /// cancelled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// The option to trade, chosen when the rules ask for it. Its limit,
+    /// trigger and exits are then the option's own prices. The strategy's
+    /// instrument itself when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option: Option<OptionPick>,
     /// Its exits; the strategy's own when left out.
     #[serde(default, skip_serializing_if = "Protection::is_empty")]
     pub protection: Protection,
+}
+
+/// An option on the strategy's instrument, by how far its strike is from the
+/// price and how far its expiry is from the day.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OptionPick {
+    /// A call or a put.
+    pub right: Right,
+    /// How many strikes out of the money, from the one nearest to the price;
+    /// below zero is in the money.
+    pub strikes: Expr,
+    /// Which expiry.
+    pub expiry: Expiry,
+}
+
+/// A call or a put.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Right {
+    /// The right to buy.
+    Call,
+    /// The right to sell.
+    Put,
+}
+
+impl Right {
+    /// How the code writes it.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Call => "call",
+            Self::Put => "put",
+        }
+    }
+}
+
+/// An expiry, counted from the day. An option can still be chosen on the day
+/// it expires.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Expiry {
+    /// The nearest of all. It is a monthly one where there are no others.
+    Week,
+    /// The one after the nearest.
+    NextWeek,
+    /// The nearest that is the last of its month.
+    Month,
+    /// The last of the month after that.
+    NextMonth,
+}
+
+impl Expiry {
+    /// All of them.
+    pub const ALL: [Self; 4] = [Self::Week, Self::NextWeek, Self::Month, Self::NextMonth];
+
+    /// How the code writes it.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Week => "week",
+            Self::NextWeek => "next_week",
+            Self::Month => "month",
+            Self::NextMonth => "next_month",
+        }
+    }
+
+    /// Reads what the code writes.
+    #[must_use]
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|expiry| expiry.code() == code)
+    }
+
+    /// The one it is on `day`, out of all known `expiries` in any order.
+    #[must_use]
+    pub fn on(self, day: time::Date, expiries: &[time::Date]) -> Option<time::Date> {
+        let mut ahead: Vec<_> = expiries.iter().copied().filter(|e| *e >= day).collect();
+        ahead.sort_unstable();
+        ahead.dedup();
+        let of_month = |date: &time::Date| (date.year(), u8::from(date.month()));
+        let monthly = || {
+            let last = |index: &usize| {
+                let next = ahead.get(index + 1);
+                next.is_none_or(|next| of_month(next) != of_month(&ahead[*index]))
+            };
+            (0..ahead.len()).filter(last).map(|index| ahead[index])
+        };
+        match self {
+            Self::Week => ahead.first().copied(),
+            Self::NextWeek => ahead.get(1).copied(),
+            Self::Month => monthly().next(),
+            Self::NextMonth => monthly().nth(1),
+        }
+    }
 }
 
 /// How much to trade.

@@ -15,9 +15,9 @@ use std::cell::Cell;
 use std::collections::HashMap;
 
 use crate::file::{
-    Action, Calculation, CandleSize, Change, CompareOp, EmaStart, Entry, Exits, Expr, FORMAT,
-    Holding, Item, Larger, Level, Loss, MathOp, Part, Problem, Protection, SettingKind, Side, Size,
-    Step, StrategyFile, SymbolRef, Trail, VERSION,
+    Action, Calculation, CandleSize, Change, CompareOp, EmaStart, Entry, Exits, Expiry, Expr,
+    FORMAT, Holding, Item, Larger, Level, Loss, MathOp, Part, Problem, Protection, Right,
+    SettingKind, Side, Size, Step, StrategyFile, SymbolRef, Trail, VERSION,
 };
 use crate::series::{self, Engine, OUTPUTS};
 use crate::words::{self, ACCOUNT_WORDS, CANDLE_WORDS, Kind, Takes};
@@ -631,6 +631,26 @@ pub struct Enter {
     pub limit: Option<Code>,
     pub trigger: Option<Code>,
     pub exits: Protect,
+    pub option: Option<(Right, Code, Expiry)>,
+}
+
+/// What is read of an option the strategy holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OfLeg {
+    Units,
+    EntryPrice,
+    Price,
+}
+
+impl OfLeg {
+    fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "leg_units" => Self::Units,
+            "leg_entry_price" => Self::EntryPrice,
+            "leg_price" => Self::Price,
+            _ => return None,
+        })
+    }
 }
 
 /// What an entry's size counts.
@@ -689,6 +709,8 @@ pub struct Program {
     pub rules: Vec<Do>,
     pub exits: Exits,
     pub limits: Limits,
+    /// What the rules read of each entry's option, and the column for it.
+    pub legs: Vec<(String, OfLeg, usize)>,
     /// Lines of an import that must be dealt with before it can run.
     pub not_converted: Vec<Problem>,
 }
@@ -742,6 +764,7 @@ impl Program {
             rules: c.rules,
             exits: file.exits.clone(),
             limits: c.limits,
+            legs: c.legs,
             not_converted: c.not_converted,
         })
     }
@@ -821,6 +844,8 @@ struct Compiler {
     default_exits: Protect,
     limits: Limits,
     ema_start: EmaStart,
+    picks_options: bool,
+    legs: Vec<(String, OfLeg, usize)>,
 }
 
 type Compiled = (Code, Kind);
@@ -847,6 +872,8 @@ impl Compiler {
             default_exits: Protect::default(),
             limits: Limits::default(),
             ema_start,
+            picks_options: false,
+            legs: Vec::new(),
         }
     }
 
@@ -950,6 +977,13 @@ impl Compiler {
         self.comment(file.comment.as_ref());
         self.comment(file.rules_comment.as_ref());
         self.prices(file);
+        self.picks_options = file.picks_options();
+        if self.picks_options
+            && matches!(file.prices.candle, CandleSize::Week | CandleSize::Months(_))
+        {
+            self.problem("a strategy that chooses options needs candles of a day or less");
+        }
+        self.all_converted = collect_entry_ids(&file.rules, &mut self.entry_ids);
         self.within(&"settings", 2, |c| {
             for (index, setting) in file.settings.iter().enumerate() {
                 c.within(&index, 1, |c| {
@@ -1034,7 +1068,6 @@ impl Compiler {
                 c.problem("the price step must be above zero");
             }
         });
-        self.all_converted = collect_entry_ids(&file.rules, &mut self.entry_ids);
         self.rules = self.within(&"rules", 2, |c| c.block(&file.rules, 0));
     }
 
@@ -1373,6 +1406,10 @@ impl Compiler {
         let built_in = CANDLE_WORDS.iter().chain(ACCOUNT_WORDS);
         for (column, word) in built_in.enumerate() {
             if word.name == name {
+                if name == "entry_price" && self.picks_options {
+                    self.problem("the options it holds have a price each; read leg_entry_price(\"...\") with the entry's name");
+                    return NOTHING;
+                }
                 return (Code::Column(column), word.kind);
             }
         }
@@ -1414,7 +1451,37 @@ impl Compiler {
         (Code::Past(Box::new(of), Box::new(back)), kind)
     }
 
+    /// What is read of the option an entry opened.
+    fn leg(&mut self, name: &str, what: OfLeg, given: &[Expr]) -> Compiled {
+        let [Expr::Text(id)] = given else {
+            self.problem(format!(
+                "{name} takes an entry's name, such as {name}(\"CE\")"
+            ));
+            return NOTHING;
+        };
+        if !self.picks_options {
+            self.problem(format!("{name} is for entries that trade an option"));
+            return NOTHING;
+        }
+        if self.on.is_some() {
+            self.problem("a calculation on other candles can't read the account");
+            return NOTHING;
+        }
+        self.known_id(Some(id));
+        let known = self.legs.iter().find(|leg| leg.0 == *id && leg.1 == what);
+        let column = known.map(|leg| leg.2).unwrap_or_else(|| {
+            let column = self.draft.columns.len();
+            self.draft.columns.push(Column::Rules);
+            self.legs.push((id.clone(), what, column));
+            column
+        });
+        (Code::Column(column), Kind::Number)
+    }
+
     fn call(&mut self, name: &str, given: &[Expr]) -> Compiled {
+        if let Some(what) = OfLeg::from_name(name) {
+            return self.leg(name, what, given);
+        }
         let Some(word) = words::find_call(name) else {
             self.problem(format!("there is no calculation called {name}"));
             return NOTHING;
@@ -1437,11 +1504,13 @@ impl Compiler {
             };
             let part = format!("call/inputs/{index}");
             let wanted = match input.takes {
-                Takes::Any | Takes::List => Kind::Unknown,
+                Takes::Any | Takes::List | Takes::Entry => Kind::Unknown,
                 Takes::Truth => Kind::Truth,
                 Takes::Number | Takes::Period | Takes::Fixed => Kind::Number,
             };
             match input.takes {
+                // Only what is read of an option takes one.
+                Takes::Entry => {}
                 Takes::List => list = self.within(&part, 3, |c| c.list(expr)),
                 Takes::Period | Takes::Fixed => {
                     let code = self.inner_wanted(&part, 3, expr, wanted);
@@ -1884,6 +1953,21 @@ impl Compiler {
         let price = |c: &mut Self, part: &str, expr: &Option<Expr>| {
             expr.as_ref().map(|expr| c.wanted(part, expr, Kind::Number))
         };
+        let option = entry.option.as_ref().map(|option| {
+            if entry.group.is_some() {
+                self.problem("an entry that trades an option can't be in a group");
+            }
+            if matches!(unit, Unit::Money | Unit::EquityPercent) {
+                self.problem("give the size of an option in lots or units");
+            }
+            let strikes = self.wanted("option/strikes", &option.strikes, Kind::Number);
+            (option.right, strikes, option.expiry)
+        });
+        if option.is_none() && self.picks_options {
+            self.problem(
+                "its other entries trade options, and a strategy trades either those or its own instrument; give this one an option too",
+            );
+        }
         let limit = price(self, "limit", &entry.limit);
         let trigger = price(self, "trigger", &entry.trigger);
         let exits = if entry.protection.is_empty() {
@@ -1900,6 +1984,7 @@ impl Compiler {
             limit,
             trigger,
             exits,
+            option,
         }
     }
 

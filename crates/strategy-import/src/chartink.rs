@@ -167,6 +167,7 @@ pub fn convert(source: &str) -> Import {
         short => short,
     };
     let buy = Action::Enter(Box::new(Entry {
+        option: None,
         side: Side::Buy,
         size: Size::Units(num(1.0)),
         limit: None,

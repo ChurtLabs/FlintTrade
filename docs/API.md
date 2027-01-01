@@ -592,7 +592,8 @@ A test's body: `{ "instrument": "NSE:INE154A01025", "from": "2026-01-01", "to": 
 
 For a strategy, `settings` tries other values (`{ "fast": 12 }`) without saving
 them, `lot_size` is the units in one lot (needed for anything but a share or an
-index), and `money` is what the account starts with. With
+index, or for a strategy that picks options), and `money` is what the account
+starts with. With
 `"list": { "text": "…", "zone_minutes": 330 }`, a trade list exported from
 another platform as text, the result has a `comparison`; prices up to
 `price_step` apart count as the same. Days go back to January 2022 for candles
@@ -614,7 +615,14 @@ trades opened or closed in a candle in which nothing was traded, as in the last
 quarter of an hour before the closing auction from August to 6 December 2026,
 and each such trade has `without_trading` too: a real order may not have been
 filled there. When a script traded several symbols, each trade has its
-`symbol`, and a `comparison` takes only those of the main one. Stops and targets fill on the strategy's own price step, or else
+`symbol`, and a `comparison` takes only those of the main one. A strategy that
+picks its own options is tested on the candles of its index or share, and each
+trade's `symbol` is the option it was in (`NIFTY 24 Nov 2026 26000 CE`), with
+how many `options` were traded in all. It can also end with `no_options` (none
+are listed on it), `options_too_old` (Upstox names expired options for about six
+months; the `message` has the first day that can be tested) or
+`history_plan_needed` (Upstox gives their candles only with its Plus plan).
+Stops and targets fill on the strategy's own price step, or else
 on the one the exchange's list of the day gives. The
 `comparison` has its `label` (`matches`, `matches_except`, `does_not_match`,
 `not_compared`), `same`, `theirs`, `ours`, `outside`, every one of the
@@ -705,7 +713,8 @@ Up to ten work at once, and each keeps to one contract or share.
 The body: `{ "id": 3, "exchange": "NSE", "symbol": "ITC" }`, and if wanted its
 `version`, `settings` (`{ "fast": 12 }`), `product` and the `money` its sizes are
 counted from. Without a `product`, an intraday strategy trades MIS, and an
-overnight one CNC for shares and NRML for futures and options.
+overnight one CNC for shares and NRML for futures and options. A strategy that
+picks its own options starts on their index (`NSE_INDEX`, `NIFTY`) or share.
 
 A start that would work, but not as the user may expect, is refused with
 `409 start_warnings` and its `warnings`, each with a `code`:
@@ -718,7 +727,9 @@ the account already holds, which the strategy leaves alone). It starts once
 `stopped` or `failed`, the last two with a `reason` (`user`, `kill_switch` or
 what went wrong) and sometimes a `message`. A run also has its `last_candle`,
 `price`, `profit`, `position`, `waiting_entries` and, while its candles or prices
-can't be had or no decision model answers, a `problem`. `last_order` is the last
+can't be had or no decision model answers, a `problem`. One that picks options has
+`legs` in place of `position`, each with its `symbol`, and its orders name theirs
+too. `last_order` is the last
 thing it did or could not do. An order's `state` is `filled`, `refused`, `skipped`,
 `not_done` (tried again) or `closed_elsewhere`, with its `code` and `message`.
 
@@ -732,7 +743,7 @@ thing it did or could not do. An order's `state` is `filled`, `refused`, `skippe
 Refused with `400 run_invalid`, `strategy_mistakes` or `bad_setting`;
 `404 strategy_not_found`, `contract_unknown` or `run_not_found`;
 `409 already_running`, `too_many_running`, `prices_unavailable`,
-`no_other_prices`,
+`no_other_prices`, `no_options`,
 `kill_switch_active` or `start_warnings`.
 
 ### Overnight run (`/api/v1/overnight`)

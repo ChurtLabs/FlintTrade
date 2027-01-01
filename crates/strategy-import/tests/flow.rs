@@ -100,3 +100,42 @@ fn a_file_that_is_no_workflow_says_why() {
         "This workflow goes round in a circle, which OpenAlgo refuses."
     );
 }
+
+/// A workflow whose orders are in options, with `more` in its second one.
+fn with_options(more: Value) -> String {
+    let mut second = json!({"underlying": "NIFTY", "optionType": "PE", "offset": "OTM2",
+        "action": "BUY", "quantity": 1});
+    let into = second.as_object_mut().unwrap();
+    into.extend(more.as_object().unwrap().clone());
+    let flow = json!({"name": "A", "nodes": [
+        {"id": "s", "type": "start", "data": {"scheduleType": "interval", "intervalValue": 5}},
+        {"id": "a", "type": "optionsOrder", "data": {"underlying": "NIFTY", "optionType": "CE",
+            "offset": "ATM", "action": "SELL", "quantity": 1}},
+        {"id": "b", "type": "optionsOrder", "data": second},
+    ], "edges": [{"source": "s", "target": "a"}, {"source": "a", "target": "b"}]});
+    let import = flow::convert(&flow.to_string(), &common::options());
+    code::write(&import.strategy.expect("a strategy"))
+}
+
+#[test]
+fn an_option_that_cannot_be_picked_here_says_why() {
+    let code = with_options(json!({}));
+    assert!(!code.contains("not_converted"), "{code}");
+    for (more, why) in [
+        (json!({"expiryDate": "28OCT25"}), "one expiry day"),
+        (json!({"expiryType": "28OCT25"}), "one expiry day"),
+        (json!({"strike": 26000, "offset": null}), "one strike"),
+        (json!({"offset": "OTM60"}), "does not know the strike"),
+        (json!({"underlying": "GOLD"}), "options on GOLD"),
+        (json!({"underlying": "BANKNIFTY"}), "BANKNIFTY"),
+        (json!({"underlying": "SBIN"}), "which exchange lists SBIN"),
+        (json!({"product": "CNC"}), "CNC"),
+        (
+            json!({"optionType": "CE", "offset": "ATM"}),
+            "the other way",
+        ),
+    ] {
+        let code = with_options(more.clone());
+        assert!(code.contains(why), "{more}: {code}");
+    }
+}
