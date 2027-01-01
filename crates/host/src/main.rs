@@ -31,6 +31,7 @@ use flinttrade_host::brief::BriefRoutes;
 use flinttrade_host::brokers;
 use flinttrade_host::charges::ChargeRoutes;
 use flinttrade_host::child::{Backend, ChildSpec, exit_code};
+use flinttrade_host::clock_check::{self, HostClockCheck};
 use flinttrade_host::coming::ComingRoutes;
 use flinttrade_host::crypto::{CryptoRoutes, DELTA_INDIA, Perpetuals};
 use flinttrade_host::daily_backup::DailyBackup;
@@ -386,15 +387,20 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         host = host.with_journal(JournalRoutes::new(&workspace));
     }
     if rust_sign_in {
-        let mut routes = SignInRoutes::open(workspace.root())?;
-        if alone {
-            routes = routes.without_flask();
-        }
+        let routes = if alone {
+            SignInRoutes::open_alone(workspace.root())?
+        } else {
+            SignInRoutes::open(workspace.root())?
+        };
         host = host.with_sign_in(routes);
         println!("FLINTTRADE_HOST_RUST_SIGN_IN on");
     }
     if rust_order_routes {
+        let clock_check = Arc::new(HostClockCheck::default());
+        tokio::spawn(Arc::clone(&clock_check).keep(clock_check::SERVICE.to_owned()));
+        status = status.map(|status| status.with_clock_check(Arc::clone(&clock_check)));
         let wiring = Wiring {
+            clock_check,
             workspace: workspace.root().to_path_buf(),
             flask,
             prices,

@@ -44,6 +44,7 @@ pub mod orders;
 pub mod practice;
 pub mod reconcile;
 pub mod repository;
+pub mod risk_notice;
 pub mod safety;
 pub mod scan;
 pub mod schedule;

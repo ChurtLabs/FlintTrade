@@ -30,6 +30,7 @@ pub mod brief;
 pub mod brokers;
 pub mod charges;
 pub mod child;
+pub mod clock_check;
 pub mod coming;
 pub mod crypto;
 pub mod daily_backup;

@@ -48,6 +48,7 @@ async fn desk(sign_in: bool) -> Desk {
         ServiceConfig::default(),
     );
     let wiring = Wiring {
+        clock_check: Arc::default(),
         workspace: dir.path().to_path_buf(),
         flask: Some(flask),
         prices,

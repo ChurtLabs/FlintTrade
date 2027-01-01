@@ -1,7 +1,10 @@
 //! Go Live: the step from Practice to Live, in a small window of its own.
 //!
-//! It says that Live uses real money, takes the account Live orders go to,
-//! and asks for the PIN. An account without an authenticator sets one up
+//! The first time, and after its words change, it shows the risk notice and
+//! the exchange's undertaking. Then it says that Live uses real money, takes
+//! the account Live orders go to, says what is known of its broker, of this
+//! computer's internet address and of its clock, and asks for the PIN. Only
+//! the engine decides: none of those lines stops anyone here. An account without an authenticator sets one up
 //! here first, once: the password, the key typed into the person's app with
 //! the backup codes to write down, and a first code. The Mode menu opens it,
 //! and only while [`LIVE_OPEN`] is true.
@@ -11,19 +14,27 @@
 //! it on. The key and the backup codes are shown once and wiped with the
 //! step. Nothing here logs or saves any of them.
 
-use flinttrade_desk_core::{LIVE_OPEN, live_account::LiveAccount};
+use flinttrade_core::orders::rules::rule_by_id;
+use flinttrade_core::risk_notice::{DATE, POINTS};
+use flinttrade_desk_core::{
+    LIVE_OPEN,
+    live_account::LiveAccount,
+    upkeep::{self, Act, Standing, body},
+};
 use flinttrade_screens::tracking::{
     Action, Screen, Tone as PageTone,
     page::{Choice, Field, Look, Part},
 };
-use flinttrade_view::words::go_live as w;
+use flinttrade_view::{
+    engine::ClockSection, evaluation::day_words, upkeep::AddressState, words::go_live as w,
+};
 use gpui_kit::*;
 use zeroize::Zeroize as _;
 
 use crate::{
     app::Desk,
     engine::{
-        client::AccountId,
+        client::{AccountId, Client, Local, Session},
         entry::{Kind, SecretEntry},
         mode_step::{NewAuthenticator, StepError},
     },
@@ -45,6 +56,9 @@ mod press {
     pub const CONFIRM: &str = "confirm-authenticator";
     pub const STAY: &str = "stay";
     pub const BROKERS: &str = "open-brokers";
+    pub const SIGNED: &str = "undertaking-signed";
+    pub const NOT_SIGNED: &str = "undertaking-not-signed";
+    pub const READ: &str = "notice-read";
 }
 
 /// Where the person is.
@@ -66,6 +80,11 @@ struct Asked<'a> {
     chosen: Option<&'a AccountId>,
     /// The engine is asked for something.
     busy: bool,
+    /// The risk notice was accepted before, as it reads now.
+    accepted: bool,
+    clock: Option<&'a ClockSection>,
+    /// How this computer's address stands at the chosen account's broker.
+    address: Option<AddressState>,
 }
 
 /// What is typed, and how far the person is.
@@ -79,6 +98,10 @@ struct Form {
     error: Option<StepError>,
     /// The authenticator was set up in this window.
     confirmed: bool,
+    /// What the person says of their broker's undertaking.
+    signed: Option<bool>,
+    /// The risk notice was read in this window.
+    read: bool,
 }
 
 impl Form {
@@ -91,7 +114,14 @@ impl Form {
             reset: 0,
             error: None,
             confirmed: false,
+            signed: None,
+            read: false,
         }
+    }
+
+    /// What goes with the PIN when the notice is accepted with it.
+    fn accepts(&self, accepted: bool) -> Option<bool> {
+        self.signed.filter(|_| self.read && !accepted)
     }
 
     /// Goes to `step` with every box empty.
@@ -164,6 +194,7 @@ impl Form {
             return;
         }
         match &self.step {
+            Step::Pin if !asked.accepted && !self.read => self.draw_notice(b),
             Step::Pin => self.draw_pin(b, asked),
             Step::Password => {
                 b.heading("authenticator", w::AUTHENTICATOR, None)
@@ -194,6 +225,49 @@ impl Form {
         }
     }
 
+    /// The risk notice and the exchange's undertaking.
+    fn draw_notice(&self, b: &mut Builder) {
+        b.heading("notice", &w::risk_notice(&day_words(DATE)), None);
+        for (k, point) in POINTS.iter().enumerate() {
+            b.text(&format!("point-{k}"), point.heading, PageTone::Plain)
+                .quiet(&format!("point-{k}-text"), point.text);
+        }
+        b.small("undertaking", w::UNDERTAKING, PageTone::Plain)
+            .quiet("undertaking-words", undertaking())
+            .text("undertaking-asks", w::UNDERTAKING_ASKS, PageTone::Plain)
+            .choices(
+                "signed",
+                [
+                    (press::SIGNED, w::SIGNED, "", true),
+                    (
+                        press::NOT_SIGNED,
+                        w::NOT_SIGNED,
+                        w::NOT_SIGNED_DETAIL,
+                        false,
+                    ),
+                ]
+                .map(|(id, title, detail, answer)| Choice {
+                    id: id.to_owned(),
+                    title: title.to_owned(),
+                    detail: detail.to_owned(),
+                    chosen: self.signed == Some(answer),
+                })
+                .to_vec(),
+            )
+            .controls(
+                "notice-buttons",
+                vec![
+                    button(
+                        press::READ,
+                        w::NOTICE_READ,
+                        Look::Primary,
+                        self.signed.is_none(),
+                    ),
+                    button(press::STAY, w::STAY, Look::Ghost, false),
+                ],
+            );
+    }
+
     fn draw_pin(&self, b: &mut Builder, asked: &Asked<'_>) {
         b.warning("real", w::REAL_MONEY);
         if asked.accounts.is_empty() {
@@ -222,14 +296,50 @@ impl Form {
                 })
                 .collect(),
         );
-        if asked.chosen.is_none() {
-            b.quiet("pick", w::PICK_ACCOUNT);
+        let chosen = asked
+            .accounts
+            .iter()
+            .find(|account| asked.chosen == Some(&account.id));
+        match chosen {
+            None => {
+                b.quiet("pick", w::PICK_ACCOUNT);
+            }
+            Some(account) if account.tried => {
+                b.small("tried", w::TRIED, PageTone::Good);
+            }
+            Some(_) => {
+                b.warning("tried", w::NOT_TRIED);
+            }
+        }
+        match asked.address {
+            None => {}
+            Some(AddressState::Same) => {
+                b.small("address", w::ADDRESS_SAME, PageTone::Good);
+            }
+            Some(AddressState::Different) => {
+                b.warning("address", w::ADDRESS_DIFFERENT);
+            }
+            Some(AddressState::NotTold) => {
+                b.quiet("address", w::ADDRESS_NOT_TOLD);
+            }
+            Some(AddressState::NotChecked) => {
+                b.quiet("address", w::ADDRESS_NOT_CHECKED);
+            }
+        }
+        if let Some((gap, holds)) = asked
+            .clock
+            .and_then(|clock| Some((clock.gap.as_deref()?, clock.holds)))
+        {
+            b.warning("clock", w::clock_wrong(gap, holds));
         }
         if self.confirmed {
             b.small("confirmed", w::CONFIRMED, PageTone::Good);
         }
         b.field(press::PIN, secret_box(w::PIN, self.reset, press::GO))
             .quiet("pin-detail", w::PIN_DETAIL);
+        if self.accepts(asked.accepted).is_some() {
+            b.quiet("pin-accepts", w::PIN_ACCEPTS);
+        }
         let ready = !self.pin.is_empty() && asked.chosen.is_some();
         self.buttons(b, asked, press::GO, w::GO_LIVE, w::GOING_LIVE, ready);
     }
@@ -259,6 +369,37 @@ impl Form {
         if let Some(line) = self.error_words().filter(|_| !asked.busy) {
             b.small("error", line, PageTone::Bad);
         }
+    }
+}
+
+/// The exchange's undertaking in its own words, as the rules have it now.
+fn undertaking() -> String {
+    let rule = rule_by_id("self-built-algo-undertaking");
+    let text = rule.map(|rule| rule.message.as_str()).unwrap_or_default();
+    text.find('\u{201c}')
+        .map_or(text, |start| &text[start..])
+        .to_owned()
+}
+
+/// How this computer's address stands at the broker `adapter`. The address is
+/// asked for only when there is one to compare it with.
+fn compare(client: &Client, session: &Session, adapter: &str) -> AddressState {
+    let ask = |act: Option<&Act>| match upkeep::Part::Address.ask(client, session, act) {
+        Ok(Local::Told(Standing::Address(standing))) => standing
+            .brokers
+            .into_iter()
+            .find(|row| row.broker == adapter)
+            .map(|row| row.state),
+        _ => None,
+    };
+    let look = Act {
+        name: "look",
+        body: body(&[]),
+    };
+    match ask(None) {
+        Some(AddressState::NotChecked) => ask(Some(&look)).unwrap_or(AddressState::NotChecked),
+        Some(state) => state,
+        None => AddressState::NotChecked,
     }
 }
 
@@ -308,6 +449,9 @@ pub struct GoLiveView {
     asking: Option<Task<()>>,
     /// The step to Live was asked for from here.
     sent: bool,
+    /// The broker whose address was compared, and how it stands.
+    address: Option<(String, Option<AddressState>)>,
+    comparing: Option<Task<()>>,
     focus: FocusHandle,
     mount: Option<Mount>,
     _subs: Vec<Subscription>,
@@ -323,12 +467,17 @@ impl GoLiveView {
         let lock = desk.read(cx).desk_lock.clone();
         let subs = vec![
             cx.observe(&appearance, |_, _, cx| cx.notify()),
-            cx.observe_in(&practice, window, |_, practice, window, cx| {
-                if practice.read(cx).in_live() {
-                    window.remove_window();
-                }
-                cx.notify();
-            }),
+            cx.observe_in(
+                &practice,
+                window,
+                |this: &mut Self, practice, window, cx| {
+                    if practice.read(cx).in_live() {
+                        window.remove_window();
+                    }
+                    this.compare_address(cx);
+                    cx.notify();
+                },
+            ),
             cx.observe(&engine, |this: &mut Self, engine, cx| {
                 let error = engine.read(cx).step_error().cloned();
                 if let Some(error) = error.filter(|_| this.sent) {
@@ -346,15 +495,46 @@ impl GoLiveView {
         ];
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        Self {
+        let mut view = Self {
             desk,
             form: Form::new(),
             asking: None,
             sent: false,
+            address: None,
+            comparing: None,
             focus,
             mount: None,
             _subs: subs,
+        };
+        view.compare_address(cx);
+        view
+    }
+
+    /// Compares this computer's address with the one registered at the
+    /// chosen account's broker, once for each broker chosen.
+    fn compare_address(&mut self, cx: &mut Context<'_, Self>) {
+        let practice = self.practice(cx);
+        let chosen = practice.read(cx).live_account();
+        let adapter = chosen.map(|account| account.id.adapter.clone());
+        if !LIVE_OPEN || adapter.as_ref() == self.address.as_ref().map(|(known, _)| known) {
+            return;
         }
+        let reader = self.desk.read(cx).engine.read(cx).reader();
+        let (Some(adapter), Some(reader)) = (adapter, reader) else {
+            return;
+        };
+        self.address = Some((adapter.clone(), None));
+        let job = cx.background_executor().spawn({
+            let adapter = adapter.clone();
+            async move { compare(&reader.client, &reader.session, &adapter) }
+        });
+        self.comparing = Some(cx.spawn(async move |this, cx| {
+            let state = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.address = Some((adapter, Some(state)));
+                cx.notify();
+            });
+        }));
     }
 
     fn practice(&self, cx: &App) -> Entity<PracticeDesk> {
@@ -371,7 +551,8 @@ impl GoLiveView {
         self.form.clear();
         self.form.error = None;
         self.sent = true;
-        practice.update(cx, |p, cx| p.go_live(pin, cx));
+        let signed = self.form.accepts(accepted(p));
+        practice.update(cx, |p, cx| p.go_live(pin, signed, cx));
     }
 
     /// Asks the engine for a new authenticator, or confirms it.
@@ -422,6 +603,11 @@ impl GoLiveView {
     }
 }
 
+/// Whether the risk notice was accepted as it reads now. Not known is no.
+fn accepted(practice: &PracticeDesk) -> bool {
+    practice.reading().and_then(|r| r.risk_notice) == Some(true)
+}
+
 impl ScreenPanel for GoLiveView {
     fn screen(&self, cx: &App) -> Screen {
         let practice = self.practice(cx);
@@ -434,6 +620,9 @@ impl ScreenPanel for GoLiveView {
                 accounts: practice.accounts(),
                 chosen: practice.live_account().map(|account| &account.id),
                 busy: practice.stepping() || self.asking.is_some(),
+                accepted: accepted(practice),
+                clock: practice.reading().and_then(|r| r.clock.as_ref()),
+                address: self.address.as_ref().and_then(|(_, state)| *state),
             },
         );
         Screen::Page(Box::new(b.finish()))
@@ -446,6 +635,9 @@ impl ScreenPanel for GoLiveView {
                 press::GO => self.go(cx),
                 press::MAKE | press::CONFIRM => self.authenticator(cx),
                 press::STAY => window.remove_window(),
+                press::SIGNED => self.form.signed = Some(true),
+                press::NOT_SIGNED => self.form.signed = Some(false),
+                press::READ => self.form.read = self.form.signed.is_some(),
                 press::BROKERS => {
                     self.desk
                         .update(cx, |d, cx| d.open_settings_at(Section::Brokers, cx));
@@ -512,6 +704,7 @@ mod tests {
             },
             name: format!("Upstox {name}"),
             whole: false,
+            tried: false,
         }
     }
 
@@ -524,6 +717,9 @@ mod tests {
                 accounts,
                 chosen: chosen.map(|k| &accounts[k].id),
                 busy: false,
+                accepted: true,
+                clock: None,
+                address: None,
             },
         );
         b.finish()
@@ -556,6 +752,54 @@ mod tests {
                 .iter()
                 .any(|b| matches!(b.part, Part::Field { .. }))
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_first_time_the_risk_notice_comes_before_the_pin() {
+        let accounts = [account("a")];
+        let draw = |form: &Form| {
+            let mut b = Builder::window();
+            form.draw(
+                &mut b,
+                &Asked {
+                    open: true,
+                    accounts: &accounts,
+                    chosen: Some(&accounts[0].id),
+                    busy: false,
+                    accepted: false,
+                    clock: None,
+                    address: Some(AddressState::Different),
+                },
+            );
+            b.finish()
+        };
+        let mut form = Form::new();
+        let page = draw(&form);
+        let text = format!("{page:?}");
+        for point in POINTS {
+            assert!(text.contains(point.heading));
+        }
+        assert!(text.contains("As a 'Tech Savvy Client'"), "{text}");
+        assert_eq!(can_press(&page, press::GO, w::GO_LIVE), None);
+        assert_eq!(can_press(&page, press::READ, w::NOTICE_READ), Some(false));
+        form.signed = Some(false);
+        assert_eq!(
+            can_press(&draw(&form), press::READ, w::NOTICE_READ),
+            Some(true)
+        );
+        assert_eq!(form.accepts(false), None, "not read yet");
+
+        form.read = true;
+        form.typed(press::PIN, &mut "4821".to_owned());
+        let page = draw(&form);
+        // A different address and an untried broker warn, and stop nothing.
+        assert_eq!(can_press(&page, press::GO, w::GO_LIVE), Some(true));
+        let text = format!("{page:?}");
+        for line in [w::ADDRESS_DIFFERENT, w::NOT_TRIED, w::PIN_ACCEPTS] {
+            assert!(text.contains(line), "{line}");
+        }
+        assert_eq!(form.accepts(false), Some(false));
+        assert_eq!(form.accepts(true), None, "once is enough");
     }
 
     #[::core::prelude::v1::test]

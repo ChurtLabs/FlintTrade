@@ -808,8 +808,12 @@ live prices. Nothing reaches a broker.
   sign-in always gets a Practice session; it never asks for Live.
 - **The step to Live, built and shut.** While `LIVE_OPEN` in `apps/desk/core`
   is false the menu shows Live locked and nothing asks for it. Once open, the
-  menu's Live item opens the Go Live window: the account Live orders go to,
-  picked by the person when more than one is signed in, and the PIN. An
+  menu's Live item opens the Go Live window. The first time, and after its
+  words change, it shows the risk notice and asks about the broker's
+  undertaking; the PIN then accepts it. Next come the account Live orders go
+  to, picked by the person when more than one is signed in, and the PIN, with
+  a line on whether that broker was tried with real money, one on this
+  computer's internet address and one on its clock when it is wrong. An
   account with no authenticator sets one up there first (the password, a key
   to type into the app, backup codes to write down, a first code). The engine
   ends the Practice session and gives a Live one, and the desk is in Live only

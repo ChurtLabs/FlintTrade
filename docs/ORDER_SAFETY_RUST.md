@@ -358,6 +358,27 @@ is by default on Linux and macOS:
   order that filled in the last minute before FlintTrade was shut is listed
   too, as nothing proves who made a change.
 
+  A wrong clock holds new Live orders. `flinttrade_host::clock_check` compares
+  this computer's clock every 15 minutes with the `Date` a web server answers
+  with (an empty request to raw.githubusercontent.com, where the rule files
+  come from). From 2 seconds the desk tells the user; beyond 5 seconds a Live
+  order that opens or adds to a position is refused with `clock_wrong`
+  (`new_order_hold` in `crates/engine/src/orders.rs`). An order proven to
+  close, a smaller order, a cancel, a stop and the kill switch always go, and
+  Practice is not held. A clock that could not be compared, or was changed
+  since, holds nothing.
+
+  The first Live, and the first after its words change, needs the risk notice
+  (`flinttrade_core::risk_notice`). Without Python, `POST /v1/auth/live`
+  answers `risk_notice_needed` until the PIN comes with the notice's date and
+  with the user's yes or no on the undertaking the exchange has brokers take
+  (`self-built-algo-undertaking` in
+  [the rules](BROKER_AND_EXCHANGE_RULES.md)). Either answer goes on:
+  FlintTrade asks, and judges nothing. The Go Live window also says whether
+  orders at the chosen broker were tried with real money, and compares this
+  computer's internet address with the one registered there; a different
+  address warns and stops nothing. No lawyer has read the notice.
+
   Before `LIVE_ORDERS_OPEN` may be true: the desk's screens for the two routes
   that settle an order, for a bracket whose units are unprotected and for the
   stops and targets the broker keeps; the
