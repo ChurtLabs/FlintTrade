@@ -831,13 +831,14 @@ mod tests {
         );
         replay.place(Side::Buy, 2, How::Market).expect("bought");
         assert_eq!(fills(&replay), [(Side::Buy, 130, dec("100.1"))]);
-        // A stop on an option carries a limit just past it.
+        // A stop on an option carries a limit past it, but fills at the
+        // price that set it off, less the slippage.
         replay
             .place(Side::Sell, 2, How::Stop(dec("90")))
             .expect("stop");
         replay.step();
         assert_eq!(held(&replay), 0);
-        assert_eq!(fills(&replay)[1], (Side::Sell, 130, dec("89.1")));
+        assert_eq!(fills(&replay)[1], (Side::Sell, 130, dec("89.90")));
     }
 
     #[test]
