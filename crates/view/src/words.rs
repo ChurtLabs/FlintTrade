@@ -19,6 +19,9 @@ use flinttrade_core::scan::condition::{Indicator, Operator};
 
 use crate::theme::{InterfaceFace, LinkColour, NumbersFace, TextSize, ThemeId};
 
+pub mod ai_models;
+pub mod helper;
+
 /// The Mode chip's word.
 #[must_use]
 pub const fn mode(value: Mode) -> &'static str {
@@ -4886,9 +4889,27 @@ pub mod agent {
     /// The form's heading.
     pub const START_TITLE: &str = "Start the agent in Practice";
     /// Under it.
-    pub const START_DETAIL: &str = "Every minute it reads prices and asks the AI model in your \
-        Unsloth Studio to buy, sell or wait. It uses pretend money, closes all before the \
+    pub const START_DETAIL: &str = "Every minute it reads prices and asks the AI you chose in \
+        Settings, under AI models, what to do. It uses pretend money, closes all before the \
         market does, and goes on the next day until you stop it.";
+    /// Opens AI models in Settings.
+    pub const CHOOSE_AI: &str = "Choose its AI";
+    /// The choice of what it trades.
+    pub const TRADE: &str = "What it trades";
+    /// Shares.
+    pub const TRADE_SHARES: &str = "Shares";
+    /// Options on the two indices.
+    pub const TRADE_OPTIONS: &str = "Index options";
+    /// The choice of indices.
+    pub const TRADE_INDICES: &str = "Indices";
+    /// Under it.
+    pub const NOTE_OPTIONS: &str = "It buys one lot of a call when its AI expects a rise, or of \
+        a put when it expects a fall. It never sells an option it does not hold. The stop-loss and \
+        target are in % of the option's own price.";
+    /// Neither is picked.
+    pub const FAULT_INDICES: &str = "Pick NIFTY, SENSEX or both.";
+    /// The largest position in options.
+    pub const ONE_LOT: &str = "1 lot";
     /// The symbols' box.
     pub const BOX_SYMBOLS: &str = "NSE shares it may trade";
     /// Under it.
@@ -4902,7 +4923,7 @@ pub mod agent {
     /// The day's loss box.
     pub const BOX_DAY_LOSS: &str = "Stop for the day at a loss of, in ₹";
     /// The entries' box.
-    pub const BOX_ENTRIES: &str = "Entries a day in one share";
+    pub const BOX_ENTRIES: &str = "Entries a day in each";
     /// The plan's box.
     pub const BOX_PLAN: &str = "Your plan, if you have one";
     /// Under it.
@@ -5008,6 +5029,9 @@ pub mod agent {
     /// No candles of the day.
     pub const NO_CANDLES_WHY: &str = "It needs the day's one-minute candles from your broker. \
         The first comes a minute after the market opens.";
+    /// No list of the day's options.
+    pub const NO_OPTIONS_WHY: &str = "It needs the day's list of options, which comes over the \
+        internet each morning.";
     /// The AI model did not answer.
     pub const NO_MODEL: &str = "The AI model did not answer";
     /// Under it.
@@ -5089,6 +5113,39 @@ pub mod agent {
         }
         let act = if buy { "buy" } else { "sell" };
         format!("The AI model chose to {act}. It said: {reason}")
+    }
+
+    /// It expected an index to move, with the reason it gave.
+    #[must_use]
+    pub fn model_expected(rises: bool, index: &str, reason: &str) -> String {
+        let way = if rises { "rise" } else { "fall" };
+        let said = if reason.is_empty() {
+            String::new()
+        } else {
+            format!(" It said: {reason}")
+        };
+        format!("The AI model expected {index} to {way}.{said}")
+    }
+
+    /// Options on these indices.
+    #[must_use]
+    pub fn options_on(indices: &str) -> String {
+        format!("Options on {indices}")
+    }
+
+    /// No list of one index's options.
+    #[must_use]
+    pub fn no_options(index: &str) -> String {
+        format!("Had no list of {index} options")
+    }
+
+    /// Its own rules held back a trade on an index.
+    #[must_use]
+    pub fn skipped_index(rises: bool, index: &str) -> String {
+        format!(
+            "Did not trade {index}, though the AI model expected it to {}",
+            if rises { "rise" } else { "fall" }
+        )
     }
 
     /// A position that was closed by someone else.
@@ -9088,6 +9145,18 @@ pub mod brief {
              strategies. The model gets no tools and can't place orders."
         )
     }
+
+    /// Where it goes when the person chose an AI for the news.
+    #[must_use]
+    pub fn sent_to_reader(model: &str, provider: &str) -> String {
+        format!(
+            "FlintTrade sends this to {model} at {provider}, the AI you chose for the news, with \
+             the names of your saved strategies. The model gets no tools and can't place orders."
+        )
+    }
+
+    /// Opens AI models in Settings.
+    pub const OPEN_MODELS: &str = "Open AI models";
 
     /// While the model answers.
     #[must_use]

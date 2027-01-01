@@ -4,6 +4,8 @@ use flinttrade_core::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::options::{INDICES, venue};
+
 /// The most shares one run may trade.
 const MOST_SYMBOLS: usize = 20;
 /// The longest plan in the person's own words.
@@ -12,15 +14,30 @@ const LONGEST_PLAN: usize = 2_000;
 const ANSWER_TOKENS: u32 = 100;
 const TOKENS_EACH: u32 = 120;
 
+/// What a run trades.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trades {
+    /// Shares, bought and sold short.
+    #[default]
+    Shares,
+    /// One lot of a bought call or put on an index.
+    IndexOptions,
+}
+
 /// The limits and shares of a run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Plan {
     #[serde(skip_serializing)]
     pub mode: String,
+    pub trades: Trades,
+    /// The shares, or the indices whose options it buys.
     pub symbols: Vec<String>,
+    /// The shares' exchange; empty for options, which each have their own.
     pub exchange: String,
     pub product: String,
+    /// Shares; lots of an option.
     pub max_position_size: u64,
     #[serde(with = "number")]
     pub stop_loss_pct: Decimal,
@@ -39,6 +56,12 @@ pub struct Plan {
     pub model_output_limit: Option<u32>,
     /// The AI model asked; the one loaded when not given.
     pub model: String,
+    /// Whose model it is, and the name of that exact choice. The host sets
+    /// both; they can't be asked for.
+    #[serde(skip_deserializing, skip_serializing_if = "String::is_empty")]
+    pub provider: String,
+    #[serde(skip_deserializing, skip_serializing_if = "String::is_empty")]
+    pub ai_version: String,
 }
 
 /// Written as the number the desk reads, and read exactly from it.
@@ -67,6 +90,7 @@ impl Default for Plan {
     fn default() -> Self {
         Self {
             mode: "practice".to_owned(),
+            trades: Trades::Shares,
             symbols: Vec::new(),
             exchange: "NSE".to_owned(),
             product: "MIS".to_owned(),
@@ -80,6 +104,8 @@ impl Default for Plan {
             model_call_limit: 500,
             model_output_limit: None,
             model: String::new(),
+            provider: String::new(),
+            ai_version: String::new(),
         }
     }
 }
@@ -118,14 +144,26 @@ impl Plan {
             return Err(format!("Name 1 to {MOST_SYMBOLS} shares."));
         }
         plan.symbols = symbols;
-        plan.exchange = plan.exchange.trim().to_uppercase();
+        let options = plan.trades == Trades::IndexOptions;
+        plan.exchange = if options {
+            String::new()
+        } else {
+            plan.exchange.trim().to_uppercase()
+        };
         plan.product = plan.product.trim().to_uppercase();
         plan.entry_rationale = plan.entry_rationale.trim().to_owned();
         plan.model = plan.model.trim().to_owned();
         let percent = |value: Decimal| value > Decimal::ZERO && value <= Decimal::ONE_HUNDRED;
         let within = |value: u64, most: u64| (1..=most).contains(&value);
-        let wrong = if !matches!(&*plan.exchange, "NSE" | "BSE") || plan.product != "MIS" {
-            "The agent trades shares within the day only, on NSE or BSE."
+        let is_index = |symbol: &String| INDICES.contains(&symbol.as_str());
+        let wrong = if plan.product != "MIS" {
+            "The agent trades within the day only."
+        } else if options && !plan.symbols.iter().all(is_index) {
+            "The agent buys options on NIFTY and SENSEX only."
+        } else if options && plan.max_position_size != 1 {
+            "The agent buys one lot of an option at a time."
+        } else if !options && !matches!(&*plan.exchange, "NSE" | "BSE") {
+            "The agent trades shares on NSE or BSE only."
         } else if !within(plan.max_position_size, 1_000_000) {
             "The most units in a position must be from 1 to 1,000,000."
         } else if !within(plan.max_trades_per_symbol, 1_000) {
@@ -149,6 +187,14 @@ impl Plan {
             return Ok(plan);
         };
         Err(wrong.to_owned())
+    }
+
+    /// The exchange `symbol` is traded on.
+    pub fn venue(&self, symbol: &str) -> &str {
+        match self.trades {
+            Trades::Shares => &self.exchange,
+            Trades::IndexOptions => venue(symbol),
+        }
     }
 
     /// The loss it stops at for the day, above zero.
@@ -182,6 +228,30 @@ mod tests {
         let kept = serde_json::to_value(&plan).expect("json");
         assert_eq!(kept["stop_loss_pct"], json!(1.1));
         assert_eq!(Plan::read(&kept), Ok(plan));
+    }
+
+    #[test]
+    fn options_are_bought_one_lot_at_a_time_on_two_indices_only() {
+        let plan = |more: Value| {
+            let mut body = json!({"trades": "index_options", "symbols": ["nifty", "SENSEX"]});
+            let into = body.as_object_mut().expect("object");
+            into.extend(more.as_object().expect("object").clone());
+            Plan::read(&body)
+        };
+        let read = plan(json!({})).expect("plan");
+        assert_eq!(read.venue("NIFTY"), "NFO");
+        assert_eq!(read.venue("SENSEX"), "BFO");
+        let kept = serde_json::to_value(&read).expect("json");
+        assert_eq!(Plan::read(&kept), Ok(read));
+        for wrong in [
+            json!({"symbols": ["BANKNIFTY"]}),
+            json!({"symbols": ["NIFTY", "ITC"]}),
+            json!({"max_position_size": 2}),
+            json!({"product": "NRML"}),
+            json!({"trades": "index_futures"}),
+        ] {
+            assert!(plan(wrong.clone()).is_err(), "{wrong}");
+        }
     }
 
     #[test]

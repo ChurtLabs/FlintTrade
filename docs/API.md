@@ -682,10 +682,48 @@ All need a full session; a start needs a Practice one. Answers are
 | Route | What it does |
 |---|---|
 | `ai/agent/status` (**GET**) | How the agent stands: `status`, `params`, `position_details`, `trade_counts`, `daily_pnl` (closed today, before charges), `closed_pnl` (the whole run), `model_usage`, and `error` or `stop_failure` when it went wrong. |
-| `ai/agent/start` (**POST**) | Start it: `202`. `symbols` (1 to 20), `exchange` (`NSE` or `BSE`), `max_position_size`, `stop_loss_pct`, `take_profit_pct`, `daily_stop_loss` (below zero), `max_trades_per_symbol`, `cycle_interval_sec` (15 to 3600), `entry_rationale`, `model_call_limit` (a day), `model_output_limit`, `model`. `400` for a bad plan, `409` when it can't start now. |
+| `ai/agent/start` (**POST**) | Start it: `202`. `trades` (`shares`, or `index_options` for one lot of a bought call or put), `symbols` (1 to 20 shares, or `NIFTY` and `SENSEX`), `exchange` (`NSE` or `BSE`, for shares), `max_position_size` (1 for options), `stop_loss_pct`, `take_profit_pct`, `daily_stop_loss` (below zero), `max_trades_per_symbol`, `cycle_interval_sec` (15 to 3600), `entry_rationale`, `model_call_limit` (a day), `model_output_limit`, `model`. `400` for a bad plan, `409` when it can't start now. |
 | `ai/agent/stop` (**POST**) | Stop it and close what it holds. `404` when it is not running. |
 | `ai/agent/practice/runs` (**GET**) | Its runs, the newest first; `limit` up to 100. |
 | `ai/agent/practice/runs/{run_id}/events` (**GET**) | What one run did, the oldest first, after the entry `after`; `limit` up to 1000. |
+
+### AI providers (`/v1/ai/models`)
+
+Source: `crates/host/src/ai_models.rs`, in an install without Python. The
+user's AI providers, the AI of each job, and what this computer can run. Only
+the app's own screen on this computer may ask: an API key gets `403`, and a
+remote device `403 remote_local_only`. No answer ever holds a key.
+
+| Route | What it does |
+|---|---|
+| `ai/models` (**GET**) | `providers` (each with `connected`, `has_key`, its `address` and the `warning` its rules give), `chooser`, `reader` and `helper` (the AI of each job with its `state`, or `null` for the model loaded in Unsloth Studio) and `computer`. |
+| `ai/models/connect` (**POST**) | `{ "provider": "open_ai", "key": "…" }`, or with an `address` for `own_server` and `other`. Kept only once the provider listed its models for it. |
+| `ai/models/disconnect` (**POST**) | `{ "provider": … }`. Forgets its key and address. |
+| `ai/models/list` (**POST**) | `{ "provider": … }`. Its `models`, each with how it would run here when it runs on this computer, and `remaining_usd` where the provider says what is left of the key's limit. |
+| `ai/models/job` (**POST**) | `{ "job": "chooser", "provider": …, "model": … }`. Asks the model one test question and gives it the job if it answers in form. Takes up to five minutes for a model that has to load. Without a `provider`, back to Unsloth Studio. |
+| `ai/models/accept` (**POST**) | `{ "provider": …, "code": …, "read_on": … }`. Accepts the warning shown, by its code and date. It ends when the provider or its warning changes. |
+| `ai/models/read` (**POST**) | `{ "rules": …, "question": …, "schema": …, "max_tokens": … }` for the `reader`. Answers `text` and `model`. |
+| `ai/models/help` (**POST**) | The same for the `helper`, with `to: { "provider": …, "model": … }`: who the user was told it goes to (`local` and an empty `model` for Unsloth Studio). `409`, and nothing is sent, when that is no longer the choice. |
+
+Every one but `list`, `read` and `help` answers as the **GET** does. The providers are
+`local` (Unsloth Studio), `own_server`, `open_ai`, `claude`, `gemini`, `grok`,
+`open_router` and `other`, which speaks the OpenAI way. An address without
+https is taken only on this computer or a private network. The `reader` must be
+the user's own: the news is Upstox's, whose terms don't say that it may go to
+another company. The `helper` may be anyone's.
+
+What the AIs remember and the user's documents have routes of their own, under
+the same rules. No AI can add a note or a document.
+
+| Route | What it does |
+|---|---|
+| `ai/memory` (**GET**) | `notes`, each with its `id`, `text`, `from_ai` and `added`. They stand in each question of the Practice agent, and the desk puts them in the helper's. |
+| `ai/memory/add` (**POST**) | `{ "text": …, "from_ai": false }`. Up to 50 notes of 300 characters; the same words again change nothing. |
+| `ai/memory/forget` (**POST**) | `{ "id": … }`. |
+| `ai/documents` (**GET**) | `documents`, each with its `id`, `name`, `added` and `characters`. |
+| `ai/documents/add` (**POST**) | `{ "name": …, "text": … }`. Keeps a copy of up to 500 KB of text, 100 documents in all. The same name again takes the older one's place. |
+| `ai/documents/remove` (**POST**) | `{ "id": … }`. Removes the copy. |
+| `ai/documents/search` (**POST**) | `{ "question": … }`. Up to 8 passages (`name`, `lesson`, `text`) of the documents and the built-in lessons, by their words (BM25). Asks no AI and sends nothing. |
 
 ### Strategy runs (`/api/v1/strategy-runs`)
 
