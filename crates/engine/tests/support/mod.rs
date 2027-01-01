@@ -39,7 +39,7 @@ use flinttrade_engine::mode_switch::ScreenModeSwitch;
 use flinttrade_engine::pin::{PinAnswer, PinCheck};
 use flinttrade_engine::session::TokenVerifier;
 use flinttrade_engine::settlement::{ClosingPrices, FinalLevel};
-use flinttrade_engine::{Clock, Engine, Market, Services, TickFeed};
+use flinttrade_engine::{Clock, ClockCheck, Engine, Market, Services, TickFeed};
 use flinttrade_store::EmergencyJournal;
 use flinttrade_store::emergency_journal::EmergencySource;
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
@@ -61,6 +61,8 @@ pub fn open_market() -> IstDateTime {
 pub struct World {
     pub now: Option<IstDateTime>,
     pub monotonic: Decimal,
+    /// How many seconds the clock is ahead of the true time, when known.
+    pub clock_ahead: Option<f64>,
     pub decision: Option<Verdict>,
     pub proposals: Vec<Proposal>,
     pub positions: Vec<LivePosition>,
@@ -186,6 +188,12 @@ impl Clock for Shared {
 
     fn monotonic(&self) -> Decimal {
         self.with(|w| w.monotonic)
+    }
+}
+
+impl ClockCheck for Shared {
+    fn ahead(&self) -> Option<f64> {
+        self.with(|w| w.clock_ahead)
     }
 }
 
@@ -713,6 +721,7 @@ fn build(
     })));
     let mut services = Services::new(Box::new(shared.clone()));
     services.verifier = Box::new(Tokens);
+    services.clock_check = Box::new(shared.clone());
     services.decision = decision.unwrap_or_else(|| Box::new(shared.clone()));
     services.live = Box::new(shared.clone());
     if sending {

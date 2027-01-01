@@ -860,6 +860,10 @@ impl BrokerRoutes {
                     row.insert("error".into(), json!(""));
                     row.insert("read_only".into(), json!(session.read_only));
                     row.insert("exits_with_entry".into(), json!(whole));
+                    row.insert(
+                        "tried_with_real_money".into(),
+                        json!(catalogue::tried_with_real_money(&place.adapter)),
+                    );
                 }
             } else {
                 row.insert("has_session".into(), json!(there));

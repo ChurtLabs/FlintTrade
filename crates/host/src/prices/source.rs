@@ -37,6 +37,7 @@ pub enum SourceEvent {
 #[derive(Clone, Debug)]
 pub struct EventSink {
     generation: u64,
+    prices_only: bool,
     tx: mpsc::UnboundedSender<(u64, SourceEvent)>,
 }
 
@@ -44,11 +45,28 @@ impl EventSink {
     /// A sink for connection `generation`.
     #[must_use]
     pub fn new(generation: u64, tx: mpsc::UnboundedSender<(u64, SourceEvent)>) -> Self {
-        Self { generation, tx }
+        Self {
+            generation,
+            prices_only: false,
+            tx,
+        }
+    }
+
+    /// The same for a broker's second socket, which adds to the first: its
+    /// prices are passed on, and nothing of how it is doing.
+    #[must_use]
+    pub fn prices_only(&self) -> Self {
+        Self {
+            prices_only: true,
+            ..self.clone()
+        }
     }
 
     /// Passes an event on; nothing when the hub is gone.
     pub fn send(&self, event: SourceEvent) {
+        if self.prices_only && !matches!(event, SourceEvent::Frame(_)) {
+            return;
+        }
         let _ = self.tx.send((self.generation, event));
     }
 }

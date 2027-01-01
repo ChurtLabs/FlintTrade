@@ -20,9 +20,13 @@
 //!
 //! And which accounts have the broker's own daily loss exit asked for.
 //!
+//! And the audit log's records of Live orders until the log has them, so that
+//! a crash between an order and its record loses neither.
+//!
 //! Anything unreadable is an error, never an empty list. Rust owns the schema
 //! from the start (`user_version` 1; 2 added what was seen, 3 what brokers
-//! keep, 4 their own loss exits), and a commit waits for the disk.
+//! keep, 4 their own loss exits, 5 the audit
+//! log's records), and a commit waits for the disk.
 
 use std::fs;
 use std::io;
@@ -38,7 +42,7 @@ use crate::sqlite::{self, Durability, OpenOptions};
 pub const DB_NAME: &str = "live_attempts.sqlite";
 
 /// The schema version this store writes.
-pub const USER_VERSION: i64 = 4;
+pub const USER_VERSION: i64 = 5;
 
 /// How long a statement waits for a lock. An order waits with it.
 const BUSY: Duration = Duration::from_millis(200);
@@ -70,6 +74,10 @@ CREATE TABLE IF NOT EXISTS live_kept (
 CREATE TABLE IF NOT EXISTS live_loss_exits (
     selector TEXT PRIMARY KEY,
     asked    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS live_audit (
+    id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    record TEXT NOT NULL
 );
 ";
 
@@ -305,6 +313,55 @@ impl LiveAttemptsDb {
     pub fn forget_kept_exits(&self, selector: &str) -> Result<(), LiveAttemptsError> {
         self.connection
             .execute("DELETE FROM live_kept WHERE selector = ?1", [selector])?;
+        Ok(())
+    }
+
+    /// The records the audit log does not have yet, oldest first, each with
+    /// its number.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails.
+    pub fn audit_records(&self) -> Result<Vec<(i64, String)>, LiveAttemptsError> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT id, record FROM live_audit ORDER BY id")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Keeps `record` until the audit log has it, and answers its number.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails.
+    pub fn keep_audit_record(&self, record: &str) -> Result<i64, LiveAttemptsError> {
+        self.connection
+            .execute("INSERT INTO live_audit (record) VALUES (?1)", [record])?;
+        Ok(self.connection.last_insert_rowid())
+    }
+
+    /// Keeps the record numbered `id` as `record` from here on.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails; it is then as it was.
+    pub fn change_audit_record(&self, id: i64, record: &str) -> Result<(), LiveAttemptsError> {
+        self.connection.execute(
+            "UPDATE live_audit SET record = ?2 WHERE id = ?1",
+            params![id, record],
+        )?;
+        Ok(())
+    }
+
+    /// Forgets the record numbered `id`.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails; it is then as it was.
+    pub fn forget_audit_record(&self, id: i64) -> Result<(), LiveAttemptsError> {
+        self.connection
+            .execute("DELETE FROM live_audit WHERE id = ?1", [id])?;
         Ok(())
     }
 

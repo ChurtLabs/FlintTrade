@@ -4,8 +4,10 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use flinttrade_core::risk_notice::DATE;
 use flinttrade_engine::jwt::{JwtRefusal, JwtVerifier, WorkspaceSecret};
 use flinttrade_engine::ledger::WorkspaceLedger;
+use flinttrade_engine::risk_notice;
 use flinttrade_engine::signin::SignIn;
 use flinttrade_engine::{Request, Response};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
@@ -398,6 +400,55 @@ fn live_needs_the_pin_and_an_authenticator() {
     );
     assert_eq!(same.body["data"]["mode"], "practice");
     assert_eq!(same.body["data"]["live_mode_unlocked"], false);
+}
+
+#[test]
+fn the_first_live_needs_the_risk_notice_as_it_reads_now() {
+    let (mut desk, data) = Desk::with_account();
+    let mut session = token(&data);
+    let code = desk.code(&secret(&data["totp_uri"]));
+    desk.post("totp/enable", Some(&session), &json!({"totp_code": code}));
+    desk.signin = open(desk.dir.path(), &desk.now).asking_risk_notice();
+    let live = |session: &str, extra: Value| {
+        let mut body = json!({"pin": desk.pin});
+        for (key, value) in extra.as_object().expect("object") {
+            body[key] = value.clone();
+        }
+        desk.post("live", Some(session), &body)
+    };
+    // Not accepted, other words accepted, or nothing said of the undertaking.
+    for extra in [
+        json!({}),
+        json!({"risk_notice": "2020-01-01", "undertaking_signed": true}),
+        json!({"risk_notice": DATE}),
+    ] {
+        let answer = live(&session, extra.clone());
+        assert_eq!(answer.status, StatusCode::CONFLICT, "{extra}");
+        assert_eq!(answer.code(), "risk_notice_needed");
+        desk.wait(60.0);
+    }
+    // A wrong PIN accepts nothing.
+    let wrong = json!({"pin": "x", "risk_notice": DATE, "undertaking_signed": true});
+    assert_eq!(live(&session, wrong).status, StatusCode::UNAUTHORIZED);
+    assert!(!risk_notice::accepted(desk.dir.path()));
+
+    let accepted = live(
+        &session,
+        json!({"risk_notice": DATE, "undertaking_signed": false}),
+    );
+    assert_eq!(accepted.status, StatusCode::OK, "{:?}", accepted.body);
+    assert!(risk_notice::accepted(desk.dir.path()));
+    session = token(&accepted.body["data"]);
+    // Once is enough, until the words change.
+    desk.wait(60.0);
+    let again = live(&session, json!({}));
+    assert_eq!(again.status, StatusCode::OK, "{:?}", again.body);
+    session = token(&again.body["data"]);
+    let file = desk.dir.path().join("risk-notice.json");
+    let old = std::fs::read_to_string(&file).expect("kept");
+    std::fs::write(&file, old.replace(DATE, "2020-01-01")).expect("write");
+    desk.wait(60.0);
+    assert_eq!(live(&session, json!({})).code(), "risk_notice_needed");
 }
 
 #[test]

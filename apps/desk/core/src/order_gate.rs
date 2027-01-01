@@ -320,9 +320,6 @@ pub enum Refusal {
     NoMode,
     /// A Live order with no signed-in account to go to.
     NoAccount,
-    /// A basket's leg in Live, which would leave half a spread if one leg
-    /// were refused.
-    BasketInLive,
     /// A share and its future at once in Live, where a broker could fill one
     /// of them alone.
     PairInLive,
@@ -468,7 +465,6 @@ impl Refusal {
         match self {
             Self::NoMode => desk::REFUSED_NO_MODE,
             Self::NoAccount => live_words::NO_ACCOUNT,
-            Self::BasketInLive => live_words::NO_BASKET,
             Self::PairInLive => live_words::NO_PAIR,
             Self::CryptoInLive => crypto_words::REFUSED_LIVE,
             Self::CryptoCount => crypto_words::REFUSED_COUNT,
@@ -865,9 +861,8 @@ pub(crate) fn decide(
     match mode {
         Some(Mode::Practice) => {}
         Some(Mode::Live) if live_open => match order.source {
-            Source::Basket => return Err(Refusal::BasketInLive),
             Source::Pair => return Err(Refusal::PairInLive),
-            Source::Button | Source::Hotkey | Source::Ladder | Source::Parts => {}
+            Source::Button | Source::Hotkey | Source::Basket | Source::Ladder | Source::Parts => {}
         },
         _ => return Err(Refusal::NoMode),
     }
@@ -1079,6 +1074,8 @@ mod tests {
         practice_view::ModeReading {
             claim,
             live_unlocked: unlocked,
+            clock: None,
+            risk_notice: None,
             engine_kill_switch: Some(false),
             brokers_connected: brokers,
             read_at,
@@ -1811,13 +1808,10 @@ mod tests {
             decide(true, &order, live_mode, Ok(()), stale, None),
             Err(Refusal::Price(PriceRefusal::Stale))
         );
-        // A basket stays in Practice.
+        // A basket's leg goes like any other order.
         let mut leg = order.clone();
         leg.source = Source::Basket;
-        assert_eq!(
-            decide(true, &leg, live_mode, Ok(()), at(&leg, Some(&to)), None),
-            Err(Refusal::BasketInLive)
-        );
+        assert!(decide(true, &leg, live_mode, Ok(()), at(&leg, Some(&to)), None).is_ok());
     }
 
     #[::core::prelude::v1::test]

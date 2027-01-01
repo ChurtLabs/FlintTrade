@@ -39,6 +39,7 @@
 //!   the two steps of the day's loss.
 //! - [`limits`]: the per-user and per-process request budgets, smart orders
 //!   at 2 and 20 a second (row 101).
+//! - [`risk_notice`]: whether the user accepted it, before the first Live.
 //! - [`signin`]: sign-in, first-run setup, the PIN, the authenticator, the
 //!   mode change behind the screen-only guard and signing out, on the account
 //!   files the Python engine keeps. The host serves it behind a switch of its
@@ -92,6 +93,7 @@ pub mod orders;
 pub mod parts;
 pub mod pin;
 pub mod practice;
+pub mod risk_notice;
 pub mod session;
 pub mod settlement;
 pub mod signin;
@@ -101,7 +103,7 @@ pub mod words;
 use std::collections::BTreeMap;
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ::http::{Method, StatusCode};
 use flinttrade_core::Decimal;
@@ -135,6 +137,29 @@ pub trait Clock: Send + Sync {
     fn now(&self) -> IstDateTime;
     /// Seconds from a fixed origin that never go back, for rate budgets.
     fn monotonic(&self) -> Decimal;
+}
+
+/// How this computer's clock stands beside the true time.
+pub trait ClockCheck: Send + Sync {
+    /// How many seconds the clock is ahead of the true time, below zero when
+    /// it is behind; `None` when that is not known.
+    fn ahead(&self) -> Option<f64>;
+}
+
+impl<T: ClockCheck + ?Sized> ClockCheck for Arc<T> {
+    fn ahead(&self) -> Option<f64> {
+        (**self).ahead()
+    }
+}
+
+/// Nothing compares the clock, so how it stands is not known.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NotCompared;
+
+impl ClockCheck for NotCompared {
+    fn ahead(&self) -> Option<f64> {
+        None
+    }
 }
 
 /// The market calendar the Practice routes read.
@@ -204,6 +229,8 @@ pub struct Services {
     pub verifier: Box<dyn TokenVerifier>,
     /// The clock.
     pub clock: Box<dyn Clock>,
+    /// Whether that clock is right.
+    pub clock_check: Box<dyn ClockCheck>,
     /// The mode change behind the screen-only guard.
     pub mode_switch: Box<dyn ScreenModeSwitch>,
     /// The kill switch's emergency writes.
@@ -251,6 +278,7 @@ impl Services {
         Self {
             verifier: Box::new(NoSessions),
             clock,
+            clock_check: Box::new(NotCompared),
             mode_switch: Box::new(NoModeSwitch),
             emergency: Box::new(NoEmergency),
             audit: Box::new(NoAudit),

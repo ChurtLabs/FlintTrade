@@ -383,15 +383,22 @@ impl PracticeDesk {
     }
 
     /// Asks the engine for Live with the account's `pin`, typed by the
-    /// person in the Go Live window. Nothing happens while Live is locked,
-    /// or with no account for its orders.
-    pub fn go_live(&mut self, pin: Zeroizing<Vec<u8>>, cx: &mut Context<'_, Self>) {
+    /// person in the Go Live window, and with `signed` their acceptance of
+    /// the risk notice. Nothing happens while Live is locked, or with no
+    /// account for its orders.
+    pub fn go_live(
+        &mut self,
+        pin: Zeroizing<Vec<u8>>,
+        signed: Option<bool>,
+        cx: &mut Context<'_, Self>,
+    ) {
         if !LIVE_OPEN || self.wanted.is_some() || self.live_account().is_none() {
             return;
         }
         self.wanted = Some(Mode::Live);
         logbook::note("mode: asked for Live");
-        self.engine.update(cx, |link, cx| link.step(Some(pin), cx));
+        self.engine
+            .update(cx, |link, cx| link.step(Some(pin), signed, cx));
         cx.notify();
     }
 
@@ -643,7 +650,7 @@ impl PracticeDesk {
                 if self.wanted.is_none() {
                     self.wanted = Some(Mode::Practice);
                     logbook::note("mode: asked for Practice");
-                    self.engine.update(cx, |link, cx| link.step(None, cx));
+                    self.engine.update(cx, |link, cx| link.step(None, None, cx));
                     cx.notify();
                 }
                 Ok(())
@@ -844,6 +851,18 @@ impl PracticeDesk {
         }
     }
 
+    /// Tells once of a clock that went wrong.
+    fn tell_clock(&self, now: &ModeReading, cx: &mut Context<'_, Self>) {
+        let before = self.reading.as_ref().and_then(|r| r.clock.as_ref());
+        if let Some(text) = practice::clock_notice(before, now.clock.as_ref()) {
+            logbook::note("safety: this computer's clock is wrong");
+            say(
+                Event::new(Category::Safety, Tone::Warning, go_live::CLOCK, text),
+                cx,
+            );
+        }
+    }
+
     /// Reads the session's mode and the broker sessions, and in Practice
     /// the account. One read at a time; then checks that Practice still
     /// holds.
@@ -890,6 +909,7 @@ impl PracticeDesk {
                 this.busy = None;
                 match result {
                     Ok((reading, accounts, book, limits, kill)) => {
+                        this.tell_clock(&reading, cx);
                         this.reading = Some(reading);
                         this.accounts = accounts;
                         if let Ok(limits) = limits {

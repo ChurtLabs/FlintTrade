@@ -1848,6 +1848,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
+ "aws-lc-rs",
  "base64 0.23.1",
  "bytes",
  "clap",
@@ -1880,6 +1881,7 @@ dependencies = [
  "hyper-util",
  "keyring-core",
  "kiteconnect",
+ "prost",
  "rayon",
  "regex",
  "reqwest",
