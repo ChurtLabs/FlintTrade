@@ -74,7 +74,7 @@ It does not check exchange price bands or freeze quantities. Candle prices shoul
 
 **The wheel.** `replay::wheel::turn` sells a put the money covers, takes the shares at its strike when the share settles below it, then sells calls on them, never below what they cost, until they are called away. `Turned::holding` is what buying the same shares would have made.
 
-Neither works out the money a broker blocks for sold options, so results are in rupees and not a return. Both are checked on made-up days only. **No option strategy has been tested on real past option prices yet**, so nothing here says that any of them makes money. No route runs them.
+Neither works out the money a broker blocks for sold options, so results are in rupees and not a return. Both are checked on made-up days only. **No option strategy has been tested on real past option prices yet**, so nothing here says that any of them makes money. `/api/v1/strategy-tests/options` and `/wheel` run them on the expired options Upstox gives, about the last six months.
 
 ### Prices for tests
 
@@ -86,7 +86,7 @@ Neither works out the money a broker blocks for sold options, so results are in 
 - **The closing auction.** Since August 2026 a share's day can end with a minute that holds the auction's one price, after minutes of nothing. Candles shorter than a day leave out everything from 15:30 to 16:00, so that every year's days are alike and no order fills at a price it could not have traded at. A share's last intraday price can therefore differ from its daily close. Futures and options keep those minutes.
 - **Opening trades.** Upstox gives a few candles whose open or close lies just outside their own high and low. The range is stretched to hold it, and `stretched` counts them.
 - **Futures and options.** `Lab::final_level` gives the level NSE or BSE finally settled at, which is not the last price nor the underlying's close, and `Lab::lots` the lot sizes of those days.
-- **An index option of its own time.** `Lab::option` names the weekly or monthly option that was nearest on a day, by the expiry days in force then (`orders::expiry_history`; NIFTY's moved from Thursday to Tuesday in September 2025), and gives its lot sizes and the level to settle it at: the exchange's figure, else the index's daily close where that was the level (until 6 December 2026), else an estimate from its last half hour, and it says which. No route backtests an option yet.
+- **An index option of its own time.** `Lab::option` names the weekly or monthly option that was nearest on a day, by the expiry days in force then (`orders::expiry_history`; NIFTY's moved from Thursday to Tuesday in September 2025), and gives its lot sizes and the level to settle it at: the exchange's figure, else the index's daily close where that was the level (until 6 December 2026), else an estimate from its last half hour, and it says which.
 - **Delivery.** `Lab::delivered` gives each day's delivered share as a fact, from the evening its file could be read.
 - **Falls that are not losses.** Prices are not adjusted for dividends, rights or demergers. `Lab::breaks` names those days, so that a test need not hold a share across one.
 

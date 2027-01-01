@@ -17,6 +17,7 @@
 
 pub(crate) mod ask;
 mod falls;
+mod options;
 mod python;
 mod result;
 
@@ -48,6 +49,7 @@ use serde_json::{Value, json};
 use time::{Date, Time};
 
 use self::ask::{Ask, What};
+use self::options::OptionsAsk;
 use self::python::PythonBox;
 use crate::engine;
 use crate::history::History;
@@ -281,6 +283,22 @@ impl StrategyTests {
         match rest.strip_prefix('/') {
             None if *method == Method::GET => self.list(),
             None if *method == Method::POST => self.start(&request.body, runtime),
+            Some(kind @ ("options" | "wheel")) if *method == Method::POST => {
+                let today = self.0.history.today();
+                let ask = if kind == "wheel" {
+                    OptionsAsk::wheel(&request.body, today)
+                } else {
+                    OptionsAsk::read(&request.body, today)
+                };
+                match ask {
+                    Ok(ask) => self.begin(
+                        runtime,
+                        || Ok(()),
+                        |shared, test| options::run(shared, test, ask),
+                    ),
+                    Err(refused) => *refused,
+                }
+            }
             Some("ready") if *method == Method::GET => success(&ready()),
             Some("python") if *method == Method::GET => success(&self.0.python.shown()),
             Some("python") if *method == Method::POST => {
@@ -335,14 +353,34 @@ impl StrategyTests {
             Ok(ask) => ask,
             Err(refused) => return *refused,
         };
+        let is_script = matches!(ask.what, What::Script(_));
+        let ready = || {
+            if is_script && !self.0.python.is_installed() {
+                return Err("python_not_installed");
+            }
+            if is_script && !self.0.program.is_file() {
+                return Err("script_program_missing");
+            }
+            Ok(())
+        };
+        self.begin(runtime, ready, |shared, test| run(shared, test, ask))
+    }
+
+    /// Runs what `work` makes in the background, unless a test is running or
+    /// it is not `ready`, with why.
+    fn begin<F>(
+        &self,
+        runtime: &tokio::runtime::Handle,
+        ready: impl FnOnce() -> Result<(), &'static str>,
+        work: impl FnOnce(Arc<Shared>, Arc<Test>) -> F,
+    ) -> Answer
+    where
+        F: Future<Output = State> + Send + 'static,
+    {
+        // Held meanwhile, so that Python is not removed in between.
         let mut tests = self.tests();
-        if matches!(ask.what, What::Script(_)) {
-            if !self.0.python.is_installed() {
-                return refuse(StatusCode::CONFLICT, "python_not_installed");
-            }
-            if !self.0.program.is_file() {
-                return refuse(StatusCode::CONFLICT, "script_program_missing");
-            }
+        if let Err(why) = ready() {
+            return refuse(StatusCode::CONFLICT, why);
         }
         if tests.kept.iter().any(|test| !test.state().is_over()) {
             return refuse(StatusCode::CONFLICT, "test_running");
@@ -361,9 +399,9 @@ impl StrategyTests {
         tests.kept.push_back(Arc::clone(&test));
         drop(tests);
         let answer = accepted(&test.shown(false));
-        let shared = Arc::clone(&self.0);
+        let work = work(Arc::clone(&self.0), Arc::clone(&test));
         runtime.spawn(async move {
-            let run = tokio::spawn(run(shared, Arc::clone(&test), ask));
+            let run = tokio::spawn(work);
             // A test that broke must not look as if it still ran.
             let state = run.await.unwrap_or(State::Failed("test_failed", None));
             test.stage(

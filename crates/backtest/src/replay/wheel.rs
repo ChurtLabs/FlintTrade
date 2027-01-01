@@ -16,8 +16,8 @@ use flinttrade_core::codes::{Product, Side};
 use flinttrade_core::instrument::{Instrument, InstrumentKind};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::charges::classify_fill;
-use time::Date;
 use time::macros::time;
+use time::{Date, Time};
 
 use super::market::Market;
 use super::run::check;
@@ -25,8 +25,8 @@ use super::spread::{Chain, Costs, Skipped, away_from, known_price, trades};
 use super::{Candle, Cause, Fill, PlayError, Setup};
 use crate::money;
 
-/// How the wheel is run. Options are looked for at the first candle of a day
-/// that begins with none sold.
+/// How the wheel is run. Options are looked for once on each day that begins
+/// with none sold.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wheel {
     /// The share.
@@ -38,6 +38,9 @@ pub struct Wheel {
     /// How far above the price the call's strike is, as a fraction. It is
     /// never below what the shares cost.
     pub call_away: Decimal,
+    /// Sells at the first candle that opens at this time or later. A day's own
+    /// candle opens at midnight.
+    pub enter: Time,
     /// Uses the nearest expiry at least this many days ahead.
     pub days_left: i64,
     /// The smallest premium to sell for, as a fraction of the strike.
@@ -139,6 +142,22 @@ fn value(price: Decimal, units: u64) -> Result<Decimal, PlayError> {
 
 fn plus(a: Decimal, b: Decimal) -> Result<Decimal, PlayError> {
     money::add(a, b).ok_or(PlayError::Overflow)
+}
+
+impl Step {
+    /// Its name in answers.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::SoldPut => "sold_put",
+            Self::BoughtPut => "bought_put",
+            Self::TookShares => "took_shares",
+            Self::SoldCall => "sold_call",
+            Self::BoughtCall => "bought_call",
+            Self::GaveShares => "gave_shares",
+            Self::Expired => "expired",
+        }
+    }
 }
 
 impl Turning<'_> {
@@ -407,7 +426,8 @@ pub fn turn<C: Chain>(wheel: &Wheel, costs: &Costs, chain: &mut C) -> Result<Tur
             before = Some(day);
             continue;
         }
-        if before.replace(day) == Some(day) || sold.is_some() {
+        if candle.open_at.time() < wheel.enter || before.replace(day) == Some(day) || sold.is_some()
+        {
             continue;
         }
         let outcome = match known_price(&prices, candle.open_at) {

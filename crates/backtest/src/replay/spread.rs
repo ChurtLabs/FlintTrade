@@ -103,6 +103,51 @@ pub enum Shape {
 }
 
 impl Shape {
+    /// Every one of them.
+    pub const ALL: [Self; 14] = [
+        Self::ShortStraddle,
+        Self::LongStraddle,
+        Self::ShortStrangle,
+        Self::LongStrangle,
+        Self::IronCondor,
+        Self::IronFly,
+        Self::BullPutSpread,
+        Self::BearCallSpread,
+        Self::BullCallSpread,
+        Self::BearPutSpread,
+        Self::JadeLizard,
+        Self::CallRatioSpread,
+        Self::PutRatioSpread,
+        Self::Butterfly,
+    ];
+
+    /// Its name in files and answers.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::ShortStraddle => "short_straddle",
+            Self::LongStraddle => "long_straddle",
+            Self::ShortStrangle => "short_strangle",
+            Self::LongStrangle => "long_strangle",
+            Self::IronCondor => "iron_condor",
+            Self::IronFly => "iron_fly",
+            Self::BullPutSpread => "bull_put_spread",
+            Self::BearCallSpread => "bear_call_spread",
+            Self::BullCallSpread => "bull_call_spread",
+            Self::BearPutSpread => "bear_put_spread",
+            Self::JadeLizard => "jade_lizard",
+            Self::CallRatioSpread => "call_ratio_spread",
+            Self::PutRatioSpread => "put_ratio_spread",
+            Self::Butterfly => "butterfly",
+        }
+    }
+
+    /// The one named `code`.
+    #[must_use]
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|shape| shape.code() == code)
+    }
+
     /// Its options, those bought first. A shape uses only the distances it
     /// names.
     #[must_use]
@@ -306,6 +351,24 @@ pub enum Skipped {
     SmallPremium,
 }
 
+impl Skipped {
+    /// Its name in answers.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::NoEntry => "no_entry",
+            Self::NoExpiry => "no_expiry",
+            Self::NoContract => "no_contract",
+            Self::SameStrike => "same_strike",
+            Self::NoPrice => "no_price",
+            Self::NoSettlement => "no_settlement",
+            Self::Unfinished => "unfinished",
+            Self::NoMoney => "no_money",
+            Self::SmallPremium => "small_premium",
+        }
+    }
+}
+
 /// Why a round ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ended {
@@ -319,6 +382,20 @@ pub enum Ended {
     Time,
     /// The expiry.
     Expiry,
+}
+
+impl Ended {
+    /// Its name in answers.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Stop => "stop",
+            Self::Target => "target",
+            Self::Trail => "trail",
+            Self::Time => "time",
+            Self::Expiry => "expiry",
+        }
+    }
 }
 
 /// One leg of a round.
