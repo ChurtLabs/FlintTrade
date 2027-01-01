@@ -8,6 +8,8 @@
 //!
 //! - `GET /api/v1/trades/journal` for the fills of a range of IST days, the
 //!   same route the React tool reads;
+//! - `GET /api/v1/journal/charges` for what a broker says it charged, when
+//!   the Charges tab of the trades at brokers is opened;
 //! - `GET` and `PUT /api/v1/journal/notes/<day>` for today's note, saved a
 //!   moment after typing stops, as the React tool saves it.
 //!
@@ -49,6 +51,10 @@ use flinttrade_view::words::{helper as helper_words, journal as w};
 use gpui_kit::*;
 use time::Date;
 
+mod charges;
+
+use charges::Charges;
+
 use crate::{
     app::Desk,
     engine::{
@@ -89,17 +95,20 @@ pub enum Tab {
     Fills,
     /// What the person's own AI makes of the scores.
     Coach,
+    /// What the brokers say they charged, for trades at brokers.
+    Charges,
     /// Today's note.
     Notes,
 }
 
 impl Tab {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Performance,
         Self::Calendar,
         Self::Breakdown,
         Self::Fills,
         Self::Coach,
+        Self::Charges,
         Self::Notes,
     ];
 
@@ -110,8 +119,15 @@ impl Tab {
             Self::Breakdown => w::BREAKDOWN,
             Self::Fills => w::FILLS,
             Self::Coach => helper_words::COACH,
+            Self::Charges => flinttrade_view::words::broker_charges::TAB,
             Self::Notes => w::NOTES,
         }
+    }
+
+    /// Whether it is offered for `kind`: Practice trades have no broker to
+    /// ask.
+    fn offered(self, kind: Traded) -> bool {
+        self != Self::Charges || kind == Traded::AtBrokers
     }
 }
 
@@ -216,6 +232,7 @@ pub struct JournalView {
     range: (Date, Date),
     range_error: Option<RangeError>,
     fills: Fills,
+    charges: Charges,
     reading: Option<Task<()>>,
     /// The link's generation the window last read with.
     read_with: Option<u64>,
@@ -264,6 +281,7 @@ impl JournalView {
             range,
             range_error: None,
             fills: Fills::Idle,
+            charges: Charges::default(),
             reading: None,
             read_with: None,
             side: SideFilter::All,
@@ -319,6 +337,7 @@ impl JournalView {
     fn forget(&mut self, cx: &mut Context<'_, Self>) {
         self.ask.update(cx, HelperAsk::clear);
         self.reading = None;
+        self.charges = Charges::default();
         self.fills = Fills::Idle;
         self.note.busy = None;
         self.note.pause = None;
@@ -371,7 +390,46 @@ impl JournalView {
         cx.notify();
     }
 
+    /// Asks what the brokers charged on the days shown, once, when the tab
+    /// that shows it is open.
+    fn read_charges(&mut self, cx: &mut Context<'_, Self>) {
+        let range = self.range;
+        if self.tab != Tab::Charges || self.charges.of == Some(range) || charges::too_long(range) {
+            return;
+        }
+        let Some(reader) = self.reader(cx) else {
+            return;
+        };
+        let generation = reader.generation;
+        let job = cx
+            .background_executor()
+            .spawn(async move { charges::read(&reader.client, &reader.session, range) });
+        let reading = cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.charges.reading = None;
+                match result {
+                    Ok(accounts) => this.charges.accounts = Some(accounts),
+                    Err(error) => {
+                        this.charges.failed = true;
+                        this.failed(generation, &error, cx);
+                    }
+                }
+                cx.notify();
+            });
+        });
+        self.charges = Charges {
+            of: Some(range),
+            reading: Some(reading),
+            ..Charges::default()
+        };
+        cx.notify();
+    }
+
     fn read_fills(&mut self, cx: &mut Context<'_, Self>) {
+        // The same days and the same refresh.
+        self.charges = Charges::default();
+        self.read_charges(cx);
         let Some(reader) = self.reader(cx) else {
             return;
         };
@@ -1083,6 +1141,7 @@ impl JournalView {
             Tab::ALL
                 .iter()
                 .enumerate()
+                .filter(|(_, t)| t.offered(self.kind))
                 .map(|(i, &t)| tab(&format!("{}{i}", press::TAB), t.name(), t == self.tab))
                 .collect(),
         )
@@ -1095,6 +1154,10 @@ impl JournalView {
     fn body(&self, b: &mut Builder, cx: &App) {
         if self.tab == Tab::Notes {
             notes(b, &self.note);
+            return;
+        }
+        if self.tab == Tab::Charges {
+            charges::page(b, self.range, &self.charges);
             return;
         }
         let journal = match &self.fills {
@@ -1143,7 +1206,7 @@ impl JournalView {
                 self.copied,
             ),
             Tab::Coach => coach::coach(b, journal, self.ask.read(cx), self.with_note),
-            Tab::Notes => {}
+            Tab::Charges | Tab::Notes => {}
         }
     }
 
@@ -1158,11 +1221,15 @@ impl JournalView {
             let kind = i.parse::<usize>().ok().and_then(|i| Traded::ALL.get(i));
             if let Some(&kind) = kind.filter(|kind| **kind != self.kind) {
                 self.kind = kind;
+                if !self.tab.offered(kind) {
+                    self.tab = Tab::Performance;
+                }
                 self.read_fills(cx);
             }
         } else if let Some(i) = id.strip_prefix(press::TAB) {
             if let Some(&t) = i.parse::<usize>().ok().and_then(|i| Tab::ALL.get(i)) {
                 self.tab = t;
+                self.read_charges(cx);
                 cx.notify();
             }
         } else if let Some(i) = id.strip_prefix(press::PRESET) {
@@ -1301,6 +1368,13 @@ mod tests {
         }
         assert_eq!(Tab::ALL.last(), Some(&Tab::Notes));
         assert_eq!(Tab::ALL[0], Tab::Performance);
+    }
+
+    #[::core::prelude::v1::test]
+    fn charges_are_offered_only_for_trades_at_brokers() {
+        assert!(Tab::Charges.offered(Traded::AtBrokers));
+        assert!(!Tab::Charges.offered(Traded::Practice));
+        assert!(Tab::Notes.offered(Traded::Practice));
     }
 
     #[::core::prelude::v1::test]

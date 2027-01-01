@@ -590,6 +590,12 @@ merged or cut.
   average loss.
 - **Fills:** every fill, newest first, with its IST time; All, Buy and Sell
   with counts, a symbol search, **Copy as CSV** and a footer of the rows shown.
+- **Charges** (At your brokers only): what Upstox says it charged on the days
+  shown, beside the engine's estimates for the trades it kept, by kind of
+  trading, with the gap between them, and what it was for (brokerage, STT,
+  GST and the rest). Read from `GET /api/v1/journal/charges` for each Upstox
+  account when the tab is opened, at most a year at once. Where a trade has no
+  estimate there is no gap to show, and it says so.
 - **Notes:** today's note in IST, with its save state and word count, and
   **Clear**. A note that could not be read cannot be changed until **Try
   again** reads it, so a saved note is never overwritten by an empty box.
@@ -675,8 +681,9 @@ engine, no broker and no internet.
 ## Strategies
 
 A window of its own, opened from the Tools menu, the profile menu or
-Ctrl+Shift+S (Cmd+Shift+S on a Mac); Escape closes it. It has three sections,
-**Import**, **Saved** and **Running**.
+Ctrl+Shift+S (Cmd+Shift+S on a Mac); Escape closes it. Its
+sections are **Import**, **Saved**, **Ready strategies**, **Running**,
+**Option strategies** and **Overnight**.
 
 - **Import.** Paste a script or open its file, and choose **Convert**. The
   platform is worked out from the text and can be picked by hand. The candle
@@ -703,6 +710,19 @@ Ctrl+Shift+S (Cmd+Shift+S on a Mac); Escape closes it. It has three sections,
   the answer is lost, the window says it is not known whether it was saved.
 - **Saved.** `GET /api/v1/strategy-files`, with **Remove** (`DELETE`) and
   **Undo**, which brings it back with `POST`.
+- **Record.** What a saved strategy has done on the Practice account, by
+  version (`GET /api/v1/strategy-runs/record/{id}`,
+  `desk/src/strategy_record.rs`): what it made or lost after estimated charges,
+  its best and worst trade, its deepest fall and its newest 200 trades. Above
+  them it says what the figures leave out: entries not closed while it ran,
+  trades closed at a price that is not known, and entries refused, with why.
+  With fewer than 30 trades it says that the result may be luck.
+- **Ready strategies.** Well-known trading rules to read and copy, each with
+  what came of its test (`GET /api/v1/strategy-tests/ready`,
+  `desk/src/ready_strategies.rs`). One that failed says so in the list, where
+  its rules are read, directly above **Save a copy**, and again on the form
+  that starts a saved one with the same rules, whatever its name. A switch
+  hides the failed ones. None is recommended.
 - **Editor.** **Edit** opens a saved strategy, and **New strategy** starts one.
   Its rules are a list of blocks. The block chosen has boxes beside it, or the
   whole strategy shows as code, with completions and mistakes by line. Both
@@ -719,6 +739,15 @@ Ctrl+Shift+S (Cmd+Shift+S on a Mac); Escape closes it. It has three sections,
   match, the likely reason, and every trade that differs, side by side. The
   trades have no charges and no slippage, so the page never adds them up to
   a profit. A script needs a one-time download, which is asked for first.
+- **Option strategies.** Fourteen strategies of several options, grouped by
+  what the price should do, and the wheel on a share, tried minute by minute on
+  the past prices of options that have expired
+  (`POST /api/v1/strategy-tests/options` and `.../wheel`,
+  `desk/src/option_tester.rs`). Upstox keeps these for about six months, for
+  accounts with its Plus plan. The result says how often trading with no edge
+  would do as well, that six months may hold none of the days on which sold
+  options lose most, and what it leaves out. It has been tried with a stand-in
+  for Upstox, not with a real account.
 - **Running.** **Start** beside a saved strategy asks what it trades (a share,
   an index future, or a contract a chart or ticket shows) and with how much
   Practice money, then sends one `POST /api/v1/strategy-runs`
@@ -1347,7 +1376,7 @@ The **Widgets** menu adds a widget to the layout shown, in six groups:
 - **Tracking:** Positions, Portfolio, Orders, Watchlists, News, Company,
   Morning brief, Scanner, Heatmap, Commodities, Currency, Arbitrage, Crypto,
   Dates, Overnight risk, Price alerts
-- **Studies:** Seasonality, Volatility, Pairs, Sector rotation
+- **Studies:** Seasonality, Volatility, Pairs, Sector rotation, Past prices
 - **Utilities:** Assistant, Pomodoro, Calculator, Video
 - **Control:** Safety, Group stop, Automation, Agent
 - **Tools:** Basket, Payoff, Strategy builder, Covered calls, Rebalance,
@@ -1357,6 +1386,19 @@ Every widget is built. A layout saved with a placeholder for a widget that
 was not built then (the calculator, open interest, positions and the like,
 from the templates) opens the widget itself; a placeholder whose widget
 this desk does not know keeps its place and its link colour.
+
+### Past prices
+
+Charts of what the live charts do not have. It opens on two lists: **Coins**,
+Delta Exchange's perpetual futures in US dollars, which need no account, and
+**Expired contracts**, the futures and options of an index or a share by the
+day they expired on, which Upstox gives to accounts on its Plus plan. Press
+one for its chart, with the Chart widget's lengths, styles, studies and
+drawings; the menu at its left goes back to the lists and to the last six
+looked at. A coin's chart is read again each minute while it is on show; its
+hours are counted from midnight UTC, as it never closes. Nothing in it is a
+live price and nothing places an order. It is not linked. It reads
+`GET /api/v1/prices/history` and `prices/expired`.
 
 ### Link colours
 

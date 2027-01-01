@@ -409,6 +409,13 @@ impl Frame {
     }
 }
 
+/// The least room above and below the candles: five of the last decimal
+/// its prices are written with, so that a coin worth a fraction of a cent
+/// still fills its chart.
+fn least(series: &Series) -> f64 {
+    5.0 / 10f64.powi(i32::try_from(series.price_places()).unwrap_or(2))
+}
+
 /// The index of the candle `k` places into a series that starts at `base`.
 #[allow(clippy::cast_precision_loss)]
 fn index_at(base: u64, k: usize) -> f64 {
@@ -737,12 +744,12 @@ impl ChartState {
         }
         if lo > hi {
             // No candle in view: a fifth of a percent about the last price.
-            let about = (series.last.abs() * 0.002).max(0.5);
+            let about = (series.last.abs() * 0.002).max(least(series) * 10.0);
             (lo, hi) = (series.last - about, series.last + about);
         }
         let pad = ((hi - lo) * 0.08)
             .max(series.last.abs() * 0.00004)
-            .max(0.05);
+            .max(least(series));
         Frame {
             view: View {
                 w,
@@ -1321,6 +1328,28 @@ mod tests {
         assert!(view.contains((0.0, 0.0)));
         assert!(!view.contains((800.0, 10.0)));
         assert!(!view.contains((10.0, -1.0)));
+    }
+
+    #[test]
+    fn a_coin_worth_a_fraction_of_a_cent_fills_its_chart() {
+        let mut series = series();
+        let small = 1e-7;
+        series.candles = Rc::new(
+            series
+                .candles
+                .iter()
+                .map(|c| Candle {
+                    open: c.open * small,
+                    high: c.high * small,
+                    low: c.low * small,
+                    close: c.close * small,
+                    ..*c
+                })
+                .collect(),
+        );
+        series.last *= small;
+        let view = ChartState::new(None).frame(&series).view;
+        assert!(view.lo > 0.0 && view.hi < series.last * 1.5, "{view:?}");
     }
 
     #[test]

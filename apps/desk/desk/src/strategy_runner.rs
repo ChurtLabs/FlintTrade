@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use flinttrade_core::Decimal;
 use flinttrade_desk_core::instrument::Instrument;
+use flinttrade_desk_core::ready::before_start;
 use flinttrade_desk_core::share_find;
 use flinttrade_desk_core::strategy_run::{
     Asked, Traded, at_work, ended, indices, is_holding, on_screen, went_wrong, why,
@@ -33,7 +34,7 @@ use crate::{
     app::Desk,
     engine::{
         EngineLink, Reader,
-        client::{BrokerRead, LinkError, Tested},
+        client::{BrokerRead, Kept, LinkError, Tested},
     },
     page::{Builder, button, column, noted, tab},
 };
@@ -77,6 +78,8 @@ struct Form {
     asked: Asked,
     /// What the engine says to know first.
     warned: Vec<StartWarning>,
+    /// That it is a ready strategy that failed its test, or began as one.
+    failed_test: Option<String>,
 }
 
 /// What the page knows of the engine's list.
@@ -94,6 +97,8 @@ pub struct StrategyRunner {
     page: Shown,
     showing: bool,
     finding: Option<Task<()>>,
+    /// What became of the form's strategy in its test, being looked up.
+    knowing: Option<Task<()>>,
     /// The page's own reads, while it shows.
     follow: Option<Task<()>>,
     /// A start or a stop on its way: never dropped for another.
@@ -148,6 +153,7 @@ impl StrategyRunner {
             page: Shown::default(),
             showing: false,
             finding: None,
+            knowing: None,
             follow: None,
             act: None,
         }
@@ -163,7 +169,36 @@ impl StrategyRunner {
             ..Form::default()
         });
         self.page.fault.clear();
+        self.know(id, cx);
         cx.notify();
+    }
+
+    /// Looks up whether saved strategy `id` is a ready one that failed its
+    /// test.
+    fn know(&mut self, id: i64, cx: &mut Context<'_, Self>) {
+        self.knowing = None;
+        let Some(reader) = self.reader(cx) else {
+            return;
+        };
+        let job = cx.background_executor().spawn(async move {
+            let Ok(Tested::Told(all)) = reader.client.ready_strategies(&reader.session) else {
+                return None;
+            };
+            let Ok(Kept::Done(saved)) = reader.client.strategy_file(&reader.session, id, None)
+            else {
+                return None;
+            };
+            before_start(&all, &saved.strategy)
+        });
+        self.knowing = Some(cx.spawn(async move |this, cx| {
+            let said = job.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(form) = this.page.form.as_mut().filter(|form| form.id == id) {
+                    form.failed_test = said;
+                }
+                cx.notify();
+            });
+        }));
     }
 
     /// Back to the list, from the form or the one that is open.
@@ -712,6 +747,9 @@ impl Form {
         )
         .warning("while-open", w::WHILE_OPEN)
         .quiet("checked", w::CHECKED);
+        if let Some(said) = &self.failed_test {
+            b.warning("failed-test", said);
+        }
         faults(b, fault);
         let start = button(
             &id(press::START),
@@ -751,11 +789,11 @@ fn price(value: Decimal) -> String {
     en_in::number(value, value.normalize().scale().max(2))
 }
 
-fn units(value: Decimal) -> String {
+pub fn units(value: Decimal) -> String {
     en_in::number(value, value.normalize().scale())
 }
 
-const fn sign(value: Decimal) -> Tone {
+pub const fn sign(value: Decimal) -> Tone {
     if value.is_zero() {
         Tone::Plain
     } else if value.is_sign_negative() {
