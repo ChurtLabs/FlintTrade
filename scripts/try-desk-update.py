@@ -14,11 +14,16 @@ and then:
 6. uninstalling keeps the user's files, and "Delete everything" in an
    installation after that removes them, but not the folder of backups.
 
+Setup puts the password of the user's saved keys in the system's keychain.
+After each step a made-up AI key has to reach a stand-in AI server on this
+computer, which shows that the version then installed can still read it, and
+"Delete everything" has to take it out of the keychain.
+
 Only the download is left out: the installers are put where a proved download
 would be. This installs and removes FlintTrade Desk, so it is for a machine
 that is thrown away afterwards, and it stops when FlintTrade is already there.
-Linux needs a display (Xvfb will do) and, for the .deb, sudo without a
-password.
+Linux needs a display (Xvfb will do), an unlocked keychain that answers
+`secret-tool`, and, for the .deb, sudo without a password.
 
 Usage::
 
@@ -37,20 +42,24 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
 from contextlib import suppress
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PROGRAM = "flinttrade-desk"
 ENGINE = "http://127.0.0.1:5100"
 SUFFIXES = {"linux": (".deb", ".AppImage"), "darwin": (".dmg",), "win32": (".exe",)}
 NAME = re.compile(r"FlintTrade-Desk-(\d+\.\d+\.\d+)-.+")
+KEYCHAIN_ENTRY = "FlintTrade vault"
 POLKIT_RULE = Path("/etc/polkit-1/rules.d/49-try-desk-update.rules")
 # The workspace of this trial only: made up, and gone when it ends.
 PASSWORD, PASSPHRASE, PIN = "Trial-Password-2027!", "a passphrase for this trial only", "482915"
+AI_KEY = "made-up-key-for-this-trial-only"
 
 
 def run(*command: str | Path, **more: object) -> None:
@@ -123,6 +132,31 @@ class Installation:
             shutil.rmtree(self.desk.parents[2])
 
 
+class StandInServer:
+    """An AI server on this computer that only says which key it was given."""
+
+    def __init__(self) -> None:
+        given: list[str] = []
+
+        class Answer(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                given.append(self.headers.get("Authorization", ""))
+                body = json.dumps({"data": [{"id": "stand-in"}]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_: object) -> None:
+                pass
+
+        self.given = given
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+        self.address = f"http://127.0.0.1:{server.server_port}/v1"
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
 class Trial:
     def __init__(self, older: Path, newer: Path, scratch: Path) -> None:
         self.older, self.newer = older, newer
@@ -133,6 +167,7 @@ class Trial:
         self.mine = self.workspace / "strategies" / "mine.py"
         self.updates = self.workspace / "updates"
         self.token = ""
+        self.ai = StandInServer()
         # An AppImage runs without FUSE too.
         self.environment = {**os.environ, "APPIMAGE_EXTRACT_AND_RUN": "1"}
 
@@ -190,6 +225,9 @@ class Trial:
         if not self.ask("/v1/auth/status")["vault_open"]:
             self.ask("/v1/auth/setup/vault", {"master_password": "0f" * 32})
         self.ask("/v1/auth/setup/complete", {})
+        expect(in_keychain(), True, "whether the keychain holds the password")
+        ours = {"provider": "own_server", "address": self.ai.address, "key": AI_KEY}
+        self.ask("/v1/ai/models/connect", ours)
         standing = self.ask("/v1/updates")
         expect(standing["version"], version_of(self.older), "the installed version")
         expect(standing["can_update"], True, "whether it can update itself")
@@ -253,14 +291,19 @@ class Trial:
         expect(standing["waiting_for_close"], True, "whether it waits for the desk to close")
         end_the_desk()
         self.wait("everything to be deleted", 60, lambda: not any(folder.exists() for folder in folders))
+        expect(in_keychain(), False, "whether the keychain still holds the password")
         beside = [path.name for path in self.workspace.parent.glob(".flinttrade.*")]
         expect(beside, [], "what is left beside the workspace")
         expect(len(list(self.backups.glob("*.ftbackup"))) > 0, True, "whether the backups stay")
 
     def still_mine(self) -> None:
-        """The session opens with a key in the workspace, so this needs it."""
+        """The session opens with a key in the workspace, and the AI key with
+        the password in the keychain, so this needs both."""
         expect(self.ask("/v1/auth/status")["is_setup"], True, "whether the account is there")
         self.ask("/v1/updates")
+        self.ai.given.clear()
+        self.ask("/v1/ai/models/list", {"provider": "own_server"})
+        expect(self.ai.given, [f"Bearer {AI_KEY}"], "the AI key that was sent")
 
     def all(self) -> None:
         older, newer = version_of(self.older), version_of(self.newer)
@@ -289,6 +332,7 @@ class Trial:
         step("install again and delete everything")
         self.installation.install(self.older)
         self.open()
+        self.still_mine()
         self.delete_everything()
         self.installation.remove()
 
@@ -327,6 +371,18 @@ def give_the_password() -> None:
     rule = 'polkit.addRule(function(a, s) { if (a.id == "org.freedesktop.policykit.exec") return "yes"; });'
     run("sudo", "tee", POLKIT_RULE, input=rule, text=True, stdout=subprocess.DEVNULL)
     time.sleep(2)  # polkit reads its folder again when it changes
+
+
+def in_keychain() -> bool:
+    """Whether the system's keychain holds an entry of FlintTrade's."""
+    look = {
+        "linux": ["secret-tool", "search", "--all", "service", KEYCHAIN_ENTRY],
+        "darwin": ["security", "find-generic-password", "-s", KEYCHAIN_ENTRY],
+        "win32": ["cmdkey", "/list"],
+    }[sys.platform]
+    # What it says is never printed: on Linux it holds the password.
+    found = subprocess.run(look, capture_output=True, text=True, errors="replace", timeout=60)
+    return KEYCHAIN_ENTRY in found.stdout + found.stderr
 
 
 def pairs(older: Path, newer: Path) -> list[tuple[Path, Path]]:
