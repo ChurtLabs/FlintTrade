@@ -62,6 +62,11 @@ impl DailyResult {
     }
 }
 
+/// How often results without any edge would do this well, from 0 to 1.
+pub(crate) fn luck_of_results<'a>(nets: impl IntoIterator<Item = &'a Decimal>) -> f64 {
+    DailyResult::of(nets).luck()
+}
+
 /// The mean and the sample standard deviation.
 fn spread(values: &[f64]) -> (f64, f64) {
     if values.is_empty() {

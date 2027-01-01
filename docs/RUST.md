@@ -68,7 +68,13 @@ The pairs strategy's regression and z-score, the metrics and Monte Carlo have no
 - **What it refuses.** A strategy file with a problem or a line that was not converted, candles of another size than its own, a contract the charges table does not cover, MTF at a broker that publishes no interest, a position held to expiry without a settlement price or on a contract settled by delivery, and candles marked known before they ended. The run stops with a `PlayError` instead of a guess.
 - **Reading ahead.** `find_peek` runs a strategy again with the later candles hidden and returns the first decision that changed. `cost_multiple` and `late_candles` repeat a run with higher costs or late entries. `trade_from` lets a strategy warm up on earlier candles without trading, and `rules_on` uses another day's lots and charges.
 
-It does not check exchange price bands or freeze quantities, and it handles one contract at a time. Candle prices should be as traded that day. On prices divided later for a split or bonus, quantities and charges for each share are on the new scale too.
+It does not check exchange price bands or freeze quantities. Candle prices should be as traded that day. On prices divided later for a split or bonus, quantities and charges for each share are on the new scale too.
+
+**Options of several legs.** `replay::spread::play` tests straddles, strangles, condors, flies, ratio and two-legged spreads (`Shape`), or any `Plan` of calls and puts. All legs enter together at a time of day, at strikes chosen from a price known then, and leave at a time the same day or settle at the expiry. A stop, a target and a trail are parts of the premium; they are looked at when candles have ended and trade at each leg's next opening. A day on which a leg has no contract, no price, too little volume or no known settlement is left out and counted in `skipped`. `Lab::index_options` plays a plan on the options kept in the workspace.
+
+**The wheel.** `replay::wheel::turn` sells a put the money covers, takes the shares at its strike when the share settles below it, then sells calls on them, never below what they cost, until they are called away. `Turned::holding` is what buying the same shares would have made.
+
+Neither works out the money a broker blocks for sold options, so results are in rupees and not a return. Both are checked on made-up days only. **No option strategy has been tested on real past option prices yet**, so nothing here says that any of them makes money. No route runs them.
 
 ### Prices for tests
 

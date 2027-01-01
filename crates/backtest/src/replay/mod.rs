@@ -36,9 +36,11 @@
 //! market on every fill, pays or receives each funding, and is taken over by
 //! the exchange when its margin is nearly gone ([`Perpetual`]).
 //!
-//! Not covered yet: several contracts at once, exchange price bands and
-//! freeze quantities, and delivery at expiry (a run that would need it
-//! stops).
+//! [`spread`] plays option strategies of several legs, and [`wheel`] puts
+//! sold for shares and calls sold on them.
+//!
+//! Not covered yet: exchange price bands and freeze quantities, and delivery
+//! at expiry outside the wheel (a run that would need it stops).
 
 mod book;
 mod fill;
@@ -50,7 +52,9 @@ mod orders;
 mod peek;
 mod perpetual;
 mod run;
+pub mod spread;
 mod strategy_file;
+pub mod wheel;
 
 use std::collections::BTreeMap;
 
