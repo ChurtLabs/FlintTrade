@@ -1,0 +1,10 @@
+//@version=6
+strategy("Lost days", overlay=true, default_qty_type=strategy.fixed, default_qty_value=5, initial_capital=1000000)
+days = input.int(3, "Days lost in a row", minval=1)
+strategy.risk.max_cons_loss_days(days)
+strategy.risk.max_position_size(3)
+up = ta.crossover(close, ta.sma(close, 10))
+if up and hour < 14
+    strategy.entry("L", strategy.long, qty=bar_index % 2 == 0 ? 2 : 5)
+if hour >= 14
+    strategy.close_all()

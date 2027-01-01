@@ -33,7 +33,7 @@ impl Reader<'_> {
             Some(Pine::Int { value, .. }) if *value > 0 => *value as f64,
             Some(_) => return Err("how far its loop steps is not a plain number".to_owned()),
         };
-        let from = self.number(&statement.start)?;
+        let mut from = self.number(&statement.start)?;
         let to = self.number(&statement.end)?;
         let is_down = match (&from, &to) {
             (Expr::Number(from), Expr::Number(to)) => from > to,
@@ -54,6 +54,13 @@ impl Reader<'_> {
         // Pine 6 works out the end again before each turn, and the numbers of
         // a loop that does not count up by one are worked out from its start.
         let is_plain = !is_down && step <= 1.0;
+        if !is_plain && self.can_change(&from) {
+            from = self.hold_expr("from", from)?;
+        }
+        let moves_end = self.version >= 6 && self.changes_read(&statement.body, &to);
+        if moves_end && !is_plain {
+            return Err("its loop changes how far it goes while it runs".to_owned());
+        }
         let mut read = HashSet::new();
         if self.version >= 6 {
             read.extend(words(&statement.end));
@@ -74,7 +81,13 @@ impl Reader<'_> {
         let counter = self.fresh(if is_plain { named } else { "turn" });
         self.remember_name(&counter, Kind::Number, Place::Rules);
         let mut steps = Block::default();
-        let (from, to, number) = if is_plain {
+        let (from, to, number) = if is_plain && moves_end {
+            let past = value::above(value::name(&counter), to);
+            let mut leave = Block::default();
+            leave.push(self.line, Action::Leave);
+            self.push_if(vec![(past, None, leave)], Block::default(), &mut steps);
+            (from, num(NO_END), counter.clone())
+        } else if is_plain {
             (from, value::add(to, num(1.0)), counter.clone())
         } else {
             let way = if is_down { value::sub } else { value::add };
@@ -102,9 +115,7 @@ impl Reader<'_> {
         };
         let mut scope = HashMap::new();
         scope.insert(named.clone(), Bound::Value(value::name(&number).into()));
-        self.scopes.push(scope);
-        let body = self.block(&body, depth + 1);
-        self.scopes.pop();
+        let body = self.loop_block(&body, depth + 1, scope);
         steps.steps.extend(body.steps);
         steps.origins.extend(body.origins);
         let action = Action::Repeat {
@@ -168,11 +179,14 @@ impl Reader<'_> {
         // The question is asked on every turn, and so is what it needs.
         let outside = std::mem::take(&mut self.before);
         self.conditions += 1;
+        let standing = std::mem::replace(&mut self.standing, self.conditions);
+        self.lose_moved(&statement.body);
         let when = self.question(&statement.cond);
+        self.standing = standing;
         self.conditions -= 1;
         let mut steps = std::mem::replace(&mut self.before, outside);
         let when = when?;
-        let body = self.block(&body, depth + 1);
+        let body = self.loop_block(&body, depth + 1, HashMap::new());
         let mut otherwise = Block::default();
         otherwise.push(self.line, Action::Leave);
         self.push_if(vec![(when, None, body)], otherwise, &mut steps);
@@ -221,9 +235,24 @@ fn leaves(statement: &Stmt) -> bool {
     }
 }
 
+/// Whether a function's statement holds a loop that can't be written out turn
+/// by turn: through a list, while a question is yes, or one it may leave.
+pub fn is_open_ended(statement: &Stmt) -> bool {
+    match statement {
+        Stmt::ForIn(_) | Stmt::While(_) | Stmt::Break { .. } | Stmt::Continue { .. } => true,
+        _ => {
+            let mut found = false;
+            super::live::each_block(statement, &mut |block| {
+                found |= block.iter().any(is_open_ended);
+            });
+            found
+        }
+    }
+}
+
 /// A loop's body without its `continue`s: what a turn skips goes under the
 /// other answer of the question that skips it.
-fn without_skips(body: &[Stmt]) -> Read<Vec<Stmt>> {
+pub fn without_skips(body: &[Stmt]) -> Read<Vec<Stmt>> {
     let Some(at) = body.iter().position(skips) else {
         return Ok(body.to_vec());
     };

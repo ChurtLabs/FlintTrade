@@ -15,9 +15,9 @@ use std::cell::Cell;
 use std::collections::HashMap;
 
 use crate::file::{
-    Action, Calculation, CandleSize, CompareOp, EmaStart, Entry, Exits, Expr, FORMAT, Holding,
-    Level, Loss, MathOp, Part, Problem, Protection, SettingKind, Side, Size, Step, StrategyFile,
-    Trail, VERSION,
+    Action, Calculation, CandleSize, Change, CompareOp, EmaStart, Entry, Exits, Expr, FORMAT,
+    Holding, Item, Level, Loss, MathOp, Part, Problem, Protection, SettingKind, Side, Size, Step,
+    StrategyFile, Trail, VERSION,
 };
 use crate::series::{self, Engine, OUTPUTS};
 use crate::words::{self, ACCOUNT_WORDS, CANDLE_WORDS, Kind, Takes};
@@ -32,6 +32,8 @@ const MAX_SERIES: usize = 1000;
 const MAX_STEPS: usize = 5000;
 /// The most cells the table may have: 16 bytes each.
 const MAX_CELLS: usize = 2_000_000;
+/// The most values all lists may hold together.
+pub const MAX_ITEMS: usize = 10_000;
 /// How deeply blocks and values may nest, counted in levels of JSON. Below
 /// the 128 a JSON reader accepts, so a strategy that passes can be read back.
 const MAX_LEVELS: usize = 120;
@@ -90,6 +92,101 @@ pub enum Code {
     Change(Box<Code>, usize),
     /// Whether the first value crosses the second.
     Cross(Cross, Box<[Code; 2]>),
+    /// Something about a list, which has the values of this candle only.
+    List(OfList, ListAt, Option<Box<Code>>),
+}
+
+/// A list: its place in the [`Table`], and a column that is always missing
+/// and stands for it where the compiler asks what a value reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ListAt {
+    pub index: usize,
+    column: usize,
+}
+
+/// What can be asked of a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OfList {
+    Size,
+    Item,
+    Find,
+    Lowest,
+    Highest,
+    Total,
+    Average,
+    Percentile,
+    Deviation,
+}
+
+impl OfList {
+    fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "list_size" => Self::Size,
+            "list_item" => Self::Item,
+            "list_find" => Self::Find,
+            "list_lowest" => Self::Lowest,
+            "list_highest" => Self::Highest,
+            "list_total" => Self::Total,
+            "list_average" => Self::Average,
+            "list_percentile" => Self::Percentile,
+            "list_deviation" => Self::Deviation,
+            _ => return None,
+        })
+    }
+
+    #[allow(clippy::cast_precision_loss)] // a list has at most MAX_ITEMS
+    fn answer(self, list: &[Value], input: Value) -> Value {
+        let count = |n: usize| Value::Number(n as f64);
+        match self {
+            Self::Size => return count(list.len()),
+            Self::Item => {
+                let at = place(input, list.len());
+                return at.map_or(Value::Missing, |at| list[at]);
+            }
+            Self::Find => {
+                let mut items = list.iter();
+                let at = items.position(|item| compare(CompareOp::Equal, *item, input));
+                return at.map_or(Value::Missing, count);
+            }
+            _ => {}
+        }
+        let mut numbers: Vec<f64> = list.iter().filter_map(|item| item.number()).collect();
+        if numbers.is_empty() {
+            return Value::Missing;
+        }
+        let total: f64 = numbers.iter().sum();
+        let average = total / numbers.len() as f64;
+        Value::from_number(match self {
+            Self::Lowest => numbers.into_iter().reduce(f64::min),
+            Self::Highest => numbers.into_iter().reduce(f64::max),
+            Self::Total => Some(total),
+            Self::Average => Some(average),
+            Self::Deviation => {
+                let squares = numbers.iter().map(|n| (n - average).powi(2));
+                Some((squares.sum::<f64>() / numbers.len() as f64).sqrt())
+            }
+            _ => {
+                numbers.sort_unstable_by(f64::total_cmp);
+                let percent = input.number().filter(|p| (0.0..=100.0).contains(p));
+                percent.map(|percent| {
+                    let at = percent / 100.0 * (numbers.len() - 1) as f64;
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    let (low, high) = (at.floor() as usize, at.ceil() as usize);
+                    numbers[low] + (numbers[high] - numbers[low]) * at.fract()
+                })
+            }
+        })
+    }
+}
+
+/// A place in a list of `length`, from 0, or from the end below zero.
+pub fn place(at: Value, length: usize) -> Option<usize> {
+    #[allow(clippy::cast_precision_loss)] // a list has at most MAX_ITEMS
+    let length = length as f64;
+    let at = at.number()?.trunc();
+    let at = if at < 0.0 { at + length } else { at };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    (0.0..length).contains(&at).then_some(at as usize)
 }
 
 /// Which way one value crosses another.
@@ -177,6 +274,8 @@ pub struct Table {
     rows: usize,
     /// What is left of the candle's allowance of work.
     work: Cell<u32>,
+    /// The lists, as they are now.
+    pub lists: Vec<Vec<Value>>,
 }
 
 impl Table {
@@ -188,6 +287,7 @@ impl Table {
             current: depth - 1,
             rows: 0,
             work: Cell::new(0),
+            lists: Vec::new(),
         }
     }
 
@@ -227,8 +327,14 @@ impl Table {
 
     /// Spends one unit of work; false when the allowance is gone.
     pub fn spend(&self) -> bool {
+        self.spend_on(0)
+    }
+
+    /// Spends the work of going through so many values of a list.
+    pub fn spend_on(&self, items: usize) -> bool {
         let left = self.work.get();
-        self.work.set(left.saturating_sub(1));
+        let work = u32::try_from(1 + items / 8).unwrap_or(u32::MAX);
+        self.work.set(left.saturating_sub(work));
         left > 0
     }
 
@@ -313,6 +419,15 @@ impl Code {
                     Cross::Either => above || below,
                 })
             }
+            Self::List(asked, list, input) => {
+                let input = input.as_deref().map_or(Value::Missing, at);
+                let list = table.lists.get(list.index).map_or(&[][..], Vec::as_slice);
+                let whole = !matches!(asked, OfList::Size | OfList::Item);
+                if whole && !table.spend_on(list.len()) {
+                    return Value::Missing;
+                }
+                asked.answer(list, input)
+            }
         }
     }
 
@@ -323,6 +438,9 @@ impl Code {
             Self::Column(column) => test(*column),
             Self::Not(a) | Self::Minus(a) | Self::Change(a, _) => a.reads(test),
             Self::Cross(_, pair) => pair.iter().any(|code| code.reads(test)),
+            Self::List(_, list, input) => {
+                test(list.column) || input.as_ref().is_some_and(|code| code.reads(test))
+            }
             Self::Past(a, b) | Self::Math(_, a, b) | Self::Compare(_, a, b) => {
                 a.reads(test) || b.reads(test)
             }
@@ -355,6 +473,7 @@ impl Code {
             Self::Not(a) | Self::Minus(a) => a.reach(),
             Self::Change(of, by) => by + of.reach(),
             Self::Cross(_, pair) => 1 + pair[0].reach().max(pair[1].reach()),
+            Self::List(_, _, input) => input.as_ref().map_or(0, |code| code.reach()),
             Self::Math(_, a, b) | Self::Compare(_, a, b) => a.reach().max(b.reach()),
             Self::All(codes) | Self::Any(codes) | Self::Function(_, codes) => {
                 codes.iter().map(Self::reach).max().unwrap_or(0)
@@ -461,6 +580,24 @@ pub enum Do {
     },
     Close(Option<String>, Option<PartOf>),
     Cancel(Option<String>),
+    /// Changes the list at a place among the lists.
+    Change(usize, Edit),
+}
+
+/// A [`Change`] with every name resolved.
+#[derive(Debug, Clone)]
+pub enum Edit {
+    Add(Code),
+    Insert(Code, Code),
+    Replace(Code, Code),
+    Remove(Code),
+    Clear,
+    Fill(Code, Code),
+    /// The other list, the first place and the one to stop before.
+    Copy(usize, Code, Option<Code>),
+    /// Whether the largest comes first.
+    Sort(bool),
+    Reverse,
 }
 
 /// An [`Entry`] with every name resolved.
@@ -525,6 +662,8 @@ pub struct Program {
     pub larger: Vec<(CandleSize, Sheet)>,
     /// Remembered values: column and start.
     pub remembered: Vec<(usize, Value)>,
+    /// How many lists there are.
+    pub lists: usize,
     /// The columns a saved run keeps: everything not worked out from prices.
     pub kept: Vec<usize>,
     pub rules: Vec<Do>,
@@ -541,6 +680,7 @@ pub struct Limits {
     pub day_loss: Option<(bool, Code)>,
     pub drawdown: Option<(bool, Code)>,
     pub orders_per_day: Option<Code>,
+    pub losing_days: Option<Code>,
 }
 
 /// The first of the account's columns.
@@ -557,7 +697,7 @@ impl Program {
             return Err(c.problems);
         }
         let kept = (0..c.draft.columns.len())
-            .filter(|&column| c.draft.columns[column] != Column::Prices)
+            .filter(|&column| !matches!(c.draft.columns[column], Column::Prices | Column::List))
             .collect();
         let main = c.draft.done();
         let larger: Vec<_> = c
@@ -577,6 +717,7 @@ impl Program {
             main,
             larger,
             remembered: c.remembered,
+            lists: file.lists.len(),
             kept,
             rules: c.rules,
             exits: file.exits.clone(),
@@ -595,6 +736,8 @@ enum Column {
     Rules,
     /// A repeat's counter.
     Counter,
+    /// A list, which has no cells of its own.
+    List,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -605,6 +748,7 @@ enum Named {
     /// Remembered, or named for one candle.
     Changing(usize),
     Counter(usize),
+    List(ListAt),
 }
 
 /// A [`Sheet`] being filled in.
@@ -844,6 +988,21 @@ impl Compiler {
                 });
             }
         });
+        self.within(&"lists", 2, |c| {
+            for (index, list) in file.lists.iter().enumerate() {
+                c.within(&index, 1, |c| {
+                    c.comment(list.comment.as_ref());
+                    let column = c.column(Column::List);
+                    let kind = match list.of {
+                        Item::Number => Kind::Number,
+                        Item::YesNo => Kind::Truth,
+                        Item::Word => Kind::Text,
+                        Item::Time => Kind::Clock,
+                    };
+                    c.name(&list.name, Named::List(ListAt { index, column }), kind);
+                });
+            }
+        });
         self.within(&"exits", 1, |c| c.exits(file));
         self.within(&"test", 1, |c| {
             c.comment(file.test.comment.as_ref());
@@ -967,6 +1126,10 @@ impl Compiler {
                 .orders_per_day
                 .as_ref()
                 .map(|most| self.wanted("orders_per_day", most, Kind::Number)),
+            losing_days: exits
+                .losing_days
+                .as_ref()
+                .map(|most| self.wanted("losing_days", most, Kind::Number)),
         };
         if exits.open_entries == 0 {
             self.problem("allow at least one open entry");
@@ -1146,6 +1309,12 @@ impl Compiler {
                     }
                 },
                 Named::Changing(column) | Named::Counter(column) => Code::Column(*column),
+                Named::List(_) => {
+                    self.problem(format!(
+                        "{name} is a list; read one of its values, such as list_item({name}, 0)"
+                    ));
+                    return NOTHING;
+                }
             };
             return (code, *kind);
         }
@@ -1159,10 +1328,24 @@ impl Compiler {
         NOTHING
     }
 
+    /// Whether it reads something with no value on earlier candles, which is
+    /// a problem where this is asked.
+    fn only_now(&mut self, code: &Code) -> bool {
+        let columns = &self.draft.columns;
+        let message = if code.reads(&|column| columns[column] == Column::Counter) {
+            "a repeat's counter has no value on earlier candles"
+        } else if code.reads(&|column| columns[column] == Column::List) {
+            "a list has no values on earlier candles; give this a name first and look back on that"
+        } else {
+            return false;
+        };
+        self.problem(message);
+        true
+    }
+
     /// A value some candles ago.
     fn past(&mut self, of: Code, back: Code, kind: Kind) -> Compiled {
-        if of.reads(&|column| self.draft.columns[column] == Column::Counter) {
-            self.problem("a repeat's counter has no value on earlier candles");
+        if self.only_now(&of) {
             return NOTHING;
         }
         if let Some(back) = back.fixed() {
@@ -1193,6 +1376,7 @@ impl Compiler {
         let mut changing = Vec::new();
         let mut fixed = Vec::new();
         let mut kinds = Vec::new();
+        let mut list = None;
         let before = self.problems.len();
         for (index, input) in word.inputs.iter().enumerate() {
             let Some(expr) = given.get(index) else {
@@ -1201,11 +1385,12 @@ impl Compiler {
             };
             let part = format!("call/inputs/{index}");
             let wanted = match input.takes {
-                Takes::Any => Kind::Unknown,
+                Takes::Any | Takes::List => Kind::Unknown,
                 Takes::Truth => Kind::Truth,
                 Takes::Number | Takes::Period | Takes::Fixed => Kind::Number,
             };
             match input.takes {
+                Takes::List => list = self.within(&part, 3, |c| c.list(expr)),
                 Takes::Period | Takes::Fixed => {
                     let code = self.inner_wanted(&part, 3, expr, wanted);
                     let number = code.fixed().and_then(Value::number);
@@ -1242,6 +1427,9 @@ impl Compiler {
         if self.problems.len() > before {
             return (Code::Fixed(Value::Missing), word.gives);
         }
+        if let Some((asked, (list, kind))) = OfList::from_name(name).zip(list) {
+            return self.ask_list(name, asked, list, kind, changing.pop().zip(kinds.pop()));
+        }
         if let Some((key, output, engine)) = series::engine(name, &fixed, self.ema_start) {
             return match engine {
                 Ok(engine) => (
@@ -1267,6 +1455,57 @@ impl Compiler {
         self.against_earlier(name, changing, &fixed, word.gives)
     }
 
+    /// The list an expression names.
+    fn list(&mut self, expr: &Expr) -> Option<(ListAt, Kind)> {
+        if let Expr::Name(name) = expr {
+            return self.list_called(name);
+        }
+        self.problem("this needs the name of a list");
+        None
+    }
+
+    fn list_called(&mut self, name: &str) -> Option<(ListAt, Kind)> {
+        if let Some((Named::List(list), kind)) = self.names.get(name) {
+            return Some((*list, *kind));
+        }
+        self.problem(format!("there is no list called {name}"));
+        None
+    }
+
+    fn ask_list(
+        &mut self,
+        name: &str,
+        asked: OfList,
+        list: ListAt,
+        of: Kind,
+        input: Option<Compiled>,
+    ) -> Compiled {
+        let gives = match asked {
+            OfList::Item => of,
+            OfList::Size => Kind::Number,
+            OfList::Find => {
+                if let Some((_, kind)) = input
+                    && !kind.fits(of)
+                {
+                    self.problem(format!(
+                        "the list holds {} each, not {}",
+                        of.name(),
+                        kind.name()
+                    ));
+                }
+                Kind::Number
+            }
+            _ => {
+                if of != Kind::Number {
+                    self.problem(format!("{name} needs a list of numbers"));
+                }
+                Kind::Number
+            }
+        };
+        let input = input.map(|(code, _)| Box::new(code));
+        (Code::List(asked, list, input), gives)
+    }
+
     /// Calculations that compare a value with itself on an earlier candle.
     /// These work on anything, not only on prices.
     fn against_earlier(
@@ -1276,11 +1515,7 @@ impl Compiler {
         fixed: &[f64],
         gives: Kind,
     ) -> Compiled {
-        if inputs
-            .iter()
-            .any(|code| code.reads(&|column| self.draft.columns[column] == Column::Counter))
-        {
-            self.problem("a repeat's counter has no value on earlier candles");
+        if inputs.iter().any(|code| self.only_now(code)) {
             return NOTHING;
         }
         let way = match name {
@@ -1382,6 +1617,11 @@ impl Compiler {
                 return None;
             }
             Action::Set { name, value } => self.set(name, value),
+            Action::Change { list, how } => self.within(&"change", 1, |c| {
+                let (list, kind) = c.list_called(list)?;
+                let edit = c.within(&"how", 1, |c| c.edit(how, kind))?;
+                Some(Do::Change(list.index, edit))
+            })?,
             Action::If {
                 when,
                 then,
@@ -1511,6 +1751,43 @@ impl Compiler {
             Some(Do::Set(column, code))
         })
         .unwrap_or(Do::Leave)
+    }
+
+    fn edit(&mut self, how: &Change, kind: Kind) -> Option<Edit> {
+        let mut at = |part: &str, at: &Expr| self.wanted(part, at, Kind::Number);
+        Some(match how {
+            Change::Add(value) => Edit::Add(self.wanted("add", value, kind)),
+            Change::Insert { at: place, value } => {
+                let place = at("insert/at", place);
+                Edit::Insert(place, self.wanted("insert/value", value, kind))
+            }
+            Change::Replace { at: place, value } => {
+                let place = at("replace/at", place);
+                Edit::Replace(place, self.wanted("replace/value", value, kind))
+            }
+            Change::Remove(place) => Edit::Remove(at("remove", place)),
+            Change::Clear => Edit::Clear,
+            Change::Fill { times, value } => {
+                let times = at("fill/times", times);
+                Edit::Fill(times, self.wanted("fill/value", value, kind))
+            }
+            Change::Copy { of, from, to } => {
+                let from = at("copy/from", from);
+                let to = to.as_ref().map(|to| at("copy/to", to));
+                let (other, other_kind) = self.list_called(of)?;
+                if other_kind != kind {
+                    self.problem("both lists must hold the same kind of value");
+                }
+                Edit::Copy(other.index, from, to)
+            }
+            Change::Sort { down } => {
+                if !matches!(kind, Kind::Number | Kind::Clock) {
+                    self.problem("only numbers and times can be put in order");
+                }
+                Edit::Sort(*down)
+            }
+            Change::Reverse => Edit::Reverse,
+        })
     }
 
     fn known_id(&mut self, id: Option<&String>) {

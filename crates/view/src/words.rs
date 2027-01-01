@@ -10838,6 +10838,8 @@ pub mod strategy_editor {
     pub const VALUES: &str = "Values from prices";
     /// Values the rules keep.
     pub const KEPT: &str = "Values the rules keep";
+    /// Lists the rules keep.
+    pub const LISTS: &str = "Lists the rules keep";
     /// Exits for every entry.
     pub const EXITS: &str = "Exits for every entry";
     /// How a test fills.
@@ -10856,6 +10858,8 @@ pub mod strategy_editor {
     pub const ELSE: &str = "Otherwise";
     /// Gives a value.
     pub const SET: &str = "Set";
+    /// Changes a list.
+    pub const CHANGE_LIST: &str = "Change a list";
     /// Repeats.
     pub const REPEAT: &str = "Repeat";
     /// Leaves a repeat.
@@ -11026,6 +11030,92 @@ pub mod strategy_editor {
     pub const PER_DAY: &str = "Most entries in a day";
     /// The most at once.
     pub const OPEN_ENTRIES: &str = "Most entries open at once";
+    /// Stops the strategy after losing days.
+    pub const LOSING_DAYS: &str = "Stop after this many losing days in a row";
+    /// The same, said of one.
+    #[must_use]
+    pub fn after_losing_days(days: &str) -> String {
+        format!("stop after {days} losing days in a row")
+    }
+
+    // Lists.
+    /// What a list holds.
+    pub const LIST_OF: &str = "It holds";
+    /// Numbers.
+    pub const NUMBERS: &str = "Numbers";
+    /// True or false.
+    pub const YES_OR_NO: &str = "Yes or no";
+    /// Words.
+    pub const TEXTS: &str = "Words";
+    /// Times.
+    pub const TIMES: &str = "Times";
+    /// Which list.
+    pub const LIST: &str = "List";
+    /// What is done to it.
+    pub const LIST_HOW: &str = "What to do";
+    /// A place in it.
+    pub const LIST_PLACE: &str = "Place";
+    /// How places count.
+    pub const LIST_PLACE_NOTE: &str = "0 is the first, -1 the last";
+    /// How often.
+    pub const LIST_TIMES: &str = "Times";
+    /// The list copied.
+    pub const LIST_COPY_OF: &str = "List to copy";
+    /// Empty copies to the end.
+    pub const LIST_END_NOTE: &str = "Empty for its end";
+    /// Adds.
+    pub const LIST_ADD: &str = "Add a value at the end";
+    /// Puts one in.
+    pub const LIST_INSERT: &str = "Put a value in at a place";
+    /// Replaces one.
+    pub const LIST_REPLACE: &str = "Replace the value at a place";
+    /// Takes one out.
+    pub const LIST_REMOVE: &str = "Take out the value at a place";
+    /// Empties it.
+    pub const LIST_CLEAR: &str = "Empty it";
+    /// Fills it.
+    pub const LIST_FILL: &str = "Fill it with one value";
+    /// Copies.
+    pub const LIST_COPY: &str = "Copy from a list";
+    /// Smallest first.
+    pub const LIST_SORT_UP: &str = "Order it, smallest first";
+    /// Largest first.
+    pub const LIST_SORT_DOWN: &str = "Order it, largest first";
+    /// The other way round.
+    pub const LIST_REVERSE: &str = "Turn it round";
+    /// Adds `value`.
+    #[must_use]
+    pub fn list_add(value: &str) -> String {
+        format!("add {value} at the end")
+    }
+    /// Puts `value` in.
+    #[must_use]
+    pub fn list_insert(value: &str, at: &str) -> String {
+        format!("put {value} in at place {at}")
+    }
+    /// Replaces what is at `at`.
+    #[must_use]
+    pub fn list_replace(at: &str, value: &str) -> String {
+        format!("make place {at} hold {value}")
+    }
+    /// Takes out what is at `at`.
+    #[must_use]
+    pub fn list_remove(at: &str) -> String {
+        format!("take out place {at}")
+    }
+    /// Fills it.
+    #[must_use]
+    pub fn list_fill(value: &str, times: &str) -> String {
+        format!("hold {value}, {times} times")
+    }
+    /// Copies.
+    #[must_use]
+    pub fn list_copy(of: &str, from: &str, to: Option<&str>) -> String {
+        match to {
+            Some(to) => format!("hold what {of} has from place {from} to {to}"),
+            None => format!("hold what {of} has from place {from}"),
+        }
+    }
     /// When a market order fills.
     pub const FILL: &str = "A market order fills";
     /// The next open.
@@ -11079,6 +11169,8 @@ pub mod strategy_editor {
     pub const ADD_VALUE: &str = "Value";
     /// A kept value.
     pub const ADD_KEPT: &str = "Kept value";
+    /// A list.
+    pub const ADD_LIST: &str = "List";
     /// An if.
     pub const ADD_IF: &str = "If";
     /// A set.
@@ -11198,7 +11290,7 @@ pub mod strategy_editor {
     }
 
     /// The words that start a line of code, and what each does.
-    pub const STATEMENTS: [(&str, &str); 11] = [
+    pub const STATEMENTS: [(&str, &str); 12] = [
         (
             "strategy",
             "the name, the candle and whether it may stay overnight",
@@ -11208,6 +11300,7 @@ pub mod strategy_editor {
             "a number or choice to change without touching the rules",
         ),
         ("remember", "a value the rules keep from candle to candle"),
+        ("list", "a list of values the rules fill and keep"),
         ("exits", "the stop, target and times for every entry"),
         ("test", "how a test fills orders"),
         (

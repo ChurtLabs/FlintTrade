@@ -6,9 +6,10 @@ use flinttrade_core::Decimal;
 
 use super::lex::{Kind, Token, lex, problem};
 use crate::file::{
-    Action, Branch, Calculation, CandleSize, Clock, CompareOp, EmaStart, Entry, Expr, FillTime,
-    Holding, InstrumentRef, Larger, Level, Loss, MAX_FILE_BYTES, MathOp, Part, PricePath, Problem,
-    Protection, Remembered, Setting, SettingKind, Side, Size, Step, StrategyFile, Trail,
+    Action, Branch, Calculation, CandleSize, Change, Clock, CompareOp, EmaStart, Entry, Expr,
+    FillTime, Holding, InstrumentRef, Item, Larger, Level, List, Loss, MAX_FILE_BYTES, MathOp,
+    Part, PricePath, Problem, Protection, Remembered, Setting, SettingKind, Side, Size, Step,
+    StrategyFile, Trail,
 };
 use crate::words;
 
@@ -555,6 +556,7 @@ impl Reader {
         exits.day_loss = inputs.loss("day_loss")?;
         exits.drawdown = inputs.loss("drawdown")?;
         exits.orders_per_day = inputs.expr("orders_per_day")?;
+        exits.losing_days = inputs.expr("losing_days")?;
         exits.open_entries = inputs.count("open_entries")?.unwrap_or(exits.open_entries);
         inputs.done()?;
         self.end_line()?;
@@ -637,6 +639,24 @@ impl Reader {
                 name,
                 comment: self.comment(),
                 start,
+            });
+        } else if self.is_word("list") {
+            let mut inputs = self.call()?;
+            let line = inputs.line;
+            let of = inputs.unnamed(1)?.pop().map(into_text).transpose()?;
+            let of = of.and_then(|word| Item::from_code(&word)).ok_or_else(|| {
+                problem(
+                    line,
+                    "say what it holds: \"number\", \"yes_no\", \"word\" or \"time\"",
+                )
+            })?;
+            inputs.done()?;
+            self.end_line()?;
+            self.starts(&format!("/lists/{}", file.lists.len()), written);
+            file.lists.push(List {
+                name,
+                comment: self.comment(),
+                of,
             });
         } else {
             let (larger, value) = if self.is_word("larger") {
@@ -902,13 +922,20 @@ impl Reader {
             "while" => return self.error("repeat with for i in range(from, to)"),
             _ => {
                 self.next();
-                if !self.is_mark("=") {
-                    return self.error(format!("{word} is not a rule; rules are buy, sell, protect, close_position, cancel, if, for and name = value"));
-                }
-                self.next();
-                Action::Set {
-                    name: word,
-                    value: self.expr()?,
+                if self.take_mark(".") {
+                    Action::Change {
+                        list: word,
+                        how: self.change()?,
+                    }
+                } else {
+                    if !self.is_mark("=") {
+                        return self.error(format!("{word} is not a rule; rules are buy, sell, protect, close_position, cancel, if, for and name = value"));
+                    }
+                    self.next();
+                    Action::Set {
+                        name: word,
+                        value: self.expr()?,
+                    }
                 }
             }
         };
@@ -917,6 +944,71 @@ impl Reader {
             comment: self.comment(),
             action,
         }))
+    }
+
+    /// What to do with a list, after its name and the point.
+    fn change(&mut self) -> Read<Change> {
+        let Kind::Name(word) = self.peek().clone() else {
+            return self.error("say what to do with the list, such as add(close)");
+        };
+        let (least, most) = match word.as_str() {
+            "clear" | "sort" | "reverse" => (0, 0),
+            "add" | "remove" => (1, 1),
+            "insert" | "replace" | "fill" => (2, 2),
+            "copy" => (2, 3),
+            _ => {
+                return self.error(format!("a list has no {word}; it has add, insert, replace, remove, clear, fill, copy, sort and reverse"));
+            }
+        };
+        let mut inputs = self.call()?;
+        let line = inputs.line;
+        let given = inputs.unnamed(most)?;
+        if given.len() < least {
+            return Err(problem(line, format!("{word} needs {least} inputs")));
+        }
+        let mut given = given
+            .into_iter()
+            .map(|given| given.value.into_expr(given.line))
+            .collect::<Read<Vec<Expr>>>()?
+            .into_iter();
+        let mut next = || given.next().unwrap_or(Expr::Missing);
+        let how = match word.as_str() {
+            "add" => Change::Add(next()),
+            "remove" => Change::Remove(next()),
+            "insert" => Change::Insert {
+                at: next(),
+                value: next(),
+            },
+            "replace" => Change::Replace {
+                at: next(),
+                value: next(),
+            },
+            "fill" => Change::Fill {
+                times: next(),
+                value: next(),
+            },
+            "copy" => {
+                let Expr::Name(of) = next() else {
+                    return Err(problem(line, "copy starts with the name of a list"));
+                };
+                Change::Copy {
+                    of,
+                    from: next(),
+                    to: given.next(),
+                }
+            }
+            "sort" => Change::Sort {
+                down: match inputs.expr("down")? {
+                    None => false,
+                    Some(Expr::Truth(down)) => down,
+                    Some(_) => return Err(problem(line, "down must be True or False")),
+                },
+            },
+            "clear" => Change::Clear,
+            _ => Change::Reverse,
+        };
+        inputs.done()?;
+        Ok(how)
     }
 
     /// The blocks of an `if` whose question has been read.

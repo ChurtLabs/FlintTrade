@@ -72,9 +72,16 @@ number, True, False, a time such as \"09:30\", or text with options=[...].
 candle ago. larger(\"60m\", value) works it out on larger candles; \
 previous=True reads the one before.
 - Kept values: name = remember(start). Rules change them with name = value.
+- Lists: name = list(\"number\"), or \"yes_no\", \"word\" or \"time\", \
+kept between candles. Places count from 0, and -1 is the last. Rules change \
+one with name.add(x), name.insert(i, x), name.replace(i, x), name.remove(i), \
+name.clear(), name.fill(times, x), name.copy(other, from, to), \
+name.sort(down=True) and name.reverse(), and read one with list_size(name), \
+list_item(name, i), list_find(name, x), list_lowest, list_highest, \
+list_total, list_average, list_percentile(name, percent) and list_deviation.
 - exits(stop=, target=, trail=, square_off=, last_entry=, entries_per_day=, \
 open_entries=, day_loss=, day_loss_percent=, drawdown=, drawdown_percent=, \
-orders_per_day=): for every entry. A limit that is reached closes everything.
+orders_per_day=, losing_days=): for every entry. A limit that is reached closes everything.
 - def on_candle(): the rules.
 
 The rules:

@@ -28,9 +28,9 @@ pub enum Node {
     /// A name given a value, also by `+=` and the like.
     Give(String, Box<Node>),
     /// One certain candle of an array given a value.
-    GiveOne(String),
+    GiveOne(String, Box<Node>, Box<Node>),
     /// One certain candle of an array.
-    One,
+    One(Box<Node>, Box<Node>),
     /// A call to another program.
     Outside,
 }
@@ -49,7 +49,12 @@ pub struct Stmt {
 pub enum Does {
     Value(Node),
     If(Node, Vec<Stmt>, Vec<Stmt>),
-    /// A loop or a `switch`: the names it gives a value, and whether it
+    /// `for`: what it starts with, how long it goes on, what it does after
+    /// each time, and what it repeats.
+    For(Option<Node>, Option<Node>, Option<Node>, Vec<Stmt>),
+    Break,
+    Continue,
+    /// Another loop or a `switch`: the names it gives a value, and whether it
     /// calls another program.
     Loop(Vec<String>, bool),
     Function(String, Vec<String>, Vec<Stmt>),
@@ -245,6 +250,9 @@ impl Parser {
                     Does::If(_, then, _) => then
                         .first()
                         .map_or(parser.before(), |own| (own.first - 1).max(first)),
+                    Does::For(.., inside) => inside
+                        .first()
+                        .map_or(parser.before(), |own| (own.first - 1).max(first)),
                     Does::Function(..) => first,
                     _ => parser.before(),
                 },
@@ -315,7 +323,21 @@ impl Parser {
                 Does::Nothing
             });
         }
+        for (word, does) in [("break", Does::Break), ("continue", Does::Continue)] {
+            if self.word(word) {
+                self.sign(";");
+                return Ok(does);
+            }
+        }
         let from = self.at;
+        let count = self.count;
+        if self.word("for") {
+            if let Ok(does) = self.looped_over() {
+                return Ok(does);
+            }
+            // A part of it can't be read; what it changes still can.
+            (self.at, self.count) = (from, count);
+        }
         if self.word("for") || self.word("while") || self.word("switch") {
             self.skip_brackets("(", ")")?;
             self.skip_statement()?;
@@ -334,6 +356,20 @@ impl Parser {
             return Err(format!("there should be a ; on line {}", self.before()));
         }
         Ok(Does::Value(value))
+    }
+
+    fn looped_over(&mut self) -> Read<Does> {
+        self.must("(")?;
+        let mut part = |end: &str| {
+            if self.sign(end) {
+                return Ok(None);
+            }
+            let node = self.value(0)?;
+            self.must(end)?;
+            Ok::<_, String>(Some(node))
+        };
+        let (first, still, after) = (part(";")?, part(";")?, part(")")?);
+        Ok(Does::For(first, still, after, self.block()?))
     }
 
     fn block(&mut self) -> Read<Vec<Stmt>> {
@@ -497,15 +533,22 @@ impl Parser {
         };
         loop {
             if self.sign("[") {
-                self.value(0)?;
+                let at = Box::new(self.value(0)?);
                 self.must("]")?;
-                node = match node {
-                    Node::Name(own) if self.sign("=") => {
-                        self.value(0)?;
-                        return Ok(Node::GiveOne(own));
-                    }
-                    _ => Node::One,
+                let Node::Name(own) = &node else {
+                    node = Node::One(Box::new(node), at);
+                    continue;
                 };
+                if self.sign("=") {
+                    let value = Box::new(self.value(0)?);
+                    return Ok(Node::GiveOne(own.clone(), at, value));
+                }
+                let now = Node::One(Box::new(node.clone()), at.clone());
+                if let Some((sign, by)) = self.changed_by()? {
+                    let sum = Node::Between(sign, Box::new(now), Box::new(by));
+                    return Ok(Node::GiveOne(own.clone(), at, Box::new(sum)));
+                }
+                node = now;
             } else if self.sign(".") {
                 self.any_word()?;
                 if matches!(self.peek(), Some(Token::Sign("("))) {
@@ -525,6 +568,15 @@ impl Parser {
         if self.sign("=") {
             return Ok(Node::Give(own, Box::new(self.value(0)?)));
         }
+        if let Some((sign, by)) = self.changed_by()? {
+            let sum = Node::Between(sign, Box::new(Node::Name(own.clone())), Box::new(by));
+            return Ok(Node::Give(own, Box::new(sum)));
+        }
+        Ok(Node::Name(own))
+    }
+
+    /// `+=` and the like, or `++`: the sign, and by how much.
+    fn changed_by(&mut self) -> Read<Option<(&'static str, Node)>> {
         for (sign, plain) in [
             ("+=", "+"),
             ("-=", "-"),
@@ -535,17 +587,15 @@ impl Parser {
             ("|=", "|"),
         ] {
             if self.sign(sign) {
-                let by = self.value(0)?;
-                let sum = Node::Between(plain, Box::new(Node::Name(own.clone())), Box::new(by));
-                return Ok(Node::Give(own, Box::new(sum)));
+                return Ok(Some((plain, self.value(0)?)));
             }
         }
-        for sign in ["++", "--"] {
+        for (sign, plain) in [("++", "+"), ("--", "-")] {
             if self.sign(sign) {
-                return Ok(stepped(own, sign));
+                return Ok(Some((plain, Node::Number(1.0))));
             }
         }
-        Ok(Node::Name(own))
+        Ok(None)
     }
 }
 

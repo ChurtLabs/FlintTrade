@@ -1,0 +1,26 @@
+Blank | // A breakout that trades where the price breaks out
+Converted | SetTradeDelays(0, 0, 0, 0);
+Converted | SetOption("AllowSameBarExit", False);
+Converted | top = Ref(HHV(H, 20), -1);
+Converted | bottom = Ref(LLV(L, 10), -1);
+Converted | Buy = H > top AND Ref(C > MA(C, 50), -1);
+Changed | BuyPrice = Max(Open, top);
+    -> the order waits at this price, and trades at the open when a candle opens beyond it
+Converted | Sell = L < bottom;
+Changed | SellPrice = Min(Open, bottom);
+    -> the order waits at this price, and trades at the open when a candle opens beyond it
+Converted | SetPositionSize(1, spsShares);
+* This was read from AmiBroker's guide, and AmiBroker itself has not been run beside it. Compare its trades with AmiBroker's own list before you rely on it; the first candles, while averages still start, can differ.
+
+strategy("AmiBroker formula", candle="15m", holding="overnight")
+
+test(fill="next_open", path="worst_first", ema_start="average", tick=0.05)
+
+def on_candle():
+    if position == 0:
+        if close > sma(close, 50):
+            buy(units=1, trigger=highest(high, 20), id="Buy")
+        else:
+            cancel("Buy")
+    elif position > 0:
+        protect(stop_price=lowest(low, 10))

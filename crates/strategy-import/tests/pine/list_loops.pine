@@ -1,0 +1,39 @@
+//@version=6
+strategy("List loops", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+var marks = array.from(0.0, 0.0, 0.0)
+var int[] bars = array.new_int()
+if ta.crossover(close, ta.sma(close, 20))
+    marks.set(bar_index % 3, close)
+    bars.push(bar_index)
+while bars.size() > 4
+    bars.shift()
+float sum = 0
+int used = 0
+for mark in marks
+    if mark == 0
+        continue
+    sum += mark
+    used += 1
+width = ta.atr(14) * 2
+int near = 0
+for [i, mark] in marks
+    if math.abs(mark - close) < width
+        near := near + i + 1
+int recent = 0
+if bars.size() > 0
+    for i = bars.size() - 1 to 0
+        if bars.get(i) > bar_index - 60
+            recent += 1
+        else
+            bars.remove(i)
+recentCloses = array.new_float(0)
+for i = 0 to 9
+    recentCloses.push(close[i])
+sorted = recentCloses.copy()
+sorted.sort(order.descending)
+third = sorted.get(2)
+firstHalf = array.slice(recentCloses, 0, 5)
+if used > 0 and close > sum / used and recent > 0 and close >= third
+    strategy.entry("L", strategy.long)
+if near == 0 and array.stdev(firstHalf) > recentCloses.stdev() * 0.3 or marks.includes(close) or close < recentCloses.median() * 0.98
+    strategy.close("L")

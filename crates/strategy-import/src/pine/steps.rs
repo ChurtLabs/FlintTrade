@@ -5,7 +5,7 @@ use flinttrade_strategy::file::{
     Step,
 };
 use flinttrade_strategy::words::Kind;
-use pinewasm_syntax::ast::{Expr as Pine, Ident, IfStmt, Stmt, SwitchStmt};
+use pinewasm_syntax::ast::{AnnotationKind, Expr as Pine, Ident, IfStmt, Stmt, SwitchStmt};
 
 use super::value::{self, Val};
 use super::{Block, Bound, Mark, Place, Read, Reader, names};
@@ -33,6 +33,8 @@ impl Reader<'_> {
         }
         let kept = out.steps.len();
         let remembered = self.file.remembered.len();
+        let lists = std::mem::replace(&mut self.lists_before, self.file.lists.len());
+        let reads = std::mem::take(&mut self.reads);
         let before = std::mem::take(&mut self.before);
         let standing = std::mem::replace(&mut self.standing, self.conditions);
         let done = match self.refused.get(&first) {
@@ -40,13 +42,17 @@ impl Reader<'_> {
             _ => self.act(statement, out, first, last, depth),
         };
         self.naming = None;
+        self.list_name = None;
         self.standing = standing;
+        self.reads = reads;
         let first_steps = std::mem::replace(&mut self.before, before);
         if done.is_ok() {
             out.put_before(kept, first_steps);
         } else {
             self.file.remembered.truncate(remembered);
+            self.file.lists.truncate(self.lists_before);
         }
+        self.lists_before = lists;
         match done {
             // Inside a function the caller's line is the one that counts.
             Ok(()) if calls => {}
@@ -88,22 +94,44 @@ impl Reader<'_> {
                 value,
                 is_var,
                 is_varip,
+                annotation,
                 ..
             } => {
+                // What it changes matters, and what it is called does not.
+                if !self.live.has(&name.name) {
+                    return self.only_changes(value);
+                }
                 if *is_varip {
                     self.note("varip keeps changes made inside a candle; FlintTrade runs once, when the candle has finished");
                 }
                 let comment = self.comment(first, last);
-                self.assign(name, value, *is_var || *is_varip, comment, out)
+                let given = Given {
+                    value,
+                    own: match annotation.as_ref().map(|a| &a.kind) {
+                        Some(AnnotationKind::Named(own)) => Some(own),
+                        _ => None,
+                    },
+                };
+                self.assign(name, &given, *is_var || *is_varip, comment, out)
             }
             Stmt::Reassign { name, value, .. } => {
+                let is_read = name.name.rsplit_once('.');
+                let is_read = is_read.is_none_or(|(_, field)| self.live.has_method(field));
+                if !self.live.has(&name.name) || !is_read {
+                    return self.only_changes(value);
+                }
+                if let Some(done) = self.change_made(&name.name, value) {
+                    done?;
+                    self.comment_first(first, last);
+                    return Ok(());
+                }
                 let value = self.value(value)?;
                 let value = self.expr(value)?;
                 let Some(Bound::Changing(target)) = self.look_up(&name.name).cloned() else {
                     return Err(match self.look_up(&name.name) {
                         Some(Bound::Lost) => lost(&name.name),
                         _ if self.calls > 0 => OUTSIDE.to_owned(),
-                        _ => super::calls::NO_LISTS.to_owned(),
+                        _ => format!("nothing called {} can be changed here", name.name),
                     });
                 };
                 self.learn_kind(&target, &value);
@@ -143,6 +171,10 @@ impl Reader<'_> {
                 }
                 for (target, value) in targets.iter().zip(values) {
                     if self.live.has(&target.name) {
+                        if let Val::List(_) | Val::Object(_) = value {
+                            self.bind_made(target, value, None)?;
+                            continue;
+                        }
                         self.bind(target, value, comment.take(), out)?;
                     }
                 }
@@ -158,8 +190,18 @@ impl Reader<'_> {
             }
             Stmt::Continue { .. } => Err(super::loops::SKIPS.to_owned()),
             Stmt::While(statement) => self.repeat_while(statement, out, first, depth),
-            Stmt::ForIn(_) => Err(super::calls::NO_LISTS.to_owned()),
+            Stmt::ForIn(statement) => self.repeat_in(statement, out, first, depth),
             Stmt::Once(_) => Err("once blocks are not known yet".to_owned()),
+        }
+    }
+
+    /// Puts the line's comment on the first of the steps it became.
+    fn comment_first(&mut self, first: usize, last: usize) {
+        let comment = self.comment(first, last);
+        if let Some(step) = self.before.steps.first_mut()
+            && step.comment.is_none()
+        {
+            step.comment = comment;
         }
     }
 
@@ -178,7 +220,7 @@ impl Reader<'_> {
     fn assign(
         &mut self,
         name: &Ident,
-        given: &Pine,
+        given: &Given<'_>,
         is_var: bool,
         comment: Option<String>,
         out: &mut Block,
@@ -186,6 +228,9 @@ impl Reader<'_> {
         if is_var {
             return self.remember(name, given, comment, out);
         }
+        self.list_name = Some(name.name.clone());
+        let own = given.own;
+        let given = given.value;
         let changes = self.reassigned.contains(&name.name);
         if self.is_top() && !changes {
             self.naming = Some((name.name.clone(), comment.clone()));
@@ -199,7 +244,23 @@ impl Reader<'_> {
             self.put(&name.name, Bound::Value(setting.into()));
             return Ok(());
         }
-        let value = self.value(given)?;
+        let value = self.typed(given, own)?;
+        if let Val::List(_) | Val::Object(_) = value {
+            self.bind_made(name, value, Some(given))?;
+            if self
+                .before
+                .steps
+                .first()
+                .is_some_and(|s| s.comment.is_none())
+            {
+                self.before.steps[0].comment = comment;
+            }
+            return Ok(());
+        }
+        if value == Val::Style {
+            self.put(&name.name, Bound::Value(value));
+            return Ok(());
+        }
         if changes {
             let value = self.expr(value)?;
             let target = self.fresh(&name.name);
@@ -234,7 +295,9 @@ impl Reader<'_> {
             self.put(&name.name, Bound::Value(named.into()));
             return Ok(());
         }
-        let bound = if self.is_fixed(&value) || matches!(value, Expr::Name(_)) {
+        // A name for a value the rules change later keeps what it is now.
+        let stays = matches!(value, Expr::Name(_)) && !self.can_change(&value);
+        let bound = if self.is_fixed(&value) || stays {
             value
         } else if self.is_top() && self.is_prices(&value) {
             Expr::Name(self.calculation(&name.name, value, comment))
@@ -258,12 +321,25 @@ impl Reader<'_> {
     fn remember(
         &mut self,
         name: &Ident,
-        given: &Pine,
+        given: &Given<'_>,
         comment: Option<String>,
         out: &mut Block,
     ) -> Read<()> {
-        let value = self.value(given)?;
-        let value = self.expr(value)?;
+        self.list_name = Some(name.name.clone());
+        // What makes its first value is done once.
+        let before = std::mem::take(&mut self.before);
+        let value = self.typed(given.value, given.own);
+        let made = std::mem::replace(&mut self.before, before);
+        let value = match value? {
+            value @ (Val::List(_) | Val::Object(_)) => {
+                return self.remember_made(name, value, made, comment, out);
+            }
+            Val::Style => {
+                self.put(&name.name, Bound::Value(Val::Style));
+                return Ok(());
+            }
+            value => self.expr(value)?,
+        };
         let fixed = self.is_fixed(&value) || value == Expr::Missing;
         // Where it starts is known only for a line that every candle reaches,
         // or that a function reaches with a value that stays the same.
@@ -278,24 +354,17 @@ impl Reader<'_> {
             start: if fixed { value.clone() } else { Expr::Missing },
         });
         self.put(&name.name, Bound::Changing(target.clone()));
+        let mut made = made;
         if !fixed {
             self.note("it starts from the first candle the strategy runs on");
             let set = Action::Set {
                 name: target,
                 value,
             };
-            let when = value::equal(value::name("candle_number"), value::num(0.0));
-            let action = Action::If {
-                when,
-                then: vec![set.into()],
-                otherwise_if: Vec::new(),
-                otherwise: Vec::new(),
-            };
-            let origin = super::Origin {
-                line: self.line,
-                blocks: Vec::new(),
-            };
-            out.push_with(self.line, action.into(), vec![vec![origin], Vec::new()]);
+            made.push(self.line, set);
+        }
+        if !made.steps.is_empty() {
+            self.once(made, out);
         }
         Ok(())
     }
@@ -384,7 +453,9 @@ impl Reader<'_> {
         depth: u32,
     ) -> Read<()> {
         let Pine::Call { callee, args, .. } = expr else {
-            return Err(super::calls::NO_LISTS.to_owned());
+            self.only_changes(expr)?;
+            self.comment_first(first, last);
+            return Ok(());
         };
         if super::live::is_order(&callee.name) {
             let comment = self.comment(first, last);
@@ -398,7 +469,21 @@ impl Reader<'_> {
         if let Some(function) = self.functions.get(&callee.name).copied() {
             return self.call_steps(function, args, out, depth);
         }
-        Err(super::calls::NO_LISTS.to_owned())
+        if let Some((of, method)) = callee.name.rsplit_once('.')
+            && self.live.ordering.contains(method)
+            && self.look_up(super::live::head(of)).is_some()
+            && let Some(function) = self.functions.get(method).copied()
+        {
+            let receiver = Pine::Ident(Ident {
+                name: of.to_owned(),
+                span: callee.span,
+            });
+            let args = super::calls::with_receiver(&receiver, args);
+            return self.call_steps(function, &args, out, depth);
+        }
+        self.only_changes(expr)?;
+        self.comment_first(first, last);
+        Ok(())
     }
 
     /// A block's steps, in a scope of its own.
@@ -406,9 +491,11 @@ impl Reader<'_> {
         let mut out = Block::default();
         self.scopes.push(std::collections::HashMap::new());
         self.conditions += 1;
-        for statement in statements {
+        for (index, statement) in statements.iter().enumerate() {
+            self.leaves_next = matches!(statements.get(index + 1), Some(Stmt::Break { .. }));
             self.statement(statement, &mut out, depth);
         }
+        self.leaves_next = false;
         self.conditions -= 1;
         self.scopes.pop();
         out
@@ -442,11 +529,14 @@ impl Reader<'_> {
             }
         };
         let mut blocks = Vec::new();
+        let held = self.in_lists();
+        let mut gone = Vec::new();
         for (when, branch, comment) in questions {
-            let block = self.block(&branch.then_branch, depth + 1);
+            let block = self.branch(&branch.then_branch, depth + 1, &held, &mut gone);
             blocks.push((when, comment, block));
         }
-        let otherwise = self.block(rest.unwrap_or_default(), depth + 1);
+        let otherwise = self.branch(rest.unwrap_or_default(), depth + 1, &held, &mut gone);
+        self.lose_objects(gone);
         self.push_if(blocks, otherwise, out);
         Ok(())
     }
@@ -497,15 +587,17 @@ impl Reader<'_> {
         let subject = subject.map(|subject| self.value(subject)).transpose()?;
         let mut questions = Vec::new();
         let mut otherwise = Block::default();
+        let held = self.in_lists();
+        let mut gone = Vec::new();
         for arm in &statement.arms {
-            match self.arm_question(subject.as_ref(), arm.label.as_ref())? {
-                Some(when) => {
-                    let block = self.block(&arm.body, depth + 1);
-                    questions.push((when, comment.take(), block));
-                }
-                None => otherwise = self.block(&arm.body, depth + 1),
+            let when = self.arm_question(subject.as_ref(), arm.label.as_ref())?;
+            let block = self.branch(&arm.body, depth + 1, &held, &mut gone);
+            match when {
+                Some(when) => questions.push((when, comment.take(), block)),
+                None => otherwise = block,
             }
         }
+        self.lose_objects(gone);
         self.push_if(questions, otherwise, out);
         Ok(())
     }
@@ -527,6 +619,12 @@ impl Reader<'_> {
         };
         self.truth(answer).map(Some)
     }
+}
+
+/// What a name is given, and the own type it is said to hold.
+struct Given<'p> {
+    value: &'p Pine,
+    own: Option<&'p String>,
 }
 
 /// Why a line that uses a lost name is refused.
@@ -622,6 +720,7 @@ pub fn each_expr(steps: &[Step], see: &mut dyn FnMut(&Expr)) {
                 levels(&entry.protection, see);
             }
             Action::Protect { protection, .. } => levels(protection, see),
+            Action::Change { how, .. } => how.values().into_iter().for_each(&mut *see),
             Action::Leave
             | Action::Close { .. }
             | Action::Cancel { .. }
