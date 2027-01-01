@@ -201,7 +201,7 @@ impl HeatmapPanel {
     /// asks for theirs.
     fn stream(&self, cx: &mut Context<'_, Self>) {
         let shown = (self.source == Source::Largest)
-            .then(|| self.known.as_ref())
+            .then_some(self.known.as_ref())
             .flatten()
             .map(|known| known.largest().iter().copied().collect());
         let id = cx.entity_id().as_u64();
