@@ -641,3 +641,45 @@ fn an_ai_may_reprice_its_own_exit() {
         "an exit skips the model"
     );
 }
+
+#[test]
+fn an_api_key_cannot_use_a_persons_live_session() {
+    let (engine, world) = engine();
+    // A permission names an AI of FlintTrade's own, never a key.
+    give(&engine, 3);
+    let keyed = |path: &str, body: &Value| {
+        world.with(|w| w.monotonic += Decimal::ONE);
+        engine.handle(&request(
+            Method::POST,
+            path,
+            Some(&live_token()),
+            &[("X-API-Key", "k")],
+            body,
+        ))
+    };
+    let buy = limit_buy(1);
+    let order = json!({"order_id": "77", "broker": "upstox", "account_id": "A1", "price": "2400"});
+    for (path, body) in [
+        (PLACE, &buy),
+        (ROUTED_PLACE, &buy),
+        (BRACKET, &buy),
+        (SMART, &buy),
+        (MODIFY, &order),
+        (CANCEL, &order),
+        (CANCEL_ALL, &order),
+    ] {
+        let answer = keyed(path, body);
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(answer.code(), "api_key_practice_only", "{path}");
+    }
+    assert_eq!(keyed(EXIT_ALL, &order).code(), "person_only");
+    assert_eq!(
+        world.with(|w| w.proposals.len()),
+        0,
+        "nothing was looked at"
+    );
+    // The person's own order, from the same session, goes as before.
+    world.with(|w| w.monotonic += Decimal::ONE);
+    let own = engine.handle(&post(PLACE, Some(&live_token()), &buy));
+    assert_eq!(own.code(), "live_path_locked", "{:?}", own.body);
+}

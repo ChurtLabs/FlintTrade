@@ -24,9 +24,12 @@
 //!   runs the five layers (row 30); the per-exchange order cap answers
 //!   HTTP 429 `order_rule_blocked` with the engine's words (row 99), and
 //!   Practice spends its own budget (row 100).
-//! - [`bracket`]: one stop-loss or one target, each leg admitted; Practice,
-//!   GTT, broker-held varieties, both legs and a trailing stop are refused
-//!   (row 28).
+//! - [`bracket`]: one stop-loss or one target, each leg admitted; GTT,
+//!   broker-held varieties, both legs and a trailing stop are refused
+//!   (row 28). In Practice the engine holds them itself.
+//! - [`position_exits`]: the stop, target and time at which one Practice
+//!   position, or a part of it, closes by itself.
+//! - [`group_stops`]: one stop for a group of Practice positions.
 //! - [`kept`]: a stop, a target or both, left at the broker for days, for a
 //!   position that is open; what is kept, and cancelling one.
 //! - [`loss_exit`]: the broker's own daily loss exit, asked for or ended.
@@ -39,6 +42,7 @@
 //!   the two steps of the day's loss.
 //! - [`limits`]: the per-user and per-process request budgets, smart orders
 //!   at 2 and 20 a second (row 101).
+//! - [`risk_notice`]: whether the user accepted it, before the first Live.
 //! - [`signin`]: sign-in, first-run setup, the PIN, the authenticator, the
 //!   mode change behind the screen-only guard and signing out, on the account
 //!   files the Python engine keeps. The host serves it behind a switch of its
@@ -91,7 +95,9 @@ pub mod order_limits;
 pub mod orders;
 pub mod parts;
 pub mod pin;
+pub mod position_exits;
 pub mod practice;
+pub mod risk_notice;
 pub mod session;
 pub mod settlement;
 pub mod signin;
@@ -101,7 +107,7 @@ pub mod words;
 use std::collections::BTreeMap;
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ::http::{Method, StatusCode};
 use flinttrade_core::Decimal;
@@ -135,6 +141,29 @@ pub trait Clock: Send + Sync {
     fn now(&self) -> IstDateTime;
     /// Seconds from a fixed origin that never go back, for rate budgets.
     fn monotonic(&self) -> Decimal;
+}
+
+/// How this computer's clock stands beside the true time.
+pub trait ClockCheck: Send + Sync {
+    /// How many seconds the clock is ahead of the true time, below zero when
+    /// it is behind; `None` when that is not known.
+    fn ahead(&self) -> Option<f64>;
+}
+
+impl<T: ClockCheck + ?Sized> ClockCheck for Arc<T> {
+    fn ahead(&self) -> Option<f64> {
+        (**self).ahead()
+    }
+}
+
+/// Nothing compares the clock, so how it stands is not known.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NotCompared;
+
+impl ClockCheck for NotCompared {
+    fn ahead(&self) -> Option<f64> {
+        None
+    }
 }
 
 /// The market calendar the Practice routes read.
@@ -204,6 +233,8 @@ pub struct Services {
     pub verifier: Box<dyn TokenVerifier>,
     /// The clock.
     pub clock: Box<dyn Clock>,
+    /// Whether that clock is right.
+    pub clock_check: Box<dyn ClockCheck>,
     /// The mode change behind the screen-only guard.
     pub mode_switch: Box<dyn ScreenModeSwitch>,
     /// The kill switch's emergency writes.
@@ -251,6 +282,7 @@ impl Services {
         Self {
             verifier: Box::new(NoSessions),
             clock,
+            clock_check: Box::new(NotCompared),
             mode_switch: Box::new(NoModeSwitch),
             emergency: Box::new(NoEmergency),
             audit: Box::new(NoAudit),
@@ -429,6 +461,7 @@ impl Engine {
         ) || path == orders::EXIT_ALL_PATH
             || strategies::route_of(path).is_some()
             || group_stops::route_of(path).is_some()
+            || position_exits::route_of(path).is_some()
             || path.starts_with(orders::ORDERS_PREFIX)
     }
 
@@ -451,6 +484,9 @@ impl Engine {
             return route.takes(method);
         }
         if let Some(route) = group_stops::route_of(path) {
+            return route.takes(method);
+        }
+        if let Some(route) = position_exits::route_of(path) {
             return route.takes(method);
         }
         if *method == Method::GET {
@@ -532,6 +568,10 @@ impl Engine {
         if let Some(route) = group_stops::route_of(path) {
             return self.with_state(|state| group_stops::handle(state, services, request, route));
         }
+        if let Some(route) = position_exits::route_of(path) {
+            return self
+                .with_state(|state| position_exits::handle(state, services, request, route));
+        }
         if strategies::is_ours(path) {
             // Nothing of an order's: the state is not held for it.
             return strategies::handle(services, request);
@@ -571,6 +611,7 @@ impl Engine {
                 let _ = state.watch_practice_loss(market, at);
                 let _ = state.watch_kill_switch(market, at);
                 state.watch_groups(market, at);
+                state.watch_exits(market, at);
                 let _ = state.keep_practice_guard(at);
             }
             filled
@@ -596,6 +637,7 @@ impl Engine {
                 .watch_practice_loss(market, now)
                 .or_else(|| state.watch_kill_switch(market, now));
             state.watch_groups(market, now);
+            state.watch_exits(market, now);
             let _ = state.keep_practice_guard(now);
             closed
         })

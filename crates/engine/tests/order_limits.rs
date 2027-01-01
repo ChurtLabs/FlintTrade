@@ -5,9 +5,10 @@
 mod support;
 
 use flinttrade_core::Decimal;
+use flinttrade_core::ai_orders::AiSource;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::practice::PracticeStatus;
-use flinttrade_engine::{Engine, Response};
+use flinttrade_engine::{Engine, InProcess, Response};
 use http::{Method, StatusCode};
 use serde_json::{Value, json};
 use support::*;
@@ -631,16 +632,29 @@ fn a_losing_streak_pauses_only_ai_once_the_user_switched_it_off() {
 #[test]
 fn the_price_guard_and_the_share_cap_are_the_users_to_lift() {
     let (engine, world) = engine();
+    let given = engine.handle(&request(
+        Method::PUT,
+        "/api/v1/safety/ai-permission",
+        Some(&live_token()),
+        &[],
+        &json!({
+            "pin": PIN, "ai": "codex", "broker": "upstox", "account_id": "A1",
+            "until": open_market().date().to_string()
+        }),
+    ));
+    assert_eq!(given.status, StatusCode::OK, "{:?}", given.body);
     let live = |body: &Value, ai: bool| {
         world.with(|w| w.monotonic += Decimal::ONE);
-        let headers: &[(&'static str, &str)] = if ai { &[("X-API-Key", "k")] } else { &[] };
-        engine.handle(&request(
-            Method::POST,
-            PLACE,
-            Some(&live_token()),
-            headers,
-            body,
-        ))
+        let headers: &[(&'static str, &str)] = if ai {
+            &[("X-FlintTrade-Mode", "live")]
+        } else {
+            &[]
+        };
+        let bearer = live_token();
+        let bearer = (!ai).then_some(bearer.as_str());
+        let mut order = request(Method::POST, PLACE, bearer, headers, body);
+        order.in_process = ai.then_some(InProcess::Ai(AiSource::Codex));
+        engine.handle(&order)
     };
     let ltp = d("2500");
     let mut far = limit_buy(1);

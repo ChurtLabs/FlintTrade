@@ -3,7 +3,7 @@
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::Duration;
 
 use flinttrade_store::Workspace;
@@ -288,18 +288,8 @@ impl Updates {
         command
             .arg(HELPER_ARGUMENT)
             .arg(&self.dir)
-            .current_dir(&self.dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        machine::own_environment(&mut command);
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        #[cfg(windows)]
-        // CREATE_NO_WINDOW, and a group of its own.
-        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0200);
-        command.spawn()?;
-        Ok(())
+            .current_dir(&self.dir);
+        Ok(machine::start_apart(&mut command)?)
     }
 
     fn installed(&self) -> Option<Installed> {

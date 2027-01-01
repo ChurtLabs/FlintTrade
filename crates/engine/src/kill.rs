@@ -767,6 +767,13 @@ pub fn reset(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
         Ok(principal) => principal,
         Err(refused) => return refused,
     };
+    if automation_caller(request).is_some() {
+        return Response::coded(
+            StatusCode::FORBIDDEN,
+            "reset_screen_only",
+            "Not turned off. The kill switch is turned off only from the FlintTrade screen you signed in on.",
+        );
+    }
     let _ = state.open_limits();
     state.follow_kill_switch(journal);
     let read = || journal.map(|journal| journal.active(EmergencySource::L5, EVERY_ACCOUNT));
@@ -799,13 +806,6 @@ pub fn reset(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
             return refused;
         }
     } else if !(live_mode && session.live_unlocked()) {
-        if automation_caller(request).is_some() {
-            return Response::coded(
-                StatusCode::FORBIDDEN,
-                "reset_screen_only",
-                "Not turned off. The kill switch is turned off only from the FlintTrade screen you signed in on.",
-            );
-        }
         if let Some(refused) = pin_refusal(state, services, request) {
             return refused;
         }

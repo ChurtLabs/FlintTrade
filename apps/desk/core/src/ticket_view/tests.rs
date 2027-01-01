@@ -66,6 +66,8 @@ fn engine_says(claim: Mode, brokers: u32) -> Result<(), Blocked> {
     let reading = practice_view::ModeReading {
         claim: Some(claim),
         live_unlocked: Some(false),
+        clock: None,
+        risk_notice: None,
         engine_kill_switch: Some(false),
         brokers_connected: Some(brokers),
         read_at: later(-2),
@@ -401,6 +403,7 @@ fn upstox() -> crate::live_account::LiveAccount {
         },
         name: "Upstox ••••12CD".to_owned(),
         whole: false,
+        tried: true,
     }
 }
 
@@ -494,10 +497,18 @@ fn a_live_order_takes_a_stop_or_a_target_or_both_where_the_broker_does() {
         order(&f, Some(Mode::Live), true, true),
         Err(Block::Exits(ExitProblem::NotRead))
     );
-    // Practice neither shows nor sends them.
-    assert_eq!(view(&f, Some(Mode::Practice)).exits, None);
-    let practice = order(&f, Some(Mode::Practice), true, true).expect("order");
-    assert!(practice.exits.is_none());
+    // Practice takes both, and no step: FlintTrade watches them itself.
+    assert_eq!(
+        order(&f, Some(Mode::Practice), true, false),
+        Err(Block::Exits(ExitProblem::NotRead))
+    );
+    f.set_exit(ExitField::Stop, "170");
+    let practice = exits(&view(&f, Some(Mode::Practice)));
+    assert_eq!((practice.trail, practice.note), (None, w::EXITS_WATCHED));
+    let sent = order(&f, Some(Mode::Practice), true, false).expect("order");
+    assert_eq!(sent.exits.stop, Some(d("170")));
+    assert_eq!(sent.exits.target, Some(d("200")));
+    assert_eq!(sent.exits.trail, None);
     // They go with this order only.
     f.set_exit(ExitField::Stop, "170.02");
     assert!(f.settle(Some(d("0.05"))));

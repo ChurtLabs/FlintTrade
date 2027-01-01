@@ -36,7 +36,7 @@ use flinttrade_core::safety::limits::{FIELDS, LimitsError, OrderLimits};
 use flinttrade_core::safety::overtrading::{GuardRecord, OvertradingGuard};
 use flinttrade_store::order_limits::{
     AiEnd, AiEnding, AiPermission, AiPermissionChange, GroupStop, KillPress, OrderLimitsDb,
-    OrderLimitsError, SavedLimits, ai_account,
+    OrderLimitsError, PositionExit, SavedLimits, ai_account,
 };
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -78,6 +78,10 @@ pub struct Remembered {
     pub(crate) groups: BTreeMap<i64, GroupStop>,
     /// Those whose last change could not be saved. It holds here.
     pub(crate) groups_unsaved: BTreeSet<i64>,
+    /// The exits of single positions.
+    pub(crate) exits: BTreeMap<i64, PositionExit>,
+    /// Those whose last change could not be saved. It holds here.
+    pub(crate) exits_unsaved: BTreeSet<i64>,
 }
 
 impl Remembered {
@@ -101,6 +105,8 @@ impl Remembered {
             permission_to_end: None,
             groups: BTreeMap::new(),
             groups_unsaved: BTreeSet::new(),
+            exits: BTreeMap::new(),
+            exits_unsaved: BTreeSet::new(),
         }
     }
 
@@ -264,6 +270,38 @@ impl Remembered {
         }
     }
 
+    /// Saves a position's new exit; `None` when it could not be.
+    pub(crate) fn add_exit(&mut self, exit: PositionExit) -> Option<i64> {
+        let id = self.db.as_ref()?.add_position_exit(&exit).ok()?;
+        self.exits.insert(id, exit);
+        Some(id)
+    }
+
+    /// Puts a position's exit as it now is, or removes it; `false`, and
+    /// nothing changed, when that could not be saved.
+    pub(crate) fn change_exit(&mut self, id: i64, exit: Option<PositionExit>) -> bool {
+        let kept = self
+            .db
+            .as_ref()
+            .is_some_and(|db| db.save_position_exit(id, exit.as_ref()).is_ok());
+        if kept {
+            self.exits_unsaved.remove(&id);
+            match exit {
+                Some(exit) => self.exits.insert(id, exit),
+                None => self.exits.remove(&id),
+            };
+        }
+        kept
+    }
+
+    /// Keeps a step of the engine's own in a position's exit, saved or not.
+    pub(crate) fn step_exit(&mut self, id: i64, exit: PositionExit) {
+        if !self.change_exit(id, Some(exit.clone())) {
+            self.exits.insert(id, exit);
+            self.exits_unsaved.insert(id);
+        }
+    }
+
     /// The AI permission, which may be past its last day.
     #[must_use]
     pub const fn ai_permission(&self) -> Option<&AiPermission> {
@@ -355,10 +393,11 @@ impl State {
                     read => read?,
                 },
                 db.group_stops()?,
+                db.position_exits()?,
             );
             Ok((read, db))
         });
-        let Ok(((saved, guards, closing, press, permission, groups), db)) = read else {
+        let Ok(((saved, guards, closing, press, permission, groups, exits), db)) = read else {
             return false;
         };
         let config = saved.limits.overtrading();
@@ -379,6 +418,7 @@ impl State {
         }
         self.remembered.closing.extend(closing);
         self.remembered.groups.extend(groups);
+        self.remembered.exits.extend(exits);
         self.remembered.db = Some(db);
         self.remembered.press = Some(press.clone());
         // Ended here before the file could be read, it stays ended.

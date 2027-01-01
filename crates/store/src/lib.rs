@@ -51,6 +51,8 @@ pub mod delivery;
 #[cfg(feature = "duckdb")]
 pub mod duck;
 pub mod emergency_journal;
+#[cfg(feature = "backup")]
+pub mod erase;
 #[cfg(feature = "duckdb")]
 pub mod events;
 pub mod files;

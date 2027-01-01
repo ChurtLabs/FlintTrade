@@ -88,12 +88,12 @@ fn what_does_not_read_is_an_error() {
         .expect("written");
     assert!(matches!(db.kept(), Err(LiveAttemptsError::Unreadable)));
     db.connection()
-        .execute_batch("PRAGMA user_version = 5")
+        .execute_batch("PRAGMA user_version = 6")
         .expect("newer");
     drop(db);
     assert!(matches!(
         LiveAttemptsDb::open(&path),
-        Err(LiveAttemptsError::Newer(5))
+        Err(LiveAttemptsError::Newer(6))
     ));
 }
 
@@ -166,4 +166,36 @@ fn what_was_asked_of_a_brokers_loss_exit_is_kept_by_account() {
     assert_eq!(db.loss_exit("dhan:other").expect("reads"), None);
     db.keep_loss_exit("dhan:main", None).expect("forgotten");
     assert_eq!(db.loss_exit("dhan:main").expect("reads"), None);
+}
+
+#[test]
+fn an_audit_record_waits_until_the_log_has_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join(DB_NAME);
+    let db = LiveAttemptsDb::open(&path).expect("open");
+    // A file from before this was kept gains the table.
+    db.connection()
+        .execute_batch("DROP TABLE live_audit; PRAGMA user_version = 4")
+        .expect("as it was");
+    drop(db);
+    let db = LiveAttemptsDb::open(&path).expect("open");
+    let first = db.keep_audit_record("one").expect("kept");
+    let second = db.keep_audit_record("two").expect("kept");
+    db.change_audit_record(second, "two, answered")
+        .expect("changed");
+    drop(db);
+    let db = LiveAttemptsDb::open(&path).expect("open");
+    let read = |db: &LiveAttemptsDb| db.audit_records().expect("read");
+    assert_eq!(
+        read(&db),
+        [
+            (first, "one".to_owned()),
+            (second, "two, answered".to_owned())
+        ]
+    );
+    db.forget_audit_record(first).expect("forgotten");
+    db.forget_audit_record(second).expect("forgotten");
+    assert!(read(&db).is_empty());
+    // A number is never given twice: one record is not taken for another.
+    assert!(db.keep_audit_record("three").expect("kept") > second);
 }

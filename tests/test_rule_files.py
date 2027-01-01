@@ -47,13 +47,19 @@ def test_the_rust_reads_every_table_that_is_published() -> None:
         assert f'"{name}"' in source
 
 
-def test_only_main_publishes_and_nothing_else_can_sign() -> None:
-    """The app trusts this file name on this branch, and no other."""
-    text = (_ROOT / ".github/workflows/rule-files.yml").read_text(encoding="utf-8")
-    workflow = yaml.safe_load(text)
-    assert workflow[True] == {
-        "push": {"branches": ["main"], "paths": ["crates/core/data/orders/**", ".github/workflows/rule-files.yml"]}
-    }
-    updates = (_ROOT / "crates/update/src/rules.rs").read_text(encoding="utf-8")
-    assert '".github/workflows/rule-files.yml"' in updates
-    assert '"refs/heads/main"' in updates
+@pytest.mark.parametrize(
+    ("workflow", "paths", "module"),
+    [
+        ("rule-files.yml", "crates/core/data/orders/**", "rules.rs"),
+        ("safety-notices.yml", "crates/update/data/safety-notices.json", "notices.rs"),
+    ],
+)
+def test_only_main_publishes_and_nothing_else_can_sign(workflow: str, paths: str, module: str) -> None:
+    """The app trusts these file names on this branch, and no other."""
+    name = f".github/workflows/{workflow}"
+    triggers = yaml.safe_load((_ROOT / name).read_text(encoding="utf-8"))[True]
+    assert triggers == {"push": {"branches": ["main"], "paths": [paths, name]}}
+    source = _ROOT / "crates/update/src"
+    assert f'"{name}"' in (source / module).read_text(encoding="utf-8")
+    assert '"refs/heads/main"' in (source / "published.rs").read_text(encoding="utf-8")
+

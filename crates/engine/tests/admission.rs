@@ -197,12 +197,6 @@ fn a_bracket_takes_one_stop_loss_or_one_target_and_refuses_the_rest() {
         engine.handle(&post(BRACKET, bearer, body))
     };
 
-    let practice = place(
-        Some(&practice_token()),
-        &bracket_body(&json!({"stoploss": "2450"})),
-    );
-    assert_eq!(practice.status, StatusCode::FORBIDDEN);
-    assert_eq!(practice.code(), "practice_unsupported");
     let locked = place(
         Some(&locked_live_token()),
         &bracket_body(&json!({"target": "2600"})),

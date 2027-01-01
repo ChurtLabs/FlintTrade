@@ -11,6 +11,7 @@
 //! No password, PIN or code is kept: each body is built in a buffer wiped
 //! when dropped.
 
+use flinttrade_core::risk_notice::DATE;
 use flinttrade_view::engine::{Refusal, route};
 use serde::Deserialize;
 use zeroize::Zeroizing;
@@ -117,13 +118,28 @@ fn refusal(answer: &Response) -> StepError {
 
 impl Client {
     /// Goes to Live with the account's `pin`. The answer is the session to
-    /// use from now; `session` is over.
+    /// use from now; `session` is over. `signed` goes with accepting the risk
+    /// notice as this desk shows it: whether the person says they signed
+    /// their broker's undertaking.
     ///
     /// # Errors
     ///
     /// Why not.
-    pub fn go_live(&self, session: &Session, pin: &[u8]) -> Result<Session, StepError> {
-        self.new_session(session, route::GO_LIVE, &one(b"pin", pin))
+    pub fn go_live(
+        &self,
+        session: &Session,
+        pin: &[u8],
+        signed: Option<bool>,
+    ) -> Result<Session, StepError> {
+        let mut body = one(b"pin", pin);
+        if let Some(signed) = signed {
+            let accepts = format!(",\"risk_notice\":\"{DATE}\",\"undertaking_signed\":{signed}}}");
+            let mut whole = Zeroizing::new(Vec::with_capacity(body.len() + accepts.len()));
+            whole.extend_from_slice(&body[..body.len() - 1]);
+            whole.extend_from_slice(accepts.as_bytes());
+            body = whole;
+        }
+        self.new_session(session, route::GO_LIVE, &body)
     }
 
     /// Goes back to Practice, as [`Self::go_live`] goes to Live.

@@ -97,6 +97,7 @@ pub mod pnl_view;
 pub mod pnl_words;
 pub mod pomodoro;
 pub mod portfolio_view;
+pub mod position_exits;
 pub mod practice_order;
 pub mod practice_sheet;
 pub mod quotes;

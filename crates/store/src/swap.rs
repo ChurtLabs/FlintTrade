@@ -193,7 +193,7 @@ pub(crate) fn undo_interrupted(root: &Path) -> Result<bool, SnapshotError> {
 }
 
 /// The marker's path for the workspace at `root`.
-fn marker(root: &Path) -> PathBuf {
+pub(crate) fn marker(root: &Path) -> PathBuf {
     let mut dir = std::ffi::OsString::from(".");
     dir.push(root.file_name().unwrap_or_default());
     dir.push(".maintenance");

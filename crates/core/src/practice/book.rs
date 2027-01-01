@@ -1403,6 +1403,57 @@ impl PracticeBook {
         result
     }
 
+    /// Closes `units` of one position, `(exchange, symbol, product)`, or all
+    /// of it with `None`, at its tick as [`Self::close_all`] does, under the
+    /// label `strategy`. What would close a position that is gone is cancelled
+    /// with the last of it, and with `None` so is every other order resting on
+    /// it. Nothing happens while `open` says its market is closed or its tick
+    /// is too old: it is then listed under `needs_price`. Call it again.
+    pub fn close_part(
+        &mut self,
+        strategy: &str,
+        (exchange, symbol, product): (&str, &str, Product),
+        units: Option<u64>,
+        marks: &BTreeMap<String, (Decimal, IstDateTime)>,
+        open: impl Fn(&str, &str) -> bool,
+        now: IstDateTime,
+    ) -> IntradaySquareOff {
+        let mut result = IntradaySquareOff::default();
+        let net = self.net_quantity(symbol, exchange, product);
+        if net == 0 {
+            return result;
+        }
+        if !open(exchange, symbol) {
+            result.needs_price.push(format!("{exchange}:{symbol}"));
+            return result;
+        }
+        let part = units
+            .and_then(|units| i64::try_from(units).ok())
+            .filter(|units| *units < net.abs());
+        let closing = part.map_or(net, |units| units * net.signum());
+        if closing == 0 {
+            return result;
+        }
+        self.close_at_marks(
+            strategy,
+            vec![(exchange.to_owned(), symbol.to_owned(), product, closing)],
+            |order, left| {
+                (
+                    order.exchange.as_str(),
+                    order.symbol.as_str(),
+                    order.product,
+                ) == (exchange, symbol, product)
+                    && left.is_empty()
+                    && part.is_none()
+                    && (units.is_none() || order.exit_only)
+            },
+            marks,
+            now,
+            &mut result,
+        );
+        result
+    }
+
     /// The margin in use once the resting order `id` is changed to `quantity`
     /// units at `price` (its trigger, when it has no price). `None` when it
     /// would then open nothing, or is not resting.

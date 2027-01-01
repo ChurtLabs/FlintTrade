@@ -28,13 +28,16 @@ use flinttrade_host::agent_runs::AgentRuns;
 use flinttrade_host::arbitrage::ArbitrageRoutes;
 use flinttrade_host::backups::{self, BackupRoutes};
 use flinttrade_host::brief::BriefRoutes;
+use flinttrade_host::broker_charges::BrokerChargesRoutes;
 use flinttrade_host::brokers;
 use flinttrade_host::charges::ChargeRoutes;
 use flinttrade_host::child::{Backend, ChildSpec, exit_code};
+use flinttrade_host::clock_check::{self, HostClockCheck};
 use flinttrade_host::coming::ComingRoutes;
 use flinttrade_host::crypto::{CryptoRoutes, DELTA_INDIA, Perpetuals};
 use flinttrade_host::daily_backup::DailyBackup;
 use flinttrade_host::engine::{self, Wiring};
+use flinttrade_host::erase::{self, EraseRoutes};
 use flinttrade_host::flow::FlowRoutes;
 use flinttrade_host::history::{History, HistoryRoutes, UPSTOX_API};
 use flinttrade_host::holidays::Holidays;
@@ -125,7 +128,10 @@ impl Args {
 }
 
 fn main() -> ExitCode {
-    if let Some(done) = updates::helper_mode() {
+    if let Some(done) = updates::helper_mode()
+        .or_else(erase::helper_mode)
+        .or_else(backups::helper_mode)
+    {
         return done;
     }
     let args = Args::parse();
@@ -185,6 +191,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         .command
         .is_empty()
         .then(|| updates::start_rules(&workspace));
+    let notices = updates::safety_notices(&workspace);
     let daily_backup = DailyBackup::of(&workspace);
     daily_backup.before_start().await;
     let alone = args.command.is_empty();
@@ -302,7 +309,9 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         Arc::clone(&listed),
         Arc::new(SystemClock),
         workspace.root(),
-    )?;
+    )?
+    .with_accounts(Arc::clone(&prices))?
+    .with_crypto(DELTA_INDIA);
     let history = Arc::new(history);
     let daily = DailyRoutes::new(
         NSE_ARCHIVES,
@@ -360,6 +369,12 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         Arc::clone(&prices),
         workspace.root(),
     )?);
+    host = host.with_broker_charges(BrokerChargesRoutes::new(
+        UPSTOX_API,
+        Arc::clone(&prices),
+        Arc::new(SystemClock),
+        workspace.root(),
+    )?);
     let nse_lists = Arc::new(NseLists::new(NSE_ARCHIVES, Arc::new(SystemClock))?);
     nse_lists.keep_loaded(recorder.as_ref());
     let holidays = Arc::new(Holidays::new(
@@ -387,15 +402,20 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         host = host.with_journal(JournalRoutes::new(&workspace));
     }
     if rust_sign_in {
-        let mut routes = SignInRoutes::open(workspace.root())?;
-        if alone {
-            routes = routes.without_flask();
-        }
+        let routes = if alone {
+            SignInRoutes::open_alone(workspace.root())?
+        } else {
+            SignInRoutes::open(workspace.root())?
+        };
         host = host.with_sign_in(routes);
         println!("FLINTTRADE_HOST_RUST_SIGN_IN on");
     }
     if rust_order_routes {
+        let clock_check = Arc::new(HostClockCheck::default());
+        tokio::spawn(Arc::clone(&clock_check).keep(clock_check::SERVICE.to_owned()));
+        status = status.map(|status| status.with_clock_check(Arc::clone(&clock_check)));
         let wiring = Wiring {
+            clock_check,
             workspace: workspace.root().to_path_buf(),
             flask,
             prices,
@@ -448,8 +468,13 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         host = host.with_reports(ReportRoutes::new(&workspace, sender.clone()));
     }
     if let Some(rules) = &rules {
-        host = host.with_updates(UpdateRoutes::new(&workspace, rules.clone()));
+        host = host.with_updates(UpdateRoutes::new(
+            &workspace,
+            rules.clone(),
+            notices.clone(),
+        ));
     }
+    host = host.with_erase(EraseRoutes::new(&workspace));
     host = host.with_charges(ChargeRoutes::new(&workspace));
     host = host.with_address(AddressRoutes::new(&workspace, address::SERVICE));
     let server = tokio::spawn(host.serve(listener, receiver.clone()));
@@ -477,7 +502,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     let backing_up = tokio::spawn(daily_backup.keep());
     let reporting = sender.map(|sender| tokio::spawn(sender.keep_sending()));
     let started = tokio::spawn(updates::say_started(workspace.clone()));
-    let looking = rules.map(|rules| tokio::spawn(updates::keep_looking(workspace, rules)));
+    let looking = rules.map(|rules| tokio::spawn(updates::keep_looking(workspace, rules, notices)));
 
     let code = if let Some(backend) = &mut backend {
         let status = tokio::select! {

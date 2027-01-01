@@ -17,6 +17,8 @@ pub struct LiveAccount {
     /// Whether its broker takes an order with its stop-loss and target in
     /// one.
     pub whole: bool,
+    /// Whether FlintTrade's orders at its broker were tried with real money.
+    pub tried: bool,
 }
 
 /// The accounts of `page` that are signed in, in the engine's order. One
@@ -35,6 +37,7 @@ pub fn signed_in(page: &AccountStatusPage) -> Vec<LiveAccount> {
                 },
                 name: format!("{broker} {}", masked_id(&account.account_id)),
                 whole: account.exits_with_entry == Some(true),
+                tried: account.tried_with_real_money == Some(true),
             }
         })
         .collect()

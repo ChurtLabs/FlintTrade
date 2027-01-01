@@ -254,7 +254,8 @@ impl KotakNeoAccount {
 
     fn open<'a>(&self, session: &'a BrokerSession) -> Result<Session<'a>, ReadError> {
         let parts: Vec<_> = session.token.expose_secret().split(' ').collect();
-        let [base, sid, key, token] = parts[..] else {
+        // The address of the prices comes last, where the sign-in gave one.
+        let ([base, sid, key, token] | [base, sid, key, token, _]) = parts[..] else {
             return Err(ReadError::SignInNeeded);
         };
         let base = self.home(base).ok_or(ReadError::SignInNeeded)?;
@@ -352,16 +353,34 @@ impl KotakNeoAccount {
 
         let base = text(&data, "baseUrl").ok_or(SignInError::Unknown)?;
         let base = self.home(&base).ok_or(SignInError::Unknown)?;
+        let mut session = format!("{base} {sid} {key} {token}");
+        if let Some(feed) = text(&data, "feedUrl").and_then(|feed| prices_at(&feed)) {
+            session = format!("{session} {feed}");
+        }
         let longest = now + LONGEST;
         Ok(BrokerSession {
             user_id: text(&data, "ucc").unwrap_or_else(|| ucc.to_owned()),
             expires_at: ends(&token)
                 .filter(|at| *at > now)
                 .map_or(longest, |at| at.min(longest)),
-            token: AccessToken::new(format!("{base} {sid} {key} {token}")),
+            token: AccessToken::new(session),
             read_only: false,
         })
     }
+}
+
+/// The address of an account's prices, when it is at one of Kotak's own
+/// sites: the token goes there.
+fn prices_at(feed: &str) -> Option<String> {
+    let (_, rest) = feed.split_once("://")?;
+    let url = Url::parse(&format!("https://{rest}")).ok()?;
+    let plain = url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none();
+    let ours = url.host_str()?.ends_with(HOME) && plain && is_word(rest);
+    ours.then(|| format!("wss://{rest}"))
 }
 
 impl BrokerSignIn for KotakNeoAccount {

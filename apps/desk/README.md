@@ -458,7 +458,7 @@ kept, merged or cut, and which writes stay in the terminal for now.
 
 ### Backup, updates and problem reports
 
-Three sections that look after FlintTrade itself, and a part of Brokers,
+Four sections that look after FlintTrade itself, and a part of Brokers,
 through the engine and the same session as System. Each is one read, and every button answers with how
 things stand then. An engine without a part says so. Nothing here sends,
 changes or cancels an order.
@@ -478,6 +478,10 @@ changes or cancels an order.
 - **Problem reports** (`/v1/reports`): whether a crash asks, sends or does
   nothing; a report the user writes; and each waiting report exactly as it
   would go, to send, open as a GitHub issue, add a note to or delete.
+- **Delete everything** (`/v1/erase`): the folders that go with their sizes,
+  the ones the user chose that stay, and that positions and orders at a broker
+  stay open there. It takes the account's PIN and a second press. The desk
+  then closes, and the engine's helper deletes the files.
 - **Registered internet address** (`/v1/address`), under Brokers: the address
   and spare the user registered with each broker, beside this computer's own.
   That is looked up only on **Check this computer**. A difference warns, and
@@ -808,8 +812,12 @@ live prices. Nothing reaches a broker.
   sign-in always gets a Practice session; it never asks for Live.
 - **The step to Live, built and shut.** While `LIVE_OPEN` in `apps/desk/core`
   is false the menu shows Live locked and nothing asks for it. Once open, the
-  menu's Live item opens the Go Live window: the account Live orders go to,
-  picked by the person when more than one is signed in, and the PIN. An
+  menu's Live item opens the Go Live window. The first time, and after its
+  words change, it shows the risk notice and asks about the broker's
+  undertaking; the PIN then accepts it. Next come the account Live orders go
+  to, picked by the person when more than one is signed in, and the PIN, with
+  a line on whether that broker was tried with real money, one on this
+  computer's internet address and one on its clock when it is wrong. An
   account with no authenticator sets one up there first (the password, a key
   to type into the app, backup codes to write down, a first code). The engine
   ends the Practice session and gives a Live one, and the desk is in Live only
@@ -824,7 +832,7 @@ live prices. Nothing reaches a broker.
   best price (1% for an option, 0.5% for a share or a future). It names the
   broker and the account and says `X-FlintTrade-Mode: live`. "Your broker has
   the order" means only that; Orders says when it fills. An order with no
-  clear answer waits in Live orders to check. Baskets stay in Practice. Once
+  clear answer waits in Live orders to check. A basket goes too. Once
   the engine has the kill switch it alone decides what is a way out, as the
   desk can't tell in Live.
 - **Closing one position.** Each open position in Positions has a Close
@@ -1394,14 +1402,16 @@ the strategy builder per position (lots × lot size), each labelled.
   strikes. **Place basket** first asks the order gate about every leg, and
   sends none when it would refuse one. Then the legs go, each at MARKET as
   the order ticket sends it: first those bought, and those sold only once
-  every one bought has filled, so nothing is sold without its hedge. If one
-  bought rests, is refused or gets no clear answer, the legs to sell are not
+  every one bought has filled, so nothing is sold without its hedge. In Live
+  the broker's orders are looked at every 2 seconds for that, for up to 30
+  seconds, and nothing more is sent if the mode or the account for orders
+  changes meanwhile. If one bought rests, is refused or gets no clear answer, the legs to sell are not
   sent and a notice says why. A leg not sent stays in the basket and is never
   sent by itself, even once the bought one fills: the notice stays above
   **Place basket**, and pressing that again sends what is left. While the legs
   are on their way, the basket holds still. It is kept in memory only, so
   closing the desk meanwhile drops the legs not sent; what was bought stays in
-  the Practice account. A leg may be on any listed expiry; one on an
+  the account. A leg may be on any listed expiry; one on an
   expiry that does not trade here, or over 5 lots, has the basket refused whole. Every leg's order carries the basket's
   **Note for the decision model**, which empties with the basket.
   With a broker account signed in, it shows the margin that broker would block

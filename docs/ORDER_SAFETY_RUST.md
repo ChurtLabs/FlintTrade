@@ -39,7 +39,8 @@ is by default on Linux and macOS:
 - **One order size limit, in lots.** On the engine's order routes an F&O order
   that adds risk is held to 5 lots from the user, unless they change that or
   switch it off, and 1 lot from AI (an API-key or in-process caller counts as
-  AI, and so does the web terminal while it has an API key set), and never
+  AI, and so does the web terminal while it has an API key set; in Live a key
+  is refused outright, `api_key_practice_only`), and never
   above the exchange's freeze quantity. It is refused with 400
   `order_lots_limit`. This replaces the unit caps of L1 for those contracts and
   the decision model's 100 units; AI's share orders keep L1's 50,000 and the
@@ -199,8 +200,10 @@ is by default on Linux and macOS:
   that what it opens is closed too. Each write that may have reached the
   broker is in the audit log with its outcome (accepted, refused or
   unknown), who sent it and the order; a write that never left is not. The
-  record is written after the answer, so a crash in between loses it. Tried
-  only against a stand-in for each broker.
+  record is kept in `live_attempts.sqlite` before the order goes and until the
+  log has it. After a crash the next start writes what was left: an order
+  with no answer by then as `ORDER_OUTCOME_UNKNOWN`, `stopped_before_answer`,
+  whether or not it had left. Tried only against a stand-in for each broker.
 
   An order is saved in `live_attempts.sqlite` before it is sent and removed
   once the broker has answered. One with no clear answer, or in flight at a crash,
@@ -355,6 +358,27 @@ is by default on Linux and macOS:
   order that filled in the last minute before FlintTrade was shut is listed
   too, as nothing proves who made a change.
 
+  A wrong clock holds new Live orders. `flinttrade_host::clock_check` compares
+  this computer's clock every 15 minutes with the `Date` a web server answers
+  with (an empty request to raw.githubusercontent.com, where the rule files
+  come from). From 2 seconds the desk tells the user; beyond 5 seconds a Live
+  order that opens or adds to a position is refused with `clock_wrong`
+  (`new_order_hold` in `crates/engine/src/orders.rs`). An order proven to
+  close, a smaller order, a cancel, a stop and the kill switch always go, and
+  Practice is not held. A clock that could not be compared, or was changed
+  since, holds nothing.
+
+  The first Live, and the first after its words change, needs the risk notice
+  (`flinttrade_core::risk_notice`). Without Python, `POST /v1/auth/live`
+  answers `risk_notice_needed` until the PIN comes with the notice's date and
+  with the user's yes or no on the undertaking the exchange has brokers take
+  (`self-built-algo-undertaking` in
+  [the rules](BROKER_AND_EXCHANGE_RULES.md)). Either answer goes on:
+  FlintTrade asks, and judges nothing. The Go Live window also says whether
+  orders at the chosen broker were tried with real money, and compares this
+  computer's internet address with the one registered there; a different
+  address warns and stops nothing. No lawyer has read the notice.
+
   Before `LIVE_ORDERS_OPEN` may be true: the desk's screens for the two routes
   that settle an order, for a bracket whose units are unprotected and for the
   stops and targets the broker keeps; the
@@ -378,7 +402,9 @@ is by default on Linux and macOS:
   not used: the previous close comes from the exchanges' own files (below).
   Its prices need
   Dhan's paid data plan, without which a new order is refused too. Dhan's
-  sign-in in Rust is not switched on, so no account reaches the sender yet.
+  sign-in in Rust is used where FlintTrade runs without Python, as the
+  installers run it; beside Python, Flask signs in and no Dhan account reaches
+  the sender.
 - **What Groww's documents leave open.** Not tried with a real account:
   whether a short position's net is below zero, so its sign is worked out from
   its parts; what a trigger order's list counts its month from and how long
@@ -526,7 +552,7 @@ is by default on Linux and macOS:
 | 25 | BSE caps (SENSEX options 1,000 and futures 500, BANKEX 900 and 600, SENSEX50 1,800) when the broker sends no `freeze_qty`. | The same, BSE tables | `freeze_limits_and_placeable_caps_match`, `nifty_places_at_most_whole_lots_under_the_freeze` | matches |
 | 26 | A GTT body is 422 `gtt_unsupported` on every submit route, before the decision model. | The Upstox adapter refuses a `gtt` variety and a GTT order id (`variety_not_ported`); `engine::gtt::variety_refusal` (added) refuses any spelling of GTT with 422 `gtt_unsupported` first on place, routed place, exit-all, a bracket and the smart-route start. Stricter: a `variety` that is not text is 400. | `a_gtt_body_is_422_on_every_submit_route_before_anything_else` (`engine/tests/modes.rs`), `every_spelling_of_gtt_is_refused` (`engine/src/gtt.rs`), `upstox_write_vectors` | deliberate difference (`engine-routes-stricter`) |
 | 27 | No submit route reaches a broker's forever or super-order endpoint. | The `Broker` trait writes only place, modify and cancel. | none needed: no such write exists | matches |
-| 28 | A bracket: one stop-loss or one target, each leg admitted; Practice is 403 `practice_unsupported`; GTT, a broker-held variety, both legs and a trailing stop are refused. | `engine::bracket::place`, `advanced_guard` (added): Practice 403 `practice_unsupported`, Live without the PIN 403 `live_locked`; a trailing stop and both legs 422, neither 400, GTT and `super`/`forever` 422; the exit leg is admitted through the five layers, then the entry as an entry, and both go to `LiveOrders::bracket`, which sends the exit only as the entry fills (`host::brokers::brackets`). Stricter: the prices must be positive numbers, a stop or target on the wrong side of the entry is 400 `exit_wrong_side`, and a disagreeing mode header is 403. Upstox refuses the bracket and cover varieties. | `a_bracket_takes_one_stop_loss_or_one_target_and_refuses_the_rest` (`engine/tests/admission.rs`), `a_bracket_hands_its_entry_and_its_one_exit_over_together` (`engine/tests/live_orders.rs`), `a_brackets_stop_is_sent_as_its_entry_fills_and_never_for_more`, `a_bracket_never_opens_a_position_the_other_way` (`host/tests/brokers.rs`), `upstox_write_vectors` | deliberate difference (`engine-routes-stricter`) |
+| 28 | A bracket: one stop-loss or one target, each leg admitted; Practice is 403 `practice_unsupported`; GTT, a broker-held variety, both legs and a trailing stop are refused. | `engine::bracket::place`, `advanced_guard` (added): in Practice the entry passes the checks of a Practice place and the engine watches its stop and target (`engine::position_exits`); Live without the PIN 403 `live_locked`; a trailing stop and both legs 422, neither 400, GTT and `super`/`forever` 422; the exit leg is admitted through the five layers, then the entry as an entry, and both go to `LiveOrders::bracket`, which sends the exit only as the entry fills (`host::brokers::brackets`). In Practice both may be given. Stricter: the prices must be positive numbers, a stop or target on the wrong side of the entry is 400 `exit_wrong_side`, and a disagreeing mode header is 403. Upstox refuses the bracket and cover varieties. | `a_bracket_takes_one_stop_loss_or_one_target_and_refuses_the_rest` (`engine/tests/admission.rs`), `an_entry_brings_its_stop_and_target_measured_from_its_fill` (`engine/tests/position_exits.rs`), `a_bracket_hands_its_entry_and_its_one_exit_over_together` (`engine/tests/live_orders.rs`), `a_brackets_stop_is_sent_as_its_entry_fills_and_never_for_more`, `a_bracket_never_opens_a_position_the_other_way` (`host/tests/brokers.rs`), `upstox_write_vectors` | deliberate difference (`engine-routes-stricter`) |
 | 29 | Ordinary modify and cancel are blocked while Layer 5 is latched; a cancel is not exempt. | After a stop a person's cancel, exit, or change to an order that only closes a position goes on, once the account proves it. An AI's does not, and nobody's does while the Live accounts are being closed (`kill_switch_closing`). `engine::orders::kill_block`, `KillState::for_a_write`; `WriteRouter` keeps its latches for whatever the engine does not vouch for. | `while_stopped_a_person_can_cancel_and_close_but_not_open`, `while_stopped_an_ai_can_neither_cancel_nor_close`, `nothing_of_ones_own_is_sent_while_everything_is_being_closed` (`engine/tests/live_orders.rs`), `a_latched_kill_switch_refuses_every_write_before_the_gate` | deliberate difference (`stop-lets-exits-go`) |
 | 30 | A risk-increasing modify runs `check_order`; a proven no-increase modify and a cancel skip it. | `engine::orders` (`live_modify`, added): blocked while Layer 5 is latched, save as row 29 says; the resting order is read and the replacement classified: the same contract, side and product, no more units and no more margin skip the layers; anything else runs `check_order` on the proposed order. An unreadable order or margin sends nothing. Upstox can't change a contract, side or product, so its writer refuses that (`unsupported_change`). | `a_risk_increasing_modify_runs_the_layers_and_a_proven_reduction_skips_them`, `while_layer_5_is_latched_a_cancel_goes_on_and_a_change_to_an_entry_does_not` (`engine/tests/admission.rs`) | matches |
 | 31 | Modify and cancel are minted over the canonical fingerprint with `_op`, and the router re-verifies. | `core::safety::gate` canonical JSON; `brokers::gated::GatedModify`, `GatedCancel` | `canonical_vectors`, `verify_vectors`, `a_place_payload_cannot_modify` | matches |

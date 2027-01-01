@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use flinttrade_store::{Snapshot, Workspace, WorkspaceLease};
 use flinttrade_update::helper::{Waits, finish, recover, say_started};
-use flinttrade_update::machine::Machine;
+use flinttrade_update::machine::{Machine, NotInstalled};
 use flinttrade_update::{Installed, Job, Kept, Outcome, Package, Stage};
 use sha2::{Digest as _, Sha256};
 
@@ -34,6 +34,8 @@ struct Computer {
     installed: Rc<RefCell<String>>,
     new: Opens,
     refuses: Option<&'static str>,
+    /// How often something was to be installed.
+    asked: u32,
     open: bool,
 }
 
@@ -46,6 +48,7 @@ impl Computer {
             installed: Rc::new(RefCell::new("0.1.0".to_owned())),
             new,
             refuses: None,
+            asked: 0,
             open: false,
         };
         fs::create_dir_all(this.updates()).expect("updates");
@@ -98,11 +101,17 @@ impl Computer {
 }
 
 impl Machine for Computer {
-    fn install(&mut self, installer: &Path, sha256: &str) -> io::Result<()> {
-        let version = fs::read_to_string(installer)?;
+    fn install(&mut self, installer: &Path, sha256: &str) -> Result<(), NotInstalled> {
+        self.asked += 1;
+        let version = fs::read_to_string(installer).map_err(NotInstalled::unchanged)?;
         assert_eq!(sha256, hash(&version));
         if self.refuses == Some("install") && version == "0.2.0" {
-            return Err(io::Error::other("the installer ended with 1"));
+            let error = io::Error::other("the installer ended with 1");
+            return Err(NotInstalled::part_way(error));
+        }
+        if self.refuses == Some("password") {
+            let error = io::Error::other("the computer's password was not given");
+            return Err(NotInstalled::unchanged(error));
         }
         assert!(!self.open, "installed over a running version");
         *self.installed.borrow_mut() = version;
@@ -210,6 +219,17 @@ fn an_installer_that_fails_leaves_the_old_version_running() {
     assert_eq!(ended.outcome, Outcome::PutBack);
     assert_eq!(computer.version(), "0.1.0");
     assert!(computer.open);
+}
+
+#[test]
+fn a_password_that_is_not_given_is_asked_for_once_and_changes_nothing() {
+    let mut computer = Computer::new(Opens::Well);
+    computer.refuses = Some("password");
+    let ended = computer.finish();
+    assert_eq!(ended.outcome, Outcome::Unchanged);
+    assert!(ended.why.expect("why").contains("password was not given"));
+    assert_eq!((computer.version().as_str(), computer.asked), ("0.1.0", 1));
+    assert!(computer.open, "the desk is opened again");
 }
 
 #[test]

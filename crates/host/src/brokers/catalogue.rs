@@ -22,6 +22,11 @@ const READS_ONLY: &str = "FlintTrade reads this account; it does not send live o
 /// in here only once they have, for what FlintTrade then says of the broker.
 const TRIED_WITH_REAL_MONEY: &[&str] = &[];
 
+/// Whether orders at the broker `code` were.
+pub(super) fn tried_with_real_money(code: &str) -> bool {
+    TRIED_WITH_REAL_MONEY.contains(&code)
+}
+
 /// A broker, in words.
 struct Words {
     /// [`Broker::code`](flinttrade_core::brokers::Broker::code).
@@ -326,7 +331,7 @@ fn connect_row(rows: &mut Vec<Value>, broker: &dyn BrokerAccount, redirect: &str
     row.insert("oauth_redirect_uri".into(), json!(redirect));
     row.insert(
         "tried_with_real_money".into(),
-        json!(TRIED_WITH_REAL_MONEY.contains(&code)),
+        json!(tried_with_real_money(code)),
     );
     if let Some(words) = words {
         // Flask's list is of its own adapters, such as Groww's with MCX.

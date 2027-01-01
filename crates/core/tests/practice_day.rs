@@ -185,3 +185,58 @@ fn a_group_closes_what_was_sold_first_and_its_bought_options_last() {
     assert_eq!((held(&book, FUTURE), held(&book, CALL)), (0, 0));
     assert_eq!(held(&book, "RELIANCE"), 1, "not in the group");
 }
+
+#[test]
+fn part_of_a_position_closes_and_its_own_exits_go_only_with_the_last_of_it() {
+    let now = at(date!(2026 - 12 - 21));
+    let mut book = book();
+    let call = ("NFO", CALL, Product::Nrml);
+    book.place(&filled(CALL, Side::Buy, 195, "100"), now)
+        .expect("placed");
+    let mut rest = |side, price, exit_only| {
+        let order = PlaceRequest {
+            fill_price: None,
+            exit_only,
+            ..filled(CALL, side, 65, price)
+        };
+        book.place(&order, now).expect("resting").order_id
+    };
+    let (target, more) = (rest(Side::Sell, "300", true), rest(Side::Buy, "50", false));
+    let held = |book: &PracticeBook| {
+        let position = book.positions.iter().find(|p| p.symbol == CALL);
+        position.expect("position").net_qty
+    };
+
+    // No price young enough, and a market that is shut: nothing happens.
+    let old = now.as_offset() - time::Duration::seconds(121);
+    let stale = BTreeMap::from([(
+        format!("NFO:{CALL}"),
+        (d("101"), IstDateTime::from_offset(old)),
+    )]);
+    let fresh = BTreeMap::from([(format!("NFO:{CALL}"), (d("101"), now))]);
+    for (marks, open) in [(&stale, true), (&fresh, false)] {
+        let done = book.close_part("EXIT-1", call, Some(65), marks, |_, _| open, now);
+        assert_eq!(done.needs_price, vec![format!("NFO:{CALL}")]);
+        assert!(done.closed.is_empty() && done.cancelled.is_empty());
+    }
+
+    let done = book.close_part("EXIT-1", call, Some(65), &fresh, |_, _| true, now);
+    assert_eq!((done.closed.len(), done.cancelled.len()), (1, 0));
+    assert_eq!(held(&book), 130);
+    let order = book.order(done.closed[0]).expect("order");
+    assert_eq!(order.strategy, "EXIT-1");
+    assert_eq!((order.side, order.filled_qty), (Side::Sell, 65));
+
+    // More than is open closes what is open, and only what would close it
+    // goes too.
+    let done = book.close_part("EXIT-2", call, Some(195), &fresh, |_, _| true, now);
+    assert_eq!((held(&book), done.cancelled), (0, vec![target]));
+
+    // All of it takes every order resting on the contract.
+    book.place(&filled(CALL, Side::Buy, 65, "100"), now)
+        .expect("placed");
+    let done = book.close_part("EXIT-3", call, None, &fresh, |_, _| true, now);
+    assert_eq!((held(&book), done.cancelled), (0, vec![more]));
+    let done = book.close_part("EXIT-3", call, None, &fresh, |_, _| true, now);
+    assert_eq!(done, Default::default(), "nothing is left");
+}

@@ -437,6 +437,48 @@ fn while_stopped_a_person_can_cancel_and_close_but_not_open() {
 }
 
 #[test]
+fn a_wrong_clock_holds_what_opens_a_position_and_nothing_that_closes_one() {
+    let (engine, world) = engine_sending();
+    world.with(|w| {
+        w.positions = vec![position("RELIANCE", "10")];
+        w.clock_ahead = Some(-12.4);
+    });
+    let refused = ask(&engine, &world, PLACE, &limit_buy(1));
+    assert_eq!(refused.code(), "clock_wrong");
+    assert_eq!(
+        refused.body["message"],
+        "This computer's clock is 12 seconds behind, so new Live orders are on hold. Turn on \
+         automatic time in the computer's settings, then try again. You can still close positions."
+    );
+    // More on a resting order adds to the position; less does not.
+    world.with(|w| w.open_order = Some(resting(10, "2500")));
+    let more = ask(&engine, &world, MODIFY, &named(&json!({"quantity": 12})));
+    assert_eq!(more.code(), "clock_wrong", "{:?}", more.body);
+    assert_eq!(world.with(|w| w.sent.len()), 0);
+
+    let fewer = ask(&engine, &world, MODIFY, &named(&json!({"quantity": 5})));
+    assert_eq!(fewer.status, StatusCode::OK, "{:?}", fewer.body);
+    for (path, body) in [(CANCEL, named(&json!({}))), (PLACE, sell(10))] {
+        let answer = ask(&engine, &world, path, &body);
+        assert_eq!(answer.status, StatusCode::OK, "{path} {:?}", answer.body);
+    }
+    // A small gap, or one that is not known, holds nothing.
+    for (ahead, symbol) in [(Some(4.9), "TCS"), (Some(-4.9), "INFY"), (None, "SBIN")] {
+        world.with(|w| w.clock_ahead = ahead);
+        let answer = ask(&engine, &world, PLACE, &on(symbol));
+        assert_eq!(answer.status, StatusCode::OK, "{ahead:?} {:?}", answer.body);
+    }
+}
+
+#[test]
+fn a_wrong_clock_holds_no_practice_order() {
+    let (engine, world) = engine_sending();
+    world.with(|w| w.clock_ahead = Some(3600.0));
+    let answer = engine.handle(&post(PLACE, Some(&practice_token()), &limit_buy(1)));
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+}
+
+#[test]
 fn a_close_counts_the_closing_orders_already_waiting() {
     let (engine, world) = engine_sending();
     let mut waiting = resting(6, "2500");

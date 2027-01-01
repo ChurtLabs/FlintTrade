@@ -252,16 +252,17 @@ fn row(order: &AccountOrder, asked: &[String]) -> Vec<Cell> {
     ]
 }
 
+/// A Live account's orders, for tests.
 #[cfg(test)]
-mod tests {
-    use super::*;
+pub(crate) mod tests_book {
+    use super::{Held, LiveBook};
     use crate::engine::client::AccountId;
     use flinttrade_core::ist::IstDateTime;
     use serde_json::{Value, json};
     use time::macros::{date, time};
 
     /// An order as the engine's own reading writes it.
-    fn order(id: &str, at: &str, status: Value, filled: &str) -> Value {
+    pub fn order(id: &str, at: &str, status: Value, filled: &str) -> Value {
         json!({"order_id": id, "exchange_order_id": null, "symbol": id, "exchange": "NFO",
             "instrument": "x", "side": "BUY", "product": "MIS", "order_type": "LIMIT",
             "validity": "DAY", "quantity": "75", "filled": filled, "pending": "0",
@@ -270,7 +271,8 @@ mod tests {
             "tag": null, "placed_at": at})
     }
 
-    fn book(orders: Vec<Value>) -> LiveBook {
+    /// A Live account with those orders.
+    pub fn book(orders: Vec<Value>) -> LiveBook {
         LiveBook {
             id: AccountId {
                 adapter: "upstox".to_owned(),
@@ -283,6 +285,13 @@ mod tests {
             read_at: IstDateTime::new(date!(2026 - 12 - 29), time!(10:41)),
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tests_book::{book, order};
+    use super::*;
+    use serde_json::{Value, json};
 
     #[test]
     fn the_day_is_totalled_only_when_every_position_gives_its_own() {

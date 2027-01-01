@@ -107,7 +107,8 @@ pub enum Detail {
     /// As `Last`, with volume, open interest, IV, the Greeks and the best
     /// bid and ask.
     Greeks,
-    /// As `Greeks`, with five depth levels.
+    /// As `Greeks`, with the depth the broker gives: five levels from most,
+    /// twenty from Dhan for NSE.
     Depth,
 }
 

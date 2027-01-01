@@ -115,7 +115,12 @@ const fn unit(length: Length) -> &'static str {
     }
 }
 
-fn encoded_key(instrument: &InstrumentId) -> Result<String, FeedError> {
+/// Upstox's key for `instrument`, ready for a path or a query.
+///
+/// # Errors
+///
+/// When Upstox does not list `instrument`'s exchange.
+pub fn encoded_key(instrument: &InstrumentId) -> Result<String, FeedError> {
     let mut key = String::new();
     for byte in key_for(instrument)?.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {

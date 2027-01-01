@@ -28,11 +28,16 @@
 //! already carries Flask's event streams the same way.
 
 pub mod delta;
+pub mod dhan;
 pub mod greeks;
+pub mod groww;
 pub mod hub;
+pub mod indmoney;
 pub mod keys;
+pub mod kotakneo;
 pub mod socket;
 pub mod source;
+pub mod times;
 pub mod tradesmart;
 pub mod upstox;
 pub mod wire;
@@ -58,8 +63,12 @@ use http_body_util::channel::Channel;
 use hyper::body::Frame;
 
 use self::delta::{DELTA_SOCKET, DeltaFeed};
+use self::dhan::{DHAN_DEPTH_SOCKET, DHAN_SOCKET, DhanFeed};
 use self::greeks::Chains;
+use self::groww::{GROWW_PASS, GROWW_SOCKET, GrowwFeed};
 use self::hub::{Clock, Hub, HubConfig};
+use self::indmoney::{INDMONEY_SOCKET, IndMoneyFeed};
+use self::kotakneo::{KOTAK_SOCKET, KotakNeoFeed};
 use self::socket::Pace;
 use self::source::{Feeds, SharedConnector, Unfit};
 use self::tradesmart::{TRADESMART_SOCKET, TradeSmartFeed};
@@ -141,6 +150,44 @@ pub fn every_feed(names: &Names, clock: &Arc<dyn Clock>) -> Feeds {
             Arc::new(DeltaFeed::new(
                 DELTA_SOCKET,
                 named(Broker::Delta),
+                Arc::clone(clock),
+                Pace::default(),
+            )),
+        )
+        .with(
+            Broker::Dhan.code(),
+            Arc::new(DhanFeed::new(
+                DHAN_SOCKET,
+                DHAN_DEPTH_SOCKET,
+                named(Broker::Dhan),
+                Arc::clone(clock),
+                Pace::default(),
+            )),
+        )
+        .with(
+            Broker::Groww.code(),
+            Arc::new(GrowwFeed::new(
+                GROWW_SOCKET,
+                GROWW_PASS,
+                named(Broker::Groww),
+                Arc::clone(clock),
+                Pace::default(),
+            )),
+        )
+        .with(
+            Broker::IndMoney.code(),
+            Arc::new(IndMoneyFeed::new(
+                INDMONEY_SOCKET,
+                named(Broker::IndMoney),
+                Arc::clone(clock),
+                Pace::default(),
+            )),
+        )
+        .with(
+            Broker::KotakNeo.code(),
+            Arc::new(KotakNeoFeed::new(
+                KOTAK_SOCKET,
+                named(Broker::KotakNeo),
                 Arc::clone(clock),
                 Pace::default(),
             )),
@@ -407,6 +454,16 @@ impl PriceService {
             .into_iter()
             .filter(|(account, _)| account.adapter == adapter)
             .find_map(|(_, hub)| hub.usable_token())
+    }
+
+    /// The token of `account`, when it is signed in, for a read-only question
+    /// about that account alone.
+    #[must_use]
+    pub fn token_of(&self, account: &AccountRef) -> Option<AccessToken> {
+        self.hubs()
+            .into_iter()
+            .find(|(held, _)| held == account)
+            .and_then(|(_, hub)| hub.usable_token())
     }
 
     /// Brings in the sign-ins the host keeps, so that its own work (resting

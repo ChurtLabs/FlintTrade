@@ -13,18 +13,23 @@
 //! the desk's `order_gate::submit`, one order per leg; in Practice the gate
 //! sends each to the engine's Practice account, an option at a limit just
 //! past the best price. The legs sold wait until every leg bought has
-//! filled ([`sells_wait`]), and a leg not sent stays in the basket until the
+//! filled ([`sells_wait`]; in Live the broker's orders are looked at until
+//! then, [`look_again`]), and a leg not sent stays in the basket until the
 //! person places it again. A leg may be on any expiry the
 //! engine lists: a basket with one on an expiry that does not trade here, or
 //! that would carry more lots than one order may, is refused whole before
 //! any leg is sent.
+
+use std::time::Duration;
 
 use flinttrade_core::codes::Side;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::options::payoff::LegKind;
 use flinttrade_view::words::desk;
 
+use crate::engine::client::LiveBook;
 use crate::instrument::Instrument;
+use crate::live_sheet;
 use crate::order_gate::{self, DeskOrder, Intent, Outcome, Source};
 pub use crate::order_gate::{MIN_LOTS, max_lots};
 use crate::underlying::{Strike, Underlying, step_along};
@@ -59,6 +64,33 @@ pub fn sells_wait<'a>(bought: impl IntoIterator<Item = (&'a str, &'a Outcome)>) 
         };
         Some(format!("{symbol}: {why}"))
     })
+}
+
+/// How long, in Live, the legs to sell wait for the legs bought to fill.
+pub const HEDGE_WAIT: Duration = Duration::from_secs(30);
+/// How often the broker's orders are looked at in that time.
+pub const HEDGE_LOOK: Duration = Duration::from_secs(2);
+
+/// Brings what became of the legs `bought` up to date with the Live account
+/// `book`, as a broker only says that it took an order. Whether another look
+/// can still let the legs to sell go: each may yet fill, and not all have.
+#[must_use]
+pub fn look_again<'a>(
+    bought: impl IntoIterator<Item = &'a mut Outcome>,
+    book: Option<&LiveBook>,
+) -> bool {
+    let (mut waiting, mut lost) = (false, false);
+    for outcome in bought {
+        if let Some(book) = book {
+            *outcome = live_sheet::since(outcome.clone(), book);
+        }
+        match outcome {
+            Outcome::Filled { .. } => {}
+            Outcome::Accepted { .. } => waiting = true,
+            _ => lost = true,
+        }
+    }
+    waiting && !lost
 }
 
 /// The most legs a basket holds.
@@ -443,6 +475,7 @@ impl Basket {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::live_sheet::tests_book;
     use time::{Date, Month, Time};
 
     fn expiry(day: u8) -> IstDateTime {
@@ -753,6 +786,45 @@ mod tests {
         assert!(went(&filled) && went(&resting) && went(&Outcome::Unknown));
         assert!(!went(&refused));
         assert!(!went(&Outcome::Refused(order_gate::Refusal::NoMode)));
+    }
+
+    /// A Live account with the orders `rows`: id, status and filled of 75.
+    fn book(rows: &[(&str, &str, &str)]) -> LiveBook {
+        let order = |(id, status, filled): &(&str, &str, &str)| {
+            tests_book::order(id, "2026-12-29 09:20:00", (*status).into(), filled)
+        };
+        tests_book::book(rows.iter().map(order).collect())
+    }
+
+    #[::core::prelude::v1::test]
+    fn in_live_the_legs_bought_are_looked_up_until_each_fills_or_one_cannot() {
+        let taken = |id: &str| Outcome::Accepted {
+            order_id: id.to_owned(),
+            warning: String::new(),
+        };
+        let mut bought = [taken("A"), taken("B")];
+        assert!(look_again(bought.iter_mut(), None), "nothing read yet");
+        let half = book(&[("A", "COMPLETE", "75"), ("B", "OPEN", "25")]);
+        assert!(look_again(bought.iter_mut(), Some(&half)));
+        assert!(sells_wait([("A", &bought[0]), ("B", &bought[1])]).is_some());
+        let all = book(&[("A", "COMPLETE", "75"), ("B", "COMPLETE", "75")]);
+        assert!(!look_again(bought.iter_mut(), Some(&all)));
+        assert_eq!(sells_wait([("A", &bought[0]), ("B", &bought[1])]), None);
+        // One refused ends the wait: what it was to cover will not be sold.
+        let mut bought = [taken("A"), taken("B")];
+        let no = book(&[("A", "REJECTED", "0"), ("B", "OPEN", "0")]);
+        assert!(!look_again(bought.iter_mut(), Some(&no)));
+        assert!(
+            sells_wait([("A", &bought[0]), ("B", &bought[1])])
+                .is_some_and(|why| why.ends_with(desk::HEDGE_REFUSED))
+        );
+        // So does one nobody can tell about, and Practice never waits.
+        assert!(!look_again([Outcome::Unknown, taken("B")].iter_mut(), None));
+        let resting = Outcome::Resting {
+            order_id: "P".to_owned(),
+            warning: String::new(),
+        };
+        assert!(!look_again([resting].iter_mut(), None));
     }
 
     #[::core::prelude::v1::test]

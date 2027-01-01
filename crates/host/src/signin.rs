@@ -6,7 +6,7 @@
 //! workspace files, so a session made here is good on Flask's routes too.
 //! Opening the vault, the password reset by email and the brokers' own
 //! sign-in stay with Flask. With no Flask, setup opens the vault here too
-//! ([`SignInRoutes::without_flask`]).
+//! ([`SignInRoutes::open_alone`]).
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -50,12 +50,18 @@ impl SignInRoutes {
         })
     }
 
-    /// The routes where no Flask runs, which keep the vault's password too.
-    /// Flask must keep it itself, because it unlocks its own process with it.
-    #[must_use]
-    pub fn without_flask(mut self) -> Self {
-        self.flask = false;
-        self
+    /// The routes where no Flask runs, which keep the vault's password too
+    /// and ask for the risk notice before Live. Flask must keep the password
+    /// itself, because it unlocks its own process with it.
+    ///
+    /// # Errors
+    ///
+    /// As [`SignInRoutes::open`].
+    pub fn open_alone(root: &Path) -> Result<Self, SignInError> {
+        SignIn::open(root).map(|routes| Self {
+            routes: Arc::new(routes.asking_risk_notice()),
+            flask: false,
+        })
     }
 
     /// Whether `method` on `path` is answered here.

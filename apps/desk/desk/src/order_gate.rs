@@ -867,6 +867,8 @@ mod tests {
         practice_view::ModeReading {
             claim,
             live_unlocked: unlocked,
+            clock: None,
+            risk_notice: None,
             engine_kill_switch: Some(false),
             brokers_connected: brokers,
             read_at,

@@ -86,10 +86,30 @@ pub enum Heard {
     Say(Message),
     /// The broker refused the sign-in.
     Rejected,
+    /// The socket is to be opened again, as one that was lost.
+    Again,
+    /// The broker ended it for good, for a reason that is not the sign-in.
+    Over,
+}
+
+/// What came of asking a broker for what its socket needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Prepared {
+    /// The socket can be opened.
+    Yes,
+    /// The broker refused the sign-in.
+    Refused,
+    /// It did not answer, or not with anything that can be used.
+    NotNow,
 }
 
 /// What one broker says and hears on its socket.
 pub trait Talk: Send + 'static {
+    /// Asks the broker for what the socket needs, where that is more than
+    /// the account's own sign-in.
+    fn prepare(&mut self) -> impl Future<Output = Prepared> + Send {
+        std::future::ready(Prepared::Yes)
+    }
     /// Where to connect; `None` when the sign-in cannot make one.
     fn request(&self) -> Option<Request>;
     /// What is said first. A broker that says nothing back to it is ready
@@ -162,6 +182,8 @@ enum End {
     Lost(Duration),
     /// The broker refused the sign-in.
     Rejected,
+    /// The broker ended it for good.
+    Over,
     /// Nobody wants it any more.
     Done,
 }
@@ -264,6 +286,7 @@ impl<T: Talk> Line<T> {
             match self.once().await {
                 End::Done => return,
                 End::Rejected => return self.sink.send(SourceEvent::Rejected),
+                End::Over => return self.sink.send(SourceEvent::Stopped),
                 End::Lost(worked) if worked >= STEADY => attempt = 0,
                 End::Lost(_) => {}
             }
@@ -278,6 +301,11 @@ impl<T: Talk> Line<T> {
 
     async fn once(&mut self) -> End {
         let lost = End::Lost(Duration::ZERO);
+        match self.talk.prepare().await {
+            Prepared::Yes => {}
+            Prepared::Refused => return End::Rejected,
+            Prepared::NotNow => return lost,
+        }
         let Some(request) = self.talk.request() else {
             return End::Rejected;
         };
@@ -350,6 +378,8 @@ impl<T: Talk> Line<T> {
                     for one in self.talk.hears(&said, &streamed.book) {
                         match one {
                             Heard::Rejected => return End::Rejected,
+                            Heard::Over => return End::Over,
+                            Heard::Again => return LOST,
                             Heard::Say(answer) => {
                                 if socket.send(answer).await.is_err() {
                                     return LOST;

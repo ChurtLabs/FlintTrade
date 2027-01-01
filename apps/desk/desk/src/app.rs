@@ -27,7 +27,7 @@ use flinttrade_view::{
     theme::DayResult,
     words::{
         automation, desk, evaluation, first_run, go_live as live_words, journal, kept_stops, learn,
-        live_orders, strategies, studio, system, voice as spoken_words,
+        live_orders, position, strategies, studio, system, voice as spoken_words,
     },
 };
 use gpui_kit::component::dock::{PanelInfo, panel_handle, register_panel};
@@ -69,8 +69,10 @@ use crate::{
         scalper::{self, ScalperPanel},
     },
     pin,
+    position_window::PositionView,
     practice::PracticeDesk,
     price_alerts::PriceAlerts,
+    safety_notices::SafetyNotices,
     scan_view,
     settings::{self, Look, Prefs},
     settings_panel::Section,
@@ -173,6 +175,7 @@ pub struct Desk {
     pub kept_stops: Entity<KeptStops>,
     /// The prices the user waits for.
     pub price_alerts: Entity<PriceAlerts>,
+    _safety_notices: Entity<SafetyNotices>,
     /// What changed at the brokers while FlintTrade was not looking.
     pub account_changes: Entity<ChangesRead>,
     /// The desk's connection to the Unsloth Studio the user runs, which
@@ -231,6 +234,10 @@ pub struct Desk {
     opening_learn: bool,
     live_check: Option<AnyWindowHandle>,
     opening_live_check: bool,
+    /// The position the Position window shows.
+    pub managed: Option<String>,
+    position_window: Option<AnyWindowHandle>,
+    opening_position: bool,
     kept_window: Option<AnyWindowHandle>,
     opening_kept_stops: bool,
     sign_in: Option<AnyWindowHandle>,
@@ -546,6 +553,9 @@ impl Desk {
             opening_learn: false,
             live_check: None,
             opening_live_check: false,
+            managed: None,
+            position_window: None,
+            opening_position: false,
             kept_window: None,
             opening_kept_stops: false,
             sign_in: None,
@@ -572,6 +582,10 @@ impl Desk {
             price_alerts: {
                 let engine = practice.read(cx).engine().clone();
                 cx.new(|cx| PriceAlerts::new(engine, cx))
+            },
+            _safety_notices: {
+                let engine = practice.read(cx).engine().clone();
+                cx.new(|cx| SafetyNotices::new(engine, cx))
             },
             kept_stops: {
                 let practice = practice.clone();
@@ -865,6 +879,26 @@ impl Desk {
         cx.defer(move |cx| open_live_check(desk, cx));
     }
 
+    /// Opens the Position window on the one with this key, or brings it to
+    /// the front with that one.
+    pub fn open_position(&mut self, key: String, cx: &mut Context<'_, Self>) {
+        self.managed = Some(key);
+        cx.notify();
+        if let Some(handle) = self.position_window {
+            if window_open(handle, cx) {
+                bring_to_front(handle, cx);
+                return;
+            }
+            self.position_window = None;
+        }
+        if self.opening_position {
+            return;
+        }
+        self.opening_position = true;
+        let desk = cx.entity();
+        cx.defer(move |cx| open_position_window(desk, cx));
+    }
+
     /// Opens the Stops at your broker window, or brings it to the front.
     pub fn open_kept_stops(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(handle) = self.kept_window {
@@ -1107,6 +1141,9 @@ impl Desk {
         }
         if self.live_check.is_some_and(|h| h.window_id() == id) {
             self.live_check = None;
+        }
+        if self.position_window.is_some_and(|h| h.window_id() == id) {
+            self.position_window = None;
         }
         if self.kept_window.is_some_and(|h| h.window_id() == id) {
             self.kept_window = None;
@@ -1475,7 +1512,7 @@ fn open_main(desk: Entity<Desk>, cx: &mut App) {
 
 fn open_settings(desk: Entity<Desk>, cx: &mut App) {
     let window_options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(None, size(px(940.), px(660.)), cx)),
+        window_bounds: Some(WindowBounds::centered(None, size(px(940.), px(692.)), cx)),
         titlebar: Some(TitlebarOptions {
             title: Some(format!("{} · {}", desk::SETTINGS, desk::APP_NAME).into()),
             ..Default::default()
@@ -1652,6 +1689,37 @@ fn open_live_check(desk: Entity<Desk>, cx: &mut App) {
             match result {
                 Ok((handle, _)) => d.live_check = Some(handle),
                 Err(e) => logbook::note(&format!("live orders: cannot open the window ({e})")),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn open_position_window(desk: Entity<Desk>, cx: &mut App) {
+    let window_options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(560.), px(680.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(format!("{} · {}", position::TITLE, desk::APP_NAME).into()),
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(420.), px(420.))),
+        ..Default::default()
+    };
+    let opened = gpui_kit::open_window(window_options, cx, {
+        let desk = desk.clone();
+        move |window, cx| {
+            let view = cx.new(|cx| PositionView::new(desk.clone(), window, cx));
+            BehindLock::new(&desk, view, cx)
+        }
+    });
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        desk.update(cx, |d, cx| {
+            d.opening_position = false;
+            match result {
+                Ok((handle, _)) => d.position_window = Some(handle),
+                Err(e) => logbook::note(&format!("position: cannot open the window ({e})")),
             }
             cx.notify();
         });
