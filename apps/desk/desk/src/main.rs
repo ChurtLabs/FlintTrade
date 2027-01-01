@@ -62,6 +62,7 @@ mod plot_screen;
 mod practice;
 mod practice_frame;
 mod price_alerts;
+mod safety_notices;
 mod screen_host;
 mod settings;
 mod settings_panel;

@@ -1,7 +1,7 @@
-//! Settings, Backup, Updates and Problem reports: looking after FlintTrade
+//! Settings, Backup, Updates, Problem reports and Delete everything: looking after FlintTrade
 //! itself, through the engine on this computer.
 //!
-//! Each is one read (`/v1/backups`, `/v1/updates`, `/v1/reports`), and every
+//! Each is one read (`/v1/backups`, `/v1/updates`, `/v1/reports`, `/v1/erase`), and every
 //! act on it answers as that read does, so what is shown is always what the
 //! engine last said. Nothing here sends, changes or cancels an order.
 //!
@@ -14,8 +14,10 @@
 //!   shown and it takes a second press. The desk quits once an installation
 //!   waits for that.
 //! - **Problem reports:** each is shown exactly as it would be sent.
+//! - **Delete everything:** what goes and what stays, then the account's PIN
+//!   and a second press. The desk quits, and the engine's helper deletes.
 //!
-//! Settings, Brokers ends with a fourth read of the same kind
+//! Settings, Brokers ends with one more read of the same kind
 //! (`/v1/address`): this computer's internet address beside the ones the
 //! user registered with each broker. It is looked up only when the user
 //! presses for it, and holds nothing back.
@@ -31,8 +33,8 @@ use flinttrade_screens::tracking::{
 use flinttrade_view::{
     en_in,
     upkeep::{
-        AddressStanding, AddressState, BackupStanding, ProblemReport, ReportChoice, ReportStanding,
-        UpdateOutcome, UpdateStanding,
+        AddressStanding, AddressState, BackupStanding, EraseStanding, ProblemReport, ReportChoice,
+        ReportStanding, UpdateOutcome, UpdateStanding,
     },
     words::{desk, upkeep as w},
 };
@@ -52,7 +54,7 @@ const KEEP_DAILY: u16 = 14;
 /// The code of an answer that asks for a second press.
 const NEEDS_A_YES: &str = "update_needs_a_yes";
 
-/// What the three sections' boxes and buttons post, after [`press::UPKEEP`].
+/// What the sections' boxes and buttons post, after [`press::UPKEEP`].
 mod id {
     pub const REFRESH: &str = "refresh";
     pub const PASSPHRASE: &str = "passphrase";
@@ -97,6 +99,10 @@ mod id {
     pub const FIRST: &str = "first";
     pub const SPARE: &str = "spare";
     pub const SAVE_ADDRESS: &str = "save-address";
+    pub const PIN: &str = "pin";
+    pub const ERASE: &str = "erase";
+    /// The act of the last press.
+    pub const ERASE_START: &str = "start";
 }
 
 fn of(id: &str) -> String {
@@ -109,6 +115,7 @@ const fn part_of(section: Section) -> Option<Part> {
         Section::Backup => Some(Part::Backup),
         Section::Updates => Some(Part::Updates),
         Section::Reports => Some(Part::Reports),
+        Section::Erase => Some(Part::Erase),
         Section::Brokers => Some(Part::Address),
         _ => None,
     }
@@ -171,6 +178,8 @@ struct Typed {
     registering: Option<String>,
     first: String,
     spare: String,
+    /// The account's PIN, to delete everything.
+    pin: SecretEntry,
 }
 
 impl Typed {
@@ -194,6 +203,7 @@ impl Typed {
             registering: None,
             first: String::new(),
             spare: String::new(),
+            pin: SecretEntry::new(Kind::Code),
         }
     }
 
@@ -248,6 +258,9 @@ impl UpkeepForm {
             }
             Local::Refused { code, why } => {
                 let why = sentence(&why);
+                if !self.typed.pin.is_empty() {
+                    self.clear_typed();
+                }
                 match act {
                     Some((name, _)) if code.as_deref() == Some(NEEDS_A_YES) => {
                         self.typed.anyway = Some((name, why));
@@ -340,11 +353,12 @@ impl SettingsView {
         let job = cx
             .background_executor()
             .spawn(async move { part.ask(&reader.client, &reader.session, act.as_ref()) });
-        // Not kept: an installation closes the desk even when this window
+        // Not kept: an installation, or deleting it all, closes the desk even when this window
         // shows something else by then.
         cx.spawn(async move |this, cx| {
             let result = job.await;
-            if matches!(name, Some(id::INSTALL | id::GO_BACK)) && closes(&result) {
+            if matches!(name, Some(id::INSTALL | id::GO_BACK | id::ERASE_START)) && closes(&result)
+            {
                 cx.update(|cx| desk.update(cx, |d, cx| d.quit_now(cx)));
                 return;
             }
@@ -417,10 +431,11 @@ impl SettingsView {
     ) {
         let typed = &mut self.upkeep.typed;
         match box_id {
-            id::PASSPHRASE | id::AGAIN | id::ITS_PASSPHRASE => {
+            id::PASSPHRASE | id::AGAIN | id::ITS_PASSPHRASE | id::PIN => {
                 let entry = match box_id {
                     id::PASSPHRASE => &mut typed.passphrase,
                     id::AGAIN => &mut typed.again,
+                    id::PIN => &mut typed.pin,
                     _ => &mut typed.its_passphrase,
                 };
                 entry.fill(&text);
@@ -451,6 +466,7 @@ impl SettingsView {
             Some(Part::Updates) => self.press_updates(pressed, cx),
             Some(Part::Reports) => self.press_reports(pressed, cx),
             Some(Part::Address) => self.press_address(pressed, cx),
+            Some(Part::Erase) => self.press_erase(pressed, cx),
             None => {}
         }
         cx.notify();
@@ -654,6 +670,25 @@ impl SettingsView {
         }
     }
 
+    fn press_erase(&mut self, pressed: &str, cx: &mut Context<'_, Self>) {
+        let typed = &mut self.upkeep.typed;
+        if typed.pin.is_empty() {
+            return;
+        }
+        match pressed {
+            id::ERASE => {
+                self.upkeep.note = None;
+                typed.anyway = Some((id::ERASE_START, w::ERASE_SURE.to_owned()));
+            }
+            id::ANYWAY if typed.anyway.is_some() => {
+                let pin = typed.pin.copy();
+                let fields = [("pin", Value::Secret(&pin)), ("sure", Value::Flag(true))];
+                self.upkeep_act(id::ERASE_START, &fields, (None, None), cx);
+            }
+            _ => {}
+        }
+    }
+
     fn write_report(&mut self, cx: &mut Context<'_, Self>) {
         let mode = self.desk.read(cx).practice.read(cx).mode();
         let typed = &self.upkeep.typed;
@@ -698,7 +733,15 @@ impl SettingsView {
 fn closes(result: &Result<Local<Standing>, LinkError>) -> bool {
     matches!(
         result,
-        Ok(Local::Told(Standing::Updates(standing))) if standing.waiting_for_close
+        Ok(Local::Told(
+            Standing::Updates(UpdateStanding {
+                waiting_for_close: true,
+                ..
+            }) | Standing::Erase(EraseStanding {
+                waiting_for_close: true,
+                ..
+            })
+        ))
     )
 }
 
@@ -748,6 +791,7 @@ fn blocks(b: &mut Builder, form: &UpkeepForm) {
         Standing::Updates(standing) => updates(b, form, standing),
         Standing::Reports(standing) => reports(b, form, standing),
         Standing::Address(standing) => address(b, form, standing),
+        Standing::Erase(standing) => erase(b, form, standing),
     }
 }
 
@@ -975,6 +1019,12 @@ fn restore(b: &mut Builder, form: &UpkeepForm, file: &str) {
 
 fn updates(b: &mut Builder, form: &UpkeepForm, standing: &UpdateStanding) {
     b.heading("update-version", &w::version(&standing.version), None);
+    for notice in &standing.safety_notices {
+        b.warning(
+            &format!("update-safety-{}", notice.id),
+            notice.text.as_str(),
+        );
+    }
     if standing.waiting_for_close {
         b.warning("update-waits", w::WAITS_FOR_CLOSE).controls(
             "update-waits-acts",
@@ -1082,6 +1132,83 @@ fn second_press(b: &mut Builder, form: &UpkeepForm, why: &str, label: &str) {
             act(id::CANCEL, w::CANCEL, Look::Ghost, form),
         ],
     );
+}
+
+fn erase(b: &mut Builder, form: &UpkeepForm, standing: &EraseStanding) {
+    b.small("erase-detail", w::ERASE_DETAIL, Tone::Plain);
+    if let Some(why) = &standing.error {
+        b.warning("erase-cannot", sentence(why));
+        return;
+    }
+    if standing.waiting_for_close {
+        b.warning("erase-waits", w::ERASE_WAITS).controls(
+            "erase-waits-acts",
+            vec![act(id::QUIT, w::QUIT, Look::Primary, form)],
+        );
+        return;
+    }
+    b.warning("erase-brokers", w::ERASE_BROKERS);
+    if standing.backups_go {
+        b.warning("erase-backups", w::ERASE_BACKUPS);
+    }
+    section_heading(b, "erase-goes", w::ERASE_GOES);
+    b.table(
+        "erase-list",
+        Table {
+            columns: vec![
+                column(w::ERASE_HOLDS, 190.0, false),
+                column(w::SIZE, 110.0, false),
+                column(w::ERASE_FOLDER, 320.0, true),
+            ],
+            rows: standing
+                .goes
+                .iter()
+                .map(|folder| {
+                    vec![
+                        Cell::plain(w::erased(folder.what)),
+                        Cell::plain(w::size(folder.size)),
+                        Cell::toned(folder.path.clone(), Tone::Muted),
+                    ]
+                })
+                .collect(),
+        },
+    );
+    section_heading(b, "erase-stays", w::ERASE_STAYS);
+    for (i, folder) in standing.stays.iter().enumerate() {
+        b.small(&format!("erase-stays-{i}"), folder.as_str(), Tone::Plain);
+    }
+    if !standing.stays.is_empty() {
+        b.quiet("erase-stays-detail", w::ERASE_STAYS_DETAIL);
+    }
+    b.quiet("erase-app", w::ERASE_APP).rule("erase-rule");
+    if let Some((_, why)) = &form.typed.anyway {
+        b.warning("erase-sure", why.as_str()).controls(
+            "erase-sure-acts",
+            vec![
+                act(id::CANCEL, w::CANCEL, Look::Primary, form),
+                act(id::ANYWAY, w::ERASE_NOW, Look::Outline, form),
+            ],
+        );
+    } else {
+        b.field(
+            &of_box(id::PIN),
+            Field {
+                numeric: true,
+                width: Some(200.0),
+                ..passphrase(w::ERASE_PIN, id::ERASE, form.reset)
+            },
+        )
+        .controls(
+            "erase-acts",
+            vec![button(
+                &of(id::ERASE),
+                w::ERASE,
+                Look::Outline,
+                form.typed.pin.is_empty() || form.asking.is_some(),
+            )],
+        );
+    }
+    said(b, form);
 }
 
 fn rules(b: &mut Builder, standing: &UpdateStanding) {
@@ -1375,6 +1502,7 @@ mod tests {
             Part::Updates => Standing::Updates(serde_json::from_str(text).expect("update")),
             Part::Reports => Standing::Reports(serde_json::from_str(text).expect("report")),
             Part::Address => Standing::Address(serde_json::from_str(text).expect("address")),
+            Part::Erase => Standing::Erase(serde_json::from_str(text).expect("erase")),
         };
         UpkeepForm {
             answer: Answer::Told(standing),
@@ -1492,6 +1620,18 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
+    fn a_safety_notice_is_above_everything_else() {
+        let text = UPDATE.replacen(
+            '{',
+            r#"{"safety_notices":[{"id":"lots","text":"This version counts lots wrongly."}],"#,
+            1,
+        );
+        let shown = page(&told(Part::Updates, &text));
+        let at = |id: &str| shown.blocks.iter().position(|block| block.id == id);
+        assert!(at("update-safety-lots").expect("shown") < at("update-ready").expect("shown"));
+    }
+
+    #[::core::prelude::v1::test]
     fn why_an_update_was_undone_is_said_once() {
         let shown = |why: &str| {
             let mut standing: UpdateStanding = serde_json::from_str(UPDATE).expect("read");
@@ -1522,6 +1662,44 @@ mod tests {
         assert!(!closes(&answer(false)));
         assert!(!closes(&Err(LinkError::NotRunning)));
         assert!(!closes(&Ok(Local::NotThere)));
+    }
+
+    #[::core::prelude::v1::test]
+    fn everything_is_deleted_only_after_the_pin_and_a_second_press() {
+        const ERASE: &str = r#"{"goes":[{"what":"workspace","path":"/w","size":5}],
+            "stays":["/copies"],"backups_go":true,"error":null,"waiting_for_close":false}"#;
+        let mut form = told(Part::Erase, ERASE);
+        let shown = page(&form);
+        assert!(has(&shown, "erase-brokers") && has(&shown, "erase-backups"));
+        assert!(has(&shown, "erase-stays-0"));
+        assert!(buttons(&shown).is_empty());
+        form.typed.pin.fill("482100");
+        assert_eq!(buttons(&page(&form)), [id::ERASE]);
+        form.typed.anyway = Some((id::ERASE_START, w::ERASE_SURE.to_owned()));
+        let sure = page(&form);
+        assert_eq!(buttons(&sure), [id::CANCEL, id::ANYWAY]);
+        assert!(
+            !serde_json::to_string(&sure)
+                .expect("json")
+                .contains("482100")
+        );
+        // A wrong PIN starts again from nothing typed.
+        form.take(
+            Some((id::ERASE_START, None)),
+            Local::Refused {
+                code: Some("pin_wrong".to_owned()),
+                why: "Not changed. Wrong PIN.".to_owned(),
+            },
+        );
+        assert!(form.typed.pin.is_empty() && form.typed.anyway.is_none());
+        assert!(has(&page(&form), "upkeep-note"));
+        let waits = ERASE.replace("close\":false", "close\":true");
+        let standing = serde_json::from_str(&waits).expect("read");
+        assert!(closes(&Ok(Local::Told(Standing::Erase(standing)))));
+        let cannot = ERASE.replace("\"error\":null", "\"error\":\"no\"");
+        form.typed.pin.fill("482100");
+        form.answer = told(Part::Erase, &cannot).answer;
+        assert!(buttons(&page(&form)).is_empty());
     }
 
     #[::core::prelude::v1::test]

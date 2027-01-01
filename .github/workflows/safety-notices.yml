@@ -1,0 +1,77 @@
+name: Publish safety notices
+
+# A warning about a version of FlintTrade that is not safe to use, for the
+# copies that are installed. To send one, add it to
+# crates/update/data/safety-notices.json and give the file the next number:
+#
+#   {"number": 2, "notices": [
+#     {"id": "2027-01-lots", "from": "0.2.0", "below": "0.2.2",
+#      "text": "This version counts lots wrongly. Update before you trade."}]}
+#
+# `from` and `below` may be left out. To take one back, remove it and give the
+# file the next number. When the change is merged, GitHub signs where the file
+# was made and this puts both on the `safety-notices` branch, where the app
+# looks every half hour.
+#
+# The app accepts only what this file made on main: renaming it, or running it
+# elsewhere, stops the warnings.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'crates/update/data/safety-notices.json'
+      - '.github/workflows/safety-notices.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: safety-notices
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish safety notices
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Runs wait for each other but may start out of order.
+      - name: Stop if this file or a later one is out
+        id: published
+        run: |
+          cp crates/update/data/safety-notices.json safety-notices.json
+          mkdir published
+          number=0
+          if git fetch --depth 1 origin safety-notices; then
+            git show FETCH_HEAD:safety-notices.json > published/safety-notices.json
+            number=$(jq .number published/safety-notices.json)
+          fi
+          if [ "$(jq .number safety-notices.json)" -gt "$number" ]; then echo "newer=true"; else echo "newer=false"; fi >> "$GITHUB_OUTPUT"
+
+      - name: Sign where it was made
+        id: proof
+        if: steps.published.outputs.newer == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: safety-notices.json
+
+      # One commit with no history: the file's own history is on main.
+      - name: Put both on the safety-notices branch
+        if: steps.published.outputs.newer == 'true'
+        env:
+          PROOF: ${{ steps.proof.outputs.bundle-path }}
+        run: |
+          cp "$PROOF" safety-notices.sigstore.json
+          export GIT_INDEX_FILE="$RUNNER_TEMP/index"
+          git add --force safety-notices.json safety-notices.sigstore.json
+          tree=$(git write-tree)
+          commit=$(git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit-tree "$tree" -m "Safety notices, number $(jq .number safety-notices.json)")
+          git push --force origin "$commit:refs/heads/safety-notices"

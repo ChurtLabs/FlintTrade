@@ -125,6 +125,9 @@ FlintTrade can fetch and install a new version itself, from **Settings**,
    you or your trades.
    At the same time it looks for newer order rules and charges. Those need no
    installer: once proved, they are used from the next start.
+   Every half hour it also reads a small file of warnings about versions that
+   are not safe to trade with. The desk says one that is about your version,
+   and **Updates** shows it for as long as it holds.
 2. When you ask, it downloads the installer, and this version's own as the way
    back. It keeps an installer only if GitHub's signed proof says that this
    repository's Desk Installers workflow built it from that version's tag.
@@ -188,7 +191,11 @@ desk and restore the backup, or put back the copy, you made before updating.
 - **AppImage:** delete the file.
 - **macOS:** move **FlintTrade Desk** from Applications to the Bin.
 
-The workspace, layouts and log stay until you delete those folders yourself.
+The workspace, layouts and log stay. To remove them too, use **Settings**,
+**Delete everything** before you uninstall: it lists the folders, takes your
+PIN, then closes FlintTrade and deletes them. Positions and orders at your
+brokers stay open. Folders you chose for backups or prices are named there and
+stay. Or delete the folders yourself.
 
 ## Build the installers yourself
 

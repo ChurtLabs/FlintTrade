@@ -71,6 +71,7 @@ use crate::{
     pin,
     practice::PracticeDesk,
     price_alerts::PriceAlerts,
+    safety_notices::SafetyNotices,
     scan_view,
     settings::{self, Look, Prefs},
     settings_panel::Section,
@@ -173,6 +174,7 @@ pub struct Desk {
     pub kept_stops: Entity<KeptStops>,
     /// The prices the user waits for.
     pub price_alerts: Entity<PriceAlerts>,
+    _safety_notices: Entity<SafetyNotices>,
     /// What changed at the brokers while FlintTrade was not looking.
     pub account_changes: Entity<ChangesRead>,
     /// The desk's connection to the Unsloth Studio the user runs, which
@@ -572,6 +574,10 @@ impl Desk {
             price_alerts: {
                 let engine = practice.read(cx).engine().clone();
                 cx.new(|cx| PriceAlerts::new(engine, cx))
+            },
+            _safety_notices: {
+                let engine = practice.read(cx).engine().clone();
+                cx.new(|cx| SafetyNotices::new(engine, cx))
             },
             kept_stops: {
                 let practice = practice.clone();

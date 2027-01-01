@@ -1,8 +1,10 @@
 //! Looking after FlintTrade itself from the desk: what is posted to the
-//! engine's backup, update, report and address routes, and how its answers read.
+//! engine's backup, update, report, address and erase routes, and how its answers read.
 
 use flinttrade_view::engine::route;
-use flinttrade_view::upkeep::{AddressStanding, BackupStanding, ReportStanding, UpdateStanding};
+use flinttrade_view::upkeep::{
+    AddressStanding, BackupStanding, EraseStanding, ReportStanding, UpdateStanding,
+};
 use zeroize::Zeroizing;
 
 use crate::engine::client::{Client, LinkError, Local, Session};
@@ -11,7 +13,7 @@ use crate::engine::http;
 /// The shortest backup passphrase the engine takes, in characters.
 pub const SHORTEST_PASSPHRASE: usize = 12;
 
-/// Which of the four.
+/// Which of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
     /// The encrypted backups.
@@ -22,6 +24,8 @@ pub enum Part {
     Reports,
     /// This computer's internet address.
     Address,
+    /// Deleting it all.
+    Erase,
 }
 
 /// Where one of them stands.
@@ -35,6 +39,8 @@ pub enum Standing {
     Reports(ReportStanding),
     /// This computer's internet address.
     Address(AddressStanding),
+    /// Deleting it all.
+    Erase(EraseStanding),
 }
 
 /// An act that changes something: the last part of its path, and its body.
@@ -52,6 +58,7 @@ impl Part {
             Self::Updates => route::UPDATES,
             Self::Reports => route::REPORTS,
             Self::Address => route::ADDRESS,
+            Self::Erase => route::ERASE,
         }
     }
 
@@ -76,6 +83,7 @@ impl Part {
             Self::Updates => client.local(session, &path, body)?.map(Standing::Updates),
             Self::Reports => client.local(session, &path, body)?.map(Standing::Reports),
             Self::Address => client.local(session, &path, body)?.map(Standing::Address),
+            Self::Erase => client.local(session, &path, body)?.map(Standing::Erase),
         })
     }
 }

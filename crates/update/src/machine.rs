@@ -222,10 +222,29 @@ impl Machine for ThisComputer {
 
 /// Without what an AppImage sets for its own programs, which is about to
 /// point at a version that is gone.
-pub(crate) fn own_environment(command: &mut Command) {
+fn own_environment(command: &mut Command) {
     for name in ["APPIMAGE", "APPDIR", "ARGV0", "OWD", "LD_LIBRARY_PATH"] {
         command.env_remove(name);
     }
+}
+
+/// Starts `command` so that it goes on when FlintTrade closes, with no window.
+///
+/// # Errors
+///
+/// When it does not start.
+pub fn start_apart(command: &mut Command) -> io::Result<()> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    own_environment(command);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    #[cfg(windows)]
+    // CREATE_NO_WINDOW, and a group of its own.
+    std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0200);
+    command.spawn().map(|_| ())
 }
 
 /// How pkexec ends when the user closes its password box, and when it may
