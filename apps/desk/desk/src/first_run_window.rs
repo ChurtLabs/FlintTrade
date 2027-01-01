@@ -759,7 +759,7 @@ fn table(b: &mut Builder, id: &str, rows: Vec<(String, String)>) {
     b.table(
         id,
         Table {
-            columns: vec![column("", 330.0, false), column("", 400.0, true)],
+            columns: vec![column("", 490.0, false), column("", 240.0, true)],
             rows: rows
                 .into_iter()
                 .map(|(label, value)| vec![Cell::toned(label, Tone::Muted), Cell::plain(value)])

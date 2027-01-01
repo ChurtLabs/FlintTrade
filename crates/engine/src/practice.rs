@@ -372,6 +372,24 @@ impl PracticeDesk {
         }
     }
 
+    /// Starts the account again with its starting capital and nothing in it.
+    /// The overtrading guard goes on.
+    pub(crate) fn start_again(&mut self, now: IstDateTime) -> Result<(), PracticeStoreError> {
+        if let Some(store) = &mut self.store {
+            store.start_again(&mut self.book, now)?;
+        } else {
+            let fresh = PracticeBook::new(self.book.config.clone())
+                .map_err(|_| PracticeStoreError::NotReady)?;
+            let old = std::mem::replace(&mut self.book, fresh);
+            self.book.overtrading = old.overtrading;
+            self.book.slippage = old.slippage;
+            self.book.coins_worth = old.coins_worth;
+        }
+        // Nothing is left to be one more part of.
+        self.in_parts = InParts::default();
+        Ok(())
+    }
+
     /// The id the order is known by outside the book.
     #[must_use]
     pub fn public_id(&self, number: u64) -> String {

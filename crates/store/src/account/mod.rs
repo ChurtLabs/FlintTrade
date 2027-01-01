@@ -76,6 +76,9 @@ pub enum AccountError {
     /// A stored hash cannot be read, or one could not be made.
     #[error("the account holds a hash that cannot be read")]
     Hash,
+    /// The password in use does not open the authenticator's secret.
+    #[error("the authenticator cannot be read with the account's password")]
+    AuthenticatorUnreadable,
     /// The operating system gave no random numbers.
     #[error("no random numbers from the operating system")]
     NoRandomness,
@@ -503,6 +506,50 @@ impl AccountStore {
             db.execute("UPDATE account SET totp_enabled = 1 WHERE id = 1", [])?;
             Ok(())
         })?;
+        Ok(true)
+    }
+
+    /// Replaces the password, given the one in use. The authenticator, the
+    /// PIN and the backup codes stay, and every session ends with the epoch.
+    /// No when `password` is wrong.
+    ///
+    /// # Errors
+    ///
+    /// [`AccountError::WeakPassword`] when the new one is too short, and
+    /// [`AccountError::AuthenticatorUnreadable`] when the authenticator's
+    /// secret, in use, does not open with the password: it would be lost.
+    pub fn change_password(&self, password: &str, new: &str, now: f64) -> Result<bool> {
+        if new.chars().count() < SHORTEST_PASSWORD {
+            return Err(AccountError::WeakPassword);
+        }
+        if !self.verify_password(password, now)? {
+            return Ok(false);
+        }
+        let secret = match self.opened_secret()? {
+            Some(secret) => secret,
+            // Nobody has a code from it, so a new one loses nothing.
+            None if !self.standing(now)?.totp_enabled => totp::new_secret()?,
+            None => return Err(AccountError::AuthenticatorUnreadable),
+        };
+        // The slow work is done before the write, so it is held briefly.
+        let hash = password::hash(new)?;
+        let (token, salt) = totp::wrap(&secret, new, now)?;
+        self.write(|db| {
+            db.execute(
+                "UPDATE account SET password_hash = ?1, totp_secret_encrypted = ?2,
+                        totp_salt = ?3 WHERE id = 1",
+                params![hash, token, salt.as_slice()],
+            )?;
+            if db.execute(
+                "UPDATE account_session SET epoch = epoch + 1 WHERE id = 1",
+                [],
+            )? == 0
+            {
+                bind_new_operator(db)?;
+            }
+            Ok(())
+        })?;
+        self.keep_opened(Some(Opened { token, secret }));
         Ok(true)
     }
 

@@ -1227,9 +1227,9 @@ pub mod desk {
     // The market widgets' empty state: the desk has no price feed yet.
 
     /// A market widget's heading while no prices arrive.
-    pub const NO_MARKET_DATA: &str = "No market data. Connect a broker.";
+    pub const NO_MARKET_DATA: &str = "No market data yet.";
     /// Under [`NO_MARKET_DATA`].
-    pub const NO_MARKET_DATA_DETAIL: &str = "This widget shows prices from a connected broker.";
+    pub const NO_MARKET_DATA_DETAIL: &str = "Connect a broker, then choose Practice at the top.";
     /// The heading over CE, PE or FUT.
     pub const OPTION_KIND: &str = "CE/PE";
     /// The payoff's figures, beside its Greeks.
@@ -2081,19 +2081,10 @@ pub mod settings {
 
     // The engine's sections.
     /// The badge on a setting the engine owns.
-    pub const IN_THE_ENGINE: &str = "Set in the engine for now";
+    pub const IN_THE_ENGINE: &str = "Kept by the engine";
     /// At the top of a section the engine owns.
-    pub const ENGINE_NOTE: &str = "These are set in the engine, in FlintTrade's current \
-        Settings page, for now. This panel will show and change them once the desk reads \
-        them from the engine. Nothing here changes how or whether an order is sent.";
-    /// Security: the account password.
-    pub const ACCOUNT_PASSWORD: &str = "Account password";
-    /// Security: the 6-digit PIN that unlocks FlintTrade and the desk.
-    pub const CHANGE_PIN: &str = "6-digit PIN";
-    /// Security: the authenticator app's codes.
-    pub const AUTHENTICATOR: &str = "Authenticator (TOTP)";
-    /// Security: removing the account and its data.
-    pub const DELETE_ACCOUNT: &str = "Delete account";
+    pub const ENGINE_NOTE: &str = "FlintTrade's engine keeps these. They show here once you \
+        are signed in to it, under System.";
     /// Risk: the heading over the desk order gate's fixed limits.
     pub const DESK_LIMITS: &str = "Desk order gate";
     /// Risk: the lots one order may carry.
@@ -2283,14 +2274,6 @@ pub mod settings {
     pub const MAX_NET_DELTA: &str = "Largest net delta";
     /// Risk: the largest net vega.
     pub const MAX_NET_VEGA: &str = "Largest net vega";
-    /// Practice: the capital Practice trades with.
-    pub const PRACTICE_CAPITAL: &str = "Practice capital";
-    /// Practice: clearing Practice's trades and positions.
-    pub const PRACTICE_RESET: &str = "Reset Practice";
-    /// Practice: saving and loading Practice's data.
-    pub const PRACTICE_EXPORT: &str = "Export and import Practice data";
-    /// Practice: the price feed that keeps Practice exits working.
-    pub const PRACTICE_EXIT_FEED: &str = "Price feed for Practice exits";
     /// Brokers: the accounts and their sign-in.
     pub const BROKER_ACCOUNTS: &str = "Broker accounts and sign-in";
     /// Brokers: the rate limits and credential rotation.
@@ -3758,10 +3741,9 @@ pub mod brokers {
 
     // What stays in the terminal.
     /// The heading over what is not here yet.
-    pub const LATER_HEADING: &str = "Still in the FlintTrade terminal";
+    pub const LATER_HEADING: &str = "Not in FlintTrade yet";
     /// Under the heading.
-    pub const LATER_DETAIL: &str = "These stay in the terminal's Brokers page until they \
-        move into the desk.";
+    pub const LATER_DETAIL: &str = "FlintTrade picks these itself for now.";
     /// Later: the primary account.
     pub const LATER_PRIMARY: &str = "Set the primary account";
     /// Later: changing limits.
@@ -4122,20 +4104,14 @@ pub mod data {
 
     // What stays in the terminal.
     /// The heading.
-    pub const LATER_HEADING: &str = "Not in the desk yet";
+    pub const LATER_HEADING: &str = "Not in FlintTrade yet";
     /// Under the heading.
-    pub const LATER_DETAIL: &str = "These write data, or wait on a decision or a later \
-        phase, so they stay in the FlintTrade terminal for now.";
+    pub const LATER_DETAIL: &str = "FlintTrade picks the folders itself, and gets past prices \
+        when you open something that needs them.";
     /// Later: the storage folders.
-    pub const LATER_FOLDERS: &str = "Fast and archive storage folders";
-    /// Later: dataset leases.
-    pub const LATER_LEASES: &str = "Acquire, read and release a dataset";
-    /// Later: the download list.
-    pub const LATER_DOWNLOAD_LIST: &str = "Download list: add and remove symbols";
-    /// Later: history downloads.
-    pub const LATER_DOWNLOADS: &str = "History downloads and their progress";
-    /// Later: the expired option chains.
-    pub const LATER_EXPIRED_CHAINS: &str = "Expired option chains: browse and capture";
+    pub const LATER_FOLDERS: &str = "Choose where prices are kept";
+    /// Later: downloads ahead of time.
+    pub const LATER_DOWNLOADS: &str = "Download a list of symbols ahead of time";
 
     /// `1,47,900`.
     #[must_use]
@@ -11217,8 +11193,10 @@ pub mod replay {
     /// Some of it is blocked.
     #[must_use]
     pub fn blocked(amount: &str) -> String {
-        format!("{amount} blocked")
+        format!("{amount} blocked, {BEFORE_CHARGES}")
     }
+    /// The money left counts no charges; they have their own tile.
+    pub const BEFORE_CHARGES: &str = "before charges";
 
     /// The box for the lots.
     pub const LOTS: &str = "Lots";
@@ -12498,6 +12476,9 @@ pub mod strategy_test {
     /// Still held.
     #[must_use]
     pub fn still_open(units: &str) -> String {
+        if units == "1" {
+            return "1 unit was still open at the end.".to_owned();
+        }
         format!("{units} units were still open at the end.")
     }
     /// Orders that were not made, by why.
@@ -16147,6 +16128,124 @@ pub mod evaluation {
         ["Walk-forward results. The engine computes them when asked and stores none."];
 }
 
+/// Settings, Security: the password, the PIN and the authenticator.
+pub mod security {
+    /// Without a session.
+    pub const NEEDS_ENGINE: &str = "Sign in under System to change these.";
+    /// While the account is read.
+    pub const READING: &str = "Reading your account…";
+    /// The heading over the password.
+    pub const PASSWORD_HEADING: &str = "Password";
+    /// Under it.
+    pub const PASSWORD_DETAIL: &str = "You sign in to FlintTrade with it.";
+    /// What a new password does.
+    pub const PASSWORD_LOSES: &str = "Every other screen that is signed in has to sign in again. \
+        Nobody can reset this password for you, so keep it somewhere safe.";
+    /// Opens and sends the change.
+    pub const CHANGE_PASSWORD: &str = "Change password";
+    /// The password in use, when another is to take its place.
+    pub const PASSWORD_NOW: &str = "Password now";
+    /// The new one.
+    pub const PASSWORD_NEW: &str = "New password";
+    /// The new one again.
+    pub const PASSWORD_AGAIN: &str = "New password again";
+    /// The password, for another change.
+    pub const PASSWORD: &str = "Your password";
+    /// The code of the authenticator in use.
+    pub const CODE_NOW: &str = "Code from your authenticator app";
+    /// It was changed.
+    pub const PASSWORD_CHANGED: &str = "Your password is changed.";
+    /// The heading over the PIN.
+    pub const PIN_HEADING: &str = "PIN";
+    /// Under it.
+    pub const PIN_DETAIL: &str = "Six digits that unlock the desk and confirm changes to limits.";
+    /// Under it while there is none.
+    pub const NO_PIN_DETAIL: &str = "You have no PIN. With one, the desk can lock, and changes to \
+        limits are confirmed with it.";
+    /// Opens the change.
+    pub const CHANGE_PIN: &str = "Change PIN";
+    /// Opens it while there is none.
+    pub const SET_PIN: &str = "Set a PIN";
+    /// The new PIN.
+    pub const PIN_NEW: &str = "New PIN";
+    /// The new PIN again.
+    pub const PIN_AGAIN: &str = "New PIN again";
+    /// Sends it.
+    pub const SAVE_PIN: &str = "Save PIN";
+    /// It was changed.
+    pub const PIN_CHANGED: &str = "Your PIN is saved.";
+    /// The heading over the authenticator.
+    pub const APP_HEADING: &str = "Authenticator app";
+    /// Under it.
+    pub const APP_DETAIL: &str = "In use. Signing in asks for its code as well as your password.";
+    /// Under it while there is none.
+    pub const NO_APP_DETAIL: &str = "Not set up. With one, signing in also asks for a code from \
+        your phone. Live needs it.";
+    /// Opens the change.
+    pub const CHANGE_APP: &str = "Use another app or phone";
+    /// Opens it while there is none.
+    pub const SET_APP: &str = "Set up an app";
+    /// What making another does.
+    pub const APP_REPLACES: &str = "The codes and backup codes you have now stop working at once. \
+        Lost your phone? Type one of your backup codes as the code.";
+    /// Makes it.
+    pub const MAKE_APP: &str = "Make a new key";
+    /// It is in use.
+    pub const APP_CHANGED: &str = "Your authenticator app is set up.";
+    /// Leaves the change.
+    pub const CANCEL: &str = "Cancel";
+    /// The change is on its way.
+    pub const ASKING: &str = "Saving…";
+    /// The session is over.
+    pub const SIGN_IN_AGAIN: &str = "The session ended. Sign in again under System.";
+    /// The answer was lost.
+    pub const NOT_KNOWN: &str = "No answer came, so it may or may not have been changed. Sign in \
+        again to see.";
+}
+
+/// Settings, Practice: its money, and starting it again.
+pub mod practice_settings {
+    /// The heading over the money.
+    pub const MONEY: &str = "Practice money";
+    /// What the account began with and has.
+    #[must_use]
+    pub fn money_now(start: &str, now: &str) -> String {
+        format!("You started with {start} and have {now} now, before open positions.")
+    }
+    /// Outside Practice.
+    pub const NEEDS_PRACTICE: &str = "Choose Practice at the top to change these.";
+    /// The box.
+    pub const MONEY_BOX: &str = "Start with (₹)";
+    /// Under it.
+    pub const MONEY_DETAIL: &str = "At least ₹1,000. What you have now moves by the difference, and \
+        your positions and orders stay.";
+    /// Sends it.
+    pub const MONEY_SAVE: &str = "Save";
+    /// It is saved.
+    pub const MONEY_SAVED: &str = "Your Practice money is changed.";
+    /// Not an amount that can be used.
+    pub const MONEY_WRONG: &str = "Type an amount of at least ₹1,000.";
+    /// The heading over starting again, and its button.
+    pub const AGAIN: &str = "Start Practice again";
+    /// Under it.
+    pub const AGAIN_DETAIL: &str = "Clears every Practice order, trade and position, also in the \
+        Journal, and gives you the starting money back. Each strategy's own record stays, and so \
+        do your limits. Stop any strategy or agent that is running first.";
+    /// Asked once more.
+    pub const SURE: &str = "This can't be undone. To keep a copy, make a backup first.";
+    /// Does it.
+    pub const CLEAR: &str = "Clear and start again";
+    /// Does not.
+    pub const KEEP: &str = "Keep it";
+    /// It is done.
+    pub const CLEARED: &str = "Practice starts again from here.";
+    /// An engine without the routes.
+    pub const NOT_THERE: &str = "This engine can't change Practice from here.";
+    /// No answer.
+    pub const NOT_KNOWN: &str = "The engine did not answer. Look at your Practice money before you \
+        try again.";
+}
+
 /// The depository's approval before shares held are sold.
 pub mod selling {
     /// The button beside an account, and its page's heading.
@@ -16970,11 +17069,7 @@ mod tests {
             s::AWAKE_ON,
             s::AWAKE_OFF,
             s::IN_THE_ENGINE,
-            s::ACCOUNT_PASSWORD,
-            s::CHANGE_PIN,
             s::RESUME_PIN,
-            s::AUTHENTICATOR,
-            s::DELETE_ACCOUNT,
             s::DESK_LIMITS,
             s::LOTS_PER_ORDER,
             s::BREAKER_LOSS,
@@ -17010,10 +17105,6 @@ mod tests {
             s::MAX_MARGIN,
             s::MAX_NET_DELTA,
             s::MAX_NET_VEGA,
-            s::PRACTICE_CAPITAL,
-            s::PRACTICE_RESET,
-            s::PRACTICE_EXPORT,
-            s::PRACTICE_EXIT_FEED,
             s::BROKER_ACCOUNTS,
             s::BROKER_LIMITS,
             s::DESK_FILES,
@@ -17100,7 +17191,7 @@ mod tests {
             assert_ne!(s::LIVE_ORDERS, mode(value));
         }
         // The engine's sections say plainly that nothing changes orders.
-        assert!(s::ENGINE_NOTE.contains("Nothing here changes how or whether an order is sent"));
+        assert!(s::ENGINE_NOTE.contains("signed in"));
         assert!(s::IN_THE_ENGINE.contains("engine"));
         // The two closing choices differ, and the default name is a name.
         assert_ne!(s::HIDE_TO_TRAY, s::ASK_TO_QUIT);
@@ -17497,8 +17588,8 @@ mod tests {
             assert!(desk::OI_UNIT_UNKNOWN.contains(what), "{what}");
         }
         // With no prices, a market widget says so and makes nothing up.
-        assert!(desk::NO_MARKET_DATA.contains("Connect a broker"));
-        assert!(desk::NO_MARKET_DATA_DETAIL.contains("a connected broker"));
+        assert!(desk::NO_MARKET_DATA.starts_with("No market data"));
+        assert!(desk::NO_MARKET_DATA_DETAIL.contains("choose Practice"));
         // The live chain says whose IV it shows and why a column is empty.
         assert!(desk::CHAIN_LIVE_DETAIL.contains("from your broker"));
         assert!(desk::CHAIN_LIVE_DETAIL.contains("worked out from the last prices"));
@@ -18644,10 +18735,7 @@ mod tests {
             d::OTHER_DATASET,
             d::LATER_HEADING,
             d::LATER_FOLDERS,
-            d::LATER_LEASES,
-            d::LATER_DOWNLOAD_LIST,
             d::LATER_DOWNLOADS,
-            d::LATER_EXPIRED_CHAINS,
         ];
         for label in labels {
             assert!(!label.is_empty());

@@ -3499,6 +3499,37 @@ fn a_refused_step_says_what_to_do_next() {
 }
 
 #[test]
+fn a_new_password_answers_with_the_session_to_use_and_a_pin_with_nothing() {
+    let changed = r#"{"status":"success","data":{"token":"next","mode":"practice",
+        "expires_at":"2027-01-02T02:30:00+00:00"}}"#;
+    let wrong = r#"{"status":"error","message":"Invalid password."}"#;
+    let fake = Fake::start(vec![
+        Reply::Sized(200, changed.to_owned()),
+        Reply::Sized(
+            200,
+            r#"{"status":"success","data":{"has_pin":true}}"#.to_owned(),
+        ),
+        Reply::Sized(401, wrong.to_owned()),
+    ]);
+    let client = fake.client();
+    let first = recorded_session();
+    let next = client
+        .change_password(&first, b"old one", b"", b"new one")
+        .expect("changed");
+    client.set_pin(&next, b"new one", b"482915").expect("set");
+    assert_eq!(
+        client.set_pin(&next, b"old one", b"482915"),
+        Err(StepError::Wrong)
+    );
+    let (seen, _) = fake.finish();
+    assert!(seen[0].starts_with("POST /v1/auth/password HTTP/1.1"));
+    assert!(seen[0].ends_with(r#"{"password":"old one","new_password":"new one"}"#));
+    assert!(seen[1].starts_with("POST /v1/auth/pin/set HTTP/1.1"));
+    assert!(seen[1].contains("Bearer next"));
+    assert!(seen[1].ends_with(r#"{"password":"new one","pin":"482915"}"#));
+}
+
+#[test]
 fn a_new_authenticator_is_made_with_the_password_and_confirmed_with_a_code() {
     let made = r#"{"status":"success","data":{
         "totp_uri":"otpauth://totp/FlintTrade:asha?secret=ABCD2345&issuer=FlintTrade",
@@ -3512,7 +3543,7 @@ fn a_new_authenticator_is_made_with_the_password_and_confirmed_with_a_code() {
     let client = fake.client();
     let session = recorded_session();
     let new = client
-        .new_authenticator(&session, &typed_phrase())
+        .new_authenticator(&session, &typed_phrase(), b"")
         .expect("made");
     assert_eq!(new.key.as_str(), "ABCD2345");
     assert_eq!(new.backup_codes.len(), 2);

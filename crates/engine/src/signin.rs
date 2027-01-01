@@ -88,6 +88,7 @@ routes! {
     POST "/v1/auth/pin" "auth_pin_verify" 10 per MINUTE => unlock;
     POST "/v1/auth/live" "auth_live_confirm" 10 per MINUTE => to_live;
     POST "/v1/auth/pin/set" "auth_pin_set" 5 per MINUTE => set_pin;
+    POST "/v1/auth/password" "auth_password" 5 per MINUTE => change_password;
     POST "/v1/auth/totp/enable" "auth_totp_enable" 5 per MINUTE => confirm_authenticator;
     POST "/v1/auth/mode" "auth_mode_switch" 10 per MINUTE => to_practice;
     POST "/v1/auth/logout" "auth_logout" 10 per MINUTE => logout;
@@ -577,6 +578,51 @@ impl SignIn {
         }
     }
 
+    /// Every session ends with the old password, and the one that asked gets
+    /// another in its place, in the same mode.
+    fn change_password(&self, request: &Request, now: f64) -> Answer {
+        let mut claims = self.session(
+            request,
+            "Changing the password requires an active session. Sign in first.",
+            "Session expired. Sign in, then change the password.",
+            "Changing the password requires a full login session.",
+        )?;
+        let body = request.json_object();
+        let (password, new) = (text(&body, "password"), text(&body, "new_password"));
+        if password.is_empty() || new.is_empty() {
+            return refuse(
+                StatusCode::BAD_REQUEST,
+                "password and new_password are required.",
+            );
+        }
+        if self.standing(now)?.is_locked {
+            return refuse(StatusCode::LOCKED, LOCKED_FOR_NOW);
+        }
+        // The code of an authenticator in use is asked for too.
+        self.may_recover(request, now)?;
+        match self.accounts.change_password(&password, &new, now) {
+            Ok(true) => {}
+            Ok(false) => return refuse(StatusCode::UNAUTHORIZED, WRONG_PASSWORD),
+            Err(AccountError::WeakPassword) => {
+                return refuse(
+                    StatusCode::BAD_REQUEST,
+                    "The new password needs at least 8 characters.",
+                );
+            }
+            Err(error) => return Err(unavailable(&error)),
+        }
+        bind(&mut claims, self.binding()?);
+        let mode = claim(&claims, "mode").to_owned();
+        let live = claims.get("live_mode_unlocked") == Some(&Value::Bool(true));
+        self.replace_session(
+            &claims,
+            &mode,
+            live,
+            now,
+            "The password was changed. Sign in again with the new one.",
+        )
+    }
+
     fn confirm_authenticator(&self, request: &Request, now: f64) -> Answer {
         self.session(
             request,
@@ -855,7 +901,7 @@ impl SignIn {
         Err(Box::new(Response::coded(
             StatusCode::CONFLICT,
             "pin_not_set",
-            "No PIN is set for this account. The optional PIN was skipped at setup. Create one in Settings → Security (POST /v1/auth/pin/set), then retry.",
+            "No PIN is set for this account. The optional PIN was skipped at setup. Create one in Settings → Security, then retry.",
         )))
     }
 

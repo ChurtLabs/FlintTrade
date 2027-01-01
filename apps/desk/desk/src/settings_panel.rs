@@ -6,9 +6,8 @@
 //! sections it can keep in its own settings file (the profile's name, the
 //! look, shortcuts and hotkeys, sounds, the window and tray, the idle lock
 //! and the logs) and changes them here. The engine owns the rest (security,
-//! risk limits, Practice, brokers, its data and its health): until the desk
-//! reads them from the engine, those sections list what they will hold,
-//! each marked as set in the engine for now, and change nothing. The Live
+//! risk limits, Practice, brokers, its data and its health), and those sections
+//! read and change them there. Without a session they say so. The Live
 //! lock is shown locked, with no control to open it.
 //!
 //! The window that draws this is [`crate::settings_window`]; the profile
@@ -231,18 +230,12 @@ impl Section {
         }
     }
 
-    /// The engine's settings the section will hold, each shown as set in
-    /// the engine for now; empty for a section the desk owns, or one that
+    /// The engine's settings the section lists while it can't read them, each
+    /// shown as kept by the engine; empty for a section the desk owns, or one that
     /// changes all of its settings through the engine already.
     #[must_use]
     pub const fn engine_settings(self) -> &'static [&'static str] {
         match self {
-            Self::Security => &[
-                w::ACCOUNT_PASSWORD,
-                w::CHANGE_PIN,
-                w::AUTHENTICATOR,
-                w::DELETE_ACCOUNT,
-            ],
             Self::Risk => &[
                 w::DAILY_LOSS_PAUSE,
                 w::DAILY_LOSS_STOP,
@@ -253,12 +246,6 @@ impl Section {
                 w::MAX_MARGIN,
                 w::MAX_NET_DELTA,
                 w::MAX_NET_VEGA,
-            ],
-            Self::Practice => &[
-                w::PRACTICE_CAPITAL,
-                w::PRACTICE_RESET,
-                w::PRACTICE_EXPORT,
-                w::PRACTICE_EXIT_FEED,
             ],
             Self::Brokers => &[w::BROKER_ACCOUNTS, w::BROKER_LIMITS],
             Self::Data => &[
@@ -274,6 +261,8 @@ impl Section {
             | Self::Shortcuts
             | Self::Sounds
             | Self::Window
+            | Self::Security
+            | Self::Practice
             | Self::Models
             | Self::Backup
             | Self::Updates
@@ -531,7 +520,9 @@ mod tests {
                 Owner::Engine
                     if matches!(
                         section,
-                        Section::Models
+                        Section::Security
+                            | Section::Practice
+                            | Section::Models
                             | Section::Backup
                             | Section::Updates
                             | Section::Reports

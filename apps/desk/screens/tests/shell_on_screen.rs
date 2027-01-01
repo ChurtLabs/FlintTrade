@@ -219,7 +219,7 @@ fn filled() -> Chrome {
             .into_iter()
             .map(|(key, title)| (key.to_owned(), title.to_owned()))
             .collect(),
-        quiet: "No market data. Connect a broker.".into(),
+        quiet: "No market data yet.".into(),
         pick: Pick {
             heading: "Pick a layout".into(),
             note: "You can change it later.".into(),
@@ -408,8 +408,7 @@ fn every_broker_account_is_listed_with_its_state() {
 fn a_widgets_own_menu_and_its_quiet_words_are_drawn_here_too() {
     let (mut app, posts) = start_drawn_here(&drawn_here(), 1200.0, 800.0);
     app.wait_for("text:Scalper").unwrap();
-    app.wait_for("text:No market data. Connect a broker.")
-        .unwrap();
+    app.wait_for("text:No market data yet.").unwrap();
     app.press("id:menu-w3").unwrap();
     app.wait_for("id:row-payoff").unwrap();
     app.press("id:row-payoff").unwrap();

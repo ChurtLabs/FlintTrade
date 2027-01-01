@@ -20,9 +20,10 @@
 //!   folder, and the idle lock as it stands.
 //! - **About:** the release, the licence and the typefaces' credit.
 //!
-//! The engine's sections Security and Practice, and Data while signed out,
-//! list what they will hold, each marked as set in the engine for now. They
-//! change nothing. Risk and safety ([`risk`]) shows the engine's order
+//! The rest is the engine's. Security ([`security`]) changes the password,
+//! the PIN and the authenticator with the password in use. Practice
+//! ([`practice`]) changes the money Practice starts with and starts it
+//! again. Risk and safety ([`risk`]) shows the engine's order
 //! limits and changes them with the PIN. System also reads the engine on this computer once signed in
 //! ([`system`], through [`crate::engine`]): its health, order latency and
 //! audit log, read only. Brokers reads it too ([`brokers`]): the broker
@@ -61,7 +62,9 @@ mod brokers;
 mod data;
 mod kill;
 mod models;
+mod practice;
 mod risk;
+mod security;
 mod system;
 mod upkeep;
 
@@ -70,7 +73,9 @@ use brokers::BrokersRead;
 use data::DataRead;
 use kill::KillForm;
 use models::ModelsForm;
+use practice::PracticeForm;
 use risk::RiskForm;
+use security::SecurityForm;
 use system::SystemForm;
 use upkeep::UpkeepForm;
 
@@ -131,6 +136,23 @@ mod press {
     pub const AI_STOP: &str = "ai-live-stop";
     pub const KILL_PIN: &str = "kill-pin";
     pub const KILL_OFF: &str = "kill-off";
+    pub const SECURITY: &str = "security:";
+    pub const SECURITY_CHANGE_PASSWORD: &str = "security:password";
+    pub const SECURITY_CHANGE_PIN: &str = "security:pin";
+    pub const SECURITY_CHANGE_APP: &str = "security:app";
+    pub const SECURITY_SEND: &str = "security:send";
+    pub const SECURITY_CANCEL: &str = "security:cancel";
+    pub const SECURITY_FIELD: &str = "security-box:";
+    pub const SECURITY_PASSWORD: &str = "security-box:password";
+    pub const SECURITY_CODE: &str = "security-box:code";
+    pub const SECURITY_NEW: &str = "security-box:new";
+    pub const SECURITY_AGAIN: &str = "security-box:again";
+    pub const PRACTICE: &str = "practice:";
+    pub const PRACTICE_MONEY: &str = "practice-money-box";
+    pub const PRACTICE_MONEY_SAVE: &str = "practice:save";
+    pub const PRACTICE_AGAIN: &str = "practice:again";
+    pub const PRACTICE_CLEAR: &str = "practice:clear";
+    pub const PRACTICE_KEEP: &str = "practice:keep";
     pub const ENGINE_SIGN_OUT: &str = "engine-sign-out";
     pub const ENGINE_REFRESH: &str = "engine-refresh";
     pub const SET_UP: &str = "set-up";
@@ -328,6 +350,10 @@ pub struct SettingsView {
     ai: AiForm,
     /// What was typed to turn the kill switch off.
     kill: KillForm,
+    /// What is typed and answered in Security.
+    security: SecurityForm,
+    /// The same in Practice.
+    practice: PracticeForm,
     /// What was read and typed in Backup, Updates and Problem reports.
     upkeep: UpkeepForm,
     /// The shortcut whose new keys are waited for.
@@ -363,12 +389,15 @@ impl SettingsView {
                 this.sync_data_poll(cx);
                 this.sync_ai(cx);
                 this.sync_risk(cx);
+                this.sync_security(cx);
+                this.sync_practice(cx);
                 this.sync_upkeep(cx);
                 this.sync_models(cx);
                 cx.notify();
             }),
             cx.observe(&account, |_, _, cx| cx.notify()),
             cx.observe(&engine, |this, _, cx| {
+                this.follow_security(cx);
                 this.follow_brokers(cx);
                 this.follow_ai(cx);
                 this.follow_data(cx);
@@ -403,6 +432,8 @@ impl SettingsView {
             risk: RiskForm::new(),
             ai: AiForm::new(),
             kill: KillForm::new(),
+            security: SecurityForm::new(),
+            practice: PracticeForm::default(),
             upkeep: UpkeepForm::new(),
             catching: None,
             catcher: None,
@@ -419,6 +450,8 @@ impl SettingsView {
         this.sync_data_poll(cx);
         this.sync_ai(cx);
         this.sync_risk(cx);
+        this.sync_security(cx);
+        this.sync_practice(cx);
         this.sync_upkeep(cx);
         this.sync_models(cx);
         this
@@ -488,6 +521,8 @@ impl SettingsView {
         self.sync_data_poll(cx);
         self.sync_ai(cx);
         self.sync_risk(cx);
+        self.sync_security(cx);
+        self.sync_practice(cx);
         self.sync_upkeep(cx);
         self.sync_models(cx);
         cx.notify();
@@ -602,7 +637,7 @@ fn rows(b: &mut Builder, id: &str, rows: &[Row]) {
     );
 }
 
-/// An engine section's settings, each marked as set in the engine for now,
+/// An engine section's settings, each marked as kept by the engine,
 /// under the note that says nothing here changes them yet.
 /// The menu down the window's side, with `current` shown.
 fn menu(current: Section) -> Vec<MenuGroup> {
@@ -1064,7 +1099,9 @@ impl SettingsView {
         // The other sections of the engine's say how they stand themselves.
         let says = matches!(
             current,
-            Section::Risk
+            Section::Security
+                | Section::Practice
+                | Section::Risk
                 | Section::Brokers
                 | Section::Models
                 | Section::Data
@@ -1080,7 +1117,8 @@ impl SettingsView {
         match current {
             Section::Profile => self.profile(&mut b, cx),
             Section::PinLock => self.pin_lock(&mut b, cx),
-            Section::Security | Section::Practice => engine_part(&mut b, current),
+            Section::Security => self.security_page(&mut b, cx),
+            Section::Practice => self.practice_page(&mut b, cx),
             Section::Brokers => self.brokers_page(&mut b, cx),
             Section::Models => self.models_page(&mut b, cx),
             Section::Appearance => self.appearance(&mut b, cx),
@@ -1177,6 +1215,10 @@ impl SettingsView {
                     d.set_prefs(prefs, cx);
                 });
             }
+        } else if id.starts_with(press::SECURITY) {
+            self.press_security(id, cx);
+        } else if id.starts_with(press::PRACTICE) {
+            self.press_practice(id, cx);
         } else if let Some(account) = id.strip_prefix(press::PAUSE) {
             self.pause_account(account.to_owned(), true, cx);
         } else if let Some(account) = id.strip_prefix(press::RESUME) {
@@ -1247,6 +1289,8 @@ impl ScreenPanel for SettingsView {
                 press::RESUME_PIN => self.resume_pin_typed(text, cx),
                 press::AI_PIN => self.ai_pin_typed(text, cx),
                 press::KILL_PIN => self.kill_pin_typed(text, cx),
+                press::PRACTICE_MONEY => self.practice_money_typed(text, cx),
+                id if id.starts_with(press::SECURITY_FIELD) => self.security_typed(id, text, cx),
                 id => {
                     if let Some(name) = id.strip_prefix(press::LIMIT) {
                         self.limit_typed(name, &text, cx);
@@ -1431,7 +1475,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn an_engine_section_marks_each_setting_and_changes_nothing() {
         let mut b = Builder::window();
-        engine_part(&mut b, Section::Security);
+        engine_part(&mut b, Section::Risk);
         let page = b.finish();
         let table = page
             .blocks
@@ -1441,7 +1485,7 @@ mod tests {
                 _ => None,
             })
             .expect("the settings");
-        assert_eq!(table.rows.len(), Section::Security.engine_settings().len());
+        assert_eq!(table.rows.len(), Section::Risk.engine_settings().len());
         assert!(table.rows.iter().all(|r| r[1].text == w::IN_THE_ENGINE));
         assert!(table.rows.iter().flatten().all(|c| c.press.is_none()));
     }

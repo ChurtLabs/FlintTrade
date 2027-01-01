@@ -31,7 +31,7 @@ regulatory responsibilities remain with the operator and their broker.
 FlintTrade has two modes, **Practice** and **Live**, and both need a broker
 connection. There is no Example or Demo mode, and the desk makes up no
 market data: with no broker connected it has no mode and its market widgets
-show "No market data. Connect a broker." The desk opens Practice only when the
+show "No market data yet." The desk opens Practice only when the
 engine's answer, read in the last 30 seconds, is Practice with Live locked
 and at least one broker connected.
 

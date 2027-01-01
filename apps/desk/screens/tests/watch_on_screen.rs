@@ -129,11 +129,11 @@ fn watch(l: Lists) -> Screen {
 #[test]
 fn no_market_data_shows_the_empty_state_alone() {
     let screen = Screen::Watchlists(Watchlists::NoData {
-        heading: "No market data. Connect a broker.".into(),
-        detail: "This widget shows prices from a connected broker.".into(),
+        heading: "No market data yet.".into(),
+        detail: "Connect a broker, then choose Practice at the top.".into(),
     });
     let (mut app, host, _) = start(screen);
-    app.wait_for("text:No market data. Connect a broker.")
+    app.wait_for("text:No market data yet.")
         .expect("the empty state");
     assert!(!app.screen().matches("id:watch-tabs").unwrap());
     show(&host, watch(lists(2, "100.00")));
@@ -450,10 +450,10 @@ fn the_heatmap_stands_by_size_and_sector_and_keeps_its_tiles() {
 #[test]
 fn a_heatmap_without_prices_shows_the_empty_state() {
     let (mut app, _, _) = start(Screen::Heatmap(Heatmap::NoData {
-        heading: "No market data. Connect a broker.".into(),
-        detail: "This widget shows prices from a connected broker.".into(),
+        heading: "No market data yet.".into(),
+        detail: "Connect a broker, then choose Practice at the top.".into(),
     }));
-    app.wait_for("text:No market data. Connect a broker.")
+    app.wait_for("text:No market data yet.")
         .expect("the empty state");
     assert!(!app.screen().matches("id:heat-legend").unwrap());
 }

@@ -83,8 +83,15 @@ pub mod route {
     /// Goes back to Practice (POST `{"mode": "practice"}`): ends the
     /// presented session and answers with a Practice one.
     pub const GO_PRACTICE: &str = "/v1/auth/mode";
+    /// Changes the account's password (POST `{"password", "new_password"}`,
+    /// with the `totp_code` of an authenticator in use). Every session ends;
+    /// the answer is a new one in the mode of the one that asked.
+    pub const CHANGE_PASSWORD: &str = "/v1/auth/password";
+    /// Sets the account's PIN (POST `{"password", "pin"}`).
+    pub const SET_PIN: &str = "/v1/auth/pin/set";
     /// Makes a new authenticator secret and new backup codes (POST
-    /// `{"password": ...}`). Not in use until its first code is confirmed.
+    /// `{"password": ...}`, with the `totp_code` of the one in use). Not in
+    /// use until its first code is confirmed.
     pub const NEW_AUTHENTICATOR: &str = "/v1/auth/setup/regenerate-2fa";
     /// Confirms the authenticator with a code from it (POST
     /// `{"totp_code": ...}`).
@@ -473,6 +480,12 @@ pub mod route {
     /// session; answers 503 when the engine runs no Practice sandbox. Reads
     /// the sandbox only, never a broker account.
     pub const PRACTICE_FUNDS: &str = "/v1/sandbox/funds";
+    /// Changes the money Practice starts with (POST
+    /// `{"starting_capital": "500000"}`). Needs a Practice session.
+    pub const PRACTICE_MONEY: &str = "/v1/sandbox/config";
+    /// Clears the Practice account (POST `{"confirm": true}`). Needs a
+    /// Practice session.
+    pub const PRACTICE_START_AGAIN: &str = "/v1/sandbox/reset";
     /// The open Practice positions. Needs a session; 503 as above.
     pub const PRACTICE_POSITIONS: &str = "/v1/sandbox/positions";
     /// Today's Practice orders (IST), newest first. Needs a session; 503 as

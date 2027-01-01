@@ -677,3 +677,61 @@ fn an_order_still_waiting_is_listed_after_its_day() {
     let waits = |order: &Value| order["status"] == orders[0]["status"];
     assert!(orders.iter().all(waits), "{orders:?}");
 }
+
+#[test]
+fn starting_again_leaves_the_starting_capital_and_nothing_else() {
+    let mut account = account();
+    let now = at(10, 0, 0);
+    account.store.sync(&mut account.book, now).expect("sync");
+    let config = account.book.config.clone();
+    account
+        .store
+        .start_again(&mut account.book, now)
+        .expect("start again");
+
+    let empty = |book: &PracticeBook| {
+        book.orders.is_empty()
+            && book.trades.is_empty()
+            && book.positions.is_empty()
+            && book.daily.is_empty()
+    };
+    assert!(empty(&account.book));
+    assert_eq!(account.book.config, config, "the policy stays");
+    assert_eq!(account.book.capital.current, config.starting_capital);
+    assert_eq!(account.book.capital.used_margin, d("0"));
+    for table in ["mtm", "exits", "pnl"] {
+        assert!(dump(&account.path, table, "*").is_empty(), "{table}");
+    }
+
+    // The next order is the account's first, and another engine reads the
+    // same account.
+    let request = PlaceRequest::market("INFY", "NSE", Side::Buy, 1, d("1500"));
+    account
+        .store
+        .change(&mut account.book, now, None, |book, _| {
+            book.place_entry(&request, now).expect("placed")
+        })
+        .expect("saved");
+    let mut other = (PracticeStore::at(&account.path), new_book());
+    other.0.sync(&mut other.1, now).expect("sync");
+    assert_eq!(other.1.orders.len(), 1);
+    assert_eq!(other.1.trades.len(), 1);
+}
+
+#[test]
+fn an_account_that_cannot_be_emptied_is_left_whole() {
+    let mut account = account();
+    let now = at(10, 0, 0);
+    account.store.sync(&mut account.book, now).expect("sync");
+    Connection::open(&account.path)
+        .expect("open")
+        .execute_batch(
+            "CREATE TRIGGER stuck BEFORE DELETE ON capital
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+        .expect("trigger");
+    let before = account.book.clone();
+    assert!(account.store.start_again(&mut account.book, now).is_err());
+    account.store.sync(&mut account.book, now).expect("sync");
+    assert_eq!(account.book, before);
+}

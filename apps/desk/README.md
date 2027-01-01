@@ -93,8 +93,7 @@ One window holds, inside a dock layout:
 
 In Practice with a broker account connected, every widget that needs prices
 shows the live ones the engine streams from that broker's feed; see
-[Live prices](#live-prices). Without them each shows a plain empty state: "No
-market data. Connect a broker." Nothing on the desk makes up a price.
+[Live prices](#live-prices). Without them each shows a plain empty state: "No market data yet." Nothing on the desk makes up a price.
 
 When the workspace has a PIN, the desk opens behind a **lock screen** and
 shows no panel until FlintTrade's own PIN is entered. See [PIN lock](#pin-lock).
@@ -270,8 +269,7 @@ the first time).
 This is the first panel moved from the React terminal; the React Settings
 page is frozen and takes fixes only. [Desk Settings](../../docs/desk-settings.md)
 lists every React setting as kept, merged or cut. What the engine owns is
-listed read only, marked **Set in the engine for now**, until the Rust host
-serves it; System reads the engine itself once signed in. Nothing in Settings
+read and changed there once signed in. Nothing in Settings
 changes how or whether an order is sent.
 
 **Account**
@@ -284,8 +282,11 @@ changes how or whether an order is sent.
 - **PIN lock:** the idle-lock time, in minutes, from 1 to 120 (default 15).
   With no PIN in the workspace the time is still kept, and the section
   says the desk does not lock.
-- **Security:** the account password, the 6-digit PIN, the authenticator
-  (TOTP) and deleting the account, all set in the engine for now.
+- **Security:** a new password, a new 6-digit PIN, and an authenticator app
+  set up or moved to another phone. Each asks for the password in use, and the
+  password and the authenticator for a code of the app in use too. A new
+  password signs every other screen out. Nothing typed here is kept or shown.
+  Deleting the account is under **Delete everything**.
 
 **Preferences**
 
@@ -326,12 +327,13 @@ changes how or whether an order is sent.
   and the kill switch, which
   the PIN turns off here. AI's permission to trade in Live is given and ended
   here too, with a list of who was allowed, on which account and what ended it.
-- **Practice:** Practice capital, reset, export and import, and the price
-  feed for Practice exits, set in the engine for now.
+- **Practice:** the money Practice starts with (₹1,000 or more; what is there
+  now moves by the difference), and **Start Practice again**, which asks once
+  more and then clears its orders, trades and positions. Both only while
+  Practice is the mode.
 - **Brokers:** read from the engine on this computer once signed in: the
   broker accounts and whether each is signed in, the brokers FlintTrade has
   adapters for and their API rate limits (see [Brokers](#brokers)).
-  Connecting and signing in stay in the terminal for now.
 - **AI models:** the user's AI providers, the AI that chooses the agent's
   trades, the one that reads the morning's news and the one that helps the
   user, the notes they remember, and what size of model
@@ -440,8 +442,7 @@ kept, merged or cut.
 - **Keys.** They go to the engine on this computer, which keeps them encrypted.
   The desk never saves, logs or shows them, and wipes them after a sign-in, on
   leaving the form and when it locks.
-- **What stays in the terminal.** Setting the primary account and changing rate
-  limits.
+- **Not built yet.** Setting the primary account and changing rate limits.
 - **Coach.** The user's own AI looks at the scores of the days shown
   (`desk/src/journal_window/coach.rs`). The tab first shows the whole question
   and who it goes to, and only Send sends it. It holds scores, symbols and the
@@ -460,7 +461,7 @@ kept, merged or cut.
 Settings > Data replaces the React terminal's Data settings page, its local
 data panel and the read half of its dataset controls, which are frozen and take
 fixes only. [Desk Data](../../docs/desk-data.md) lists every React feature as
-kept, merged or cut, and which writes stay in the terminal for now.
+kept, merged or cut.
 
 - **Where it reads.** The engine on this computer, through the same link and
   session as System: `GET /api/v1/health`, `/api/v1/data/ticks/status`,
@@ -476,10 +477,10 @@ kept, merged or cut, and which writes stay in the terminal for now.
   last bar; and each recorded history with its instrument, venue, bar length
   and coverage (3 of 4 bars, 1 bar missing), then FlintTrade's own feeds, not
   open yet.
-- **What stays in the terminal.** The fast and archive storage folders,
-  acquiring, reading and releasing a dataset, the download list, history
-  downloads and the expired option chains. The section
-  lists them so nobody looks for them here. The Bhavcopy fetch is cut.
+- **Not built yet.** Choosing the storage folders and downloading a list of
+  symbols ahead of time. The section lists them so nobody looks for them here.
+  Past prices are downloaded when something needs them, and expired options are
+  in the Past prices widget. The Bhavcopy fetch is cut.
 - **Without the engine.** Signed out, with the engine stopped or the
   session ended, it says so and offers **Open System settings**. It shows no
   figure at all.
@@ -1064,7 +1065,7 @@ live prices. Nothing reaches a broker.
   and the depth widget show live prices, and the basket prices and places
   its legs at them (see
   [Live prices](#live-prices)). The other price widgets
-  still show "No market data. Connect a broker.": they do not read the live
+  still show "No market data yet.": they do not read the live
   prices yet.
 
 ### Running a Practice day
@@ -1247,8 +1248,7 @@ gate read the live prices for Practice orders (see [Practice](#practice)).
   and low come from the live one-minute candles, the previous close and the
   change from the quote. A depth widget that closes stops asking.
 - **Empty and closed.** With no prices (not in Practice, no broker account,
-  the contracts not read yet) both keep their "No market data. Connect a
-  broker." empty state. Once the market closes they keep the last values,
+  the contracts not read yet) both keep their "No market data yet." empty state. Once the market closes they keep the last values,
   as the chart does. Leaving Practice clears them.
 
 ### Open interest
@@ -1282,7 +1282,7 @@ gate read the live prices for Practice orders (see [Practice](#practice)).
   15-minute rows are the test market's.
 - **Closed and empty.** Once the market closes, the widget keeps the last
   figures. With no prices, or before any strike has open interest, it shows
-  "No market data. Connect a broker."
+  "No market data yet."
 
 ## Typefaces
 
@@ -1422,7 +1422,7 @@ or an option is on), and choosing an index in one sets it for the colour.
 
 These widgets need prices from a connected broker, and read the live prices
 in Practice (see [Open interest](#open-interest) for what changes there); with
-none they show "No market data. Connect a broker." What follows is what they
+none they show "No market data yet." What follows is what they
 show once prices arrive; the tests check every figure on the test market. Every figure is worked out by `flinttrade-core`; the
 widgets only draw. Every word is from `flinttrade-view`'s word list and
 every number through its en-IN formatter. Each keeps its view and settings
@@ -1831,8 +1831,7 @@ the desk makes up nothing.
 
 The Scalper replaced the desk's first, simpler order panel; a layout saved
 with the old panel opens the Scalper in its place. It reads the live prices
-in Practice (see [Live prices](#live-prices)); with none it shows "No market
-data. Connect a broker."
+in Practice (see [Live prices](#live-prices)); with none it shows "No market data yet."
 
 - **Whose options:** those of the index or share its link colour follows, or
   its own when it is on no colour. Moving to another starts both strikes at

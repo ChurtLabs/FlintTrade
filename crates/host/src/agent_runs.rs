@@ -517,7 +517,7 @@ impl AgentRuns {
         plan.ai_version.clone_from(&picked.version);
         if engine.decision_model_is_down() {
             return Err(conflict(
-                "The decision model is not ready, and every AI order needs its answer. Look at it in Settings, under Unsloth Studio.",
+                "The decision model is not ready, and every AI order needs its answer. Connect one in the Unsloth Studio window.",
             ));
         }
 
