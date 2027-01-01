@@ -127,7 +127,10 @@ impl Args {
 }
 
 fn main() -> ExitCode {
-    if let Some(done) = updates::helper_mode().or_else(erase::helper_mode) {
+    if let Some(done) = updates::helper_mode()
+        .or_else(erase::helper_mode)
+        .or_else(backups::helper_mode)
+    {
         return done;
     }
     let args = Args::parse();
