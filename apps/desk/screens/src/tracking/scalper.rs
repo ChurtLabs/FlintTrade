@@ -47,6 +47,9 @@ pub enum Side {
     Sell,
 }
 
+/// The id of the preset stop's box in [`Action::Field`].
+pub const PRESET_STOP: &str = "preset-stop";
+
 /// What the Scalper shows.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Scalper {
@@ -73,6 +76,10 @@ pub struct Scalper {
     /// Why the user places the orders, for the decision model.
     #[serde(default)]
     pub note: OrderNote,
+    /// How far from its fill each order's stop is, where one can go with it
+    /// ([`PRESET_STOP`]).
+    #[serde(default)]
+    pub stop: Option<OrderNote>,
     /// The note at the foot.
     pub foot: String,
 }
@@ -167,6 +174,9 @@ pub(super) fn draw(key: String, scalper: Memo<Scalper>) -> AnyElement {
     });
     let foot = computed(move || scalper.with(|s| s.foot.clone()));
     let note = computed(move || scalper.with(|s| s.note.clone()));
+    let has_stop = computed(move || scalper.with(|s| s.stop.is_some()));
+    let stop = computed(move || scalper.with(|s| s.stop.clone().unwrap_or_default()));
+    let k_stop = key.clone();
     let k_keys = key.clone();
     let k_note = key.clone();
     // Which charts are shown: only on this screen, all of them at first.
@@ -276,7 +286,27 @@ pub(super) fn draw(key: String, scalper: Memo<Scalper>) -> AnyElement {
                         .child(card_at(1)),
                 ),
         )
-        .child(order_note::draw(k_note, note).flex_none().px_2().py_1())
+        .child(
+            view()
+                .flex_none()
+                .flex_row()
+                .items_end()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .child(order_note::draw(k_note, note).flex_1().min_w_0())
+                .child(dynamic(move || {
+                    view()
+                        .when(has_stop.get(), |v| {
+                            v.w(px(STOP_BOX)).child(order_note::draw_as(
+                                k_stop.clone(),
+                                PRESET_STOP,
+                                stop,
+                            ))
+                        })
+                        .into_element()
+                })),
+        )
         .child(foot_note(move || foot.get()))
         .into_element()
 }
@@ -367,6 +397,9 @@ fn chart_column(key: String, one: Memo<ScalperChart>, me: ElementRef) -> AnyElem
 
 /// The narrowest pane that holds both cards and the middle in one row.
 const ONE_ROW: f32 = 880.0;
+
+/// How wide the preset stop's box is.
+const STOP_BOX: f32 = 168.0;
 
 /// The narrowest a card is: Buy, the lots and Sell side by side.
 const CARD: f32 = 328.0;

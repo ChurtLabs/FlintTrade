@@ -315,8 +315,23 @@ impl Form {
             stop: read(&self.stop)?,
             target: read(&self.target)?,
             trail: read(&self.trail)?,
+            stop_gap: None,
         };
         exits.taken(whole).map(|()| exits)
+    }
+
+    /// The stop-loss and the target as typed, for Practice, where FlintTrade
+    /// watches both and no stop follows the price.
+    ///
+    /// # Errors
+    ///
+    /// That one does not read.
+    pub fn practice_exits(&self) -> Result<Exits, ExitProblem> {
+        let whole = Self {
+            trail: String::new(),
+            ..self.clone()
+        };
+        whole.exits(true)
     }
 
     fn drop_note(&mut self) {
@@ -595,7 +610,7 @@ pub fn intent(form: &Form, mode: Option<Mode>, live_open: bool) -> Result<Intent
 }
 
 /// [`intent`] as a desk order from a button, with the stop-loss and target
-/// typed for a Live one. `whole` says whether the broker takes both.
+/// typed. `whole` says whether the broker takes both.
 ///
 /// # Errors
 ///
@@ -614,10 +629,11 @@ pub fn order(
         .transpose()
         .map_err(Block::Limit)?;
     let exits = if live {
-        form.exits(whole).map_err(Block::Exits)?
+        form.exits(whole)
     } else {
-        Exits::default()
-    };
+        form.practice_exits()
+    }
+    .map_err(Block::Exits)?;
     Ok(DeskOrder::new(intent, Source::Button)
         .with_note(&form.note)
         .at_market(form.at_market && !live)
@@ -741,7 +757,7 @@ pub struct TicketView {
     pub delivery: Option<&'static str>,
     /// The Live layout's price band, when known.
     pub band: Option<String>,
-    /// The stop-loss and target to send with a Live order.
+    /// The stop-loss and target to send with the order.
     pub exits: Option<ExitsView>,
     /// The estimated value: units times the price.
     pub value: String,
@@ -1047,16 +1063,23 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
     };
 
     let whole = cx.account.is_some_and(|account| account.whole);
-    let exits = (layout == Layout::Live && form.takes_exits()).then(|| {
-        let read = form.exits(whole);
+    let in_live = layout == Layout::Live;
+    let exits = form.takes_exits().then(|| {
+        let read = if in_live {
+            form.exits(whole)
+        } else {
+            form.practice_exits()
+        };
         if let Err(why) = read {
             problems.push(why.words().to_owned());
         }
         ExitsView {
             stop: form.stop.clone(),
             target: form.target.clone(),
-            trail: whole.then(|| form.trail.clone()),
+            trail: (in_live && whole).then(|| form.trail.clone()),
             note: match read {
+                Ok(exits) if !in_live && !exits.is_none() => w::EXITS_WATCHED,
+                _ if !in_live => w::EXITS_PRACTICE,
                 Ok(exits) if exits.trail.is_some() => w::EXITS_TRAIL,
                 Ok(exits) if exits.both() => w::EXITS_BOTH,
                 Ok(exits) if !exits.is_none() => w::EXITS_ONE,

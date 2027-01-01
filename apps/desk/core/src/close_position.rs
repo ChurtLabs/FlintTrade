@@ -116,19 +116,36 @@ impl Held {
         (to_read || self.order(book).is_some()).then(|| book.named(named))
     }
 
+    /// Its contract as the engine named it: what it is and the units in one
+    /// lot. `None` when the desk does not know this very contract.
+    fn known(&self, book: &IdBook) -> Option<(Instrument, u32)> {
+        let instrument = book.named(self.named()?);
+        let contract = book.contract(instrument)?;
+        let same = contract.symbol == self.symbol && contract.exchange == self.exchange;
+        (same && contract.lot_size > 0).then_some((instrument, contract.lot_size))
+    }
+
+    /// The units in one lot of it, when the desk knows its contract.
+    #[must_use]
+    pub fn lot(&self, book: &IdBook) -> Option<u32> {
+        self.known(book).map(|(_, lot)| lot)
+    }
+
     /// The order that closes all of it, at the market in its own product.
     /// `None` when the desk does not know this very contract, or it is not
     /// whole lots.
     #[must_use]
     pub fn order(&self, book: &IdBook) -> Option<DeskOrder> {
-        let instrument = book.named(self.named()?);
-        let contract = book.contract(instrument)?;
-        if contract.symbol != self.symbol || contract.exchange != self.exchange {
-            return None;
-        }
-        let units = self.units.unsigned_abs();
-        let lot = u64::from(contract.lot_size);
-        if lot == 0 || !units.is_multiple_of(lot) {
+        self.part(book, self.units.unsigned_abs())
+    }
+
+    /// The order that closes `units` of it, as [`Self::order`] closes all.
+    /// `None` for more than there are, too.
+    #[must_use]
+    pub fn part(&self, book: &IdBook, units: u64) -> Option<DeskOrder> {
+        let (instrument, lot) = self.known(book)?;
+        let lot = u64::from(lot);
+        if units == 0 || units > self.units.unsigned_abs() || !units.is_multiple_of(lot) {
             return None;
         }
         let intent = Intent::Trade {
@@ -169,6 +186,21 @@ impl Closer<'_> {
     pub fn order(&self, held: &Held) -> Option<DeskOrder> {
         let (order, sent) = self.look(held)?;
         (!sent).then_some(order)
+    }
+
+    /// The order that closes `units` of `held`, unless one is on its way
+    /// already.
+    #[must_use]
+    pub fn part(&self, held: &Held, units: u64) -> Option<DeskOrder> {
+        self.order(held)?;
+        held.part(self.book?, units)
+    }
+
+    /// Whether an order sent since the positions were read may be closing
+    /// `held` already.
+    #[must_use]
+    pub fn on_its_way(&self, held: &Held) -> bool {
+        self.look(held).is_some_and(|(_, sent)| sent)
     }
 
     /// The last cell of a position's row: its words, and what it posts when
@@ -228,6 +260,26 @@ mod tests {
             order("NIFTY29DEC26FUT", "NRML", -65),
             (Instrument::NIFTY_FUT, Side::Buy, 1, Product::Nrml)
         );
+    }
+
+    #[test]
+    fn some_of_the_lots_can_be_closed_and_never_more_than_there_are() {
+        let held = held(CALL, "NFO", "NRML", -195);
+        assert_eq!(held.lot(&book()), Some(65));
+        let order = held.part(&book(), 130).expect("an order");
+        assert!(order.closes && order.at_market);
+        assert!(matches!(
+            order.intent,
+            Intent::Trade {
+                side: Side::Buy,
+                lots: 2,
+                ..
+            }
+        ));
+        assert_eq!(held.part(&book(), 195), held.order(&book()));
+        for units in [0, 64, 260] {
+            assert_eq!(held.part(&book(), units), None, "{units}");
+        }
     }
 
     #[test]

@@ -39,6 +39,7 @@ use flinttrade_view::evaluation;
 use flinttrade_view::flow::{self, FlowRead};
 use flinttrade_view::group_stops::GroupStops;
 use flinttrade_view::live_orders::{Brackets, KeptExits, UnclearOrders};
+use flinttrade_view::position_exits::PositionExits;
 use flinttrade_view::price_alerts::{AlertChange, PriceAlertList};
 use flinttrade_view::scanner::{ScanAsk, ScanList};
 use serde::Deserialize;
@@ -644,6 +645,8 @@ pub struct PracticeSnapshot {
     pub orders: Part<PracticeOrders>,
     /// The stops for groups of positions.
     pub groups: Part<GroupStops>,
+    /// Where positions close by themselves.
+    pub exits: Part<PositionExits>,
     /// When the desk read it.
     pub read_at: IstDateTime,
 }
@@ -3264,16 +3267,34 @@ impl Client {
         session: &Session,
         change: &GroupChange,
     ) -> Result<Kept<()>, LinkError> {
+        self.practice_change(session, route::GROUP_STOPS, change)
+    }
+
+    /// Sets where a Practice position closes by itself, sets it again, or
+    /// takes it off, once.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::change_group_stop`]'s.
+    pub fn change_position_exit(
+        &self,
+        session: &Session,
+        change: &GroupChange,
+    ) -> Result<Kept<()>, LinkError> {
+        self.practice_change(session, route::POSITION_EXITS, change)
+    }
+
+    /// One `change` to the list kept at `list`, in Practice alone.
+    fn practice_change(
+        &self,
+        session: &Session,
+        list: &str,
+        change: &GroupChange,
+    ) -> Result<Kept<()>, LinkError> {
         let (method, path, body) = match change {
-            GroupChange::Set(body) => (Method::Post, route::GROUP_STOPS.to_owned(), body),
-            GroupChange::Amounts(id, body) => {
-                (Method::Put, format!("{}/{id}", route::GROUP_STOPS), body)
-            }
-            GroupChange::Remove(id) => (
-                Method::Delete,
-                format!("{}/{id}", route::GROUP_STOPS),
-                &Value::Null,
-            ),
+            GroupChange::Set(body) => (Method::Post, list.to_owned(), body),
+            GroupChange::Amounts(id, body) => (Method::Put, format!("{list}/{id}"), body),
+            GroupChange::Remove(id) => (Method::Delete, format!("{list}/{id}"), &Value::Null),
         };
         let body = body.to_string();
         let answer = http::send(
@@ -3307,12 +3328,8 @@ impl Client {
             funds: self.part(route::PRACTICE_FUNDS, "practice funds", session)?,
             positions: self.part(route::PRACTICE_POSITIONS, "practice positions", session)?,
             orders: self.part(route::PRACTICE_ORDERS, "practice orders", session)?,
-            // An engine that can't tell of them still tells of the account.
-            groups: match self.part(route::GROUP_STOPS, "group stops", session) {
-                Err(e @ (LinkError::SessionEnded | LinkError::NotRunning)) => return Err(e),
-                Err(_) => Part::NotOpen,
-                Ok(groups) => groups,
-            },
+            groups: optional(self.part(route::GROUP_STOPS, "group stops", session))?,
+            exits: optional(self.part(route::POSITION_EXITS, "position exits", session))?,
             read_at: now,
         })
     }
@@ -3481,6 +3498,15 @@ fn change_of<T: DeserializeOwned>(
         }
         502 | 504 => Err(LinkError::NotRunning),
         status => Err(unexpected(what, status)),
+    }
+}
+
+/// A part an engine may not know of: one that can't tell of it still tells
+/// of the rest.
+fn optional<T>(part: Result<Part<T>, LinkError>) -> Result<Part<T>, LinkError> {
+    match part {
+        Err(LinkError::Unreadable(_)) => Ok(Part::NotOpen),
+        told => told,
     }
 }
 

@@ -27,6 +27,12 @@ pub struct OrderNote {
 
 /// The box `note` holds, for the widget `key`.
 pub(super) fn draw(key: String, note: Memo<OrderNote>) -> View {
+    draw_as(key, ID, note)
+}
+
+/// The same box under the id `id`, for something else typed once for every
+/// order.
+pub(super) fn draw_as(key: String, id: &str, note: Memo<OrderNote>) -> View {
     let part = computed(move || {
         note.with(|n| {
             Some(Part::Field {
@@ -40,5 +46,5 @@ pub(super) fn draw(key: String, note: Memo<OrderNote>) -> View {
             })
         })
     });
-    page::field(key, ID.to_owned(), part)
+    page::field(key, id.to_owned(), part)
 }
