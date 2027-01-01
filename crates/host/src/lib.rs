@@ -49,6 +49,8 @@ pub mod keychain;
 pub mod link;
 pub mod listed;
 mod local;
+#[cfg(any(target_os = "macos", all(test, unix)))]
+mod mac_keychain;
 pub mod market;
 pub mod nse_days;
 pub mod nse_lists;
