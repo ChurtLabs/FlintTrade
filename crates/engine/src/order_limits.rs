@@ -51,6 +51,10 @@ use crate::{Market, Services, State};
 /// The limits' route.
 pub const LIMITS_PATH: &str = "/api/v1/safety/limits";
 
+/// The name the day of every Live account together is kept under. No broker
+/// has it.
+const EVERY_LIVE_ACCOUNT: &str = "live:together";
+
 /// The name the Practice account's day and guard are kept under.
 pub const PRACTICE_ACCOUNT: &str = "practice:default";
 
@@ -74,6 +78,8 @@ pub struct Remembered {
     permission: Option<AiPermission>,
     /// How the AI permission was ended, while its record could not be removed.
     permission_to_end: Option<AiEnding>,
+    /// The Live accounts the person paused.
+    paused: BTreeSet<String>,
     /// The stops of groups of positions.
     pub(crate) groups: BTreeMap<i64, GroupStop>,
     /// Those whose last change could not be saved. It holds here.
@@ -103,6 +109,7 @@ impl Remembered {
             press: None,
             permission: None,
             permission_to_end: None,
+            paused: BTreeSet::new(),
             groups: BTreeMap::new(),
             groups_unsaved: BTreeSet::new(),
             exits: BTreeMap::new(),
@@ -167,6 +174,59 @@ impl Remembered {
             (StoredState::Missing, other) | (other, StoredState::Missing) => other,
         };
         (stored, own.1.or_else(|| self.unsaved(&ai, day)))
+    }
+
+    /// Whether the person paused `account`.
+    #[must_use]
+    pub fn is_paused(&self, account: &str) -> bool {
+        self.paused.contains(account)
+    }
+
+    /// The Live accounts the person paused.
+    #[must_use]
+    pub const fn paused(&self) -> &BTreeSet<String> {
+        &self.paused
+    }
+
+    /// Pauses `account` at `paused_ms`, or ends its pause; `false` when that
+    /// could not be saved, and a pause then holds until the app stops.
+    pub(crate) fn pause(&mut self, account: &str, paused_ms: Option<i64>) -> bool {
+        if paused_ms.is_some() {
+            self.paused.insert(account.to_owned());
+        }
+        let kept =
+            (self.db.as_ref()).is_some_and(|db| db.save_account_pause(account, paused_ms).is_ok());
+        if kept && paused_ms.is_none() {
+            self.paused.remove(account);
+        }
+        kept
+    }
+
+    /// Whether the Live accounts' loss `together` holds new Live orders
+    /// today. Once it has, it does until the next day.
+    pub(crate) fn lost_together(&mut self, together: Option<Decimal>, today: Date) -> bool {
+        let most = self.limits().loss_all_rupees;
+        if most.is_zero() {
+            return false;
+        }
+        let latched = self.unsaved(EVERY_LIVE_ACCOUNT, today).is_some()
+            || match self.day(EVERY_LIVE_ACCOUNT, today) {
+                StoredState::Present(day) => day.paused,
+                StoredState::Missing => false,
+                StoredState::Unavailable => true,
+            };
+        let reached = together.is_some_and(|pnl| pnl <= -most);
+        if reached && !latched {
+            self.keep_day(
+                EVERY_LIVE_ACCOUNT,
+                today,
+                Effect {
+                    freeze: Some(Decimal::ZERO),
+                    latch: Some(Latch::Pause),
+                },
+            );
+        }
+        latched || reached
     }
 
     /// Whether a day's loss, today's or an earlier one, is still closing
@@ -394,10 +454,12 @@ impl State {
                 },
                 db.group_stops()?,
                 db.position_exits()?,
+                db.account_pauses()?,
             );
             Ok((read, db))
         });
-        let Ok(((saved, guards, closing, press, permission, groups, exits), db)) = read else {
+        let Ok(((saved, guards, closing, press, permission, groups, exits, paused), db)) = read
+        else {
             return false;
         };
         let config = saved.limits.overtrading();
@@ -419,6 +481,7 @@ impl State {
         self.remembered.closing.extend(closing);
         self.remembered.groups.extend(groups);
         self.remembered.exits.extend(exits);
+        self.remembered.paused.extend(paused);
         self.remembered.db = Some(db);
         self.remembered.press = Some(press.clone());
         // Ended here before the file could be read, it stays ended.
@@ -752,6 +815,9 @@ pub fn label(name: &str) -> &'static str {
         "loss_pause_pct" => "The daily loss that pauses entries",
         "loss_close_pct" => "The daily loss that closes everything",
         "loss_close_rupees" => "The daily loss in rupees that closes everything",
+        "loss_all_rupees" => {
+            "The daily loss over all Live accounts together that holds new Live orders"
+        }
         "open_positions" => "Open positions",
         "margin_pct" => "Margin in use",
         "entry_wait_seconds" => "The wait between entries",
@@ -764,7 +830,7 @@ pub fn label(name: &str) -> &'static str {
 }
 
 /// The limits in force as the routes answer them.
-fn report(state: &mut State, now: IstDateTime) -> Response {
+pub(crate) fn report(state: &mut State, now: IstDateTime) -> Response {
     let loss = state.practice_loss(now, Trader::User);
     let opening = match &loss.stored {
         StoredState::Present(day) => day.opening_risk_capital,
@@ -792,6 +858,7 @@ fn report(state: &mut State, now: IstDateTime) -> Response {
                 "limits": remembered.limits().to_json(),
                 "changed_ms": remembered.saved.changed_ms,
                 "ranges": ranges,
+                "paused_accounts": remembered.paused,
                 "practice_day": {
                     "opening": opening.round_dp(2).to_string(),
                     "pnl": loss.pnl.round_dp(2).to_string(),

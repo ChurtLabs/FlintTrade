@@ -1468,7 +1468,7 @@ pub mod desk {
     pub const KILL_SWITCH_DETAIL: &str = "While it is on, the desk order gate refuses new orders.";
     /// What the kill switch does when the engine shares it.
     pub const KILL_SWITCH_SHARED: &str = "One switch for Practice and Live, kept by the engine \
-        through a restart. While it is on, new orders are refused; you can still close Practice \
+        through a restart. While it is on, new orders are refused; you can still close \
         positions.";
     /// What closing everything from the desk reaches.
     pub const KILL_CLOSE_REACH: &str = "In Practice, closing everything closes your Practice \
@@ -1570,7 +1570,7 @@ pub mod desk {
         and safety.";
     /// An order refused while the kill switch is on.
     pub const REFUSED_KILL_SWITCH: &str = "The kill switch is on, so new orders are \
-        refused. You can still close Practice positions. To turn it off, open Settings, Risk and safety.";
+        refused. You can still close positions. To turn it off, open Settings, Risk and safety.";
     /// An order refused after the breaker tripped.
     pub const REFUSED_BREAKER: &str = "The MTM breaker has tripped: the day's loss \
         reached the limit, so new orders are refused.";
@@ -2079,6 +2079,29 @@ pub mod settings {
         you place an order.";
     /// Risk: the engine refused the change without saying why.
     pub const LIMITS_REFUSED: &str = "The limits were not changed.";
+    /// Risk: the heading over the Live accounts that can be paused.
+    pub const PAUSE_ACCOUNTS: &str = "Pause a Live account";
+    /// Risk: under it.
+    pub const PAUSE_ACCOUNTS_DETAIL: &str = "A paused account takes no new Live orders, yours or \
+        AI's. You can still close positions and cancel orders there. Letting orders in again \
+        takes your PIN.";
+    /// Risk: the box for the PIN that ends a pause.
+    pub const RESUME_PIN: &str = "Your PIN, to let orders in again";
+    /// Risk: pauses an account.
+    pub const PAUSE_ACCOUNT: &str = "Pause new orders";
+    /// Risk: ends the pause.
+    pub const RESUME_ACCOUNT: &str = "Let orders in again";
+    /// Risk: after the name of a paused account.
+    pub const ACCOUNT_IS_PAUSED: &str = "Paused";
+    /// Risk: after the name of one that is not.
+    pub const ACCOUNT_TAKES_ORDERS: &str = "Takes new orders";
+    /// Risk: an account was paused.
+    pub const ACCOUNT_PAUSED: &str = "Paused. No new Live order goes to this account.";
+    /// Risk: a pause was ended.
+    pub const ACCOUNT_RESUMED: &str = "New Live orders can go to this account again.";
+    /// Risk: whether the pause changed is not known.
+    pub const PAUSE_NOT_KNOWN: &str = "The engine did not answer, so check here whether the \
+        account is paused.";
     /// Risk: the heading over AI's Live permission.
     pub const AI_LIVE: &str = "AI trading in Live";
     /// Risk: under it.
@@ -15199,6 +15222,10 @@ mod tests {
             s::ORDER_LIMITS_DETAIL,
             s::LIMITS_SAVED,
             s::LIMITS_NOT_KNOWN,
+            s::PAUSE_ACCOUNTS_DETAIL,
+            s::ACCOUNT_PAUSED,
+            s::ACCOUNT_RESUMED,
+            s::PAUSE_NOT_KNOWN,
             s::LIMITS_REFUSED,
             s::DAY_PAUSED,
             s::DAY_CLOSED,
@@ -15235,6 +15262,7 @@ mod tests {
             s::IN_THE_ENGINE,
             s::ACCOUNT_PASSWORD,
             s::CHANGE_PIN,
+            s::RESUME_PIN,
             s::AUTHENTICATOR,
             s::DELETE_ACCOUNT,
             s::DESK_LIMITS,
@@ -15242,6 +15270,11 @@ mod tests {
             s::BREAKER_LOSS,
             s::ORDER_LIMITS,
             s::LIMITS_PIN,
+            s::PAUSE_ACCOUNTS,
+            s::PAUSE_ACCOUNT,
+            s::RESUME_ACCOUNT,
+            s::ACCOUNT_IS_PAUSED,
+            s::ACCOUNT_TAKES_ORDERS,
             s::AI_LIVE,
             s::AI_CODEX,
             s::AI_STUDIO,

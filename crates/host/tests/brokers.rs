@@ -2488,7 +2488,9 @@ async fn the_daily_loss_limit_cancels_and_closes_the_account_once() {
     live.limit(2_000);
     // Down 1,950: inside the limit.
     losing(&live, 130);
+    assert_eq!(live.reads.together(), None, "not measured yet");
     assert!(round(&watch, &desk, 0).await.is_empty());
+    assert_eq!(live.reads.together(), Some((-1_950).into()));
     assert_eq!(live.sent(PLACE_PATH).len(), before);
 
     // Down 2,600. The waiting stop goes first, then the lot is bought back.

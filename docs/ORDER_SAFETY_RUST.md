@@ -396,12 +396,39 @@ is by default on Linux and macOS:
   computer's internet address with the one registered there; a different
   address warns and stops nothing. No lawyer has read the notice.
 
-  Before `LIVE_ORDERS_OPEN` may be true: the desk's screens for the two routes
-  that settle an order, for a bracket whose units are unprotected and for the
-  stops and targets the broker keeps; the
-  desk's own way into Live (the switch with the PIN and authenticator, and its
-  ticket, scalper and basket sending Live orders), which `LIVE_OPEN` in
-  `apps/desk/core` keeps shut too; and the owner's yes.
+  **Limits across accounts.** Each Live account has its own limits and its own
+  day. Two more hold what opens a position, in `new_order_hold`. A person can
+  pause one account (`engine::account_pauses`): it takes no new order until
+  they let them in again with the PIN, through a restart too. And
+  `loss_all_rupees`, off until it is set, is a day's loss over every Live
+  account together: once reached, no account takes a new order until the next
+  day. It adds up what the daily loss watch measured last, every 30 seconds,
+  so an account that could not be measured today is not in it, nor is one
+  whose money is not rupees. Neither closes anything, and an exit, a cancel
+  and a smaller order always go.
+
+  **A basket.** In Live the desk sends the legs bought first and looks at the
+  account's orders every 2 seconds, for up to 30, until each has filled. Only
+  then do the legs to sell go (`desk-core::basket::look_again`). A leg that
+  has not filled by then rests at the broker, and the legs to sell stay in the
+  basket. A share and its future at once stays in Practice, as a broker can
+  fill one and not the other.
+
+  The code this needs is built: the desk's Go Live window, its ticket,
+  scalper, ladder and basket, and its screens for orders to settle, brackets
+  without their stop and the stops a broker keeps. Before `LIVE_ORDERS_OPEN`
+  and the desk's own `LIVE_OPEN` may be true:
+
+  - each broker's orders tried once with a real account and real money: place,
+    change, cancel, exit, a stop that triggers, and everything its documents
+    leave open below;
+  - for commodity and currency orders, which are refused until then, one lot
+    placed and read back at each broker;
+  - the owner's yes.
+
+  Left out of the first Live version: one stop for a group of Live positions
+  (each position has its own, and the day's loss limit closes the account),
+  and Live orders with an API key.
 - **What TradeSmart's documents leave open.** Not tried with a real account:
   how a market order's price protection is counted, so none is sent; how
   long an order's tag may be; how the used part of a margin-funded holding

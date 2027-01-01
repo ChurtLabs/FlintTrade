@@ -940,6 +940,11 @@ pub trait LiveAccounts: Send + Sync {
     fn required_margin(&self, selector: &str, order: &OrderBody) -> Option<Decimal>;
     /// The open positions on `selector`.
     fn positions(&self, selector: &str) -> Option<Vec<LivePosition>>;
+    /// Today's profit or loss in rupees over every Live account, as each was
+    /// last measured today. `None` when none was.
+    fn together(&self) -> Option<Decimal> {
+        None
+    }
 }
 
 impl<T: LiveAccounts + ?Sized> LiveAccounts for Arc<T> {
@@ -961,6 +966,10 @@ impl<T: LiveAccounts + ?Sized> LiveAccounts for Arc<T> {
 
     fn positions(&self, selector: &str) -> Option<Vec<LivePosition>> {
         (**self).positions(selector)
+    }
+
+    fn together(&self) -> Option<Decimal> {
+        (**self).together()
     }
 }
 

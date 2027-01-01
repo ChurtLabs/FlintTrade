@@ -435,6 +435,8 @@ pub mod route {
     /// (`{"pin": ..., "limits": {...}}`), answered by the Rust order routes.
     /// Needs a session. An engine without those routes has no such path.
     pub const ORDER_LIMITS: &str = "/api/v1/safety/limits";
+    /// Pauses new orders on one Live account, or lets them in again.
+    pub const ACCOUNT_PAUSES: &str = "/api/v1/safety/account-pauses";
     /// The kill switch, one for Practice and Live: whether it is on (GET),
     /// pressed with POST (`{"action": "stop"}` or `"close"`) and turned off
     /// with DELETE (`{"pin": ...}`). The Rust order routes answer the read;
@@ -4483,6 +4485,9 @@ pub struct OrderLimitsPage {
     pub ranges: BTreeMap<String, LimitRange>,
     /// The Practice account's day against the two loss steps.
     pub practice_day: LossDay,
+    /// The Live accounts the person paused, as `broker:account`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paused_accounts: Vec<String>,
 }
 
 /// One limit's value, read exactly.

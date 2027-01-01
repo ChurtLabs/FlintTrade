@@ -73,6 +73,7 @@
 //! Prices, P&L and margins are exact [`Decimal`](flinttrade_core::Decimal)s,
 //! read from the JSON number's own text; a float never carries money.
 
+pub mod account_pauses;
 pub mod ai_permission;
 pub mod bracket;
 pub mod contracts;
@@ -481,6 +482,7 @@ impl Engine {
                 | mode_switch::LIVE_PATH
                 | kill::KILL_SWITCH_PATH
                 | order_limits::LIMITS_PATH
+                | account_pauses::PAUSES_PATH
                 | ai_permission::PERMISSION_PATH
         ) || path == orders::EXIT_ALL_PATH
             || strategies::route_of(path).is_some()
@@ -500,6 +502,9 @@ impl Engine {
         }
         if path == order_limits::LIMITS_PATH {
             return *method == Method::GET || *method == Method::PUT;
+        }
+        if path == account_pauses::PAUSES_PATH {
+            return *method == Method::PUT;
         }
         if path == ai_permission::PERMISSION_PATH {
             return matches!(*method, Method::GET | Method::PUT | Method::DELETE);
@@ -574,6 +579,14 @@ impl Engine {
                 }),
                 _ => not_allowed(),
             };
+        }
+        if path == account_pauses::PAUSES_PATH {
+            if *method != Method::PUT {
+                return not_allowed();
+            }
+            return account_pauses::change(services, request, || {
+                self.with_state(|state| account_pauses::save(state, services, request))
+            });
         }
         if path == ai_permission::PERMISSION_PATH {
             let with = |route: fn(&mut State, &Services, &Request) -> Response| {

@@ -119,6 +119,9 @@ mod press {
     pub const LIMIT: &str = "limit:";
     pub const LIMITS_PIN: &str = "limits-pin";
     pub const SAVE_LIMITS: &str = "save-limits";
+    pub const PAUSE: &str = "pause-account:";
+    pub const RESUME: &str = "resume-account:";
+    pub const RESUME_PIN: &str = "resume-pin";
     pub const AI: &str = "ai-live:";
     pub const AI_PIN: &str = "ai-live-pin";
     pub const AI_GIVE: &str = "ai-live-give";
@@ -1008,6 +1011,10 @@ impl SettingsView {
                     d.set_prefs(prefs, cx);
                 });
             }
+        } else if let Some(account) = id.strip_prefix(press::PAUSE) {
+            self.pause_account(account.to_owned(), true, cx);
+        } else if let Some(account) = id.strip_prefix(press::RESUME) {
+            self.pause_account(account.to_owned(), false, cx);
         } else if let Some(i) = id.strip_prefix(press::SOUND) {
             if let Some(&cue) = parse(i).and_then(|i| Cue::ALL.get(i))
                 && self.desk.read(cx).sounds_available()
@@ -1071,6 +1078,7 @@ impl ScreenPanel for SettingsView {
                     cx.notify();
                 }
                 press::LIMITS_PIN => self.limits_pin_typed(text, cx),
+                press::RESUME_PIN => self.resume_pin_typed(text, cx),
                 press::AI_PIN => self.ai_pin_typed(text, cx),
                 press::KILL_PIN => self.kill_pin_typed(text, cx),
                 id => {

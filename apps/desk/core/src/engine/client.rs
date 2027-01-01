@@ -1344,13 +1344,45 @@ impl Client {
             http::json_string(&mut body, value.as_bytes());
         }
         body.extend_from_slice(b"}}");
+        self.change_limits(session, route::ORDER_LIMITS, &body)
+    }
+
+    /// Pauses new Live orders on `account`, or with the account's `pin` lets
+    /// them in again. The PIN is not kept. Not an order.
+    pub fn pause_account(
+        &self,
+        session: &Session,
+        account: &str,
+        pin: Option<&[u8]>,
+    ) -> Result<LimitsChange, LinkError> {
+        let room = 6 * (account.len() + pin.map_or(0, <[u8]>::len)) + 48;
+        let mut body = Zeroizing::new(Vec::with_capacity(room));
+        body.extend_from_slice(b"{\"account\":");
+        http::json_string(&mut body, account.as_bytes());
+        match pin {
+            None => body.extend_from_slice(b",\"paused\":true}"),
+            Some(pin) => {
+                body.extend_from_slice(b",\"paused\":false,\"pin\":");
+                http::json_string(&mut body, pin);
+                body.push(b'}');
+            }
+        }
+        self.change_limits(session, route::ACCOUNT_PAUSES, &body)
+    }
+
+    fn change_limits(
+        &self,
+        session: &Session,
+        path: &str,
+        body: &[u8],
+    ) -> Result<LimitsChange, LinkError> {
         let answer = http::send(
             self.address,
             &Request {
                 method: Method::Put,
-                path: route::ORDER_LIMITS,
+                path,
                 bearer: Some(session.bearer.as_str()),
-                json: Some(&body),
+                json: Some(body),
                 content_type: None,
                 mode: None,
                 once: None,

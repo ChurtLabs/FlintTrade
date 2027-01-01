@@ -311,7 +311,8 @@ changes how or whether an order is sent.
   engine's limits: the daily-loss pause and hard stop, MTM stop-loss and
   target, opening risk capital, and the most open positions, margin in use,
   net delta and net vega. With an engine on the Rust order routes it instead
-  shows the order limits to change with the PIN, and the kill switch, which
+  shows the order limits to change with the PIN, each Live account to pause,
+  and the kill switch, which
   the PIN turns off here. AI's permission to trade in Live is given and ended
   here too, with a list of who was allowed, on which account and what ended it.
 - **Practice:** Practice capital, reset, export and import, and the price
