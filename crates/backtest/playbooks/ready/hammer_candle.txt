@@ -1,0 +1,19 @@
+# How it works: a small body with a long tail below it, on heavy trading,
+# while the price is below its average. It sells after some days or at the
+# candle's low.
+# When it loses: Most of the time: one candle says little about the next days,
+# and charges are paid on every guess.
+strategy("Hammer candle", candle="1d", holding="overnight")
+
+hold = setting(5, min=1, max=60, step=1, label="Days to hold")
+
+average = sma(close, 20)
+body = abs(close - open)
+tail = min(open, close) - low
+usual = sma(volume, 20)
+
+def on_candle():
+    if position == 0 and close < average and body > 0 and tail >= 2 * body and high - max(open, close) <= body and volume > usual:
+        buy(equity_percent=95, stop_price=low)
+    elif position > 0 and candles_in_trade >= hold:
+        close_position()

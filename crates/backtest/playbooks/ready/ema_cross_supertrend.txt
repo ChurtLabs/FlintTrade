@@ -1,0 +1,20 @@
+# How it works: a fast average crossing above a slow one while Supertrend
+# points up. The stop starts at the Supertrend line, and a close below the
+# line ends the trade.
+# When it loses: Crosses that come late, when the line is far below and the
+# stop is wide.
+strategy("EMA cross with Supertrend", candle="1d", holding="overnight")
+
+fast = setting(20, min=2, max=100, step=1, label="Fast average, in days")
+slow = setting(50, min=3, max=300, step=1, label="Slow average, in days")
+
+fast_average = ema(close, fast)
+slow_average = ema(close, slow)
+line = supertrend(10, 3)
+up = supertrend_up(10, 3)
+
+def on_candle():
+    if position == 0 and crosses_above(fast_average, slow_average) and up:
+        buy(equity_percent=95, stop_price=line)
+    elif position > 0 and not up:
+        close_position()

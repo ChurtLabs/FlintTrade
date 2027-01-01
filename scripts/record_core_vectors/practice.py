@@ -20,7 +20,9 @@ replay compares within a part in 10^12. Where float rounding changes a
 decision (a margin that is exactly the capital left), the step carries the
 register entry ``practice-exact-money`` and the exact answer under ``rust``.
 The settlement of an expired option in the money carries
-``practice-expiry-settlement``: the Rust charges the tax on it.
+``practice-expiry-settlement``: the Rust charges the tax on it. A stop-limit
+order that is set off inside its limit carries ``practice-stop-at-market``: the
+Rust fills it at the live price, the sandbox at the limit.
 
 The recorder only reads Python and may be run again at any time::
 
@@ -45,6 +47,7 @@ OUT = ROOT / "crates" / "core" / "tests" / "vectors" / "practice"
 IST = timezone(timedelta(hours=5, minutes=30))
 REGISTER = "practice-exact-money"
 EXPIRY_REGISTER = "practice-expiry-settlement"
+STOP_REGISTER = "practice-stop-at-market"
 # A Monday, mid-session, in IST.
 BASE = datetime(2026, 12, 21, 10, 0, tzinfo=IST)
 
@@ -603,6 +606,8 @@ def resting_orders() -> list[dict[str, Any]]:
                 tick(EQUITY, 794.0),
                 tick(EQUITY, 795.2),
             ],
+            rust={5: [2]},
+            register=STOP_REGISTER,
         ),
         record(
             "stop market orders fill at the live price",

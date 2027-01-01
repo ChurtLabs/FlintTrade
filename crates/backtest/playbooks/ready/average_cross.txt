@@ -1,0 +1,17 @@
+# How it works: two moving averages of the close. It buys when the faster one
+# is above the slower one and sells when it is below.
+# When it loses: Prices that move sideways: it buys after each small rise and
+# sells after each small fall, and pays charges every time.
+strategy("Average cross", candle="1d", holding="overnight")
+
+fast = setting(20, min=2, max=200, step=1, label="Fast average, in days")
+slow = setting(50, min=3, max=400, step=1, label="Slow average, in days")
+
+fast_average = sma(close, fast)
+slow_average = sma(close, slow)
+
+def on_candle():
+    if position == 0 and fast_average > slow_average:
+        buy(equity_percent=95)
+    elif position > 0 and fast_average < slow_average:
+        close_position()

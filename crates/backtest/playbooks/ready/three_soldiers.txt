@@ -1,0 +1,18 @@
+# How it works: three large rising candles in a row, each opening inside the
+# one before, from below the average. It sells after some days or at the first
+# one's low.
+# When it loses: Most of the time: one candle says little about the next days,
+# and charges are paid on every guess.
+strategy("Three soldiers", candle="1d", holding="overnight")
+
+hold = setting(5, min=1, max=60, step=1, label="Days to hold")
+
+average = sma(close, 20)
+body = close - open
+span = high - low
+
+def on_candle():
+    if position == 0 and body > 0.5 * span and body[1] > 0.5 * span[1] and body[2] > 0.5 * span[2] and open < close[1] and open > open[1] and open[1] < close[2] and open[1] > open[2] and close[2] < average[2]:
+        buy(equity_percent=95, stop_price=low[2])
+    elif position > 0 and candles_in_trade >= hold:
+        close_position()

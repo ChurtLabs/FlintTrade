@@ -1,0 +1,23 @@
+# How it works: yesterday's high, low and close, from which traders work out
+# levels. It buys a bounce from the first support and sells short a turn at
+# the first resistance, towards the middle level.
+# When it loses: Days that go straight through the levels.
+strategy("Pivot return", candle="5m", holding="intraday")
+
+stop_part = setting(1.0, min=0.25, max=3, step=0.25, label="Stop, in parts of the way to the middle")
+
+day_high = larger("1d", high, previous=True)
+day_low = larger("1d", low, previous=True)
+day_close = larger("1d", close, previous=True)
+middle = (day_high + day_low + day_close) / 3
+support = 2 * middle - day_high
+resistance = 2 * middle - day_low
+
+exits(square_off="15:15", last_entry="14:00", entries_per_day=1)
+
+def on_candle():
+    if position == 0 and time >= "09:20":
+        if low <= support and close > support and close < middle:
+            buy(equity_percent=95, stop=stop_part * (middle - close), target_price=middle)
+        elif high >= resistance and close < resistance and close > middle:
+            sell(equity_percent=95, stop=stop_part * (close - middle), target_price=middle)

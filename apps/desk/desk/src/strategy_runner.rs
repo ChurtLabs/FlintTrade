@@ -128,9 +128,7 @@ pub fn offered(desk: &Entity<Desk>, cx: &App) -> Vec<Traded> {
         .into_iter()
         .chain(bus.charted.all())
         .collect();
-    let futures = INDICES
-        .into_iter()
-        .map(|underlying| Instrument::Future { underlying });
+    let futures = INDICES.into_iter().map(Instrument::future);
     let market = desk.market.read(cx);
     market
         .live

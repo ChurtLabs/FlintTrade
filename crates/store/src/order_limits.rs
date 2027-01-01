@@ -25,10 +25,11 @@
 //!   closing is ([`GroupStop`]).
 //! - `position_exits`: each stop, target and time at which one position, or a
 //!   part of it, closes ([`PositionExit`]).
+//! - `account_pauses`: each Live account the person paused, and since when.
 //!
 //! Anything unreadable is an error, never a default: the caller then refuses
 //! new entries. Times come from the caller. Rust owns the schema from the
-//! start (`user_version` 5), and a commit waits for the disk.
+//! start (`user_version` 6), and a commit waits for the disk.
 
 use std::fs;
 use std::io;
@@ -52,7 +53,7 @@ use crate::sqlite::{self, Durability, OpenOptions};
 pub const DB_NAME: &str = "order_limits.sqlite";
 
 /// The schema version this store writes.
-pub const USER_VERSION: i64 = 5;
+pub const USER_VERSION: i64 = 6;
 
 /// How long a statement waits for another process's lock. An order or a tick
 /// waits with it, so it is short.
@@ -113,6 +114,10 @@ CREATE TABLE IF NOT EXISTS group_stops (
 CREATE TABLE IF NOT EXISTS position_exits (
     id     INTEGER PRIMARY KEY AUTOINCREMENT,
     record TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS account_pauses (
+    account   TEXT PRIMARY KEY,
+    paused_ms INTEGER NOT NULL
 );
 ";
 
@@ -793,6 +798,38 @@ impl OrderLimitsDb {
              ON CONFLICT (account) DO UPDATE SET record = excluded.record",
             [account, &record],
         )?;
+        Ok(())
+    }
+
+    /// The Live accounts the person paused.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails.
+    pub fn account_pauses(&self) -> Result<Vec<String>> {
+        let mut query = self
+            .connection
+            .prepare("SELECT account FROM account_pauses ORDER BY account")?;
+        let rows = query.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Pauses `account` at `paused_ms`, or ends its pause.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails.
+    pub fn save_account_pause(&self, account: &str, paused_ms: Option<i64>) -> Result<()> {
+        match paused_ms {
+            Some(at) => self.connection.execute(
+                "INSERT INTO account_pauses (account, paused_ms) VALUES (?, ?)
+                 ON CONFLICT (account) DO NOTHING",
+                rusqlite::params![account, at],
+            )?,
+            None => self
+                .connection
+                .execute("DELETE FROM account_pauses WHERE account = ?", [account])?,
+        };
         Ok(())
     }
 

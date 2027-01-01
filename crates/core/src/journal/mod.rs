@@ -15,7 +15,8 @@
 //! - [`analytics`]: order execution analytics (fill rate, slippage, speed);
 //! - [`tracker`] and [`logger`]: the P&L tracker and the trade logger's sums;
 //! - [`review`]: the trade review over recorded fills (win rate, profit
-//!   factor, streaks, the calendar's days), as the desk's Journal shows it.
+//!   factor, streaks, the calendar's days), as the desk's Journal shows it;
+//! - [`forward`]: a strategy's own Practice fills as trades, with its score.
 //!
 //! Records that come from Python callers (tradebook rows, orders, trades,
 //! positions) cross as tagged JSON (see [`crate::brokers::reads`]), so a
@@ -32,6 +33,7 @@
 pub mod analytics;
 pub mod csv;
 pub mod entry;
+pub mod forward;
 pub mod import;
 pub mod isotime;
 pub mod logger;

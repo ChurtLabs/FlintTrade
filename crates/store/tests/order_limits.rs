@@ -222,6 +222,20 @@ fn a_file_from_before_position_exits_opens() {
 }
 
 #[test]
+fn a_paused_account_stays_paused_until_it_is_let_in_again() {
+    let (_dir, path) = file();
+    let db = OrderLimitsDb::open(&path).expect("open");
+    db.save_account_pause("upstox:B", Some(5)).expect("paused");
+    db.save_account_pause("dhan:A", Some(6)).expect("paused");
+    db.save_account_pause("upstox:B", Some(7)).expect("again");
+    drop(db);
+    let db = OrderLimitsDb::open(&path).expect("open");
+    assert_eq!(db.account_pauses().expect("read"), ["dhan:A", "upstox:B"]);
+    db.save_account_pause("dhan:A", None).expect("let in");
+    assert_eq!(db.account_pauses().expect("read"), ["upstox:B"]);
+}
+
+#[test]
 fn a_newer_file_is_refused() {
     let (_dir, path) = file();
     let db = OrderLimitsDb::open(&path).expect("open");

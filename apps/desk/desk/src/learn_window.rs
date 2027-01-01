@@ -1,11 +1,14 @@
 //! The Learn window: the lessons, by what a person trades, with which ones
 //! are read, and the trading words with a search box.
 //!
-//! Everything shown is built into the app
-//! ([`flinttrade_desk_core::learn_view`]), so the window needs no engine and
-//! no internet. The only things that leave it are a press on a source, which
+//! The lessons and words are built into the app
+//! ([`flinttrade_desk_core::learn_view`]), so they need no engine and no
+//! internet. The only things that leave them are a press on a source, which
 //! opens that page in the person's browser, and the lessons marked as read,
-//! which are kept with the desk's settings.
+//! which are kept with the desk's settings. Your documents ([`documents`])
+//! go through the engine on this computer.
+
+mod documents;
 
 use std::collections::BTreeSet;
 
@@ -19,9 +22,10 @@ use flinttrade_screens::tracking::{
     prose,
 };
 use flinttrade_view::evaluation::day_words;
-use flinttrade_view::words::learn as w;
+use flinttrade_view::words::{helper as helper_words, learn as w};
 use gpui_kit::*;
 
+use self::documents::Documents;
 use crate::{
     app::Desk,
     page::{Builder, button, column, note},
@@ -33,6 +37,7 @@ use crate::{
 mod press {
     pub const ALL: &str = "lessons";
     pub const WORDS: &str = "words";
+    pub const DOCUMENTS: &str = "documents";
     pub const KIND: &str = "kind:";
     pub const LESSON: &str = "lesson:";
     pub const SOURCE: &str = "source:";
@@ -49,11 +54,18 @@ struct Place {
     kind: Option<TraderKind>,
     /// The trading words instead of lessons.
     words: bool,
+    /// The person's documents instead.
+    documents: bool,
     /// The lesson open, from that list.
     lesson: Option<&'static str>,
 }
 
 impl Place {
+    /// Whether lessons are shown.
+    const fn lessons(self) -> bool {
+        !self.words && !self.documents
+    }
+
     fn menu(self) -> Vec<MenuGroup> {
         let item = |id: String, label: &str, chosen: bool| MenuItem {
             id,
@@ -67,9 +79,14 @@ impl Place {
                     item(
                         press::ALL.to_owned(),
                         w::ALL_LESSONS,
-                        !self.words && self.kind.is_none(),
+                        self.lessons() && self.kind.is_none(),
                     ),
                     item(press::WORDS.to_owned(), w::WORDS, self.words),
+                    item(
+                        press::DOCUMENTS.to_owned(),
+                        helper_words::DOCUMENTS,
+                        self.documents,
+                    ),
                 ],
             },
             MenuGroup {
@@ -80,7 +97,7 @@ impl Place {
                         item(
                             format!("{}{}", press::KIND, kind.code()),
                             kind_name(kind),
-                            !self.words && self.kind == Some(kind),
+                            self.lessons() && self.kind == Some(kind),
                         )
                     })
                     .collect(),
@@ -305,6 +322,7 @@ pub struct LearnView {
     focus: FocusHandle,
     place: Place,
     find: String,
+    documents: Entity<Documents>,
     /// Its NSH surface, made on the first draw.
     mount: Option<Mount>,
     _subs: Vec<Subscription>,
@@ -314,7 +332,9 @@ impl LearnView {
     /// The window on the running desk.
     pub fn new(desk: Entity<Desk>, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let appearance = desk.read(cx).appearance.clone();
+        let documents = cx.new(|cx| Documents::new(desk.clone(), cx));
         let subs = vec![
+            cx.observe(&documents, |_, _, cx| cx.notify()),
             cx.observe(&desk, |_, _, cx| cx.notify()),
             cx.observe(&appearance, |_, _, cx| cx.notify()),
         ];
@@ -325,6 +345,7 @@ impl LearnView {
             focus,
             place: Place::default(),
             find: String::new(),
+            documents,
             mount: None,
             _subs: subs
                 .into_iter()
@@ -348,6 +369,9 @@ impl LearnView {
     }
 
     fn press(&mut self, id: &str, cx: &mut Context<'_, Self>) {
+        if self.documents.update(cx, |d, cx| d.press(id, cx)) {
+            return;
+        }
         match id {
             press::ALL => self.place = Place::default(),
             press::WORDS => {
@@ -355,6 +379,13 @@ impl LearnView {
                     words: true,
                     ..Place::default()
                 };
+            }
+            press::DOCUMENTS => {
+                self.place = Place {
+                    documents: true,
+                    ..Place::default()
+                };
+                self.documents.update(cx, Documents::show);
             }
             press::BACK => self.place.lesson = None,
             press::READ => {
@@ -388,6 +419,12 @@ impl LearnView {
 
 impl ScreenPanel for LearnView {
     fn screen(&self, cx: &App) -> Screen {
+        if self.place.documents {
+            let mut b = Builder::window();
+            b.menu(self.place.menu());
+            self.documents.read(cx).page(&mut b, cx);
+            return Screen::Page(Box::new(b.finish()));
+        }
         let read = &self.desk.read(cx).prefs.lessons_read;
         Screen::Page(Box::new(self.place.page(&self.find, read)))
     }
@@ -397,6 +434,9 @@ impl ScreenPanel for LearnView {
             Action::Field { id, text } if id == press::FIND => {
                 self.find = text;
                 cx.notify();
+            }
+            Action::Field { id, text } => {
+                self.documents.update(cx, |d, _| d.typed(&id, text));
             }
             Action::Press { id } => self.press(&id, cx),
             _ => {}
@@ -480,8 +520,8 @@ mod tests {
         for (i, lesson) in list.iter().enumerate() {
             let place = Place {
                 kind: Some(kind),
-                words: false,
                 lesson: Some(lesson.id),
+                ..Place::default()
             };
             let page = place.page("", &BTreeSet::new());
             assert_eq!(page.place, lesson.id);
@@ -519,6 +559,10 @@ mod tests {
             Place::default(),
             Place {
                 words: true,
+                ..Place::default()
+            },
+            Place {
+                documents: true,
                 ..Place::default()
             },
             Place {

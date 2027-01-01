@@ -37,7 +37,7 @@ use flinttrade_feed::subscribe::key_for;
 use flinttrade_store::broker_trades::{AccountDay as TradedDay, BrokerFill, Opening};
 use time::format_description::well_known::Rfc3339;
 use time::macros::{format_description, offset};
-use time::{OffsetDateTime, PrimitiveDateTime};
+use time::{Date, OffsetDateTime, PrimitiveDateTime};
 use tokio::runtime::Handle;
 
 use super::Accounts;
@@ -98,6 +98,9 @@ pub struct LiveReads {
     runtime: Handle,
     closes: Option<Arc<PreviousCloses>>,
     kept: Mutex<HashMap<AccountRef, Kept>>,
+    /// Each rupee account's profit or loss as last measured, and on which
+    /// day.
+    measured: Mutex<BTreeMap<String, (Date, Decimal)>>,
 }
 
 impl fmt::Debug for LiveReads {
@@ -266,6 +269,7 @@ impl LiveReads {
             runtime,
             closes: None,
             kept: Mutex::default(),
+            measured: Mutex::default(),
         }
     }
 
@@ -749,12 +753,19 @@ impl LiveReads {
         let rupees = |currency: &Option<String>| money(currency.as_ref()) == RUPEES;
         let mut traded = added.nets.clone();
         traded.retain(|net| !matches!(net.product, Product::Cnc | Product::Mtf));
+        let in_rupees =
+            rupees(&funds.currency) && books.positions.iter().all(|row| rupees(&row.currency));
+        if in_rupees {
+            self.measured
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(selector.to_owned(), (self.clock.now().date(), pnl));
+        }
         Some(AccountDay {
             pnl,
             traded: today::profit(&traded, &prices).ok()?,
             opening: opening(desk.at, funds, Some(pnl)),
-            rupees: rupees(&funds.currency)
-                && books.positions.iter().all(|row| rupees(&row.currency)),
+            rupees: in_rupees,
             held: Self::held(&desk.names, &added, self.clock.now())
                 .into_iter()
                 .map(|held| (held.exchange, held.symbol))
@@ -969,6 +980,17 @@ impl LiveReads {
 }
 
 impl LiveAccounts for LiveReads {
+    fn together(&self) -> Option<Decimal> {
+        let today = self.clock.now().date();
+        self.measured
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter(|(day, _)| *day == today)
+            .map(|(_, pnl)| *pnl)
+            .reduce(|sum, pnl| sum.saturating_add(pnl))
+    }
+
     fn safety_inputs(&self, selector: &str, order: &OrderBody) -> Result<LiveInputs, Unread> {
         let now = self.clock.now();
         let calendar = self

@@ -330,7 +330,10 @@ impl Form {
             .clock
             .and_then(|clock| Some((clock.gap.as_deref()?, clock.holds)))
         {
-            b.warning("clock", w::clock_wrong(gap, holds));
+            b.warning(
+                "clock",
+                format!("{}. {}", w::CLOCK, w::clock_wrong(gap, holds)),
+            );
         }
         if self.confirmed {
             b.small("confirmed", w::CONFIRMED, PageTone::Good);
@@ -757,6 +760,11 @@ mod tests {
     #[::core::prelude::v1::test]
     fn the_first_time_the_risk_notice_comes_before_the_pin() {
         let accounts = [account("a")];
+        let clock = ClockSection {
+            status: "ok".to_owned(),
+            gap: Some("8 hours behind".to_owned()),
+            holds: true,
+        };
         let draw = |form: &Form| {
             let mut b = Builder::window();
             form.draw(
@@ -767,7 +775,7 @@ mod tests {
                     chosen: Some(&accounts[0].id),
                     busy: false,
                     accepted: false,
-                    clock: None,
+                    clock: Some(&clock),
                     address: Some(AddressState::Different),
                 },
             );
@@ -795,7 +803,12 @@ mod tests {
         // A different address and an untried broker warn, and stop nothing.
         assert_eq!(can_press(&page, press::GO, w::GO_LIVE), Some(true));
         let text = format!("{page:?}");
-        for line in [w::ADDRESS_DIFFERENT, w::NOT_TRIED, w::PIN_ACCEPTS] {
+        for line in [
+            w::ADDRESS_DIFFERENT,
+            w::NOT_TRIED,
+            w::PIN_ACCEPTS,
+            "This computer's clock is wrong. It is 8 hours behind.",
+        ] {
             assert!(text.contains(line), "{line}");
         }
         assert_eq!(form.accepts(false), Some(false));

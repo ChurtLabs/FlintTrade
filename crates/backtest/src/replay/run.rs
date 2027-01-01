@@ -45,7 +45,7 @@ pub(super) trait Desk {
     fn finish(&mut self, at: IstDateTime);
 }
 
-fn check(
+pub(super) fn check(
     setup: &Setup,
     candles: &[Candle],
 ) -> Result<Option<(ChargeExchange, Segment)>, PlayError> {

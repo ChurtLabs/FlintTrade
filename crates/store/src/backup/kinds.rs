@@ -200,6 +200,7 @@ mod tests {
             "broker_trades.sqlite",
             "strategies.db",
             "backtest_tries.db",
+            "strategy_record.db",
             "journal_screenshots/a.png",
             "strategies/token_bucket.py",
             "action_center.duckdb",

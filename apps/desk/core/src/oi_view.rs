@@ -868,6 +868,7 @@ mod tests {
                     lot_size: 65,
                     price_step: None,
                 },
+                later_futures: Vec::new(),
                 options: PriceOptions {
                     expiry,
                     lot_size: 65,

@@ -45,6 +45,7 @@
 //! ```
 
 pub mod errors;
+pub mod library;
 pub mod metrics;
 pub mod money;
 pub mod monte_carlo;

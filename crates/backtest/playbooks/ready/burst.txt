@@ -1,0 +1,23 @@
+# How it works: several candles in a row that go the same way. It follows them
+# for a few candles.
+# When it loses: Nearly always inside a day: after a run the next candles are
+# close to chance, and it trades often.
+strategy("Burst", candle="5m", holding="intraday")
+
+run = setting(4, min=2, max=10, step=1, label="Candles in a row")
+hold = setting(6, min=1, max=40, step=1, label="Candles to hold")
+
+rises = candles_since(close <= close[1])
+falls = candles_since(close >= close[1])
+usual = atr(14)
+
+exits(square_off="15:15", last_entry="14:30", entries_per_day=3)
+
+def on_candle():
+    if position == 0 and time >= "09:45":
+        if rises >= run:
+            buy(equity_percent=95, stop=3 * usual)
+        elif falls >= run:
+            sell(equity_percent=95, stop=3 * usual)
+    elif candles_in_trade >= hold:
+        close_position()

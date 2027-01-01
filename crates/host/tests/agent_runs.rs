@@ -34,6 +34,10 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::watch;
 
 const SHARE: (&str, &str) = ("NSE", "ITC");
+/// The options nearest to an index at 105, of the expiry after the 22nd's.
+const CALL: (&str, &str) = ("NFO", "NIFTY22DEC26100CE");
+const PUT: (&str, &str) = ("NFO", "NIFTY22DEC26100PE");
+const LOT: i64 = 65;
 
 /// The time, moved by hand.
 #[derive(Clone)]
@@ -88,12 +92,21 @@ impl Market for Open {
 struct Listing;
 
 impl ContractListings for Listing {
-    fn terms(&self, _: &str, _: &str, _: IstDateTime) -> Option<ContractTerms> {
-        None
+    fn terms(&self, exchange: &str, _: &str, _: IstDateTime) -> Option<ContractTerms> {
+        (exchange == "NFO").then(|| ContractTerms {
+            lot_size: LOT.unsigned_abs(),
+            freeze: Some(1_800),
+        })
     }
 
     fn key(&self, exchange: &str, symbol: &str, _: IstDateTime) -> Option<String> {
-        ((exchange, symbol) == SHARE).then(|| "NSE_EQ|INE154A01025".to_owned())
+        let key = match (exchange, symbol) {
+            SHARE => "NSE_EQ|INE154A01025",
+            CALL => "NSE_FO|1001",
+            PUT => "NSE_FO|1000",
+            _ => return None,
+        };
+        Some(key.to_owned())
     }
 }
 
@@ -103,7 +116,10 @@ struct Feed(Arc<Mutex<bool>>);
 impl TickFeed for Feed {
     fn subscribe(&self, _: &str, _: &str, instrument: Option<&str>) -> bool {
         assert!(
-            matches!(instrument, Some("NSE:INE154A01025")),
+            matches!(
+                instrument,
+                Some("NSE:INE154A01025" | "NFO:1001" | "NFO:1000")
+            ),
             "{instrument:?}"
         );
         *self.0.lock().expect("feed")
@@ -163,12 +179,24 @@ async fn upstox(rows: Rows) -> SocketAddr {
     addr
 }
 
-/// The day's file, with one share.
+/// The day's file, with one share and two options on NIFTY.
 fn listed() -> ListedBook {
-    let file = json!([{
-        "segment": "NSE_EQ", "isin": "INE154A01025", "name": "ITC LTD", "trading_symbol": "ITC",
-        "instrument_key": "NSE_EQ|INE154A01025",
-    }]);
+    let option = |kind: &str, key: &str| {
+        json!({
+            "segment": "NSE_FO", "instrument_type": kind, "underlying_symbol": "NIFTY",
+            "underlying_key": "NSE_INDEX|Nifty 50", "strike_price": 100, "lot_size": LOT,
+            "tick_size": 5, "instrument_key": key,
+            "expiry": IstDateTime::new(date!(2026 - 12 - 22), time!(23:59:59)).unix_millis(),
+        })
+    };
+    let file = json!([
+        {
+            "segment": "NSE_EQ", "isin": "INE154A01025", "name": "ITC LTD",
+            "trading_symbol": "ITC", "instrument_key": "NSE_EQ|INE154A01025",
+        },
+        option("CE", "NSE_FO|1001"),
+        option("PE", "NSE_FO|1000"),
+    ]);
     let file = Listed::from_upstox(file.to_string().as_bytes()).expect("file");
     let book = ListedBook::default();
     book.load(Exchange::Nse, at(0, 0).date(), file);
@@ -195,7 +223,14 @@ impl ChatHost for Chat {
         self.asked.lock().expect("chat").push(asked.clone());
         let says = self.says.lock().expect("chat");
         let (action, reason) = says.ok_or(Unanswered::NoAnswer)?;
-        Ok(json!({"ITC": {"action": action, "reason": reason}}).to_string())
+        // The one the question is about; the other is passed over.
+        let said = json!({"action": action, "reason": reason});
+        let name = if action == "RISE" || action == "FALL" {
+            "NIFTY"
+        } else {
+            "ITC"
+        };
+        Ok(json!({name: said}).to_string())
     }
 }
 
@@ -283,6 +318,24 @@ impl Rig {
     fn later(&self, minute: u16, second: u8, price: i64) {
         self.now.set(minute, second);
         self.tick(price);
+    }
+
+    fn option_ticks(&self, (exchange, symbol): (&str, &str), price: i64) {
+        let price = Decimal::from(price);
+        let _ = self.engine.on_tick(exchange, symbol, price, self.now.get());
+    }
+
+    /// Starts it on NIFTY's options, whose call is at 200 and put at 150.
+    async fn start_options(&self, more: &Value) {
+        self.option_ticks(CALL, 200);
+        self.option_ticks(PUT, 150);
+        let mut body = json!({
+            "trades": "index_options", "symbols": ["NIFTY"], "max_position_size": 1,
+            "stop_loss_pct": 20.0, "take_profit_pct": 40.0,
+        });
+        let into = body.as_object_mut().expect("object");
+        into.extend(more.as_object().expect("object").clone());
+        self.start(&body).await;
     }
 
     fn says(&self, action: &'static str, reason: &'static str) {
@@ -669,4 +722,109 @@ async fn a_share_without_a_price_is_named_and_not_asked_about() {
     let lacked = rig.recorded("data_unavailable").await;
     assert_eq!(lacked, [json!({"symbol": "ITC", "lacks": "price"})]);
     assert!(rig.chat.asked.lock().expect("chat").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn expecting_a_fall_it_buys_one_lot_of_a_put() {
+    let workspace = signed_in_workspace();
+    let rig = host(workspace.path()).await;
+    rig.says("FALL", "It closed under its average.");
+    rig.start_options(&json!({})).await;
+    let state = rig
+        .until("bought", |s| s.position_details.contains_key(PUT.1))
+        .await;
+    let held = &state.position_details[PUT.1];
+    assert_eq!((held.action.as_str(), held.quantity), ("BUY", LOT));
+    assert_eq!(rig.held(), LOT);
+    assert_eq!(state.trade_counts["NIFTY"], 1);
+    let sent = rig.recorded("dispatch_result").await;
+    assert_eq!(sent[0]["view"], "FALL");
+    assert_eq!(sent[0]["index"], "NIFTY");
+    let question = rig.chat.asked.lock().expect("chat")[0].messages[1]
+        .content
+        .clone();
+    assert!(question.contains("NIFTY: last price 105"), "{question}");
+    let note = rig.asked.lock().expect("model")[0].clone();
+    assert!(
+        format!("{note:?}").contains("expects NIFTY to fall"),
+        "{note:?}"
+    );
+
+    // The put's own price is what its stop and target follow.
+    rig.now.set(21, 30);
+    rig.option_ticks(PUT, 215);
+    rig.until("sold at its target", |s| s.position_details.is_empty())
+        .await;
+    assert_eq!(rig.held(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_opposite_view_sells_the_option_and_buys_no_other_at_once() {
+    let workspace = signed_in_workspace();
+    let rig = host(workspace.path()).await;
+    rig.says("RISE", "Five rising minutes.");
+    rig.start_options(&json!({"max_trades_per_symbol": 1}))
+        .await;
+    rig.until("bought", |s| s.position_details.contains_key(CALL.1))
+        .await;
+    rig.says("FALL", "It turned.");
+    rig.now.set(22, 1);
+    rig.option_ticks(CALL, 205);
+    rig.option_ticks(PUT, 145);
+    rig.until("sold", |s| s.position_details.is_empty()).await;
+    rig.now.set(22, 30);
+    rig.a_while().await;
+    assert_eq!((rig.held(), rig.orders()), (0, 2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lot_whose_stop_would_pass_the_days_loss_is_not_bought() {
+    let workspace = signed_in_workspace();
+    let rig = host(workspace.path()).await;
+    rig.says("RISE", "Five rising minutes.");
+    // At its stop a lot loses 200 x 20% x 65.
+    rig.start_options(&json!({"daily_stop_loss": -2_599.0}))
+        .await;
+    rig.until("looked", |s| s.cycle_count > 0).await;
+    let looks = rig.recorded("cycle_finished").await;
+    let order = &looks[0]["actions"]["NIFTY"]["order"];
+    assert_eq!(order["status"], "blocked", "{order}");
+    let why = order["reason"].as_str().expect("why");
+    assert!(
+        why.contains("would lose ₹2600, more than the ₹2599 left"),
+        "{why}"
+    );
+    assert_eq!(rig.orders(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_index_whose_candles_stopped_is_not_asked_about() {
+    let workspace = signed_in_workspace();
+    let rig = host(workspace.path()).await;
+    rig.now.set(40, 0);
+    rig.says("RISE", "Five rising minutes.");
+    rig.start_options(&json!({})).await;
+    rig.until("running", |s| s.status == "running").await;
+    let mut lacked = Vec::new();
+    for _ in 0..20 {
+        lacked = rig.recorded("data_unavailable").await;
+        if !lacked.is_empty() {
+            break;
+        }
+        rig.a_while().await;
+    }
+    let wants = json!({"symbol": "NIFTY", "lacks": "candles"});
+    assert_eq!(lacked.first(), Some(&wants), "{:#?}", rig.events().await);
+    assert!(rig.chat.asked.lock().expect("chat").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_the_days_options_it_does_not_start() {
+    let workspace = signed_in_workspace();
+    let rig = host(workspace.path()).await;
+    let plan = json!({"trades": "index_options", "symbols": ["SENSEX"], "max_position_size": 1});
+    let (status, answer) = rig.start_with(&plan).await;
+    assert_eq!(status, 409, "{answer}");
+    let why = answer["message"].as_str().expect("why");
+    assert!(why.contains("SENSEX options has not come"), "{why}");
 }

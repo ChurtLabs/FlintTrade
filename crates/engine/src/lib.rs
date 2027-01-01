@@ -29,6 +29,8 @@
 //!   (row 28). In Practice the engine holds them itself.
 //! - [`position_exits`]: the stop, target and time at which one Practice
 //!   position, or a part of it, closes by itself.
+//! - `roll`: a Practice future or option closed and opened again at a later
+//!   expiry, both orders or neither.
 //! - [`group_stops`]: one stop for a group of Practice positions.
 //! - [`kept`]: a stop, a target or both, left at the broker for days, for a
 //!   position that is open; what is kept, and cancelling one.
@@ -71,6 +73,7 @@
 //! Prices, P&L and margins are exact [`Decimal`](flinttrade_core::Decimal)s,
 //! read from the JSON number's own text; a float never carries money.
 
+pub mod account_pauses;
 pub mod ai_permission;
 pub mod bracket;
 pub mod contracts;
@@ -98,6 +101,7 @@ pub mod pin;
 pub mod position_exits;
 pub mod practice;
 pub mod risk_notice;
+mod roll;
 pub mod session;
 pub mod settlement;
 pub mod signin;
@@ -478,6 +482,7 @@ impl Engine {
                 | mode_switch::LIVE_PATH
                 | kill::KILL_SWITCH_PATH
                 | order_limits::LIMITS_PATH
+                | account_pauses::PAUSES_PATH
                 | ai_permission::PERMISSION_PATH
         ) || path == orders::EXIT_ALL_PATH
             || strategies::route_of(path).is_some()
@@ -497,6 +502,9 @@ impl Engine {
         }
         if path == order_limits::LIMITS_PATH {
             return *method == Method::GET || *method == Method::PUT;
+        }
+        if path == account_pauses::PAUSES_PATH {
+            return *method == Method::PUT;
         }
         if path == ai_permission::PERMISSION_PATH {
             return matches!(*method, Method::GET | Method::PUT | Method::DELETE);
@@ -528,7 +536,7 @@ impl Engine {
         match rest {
             "place" | "pair" | "modify" | "cancel" | "cancel-all" | "unclear" | "settle"
             | "bracket" | "brackets" | "kept-exit" | "kept-exits" | "kept-exit-cancel"
-            | "loss-exit" | "smart-route" | "options-strategy" => true,
+            | "loss-exit" | "roll" | "roll-expiries" | "smart-route" | "options-strategy" => true,
             _ => rest.split_once('/').is_some_and(|(broker, action)| {
                 !broker.is_empty()
                     && broker
@@ -571,6 +579,14 @@ impl Engine {
                 }),
                 _ => not_allowed(),
             };
+        }
+        if path == account_pauses::PAUSES_PATH {
+            if *method != Method::PUT {
+                return not_allowed();
+            }
+            return account_pauses::change(services, request, || {
+                self.with_state(|state| account_pauses::save(state, services, request))
+            });
         }
         if path == ai_permission::PERMISSION_PATH {
             let with = |route: fn(&mut State, &Services, &Request) -> Response| {

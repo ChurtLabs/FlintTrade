@@ -1,0 +1,18 @@
+# How it works: a short dip in a long rise. It buys when a fast strength index
+# is very low while the price is above its long average, and sells when the
+# index recovers.
+# When it loses: The start of a long fall, when the last dip does not come
+# back.
+strategy("RSI dip", candle="1d", holding="overnight")
+
+days = setting(3, min=2, max=14, step=1, label="Days measured")
+low_mark = setting(20, min=2, max=40, step=2, label="Buy below")
+
+strength = rsi(close, days)
+average = sma(close, 200)
+
+def on_candle():
+    if position == 0 and close > average and strength < low_mark:
+        buy(equity_percent=95)
+    elif position > 0 and strength > 60 or candles_in_trade >= 10:
+        close_position()

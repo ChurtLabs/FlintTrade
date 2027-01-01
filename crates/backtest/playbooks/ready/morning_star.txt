@@ -1,0 +1,19 @@
+# How it works: three candles: a large fall, a small one below it, and a large
+# rise past the middle of the first. It sells after some days or at the lowest
+# of the three.
+# When it loses: Most of the time: one candle says little about the next days,
+# and charges are paid on every guess.
+strategy("Morning star", candle="1d", holding="overnight")
+
+hold = setting(5, min=1, max=60, step=1, label="Days to hold")
+
+average = sma(close, 20)
+body = abs(close - open)
+span = high - low
+bottom = lowest(low, 3)
+
+def on_candle():
+    if position == 0 and close[2] < open[2] and body[2] > 0.5 * span[2] and body[1] < 0.3 * body[2] and max(open[1], close[1]) < (open[2] + close[2]) / 2 and close > open and close > (open[2] + close[2]) / 2:
+        buy(equity_percent=95, stop_price=bottom)
+    elif position > 0 and candles_in_trade >= hold:
+        close_position()

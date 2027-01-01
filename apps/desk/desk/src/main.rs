@@ -40,6 +40,7 @@ mod first_run_window;
 mod fonts;
 mod go_live_window;
 mod gpu;
+mod helper_ask;
 mod hotkeys;
 mod instrument;
 mod journal_window;

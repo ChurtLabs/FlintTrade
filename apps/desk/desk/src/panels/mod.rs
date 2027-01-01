@@ -33,6 +33,7 @@ pub mod portfolio;
 pub mod positions;
 pub mod price_alerts;
 pub mod rebalance;
+pub mod replay;
 pub mod safety;
 pub mod scalper;
 pub mod scanner;
@@ -183,6 +184,9 @@ pub fn built_widget(
         WidgetKind::OvernightRisk => {
             panel_handle(cx.new(|cx| overnight_risk::OvernightRiskPanel::new(&h, saved, link, cx)))
         }
+        WidgetKind::Replay => {
+            panel_handle(cx.new(|cx| replay::ReplayPanel::new(&h, saved, link, cx)))
+        }
         WidgetKind::Seasonality
         | WidgetKind::Volatility
         | WidgetKind::Pairs
@@ -327,6 +331,7 @@ mod tests {
             include_str!("overnight_risk.rs"),
             include_str!("portfolio.rs"),
             include_str!("rebalance.rs"),
+            include_str!("replay.rs"),
             include_str!("scanner.rs"),
             include_str!("strategy.rs"),
         ];
@@ -362,6 +367,7 @@ mod tests {
             ("arbitrage", include_str!("arbitrage.rs")),
             ("crypto", include_str!("crypto.rs")),
             ("price alerts", include_str!("price_alerts.rs")),
+            ("replay", include_str!("replay.rs")),
         ];
         for (name, source) in sources {
             // No widget fills a book, writes the account or names a mode
@@ -379,10 +385,12 @@ mod tests {
                 assert!(!source.contains(banned), "{name} uses {banned}");
             }
         }
-        // A position's own window hands the gate the part to close, once.
+        // A position's own window hands the gate the part to close, once, and
+        // a move to a later expiry, once.
         let position = include_str!("../position_window.rs");
-        assert_eq!(position.matches("order_gate").count(), 1);
+        assert_eq!(position.matches("order_gate").count(), 2);
         assert!(position.contains("crate::order_gate::submit(order, window, cx)"));
+        assert!(position.contains("crate::order_gate::submit_roll(roll, done, window, cx)"));
         // The safety widget places no order; it turns the kill switch
         // through the gate.
         let safety = sources[1].1;
@@ -460,6 +468,20 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_chart_places_and_cancels_only_from_its_menu_and_through_the_gate() {
+        let source = include_str!("chart.rs");
+        let (widget, _) = source.split_once("mod tests").expect("its tests");
+        for banned in [".fill(", "account.update", "set_mode", "http"] {
+            assert!(!widget.contains(banned), "the chart uses {banned}");
+        }
+        // Both follow from a row of a menu that is then gone.
+        assert_eq!(widget.matches("order_gate::submit(").count(), 1);
+        assert_eq!(widget.matches("order_gate::cancel(").count(), 1);
+        assert!(widget.contains("let Some((_, menu)) = self.menu.take() else"));
+        assert!(widget.contains("menu.order(side, kind, self.lots)"));
     }
 
     #[::core::prelude::v1::test]

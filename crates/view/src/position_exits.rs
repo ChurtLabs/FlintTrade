@@ -15,6 +15,24 @@ pub struct PositionExits {
     pub exits: Vec<PositionExit>,
 }
 
+/// The same contract's later expiries
+/// ([`crate::engine::route::ROLL_EXPIRIES`]), the soonest first.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaterExpiries {
+    /// The expiries.
+    pub expiries: Vec<LaterExpiry>,
+}
+
+/// One of them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaterExpiry {
+    /// Its day.
+    #[serde(with = "crate::engine::iso_day")]
+    pub expiry: time::Date,
+    /// The contract that expires then.
+    pub symbol: String,
+}
+
 /// How far an exit has come.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

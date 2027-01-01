@@ -33,7 +33,10 @@ use flinttrade_core::{
 };
 use flinttrade_view::{
     practice::Blocked,
-    words::{crypto as crypto_words, desk, live_order as live_words, practice as practice_words},
+    words::{
+        chart_orders as chart_words, crypto as crypto_words, desk, live_order as live_words,
+        practice as practice_words,
+    },
 };
 
 use crate::practice_order::Part;
@@ -171,6 +174,8 @@ pub enum Source {
     Ladder,
     /// One part of an order sent in parts.
     Parts,
+    /// A row of the chart's menu, in Practice only.
+    Chart,
 }
 
 /// An order on its way to the gate. The gate, not the widget, decides
@@ -191,6 +196,9 @@ pub struct DeskOrder {
     pub product: Product,
     /// The limit the user set. `None`: the live price.
     pub limit: Option<Decimal>,
+    /// The price that sets it off, for a stop: it waits until the price
+    /// reaches this. In Practice only.
+    pub stop: Option<Decimal>,
     /// It only closes a position: the engine cuts it to what is open, so no
     /// halt or size limit of the desk's holds it.
     pub closes: bool,
@@ -211,6 +219,7 @@ impl DeskOrder {
             at_market: false,
             product: practice_order::PRODUCT,
             limit: None,
+            stop: None,
             closes: false,
             exits: Exits {
                 stop: None,
@@ -250,6 +259,13 @@ impl DeskOrder {
     #[must_use]
     pub const fn at_limit(mut self, limit: Option<Decimal>) -> Self {
         self.limit = limit;
+        self
+    }
+
+    /// The same order as a stop that `trigger` sets off.
+    #[must_use]
+    pub const fn at_stop(mut self, trigger: Decimal) -> Self {
+        self.stop = Some(trigger);
         self
     }
 
@@ -324,6 +340,8 @@ pub enum Refusal {
     /// A share and its future at once in Live, where a broker could fill one
     /// of them alone.
     PairInLive,
+    /// An order from the chart, or a stop of its own, in Live.
+    ChartInLive,
     /// A crypto future in Live, which the desk does not send yet.
     CryptoInLive,
     /// A crypto order for no contracts.
@@ -466,6 +484,7 @@ impl Refusal {
         match self {
             Self::NoMode => desk::REFUSED_NO_MODE,
             Self::NoAccount => live_words::NO_ACCOUNT,
+            Self::ChartInLive => chart_words::PRACTICE_ONLY,
             Self::PairInLive => live_words::NO_PAIR,
             Self::CryptoInLive => crypto_words::REFUSED_LIVE,
             Self::CryptoCount => crypto_words::REFUSED_COUNT,
@@ -827,6 +846,30 @@ pub fn crypto_gate(
     Ok(())
 }
 
+/// The gate for a position moved to a later expiry, in Practice alone: the
+/// mode, the engine's word on the session, then the halt, as it opens a new
+/// contract. The engine knows both contracts and their prices, checks the
+/// new one as any entry, and its own order list keeps both orders.
+///
+/// # Errors
+///
+/// The refusal. Nothing may be sent, and the position can still be closed.
+pub fn roll_gate(
+    mode: Option<Mode>,
+    check: Result<(), Blocked>,
+    account: &Account,
+) -> Result<(), Refusal> {
+    match mode {
+        Some(Mode::Practice) => {}
+        Some(Mode::Live) => return Err(Refusal::PairInLive),
+        _ => return Err(Refusal::NoMode),
+    }
+    check.map_err(Refusal::Practice)?;
+    account
+        .holds(mode)
+        .map_or(Ok(()), |halt| Err(Refusal::Halted(halt)))
+}
+
 /// What [`order_gate`] would decide for `order` now, with nothing
 /// journalled and nothing sent: the same checks, in the same order, by the
 /// same code. The order ticket shows it before its button is pressed; the
@@ -861,7 +904,11 @@ pub(crate) fn decide(
     // No mode sends nothing, and neither does Live while it is locked.
     match mode {
         Some(Mode::Practice) => {}
+        Some(Mode::Live) if live_open && order.stop.is_some() => {
+            return Err(Refusal::ChartInLive);
+        }
         Some(Mode::Live) if live_open => match order.source {
+            Source::Chart => return Err(Refusal::ChartInLive),
             Source::Pair => return Err(Refusal::PairInLive),
             Source::Button | Source::Hotkey | Source::Basket | Source::Ladder | Source::Parts => {}
         },
@@ -970,6 +1017,9 @@ pub fn ticket_of(
     let ticket = ticket_for(live, order.intent, now)?
         .for_product(order.product)
         .as_part(order.part.clone());
+    if let Some(trigger) = order.stop {
+        return Ok(ticket.at_stop(trigger, now.date()));
+    }
     if !order.at_market {
         return Ok(match order.limit {
             Some(limit) => ticket.at_limit(limit),
@@ -1159,6 +1209,27 @@ mod tests {
             Err(Refusal::CryptoPrice)
         );
         assert_eq!(crypto_gate(&open, mode, Ok(()), &mut account), Ok(()));
+    }
+
+    #[test]
+    fn a_roll_goes_in_practice_alone_and_not_while_entries_are_held() {
+        let mut account = Account::default();
+        let practice = Some(Mode::Practice);
+        assert_eq!(roll_gate(practice, Ok(()), &account), Ok(()));
+        assert_eq!(
+            roll_gate(Some(Mode::Live), Ok(()), &account),
+            Err(Refusal::PairInLive)
+        );
+        assert_eq!(roll_gate(None, Ok(()), &account), Err(Refusal::NoMode));
+        assert_eq!(
+            roll_gate(practice, Err(Blocked::SignedOut), &account),
+            Err(Refusal::Practice(Blocked::SignedOut))
+        );
+        account.halt = Some(Halt::KillSwitch);
+        assert_eq!(
+            roll_gate(practice, Ok(()), &account),
+            Err(Refusal::Halted(Halt::KillSwitch))
+        );
     }
 
     #[test]

@@ -23,6 +23,7 @@ use crate::engine::{
 use crate::page::{Builder, button};
 use crate::risk_limits::{self, Form};
 use crate::settings_panel::{self, Row, Section};
+use flinttrade_desk_core::live_account::LiveAccount;
 
 /// What was typed over the limits, and the change on its way.
 pub struct RiskForm {
@@ -35,6 +36,11 @@ pub struct RiskForm {
     /// The limits the boxes last took.
     shown: Option<BTreeMap<String, LimitValue>>,
     note: Option<(String, Tone)>,
+    /// The PIN that lets a paused account's orders in again.
+    resume_pin: SecretEntry,
+    resume_reset: u64,
+    /// What came of pausing an account, or of ending the pause.
+    pause_note: Option<(String, Tone)>,
     saving: Option<Task<()>>,
 }
 
@@ -47,6 +53,9 @@ impl RiskForm {
             pin_reset: 0,
             shown: None,
             note: None,
+            resume_pin: SecretEntry::new(Kind::Code),
+            resume_reset: 0,
+            pause_note: None,
             saving: None,
         }
     }
@@ -56,12 +65,19 @@ impl RiskForm {
         self.pin_reset += 1;
     }
 
-    /// Forgets what was typed, the PIN with it.
+    fn drop_resume_pin(&mut self) {
+        self.resume_pin.clear();
+        self.resume_reset += 1;
+    }
+
+    /// Forgets what was typed, the PINs with it.
     fn clear(&mut self) {
         self.form.clear();
         self.reset += 1;
         self.drop_pin();
+        self.drop_resume_pin();
         self.note = None;
+        self.pause_note = None;
     }
 
     /// The boxes take `limits` when they changed and nothing was typed.
@@ -92,10 +108,14 @@ impl SettingsView {
         if self.section(cx) == Section::Risk {
             let limits = self.limits_page(cx).map(|page| page.limits.clone());
             self.risk.follow(limits.as_ref());
-        } else if !self.risk.form.untouched() || !self.risk.pin.is_empty() {
+        } else if !self.risk.form.untouched()
+            || !self.risk.pin.is_empty()
+            || !self.risk.resume_pin.is_empty()
+        {
             self.risk.clear();
         } else {
             self.risk.note = None;
+            self.risk.pause_note = None;
         }
     }
 
@@ -110,6 +130,13 @@ impl SettingsView {
     /// posted copy is wiped.
     pub(super) fn limits_pin_typed(&mut self, mut text: String, cx: &mut Context<'_, Self>) {
         self.risk.pin.fill(&text);
+        text.zeroize();
+        cx.notify();
+    }
+
+    /// The box for the PIN that ends a pause changed, as above.
+    pub(super) fn resume_pin_typed(&mut self, mut text: String, cx: &mut Context<'_, Self>) {
+        self.risk.resume_pin.fill(&text);
         text.zeroize();
         cx.notify();
     }
@@ -141,7 +168,57 @@ impl SettingsView {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.risk.saving = None;
-                this.limits_answer(generation, result, cx);
+                if matches!(result, Ok(LimitsChange::Saved(_))) {
+                    this.risk.form.clear();
+                }
+                let words = (w::LIMITS_SAVED, w::LIMITS_NOT_KNOWN);
+                this.risk.note = this.limits_answer(generation, result, words, cx);
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Pauses new Live orders on `account`, or with the PIN typed lets them
+    /// in again.
+    pub(super) fn pause_account(
+        &mut self,
+        account: String,
+        pause: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.desk.read(cx).desk_lock.read(cx).is_locked()
+            || self.risk.saving.is_some()
+            || (!pause && self.risk.resume_pin.is_empty())
+        {
+            return;
+        }
+        let link = self.engine_link(cx);
+        let Some(reader) = link.read(cx).reader() else {
+            link.update(cx, |link, cx| link.refresh(cx));
+            return;
+        };
+        let pin = (!pause).then(|| self.risk.resume_pin.take());
+        if pin.is_some() {
+            self.risk.drop_resume_pin();
+        }
+        self.risk.pause_note = None;
+        let generation = reader.generation;
+        let job = cx.background_executor().spawn(async move {
+            let pin = pin.as_ref().map(|pin| pin.as_ref());
+            (reader.client).pause_account(&reader.session, &account, pin)
+        });
+        self.risk.saving = Some(cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.risk.saving = None;
+                let saved = if pause {
+                    w::ACCOUNT_PAUSED
+                } else {
+                    w::ACCOUNT_RESUMED
+                };
+                this.risk.pause_note =
+                    this.limits_answer(generation, result, (saved, w::PAUSE_NOT_KNOWN), cx);
                 cx.notify();
             });
         }));
@@ -152,27 +229,27 @@ impl SettingsView {
         &mut self,
         generation: u64,
         result: Result<LimitsChange, LinkError>,
+        (saved, not_known): (&str, &str),
         cx: &mut Context<'_, Self>,
-    ) {
+    ) -> Option<(String, Tone)> {
         match result {
             Ok(LimitsChange::Saved(page)) => {
-                self.risk.form.clear();
-                self.risk.note = Some((w::LIMITS_SAVED.to_owned(), Tone::Up));
                 self.risk.follow(Some(&page.limits));
                 let practice = self.desk.read(cx).practice.clone();
                 practice.update(cx, |practice, cx| {
                     practice.set_limits(Some(page));
                     cx.notify();
                 });
+                Some((saved.to_owned(), Tone::Up))
             }
             Ok(LimitsChange::Refused(why)) => {
                 let why = why.unwrap_or_else(|| w::LIMITS_REFUSED.to_owned());
-                self.risk.note = Some((why, Tone::Bad));
+                Some((why, Tone::Bad))
             }
             Err(error) => {
-                self.risk.note = Some((w::LIMITS_NOT_KNOWN.to_owned(), Tone::Bad));
                 let link = self.engine_link(cx);
                 link.update(cx, |link, cx| link.read_failed(generation, &error, cx));
+                Some((not_known.to_owned(), Tone::Bad))
             }
         }
     }
@@ -181,7 +258,11 @@ impl SettingsView {
     pub(super) fn risk_page(&self, b: &mut Builder, cx: &App) {
         self.kill_part(b, cx);
         match self.limits_page(cx) {
-            Some(page) => limits_part(b, page, &self.risk),
+            Some(page) => {
+                let accounts = self.desk.read(cx).practice.read(cx).accounts();
+                limits_part(b, page, &self.risk);
+                pauses_part(b, &pausable(accounts, &page.paused_accounts), &self.risk);
+            }
             None if self.desk.read(cx).practice.read(cx).limits_lost() => {
                 section_heading(b, "order-limits", w::ORDER_LIMITS);
                 b.warning("order-limits-lost", w::LIMITS_LOST_DETAIL.to_owned());
@@ -196,6 +277,77 @@ impl SettingsView {
             &settings_panel::desk_limits(self.limits_page(cx).is_some()),
         );
         b.quiet("desk-limits-detail", w::DESK_LIMITS_DETAIL);
+    }
+}
+
+/// A Live account that can be paused: its selector, its name, and whether it
+/// is.
+type Pausable = (String, String, bool);
+
+/// The Live accounts signed in now, then those paused that are not.
+fn pausable(accounts: &[LiveAccount], paused: &[String]) -> Vec<Pausable> {
+    let mut rows: Vec<Pausable> = accounts
+        .iter()
+        .map(|account| {
+            let selector = format!("{}:{}", account.id.adapter, account.id.account);
+            let is = paused.contains(&selector);
+            (selector, account.name.clone(), is)
+        })
+        .collect();
+    for selector in paused {
+        if !rows.iter().any(|(known, ..)| known == selector) {
+            let broker = selector.split(':').next().unwrap_or_default();
+            rows.push((selector.clone(), broker.to_owned(), true));
+        }
+    }
+    rows
+}
+
+/// Each Live account with what pauses it, or ends its pause.
+fn pauses_part(b: &mut Builder, accounts: &[Pausable], risk: &RiskForm) {
+    if accounts.is_empty() {
+        return;
+    }
+    section_heading(b, "pause-accounts", w::PAUSE_ACCOUNTS);
+    b.quiet("pause-accounts-detail", w::PAUSE_ACCOUNTS_DETAIL);
+    if accounts.iter().any(|(_, _, paused)| *paused) {
+        b.field(
+            press::RESUME_PIN,
+            Field {
+                label: Some(w::RESUME_PIN.to_owned()),
+                masked: true,
+                numeric: true,
+                no_paste: true,
+                reset: risk.resume_reset,
+                width: Some(260.0),
+                ..Field::default()
+            },
+        );
+    }
+    for (selector, name, paused) in accounts {
+        let state = if *paused {
+            w::ACCOUNT_IS_PAUSED
+        } else {
+            w::ACCOUNT_TAKES_ORDERS
+        };
+        let (press, words, off) = if *paused {
+            (press::RESUME, w::RESUME_ACCOUNT, risk.resume_pin.is_empty())
+        } else {
+            (press::PAUSE, w::PAUSE_ACCOUNT, false)
+        };
+        b.quiet(&format!("paused:{selector}"), format!("{name}: {state}"))
+            .controls(
+                &format!("pausing:{selector}"),
+                vec![button(
+                    &format!("{press}{selector}"),
+                    words,
+                    Look::Outline,
+                    off || risk.saving.is_some(),
+                )],
+            );
+    }
+    if let Some((text, tone)) = &risk.pause_note {
+        b.small("pause-note", text.clone(), *tone);
     }
 }
 
@@ -263,6 +415,7 @@ fn limits_part(b: &mut Builder, page: &OrderLimitsPage, risk: &RiskForm) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::client::AccountId;
 
     fn page() -> OrderLimitsPage {
         serde_json::from_value(serde_json::json!({
@@ -302,6 +455,53 @@ mod tests {
         assert!(has("practice-day-stopped"));
         let sent = serde_json::to_string(&page).expect("json");
         assert!(!sent.contains("482100"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn an_account_is_paused_at_once_and_let_in_again_with_the_pin() {
+        let account = LiveAccount {
+            id: AccountId {
+                adapter: "upstox".to_owned(),
+                account: "AB12".to_owned(),
+            },
+            name: "Upstox \u{2022}\u{2022}12".to_owned(),
+            whole: false,
+            tried: false,
+        };
+        let paused = ["dhan:9".to_owned()];
+        let rows = pausable(std::slice::from_ref(&account), &paused);
+        let taken = ("upstox:AB12".to_owned(), account.name, false);
+        let away = ("dhan:9".to_owned(), "dhan".to_owned(), true);
+        assert_eq!(rows, [taken, away]);
+
+        let mut risk = RiskForm::new();
+        let off = |risk: &RiskForm, press: &str| {
+            let mut b = Builder::window();
+            pauses_part(&mut b, &rows, risk);
+            let page = serde_json::to_value(b.finish()).expect("json").to_string();
+            let at = page.find(press).expect("the button");
+            let button = &page[page[..at].rfind('{').expect("open")..];
+            button[..button.find('}').expect("end")].contains("\"disabled\":true")
+        };
+        assert!(!off(&risk, "pause-account:upstox:AB12"));
+        assert!(off(&risk, "resume-account:dhan:9"), "no PIN yet");
+        risk.pin.fill("482100");
+        assert!(
+            off(&risk, "resume-account:dhan:9"),
+            "that one is for the limits"
+        );
+        risk.resume_pin.fill("482100");
+        assert!(!off(&risk, "resume-account:dhan:9"));
+        risk.pause_note = Some((w::ACCOUNT_PAUSED.to_owned(), Tone::Up));
+        let mut b = Builder::window();
+        pauses_part(&mut b, &rows, &risk);
+        let page = serde_json::to_string(&b.finish()).expect("json");
+        assert!(page.contains(press::RESUME_PIN) && page.contains(w::ACCOUNT_PAUSED));
+        assert!(!page.contains("482100"));
+        let mut b = Builder::window();
+        pauses_part(&mut b, &rows[..1], &risk);
+        let page = serde_json::to_string(&b.finish()).expect("json");
+        assert!(!page.contains(press::RESUME_PIN), "nothing to let in");
     }
 
     #[::core::prelude::v1::test]

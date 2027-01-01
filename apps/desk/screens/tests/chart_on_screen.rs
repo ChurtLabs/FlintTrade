@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 use flinttrade_screens::tracking::{
     ACT_POST, Act, Action, Choice, Choices, Group, SCREEN_EVENT, Screen, Shown,
     candles::{
-        Bar, Call, CandleChart, CandleWidget, ChartInput, Frame, Legend, Menu, Press, Quotes,
-        Readout, SignalMark, SignalSwitch, Switch, Tag, Tool, Toolbar,
+        Bar, Call, CandleChart, CandleWidget, ChartInput, Frame, Legend, Menu, OrderLine,
+        OrderMenu, PatternMark, Press, Quotes, Readout, SignalMark, SignalSwitch, Switch, Tag,
+        Tool, Toolbar, Zone,
     },
     scalper::{Card, Leg, Scalper, ScalperChart, Side},
 };
@@ -194,6 +195,7 @@ fn bar_of(signals: Option<SignalSwitch>) -> Toolbar {
         interval: menu("Candle length", &["1m", "5m"]),
         style: menu("Chart style", &["Candles", "Line"]),
         studies: menu("Indicators", &["VWAP", "EMA 9"]),
+        compare: Some(menu("Compare with", &["Nothing", "BANKNIFTY FUT"])),
         tool: Tool::Pan,
         tools: vec![
             (Tool::Pan, "Crosshair".into()),
@@ -288,6 +290,70 @@ fn the_chart_widget_shows_its_labels_tools_and_picker() {
     ] {
         assert!(chart_inputs.contains(&wanted), "{wanted:?} in {seen:?}");
     }
+}
+
+fn order_menu() -> OrderMenu {
+    OrderMenu {
+        at: (880.0, 470.0),
+        title: "Practice order at \u{20b9}24,005.00, intraday".into(),
+        count: "1 lot".into(),
+        can: (false, true),
+        names: ("Fewer".into(), "More".into()),
+        rows: vec![
+            ("Buy 1 lot at \u{20b9}24,005.00, limit".into(), Some(true)),
+            ("Sell 1 lot if it falls, stop".into(), Some(false)),
+            ("Cancel buy of 1 lot".into(), None),
+        ],
+        ..OrderMenu::default()
+    }
+}
+
+#[test]
+fn a_right_clicks_menu_stays_in_the_chart_and_hears_a_press_while_prices_move() {
+    let of = |close: f64| {
+        let mut c = chart(0, close);
+        c.menu = Some(order_menu());
+        c.orders = vec![OrderLine {
+            tag: Tag {
+                at: 24_003.0,
+                text: "24,003.00".into(),
+            },
+            words: "Buy 1 lot, limit".into(),
+            buy: true,
+            held: false,
+        }];
+        widget(Some(c))
+    };
+    let (mut app, host, acts, _) = start(of(24_006.0));
+    app.wait_for("id:chart-order-2").expect("the menu");
+    app.wait_for("text:Buy 1 lot, limit").expect("the line");
+    let at = |app: &Headless, id: &str| {
+        let nodes = app.screen().layout_nodes();
+        nodes
+            .into_iter()
+            .find(|n| n.test_id.as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("{id}"))
+    };
+    let (menu, plot) = (at(&app, "chart-menu"), at(&app, "chart-plot"));
+    assert!(menu.bounds.right() <= plot.bounds.right());
+    assert!(menu.bounds.bottom() <= plot.bounds.bottom());
+    let row = at(&app, "chart-order-1").id;
+    show(&host, of(24_009.0));
+    app.idle(Duration::from_millis(60)).expect("settle");
+    assert_eq!(at(&app, "chart-order-1").id, row);
+    app.press("id:chart-more").expect("more");
+    app.press("id:chart-order-1").expect("the row");
+    let seen = acts_until(&mut app, &acts, |a| {
+        inputs(a, 0).contains(&ChartInput::Order { index: 1 })
+    });
+    let seen = inputs(&seen, 0);
+    assert!(seen.contains(&ChartInput::Lots { by: 1 }), "{seen:?}");
+    assert!(seen.contains(&ChartInput::Order { index: 1 }), "{seen:?}");
+    // A press on the menu is not one on the chart under it.
+    assert!(
+        !seen.iter().any(|i| matches!(i, ChartInput::Grab { .. })),
+        "{seen:?}"
+    );
 }
 
 #[test]
@@ -403,6 +469,44 @@ fn the_model_signals_switch_asks_the_host_and_its_calls_redraw_the_still_canvas(
     app.idle(Duration::from_millis(200)).expect("settle");
     assert!(drawn.lock().expect("drawn").contains(&still));
     assert_eq!(app.screen().id("id:chart-still").unwrap(), still);
+}
+
+#[test]
+fn a_second_instrument_is_asked_for_and_gaps_and_patterns_redraw_the_still_canvas() {
+    let (mut app, host, acts, drawn) = start(widget(Some(chart(0, 24_006.0))));
+    app.wait_for("label:Compare with").expect("the menu");
+    app.press("id:chart-compare").expect("the menu");
+    app.press("id:chart-compare-1").expect("another instrument");
+    let wanted = ChartInput::Compare { index: 1 };
+    let seen = acts_until(&mut app, &acts, |a| inputs(a, 0).contains(&wanted));
+    assert!(inputs(&seen, 0).contains(&wanted), "{seen:?}");
+
+    app.idle(Duration::from_millis(100)).expect("settle");
+    let still = app.screen().id("id:chart-still").expect("the still canvas");
+    drawn.lock().expect("drawn").clear();
+    let mut marked = chart(0, 24_006.0);
+    marked.zones = vec![Zone {
+        from: 0.5,
+        to: 3.0,
+        low: 24_000.0,
+        high: 24_004.0,
+        up: true,
+    }];
+    marked.patterns = vec![
+        PatternMark {
+            at: 1.0,
+            up: Some(true),
+            anchor: 23_996.0,
+        },
+        PatternMark {
+            at: 2.0,
+            up: None,
+            anchor: 24_012.0,
+        },
+    ];
+    show(&host, widget(Some(marked)));
+    app.idle(Duration::from_millis(200)).expect("settle");
+    assert!(drawn.lock().expect("drawn").contains(&still));
 }
 
 #[test]

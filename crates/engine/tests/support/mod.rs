@@ -63,6 +63,8 @@ pub struct World {
     pub monotonic: Decimal,
     /// How many seconds the clock is ahead of the true time, when known.
     pub clock_ahead: Option<f64>,
+    /// Today's profit or loss over every Live account, when known.
+    pub together: Option<Decimal>,
     /// The broker new Live orders are on hold at, and why.
     pub held_at: Option<(&'static str, &'static str)>,
     pub decision: Option<Verdict>,
@@ -104,6 +106,8 @@ pub struct World {
     pub while_asked: Option<Box<dyn FnOnce() + Send>>,
     /// The broker's contract file, by `EXCHANGE:SYMBOL`.
     pub terms: BTreeMap<String, ContractTerms>,
+    /// The same contract's later expiries, by `EXCHANGE:SYMBOL`.
+    pub later: BTreeMap<String, Vec<(Date, String)>>,
     /// The step prices move in, by `EXCHANGE:SYMBOL`.
     /// Whether the broker holds a stop and target with their entry.
     pub takes_whole: bool,
@@ -225,6 +229,10 @@ impl DecisionModel for Shared {
 }
 
 impl LiveAccounts for Shared {
+    fn together(&self) -> Option<Decimal> {
+        self.with(|w| w.together)
+    }
+
     fn safety_inputs(&self, _selector: &str, _order: &OrderBody) -> Result<LiveInputs, Unread> {
         if let Some(meanwhile) = self.with(|w| w.while_read.take()) {
             meanwhile();
@@ -462,6 +470,11 @@ impl ContractListings for Shared {
 
     fn key(&self, exchange: &str, symbol: &str, _at: IstDateTime) -> Option<String> {
         self.with(|w| w.keys.get(&format!("{exchange}:{symbol}")).cloned())
+    }
+
+    fn later(&self, exchange: &str, symbol: &str, _at: IstDateTime) -> Vec<(Date, String)> {
+        let later = self.with(|w| w.later.get(&format!("{exchange}:{symbol}")).cloned());
+        later.unwrap_or_default()
     }
 
     fn price_step(&self, exchange: &str, symbol: &str, _at: IstDateTime) -> Option<Decimal> {
@@ -720,6 +733,7 @@ fn build(
         banned: Vec::new(),
         no_intraday: Vec::new(),
         fills: Vec::new(),
+        later: BTreeMap::new(),
         terms: BTreeMap::from([(
             format!("NFO:{NIFTY_CALL}"),
             ContractTerms {

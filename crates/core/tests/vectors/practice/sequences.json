@@ -11588,7 +11588,11 @@
        "net": "-41.14"
       }
      }
-    }
+    },
+    "register": "practice-stop-at-market",
+    "rust": [
+     2
+    ]
    },
    {
     "at": 1797827820,

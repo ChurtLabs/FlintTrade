@@ -24,6 +24,7 @@
 
 pub mod address;
 pub mod agent_runs;
+pub mod ai_models;
 pub mod arbitrage;
 pub mod automation;
 pub mod backups;
@@ -81,6 +82,7 @@ use tokio::sync::watch;
 
 use crate::address::AddressRoutes;
 use crate::agent_runs::AgentRuns;
+use crate::ai_models::AiModels;
 use crate::arbitrage::ArbitrageRoutes;
 use crate::automation::Automation;
 use crate::backups::BackupRoutes;
@@ -147,6 +149,7 @@ pub struct Host {
     strategy_runs: Option<StrategyRuns>,
     agent_runs: Option<AgentRuns>,
     automation: Option<Automation>,
+    ai_models: Option<AiModels>,
     overnight: Option<Overnight>,
     status: Option<Arc<StatusRoutes>>,
     journal: Option<Arc<JournalRoutes>>,
@@ -196,6 +199,7 @@ impl Host {
             strategy_runs: None,
             agent_runs: None,
             automation: None,
+            ai_models: None,
             overnight: None,
             status: None,
             journal: None,
@@ -241,6 +245,13 @@ impl Host {
     #[must_use]
     pub fn with_charges(mut self, routes: ChargeRoutes) -> Self {
         self.charges = Some(Arc::new(routes));
+        self
+    }
+
+    /// Serves the user's choice of AI providers and models too.
+    #[must_use]
+    pub fn with_ai_models(mut self, routes: AiModels) -> Self {
+        self.ai_models = Some(routes);
         self
     }
 
@@ -591,6 +602,11 @@ impl Host {
             && Automation::serves(request.uri().path())
         {
             return automation.handle(request, peer).await;
+        }
+        if let Some(models) = &self.ai_models
+            && AiModels::serves(request.uri().path())
+        {
+            return models.handle(request, peer).await;
         }
         if let Some(runs) = &self.strategy_runs
             && StrategyRuns::serves(request.uri().path())

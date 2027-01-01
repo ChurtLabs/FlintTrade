@@ -1336,6 +1336,52 @@ impl ContractListing {
         }
     }
 
+    /// The contracts like `symbol` on `exchange` that expire after it: the
+    /// same underlying, kind and strike, the soonest first. Empty when the
+    /// symbol is no contract or none is listed.
+    #[must_use]
+    pub fn later(&self, exchange: &str, symbol: &str) -> Vec<(Date, String)> {
+        let (Ok(exchange), Some(mut contract)) = (
+            Exchange::from_code(exchange),
+            parse_symbol(SymbolStyle::Canonical, symbol),
+        ) else {
+            return Vec::new();
+        };
+        let after = match contract.expiry {
+            ContractExpiry::Date(expiry) => Some(expiry),
+            ContractExpiry::Month { year, month } => {
+                Date::from_calendar_date(year, month, month.length(year)).ok()
+            }
+            ContractExpiry::Unresolved => None,
+        };
+        let Some(after) = after else {
+            return Vec::new();
+        };
+        let underlying = normalise_symbol(&contract.underlying);
+        let strike = contract.strike.map(|strike| strike.normalize());
+        let mut expiries: Vec<Date> = self
+            .contracts
+            .iter()
+            .filter(|(key, terms)| {
+                terms.is_some()
+                    && key.exchange == exchange
+                    && key.underlying == underlying
+                    && key.kind == contract.kind
+                    && key.strike == strike
+                    && key.expiry > after
+            })
+            .map(|(key, _)| key.expiry)
+            .collect();
+        expiries.sort_unstable();
+        contract.expiry_token.clear();
+        let named = expiries.into_iter().filter_map(|expiry| {
+            contract.expiry = ContractExpiry::Date(expiry);
+            let symbol = format_contract(SymbolStyle::Canonical, &contract).ok()?;
+            Some((expiry, symbol))
+        });
+        named.collect()
+    }
+
     /// What an order calls the instrument under the broker's `key`; `None`
     /// when it is not known, or orders take the key itself.
     #[must_use]
@@ -1490,6 +1536,39 @@ mod tests {
             assert_eq!(listing.terms("NFO", unknown), None, "{unknown}");
         }
         assert_eq!(listing.terms("BFO", "NIFTY29DEC2626000CE"), None);
+    }
+
+    #[test]
+    fn the_later_expiries_of_a_contract_are_its_own_soonest_first() {
+        let (jan, feb) = (
+            datetime!(2027-01-26 0:00).date(),
+            datetime!(2027-02-23 0:00).date(),
+        );
+        let listing = listing(&[
+            row("NSE_FO", "FUT", "NIFTY", feb, 65),
+            row("NSE_FO", "FUT", "NIFTY", DEC_29, 65),
+            row("NSE_FO", "FUT", "NIFTY", jan, 65),
+            row("NSE_FO", "FUT", "BANKNIFTY", jan, 30),
+            row("NSE_FO", "CE", "NIFTY", DEC_22, 65),
+            row("NSE_FO", "CE", "NIFTY", DEC_29, 65),
+            row("NSE_FO", "PE", "NIFTY", jan, 65),
+        ]);
+        let named = |day: Date, symbol: &str| (day, symbol.to_owned());
+        let after = vec![named(jan, "NIFTY26JAN27FUT"), named(feb, "NIFTY23FEB27FUT")];
+        assert_eq!(listing.later("NFO", "NIFTY29DEC26FUT"), after);
+        assert_eq!(listing.later("NFO", "NIFTYDEC26FUT"), after);
+        assert_eq!(
+            listing.later("NFO", "NIFTY22DEC2626000CE"),
+            vec![named(DEC_29, "NIFTY29DEC2626000CE")]
+        );
+        for (exchange, symbol) in [
+            ("NFO", "NIFTY22DEC2626050CE"),
+            ("NFO", "NIFTY23FEB27FUT"),
+            ("BFO", "NIFTY29DEC26FUT"),
+            ("NSE", "RELIANCE"),
+        ] {
+            assert_eq!(listing.later(exchange, symbol), Vec::new(), "{symbol}");
+        }
     }
 
     #[test]

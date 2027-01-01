@@ -20,14 +20,23 @@
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Side as TradeSide;
-use flinttrade_desk_core::{basket::NewLeg, candles::Series, chain_view, chart_view::Pointed};
+use flinttrade_desk_core::{
+    basket::NewLeg,
+    candles::Series,
+    chain_view,
+    chart_orders::{self, Menu as OpenMenu, Row, Waiting},
+    chart_view::Pointed,
+    ladder, ticket_view,
+    underlying::INDICES,
+};
 use flinttrade_screens::tracking::{
-    Action, CandleWidget, ChartInput, Choice, Choices, Group, Screen, candles::Quotes,
+    Action, CandleWidget, ChartInput, Choice, Choices, Group, Screen,
+    candles::{Menu, OrderLine, OrderMenu, Quotes, Tag},
 };
 use flinttrade_view::{
     en_in,
     theme::LinkColour,
-    words::{desk as words_desk, prices as prices_words},
+    words::{chart_orders as order_words, desk as words_desk, prices as prices_words},
 };
 use gpui_kit::component::{
     WindowExt as _,
@@ -43,11 +52,15 @@ use crate::{
     chart_screen::LiveChart,
     feed::OptionCandles,
     instrument::{Instrument, LinkBus},
+    live::book::Contract,
     look::Appearance,
     market::Market,
+    order_gate,
+    practice::PracticeDesk,
     screen_host::{self, Mount, ScreenPanel},
     signals::SignalDesk,
     stats::FrameStats,
+    watchlist::WatchStore,
 };
 
 /// The name the layout knows this panel by.
@@ -116,7 +129,13 @@ pub struct ChartPanel {
     stats: Entity<FrameStats>,
     signals: Entity<SignalDesk>,
     basket: Entity<BasketStore>,
+    watch: Entity<WatchStore>,
+    practice: Entity<PracticeDesk>,
     live: LiveChart,
+    /// The menu a right click opened, and where.
+    menu: Option<((f32, f32), OpenMenu)>,
+    /// How many lots or shares its rows order.
+    lots: u32,
     link: LinkColour,
     /// The chart's own pick, kept for when it is not linked.
     own: Instrument,
@@ -136,15 +155,31 @@ impl ChartPanel {
         stats: Entity<FrameStats>,
         signals: Entity<SignalDesk>,
         basket: Entity<BasketStore>,
+        watch: Entity<WatchStore>,
+        practice: Entity<PracticeDesk>,
         saved: Option<&Value>,
         default_link: LinkColour,
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let mut live = LiveChart::new(saved, appearance.read(cx).text_scale());
         live.offer_signals(saved_signals(saved));
+        live.compare_with(saved_compared(saved));
         let on_tick = cx.observe(&market, |this, _, cx| this.refresh(cx));
         let on_model = cx.observe(&signals, |this, _, cx| this.refresh(cx));
         let on_links = cx.observe(&links, |this, _, cx| this.refresh(cx));
+        // Its orders and position are lines here; another mode has others.
+        let mode = practice.read(cx).mode();
+        let on_practice = cx.observe(&practice, {
+            let mut before = mode;
+            move |this, practice, cx| {
+                let mode = practice.read(cx).mode();
+                if mode != before {
+                    before = mode;
+                    this.menu = None;
+                }
+                cx.notify();
+            }
+        });
         let on_look = cx.observe(&appearance, |this, appearance, cx| {
             let scale = appearance.read(cx).text_scale();
             this.live.set_scale(scale);
@@ -164,7 +199,10 @@ impl ChartPanel {
         let id = cx.entity_id().as_u64();
         let bus = links.downgrade();
         cx.on_release(move |_, cx| {
-            let _ = bus.update(cx, |l, cx| l.chart_shows(id, None, cx));
+            let _ = bus.update(cx, |l, cx| {
+                l.chart_shows(id, None, cx);
+                l.past_shows(id, None, cx);
+            });
         })
         .detach();
         let mut this = Self {
@@ -175,12 +213,16 @@ impl ChartPanel {
             stats,
             signals,
             basket,
+            watch,
+            practice,
             live,
+            menu: None,
+            lots: order_gate::MIN_LOTS,
             link: super::saved_link(saved, default_link),
             own: saved_instrument(saved),
             mount: None,
             focus: cx.focus_handle(),
-            _subs: [on_tick, on_links, on_look, on_model]
+            _subs: [on_tick, on_links, on_look, on_model, on_practice]
                 .into_iter()
                 .chain(on_pointer)
                 .collect(),
@@ -208,9 +250,20 @@ impl ChartPanel {
 
     fn refresh(&mut self, cx: &mut Context<'_, Self>) {
         let shown = self.shown(cx);
+        // A menu is for what the chart showed when it opened.
+        if self
+            .menu
+            .as_ref()
+            .is_some_and(|(_, menu)| menu.shown() != shown)
+        {
+            self.menu = None;
+        }
         let id = cx.entity_id().as_u64();
         self.links
             .update(cx, |l, cx| l.chart_shows(id, Some(shown), cx));
+        let compared = self.live.compared().map(|other| [other].into());
+        self.links
+            .update(cx, |l, cx| l.past_shows(id, compared, cx));
         self.live.show(self.market.read(cx), shown);
         let adopted = self.signals.read(cx).adopted().clone();
         self.live
@@ -235,6 +288,89 @@ impl ChartPanel {
         };
         let added = self.basket.update(cx, |b, cx| b.add(leg, cx));
         window.push_notification(super::basket::added_notice(added), cx);
+    }
+
+    /// The contract shown, as the engine names it, and the user's waiting
+    /// Practice orders in it.
+    fn own(&self, cx: &App) -> Option<(Contract, Vec<Waiting>)> {
+        let shown = self.shown(cx);
+        let contract = self.market.read(cx).live.book()?.contract(shown)?;
+        let practice = self.practice.read(cx);
+        let waiting = if practice.in_practice() {
+            chart_orders::waiting(practice.book(), &contract)
+        } else {
+            Vec::new()
+        };
+        Some((contract, waiting))
+    }
+
+    /// The user's waiting orders and position in what the chart shows.
+    fn own_lines(&self, cx: &App) -> Vec<OrderLine> {
+        let practice = self.practice.read(cx);
+        let Some((contract, waiting)) = self.own(cx).filter(|_| practice.in_practice()) else {
+            return Vec::new();
+        };
+        let held = ladder::practice_held(practice.positions(), &contract);
+        order_lines(chart_orders::lines(
+            &waiting,
+            &held,
+            self.shown(cx),
+            &contract,
+        ))
+    }
+
+    /// Opens the menu for a right click at `at`, or closes it where there is
+    /// no price to order at.
+    fn open_menu(&mut self, at: (f32, f32), cx: &App) {
+        let shown = self.shown(cx);
+        self.menu = self
+            .live
+            .price_at(at)
+            .and_then(|price| Decimal::try_from(price).ok())
+            .map(|price| {
+                let own = self.own(cx);
+                let (contract, waiting) = own
+                    .as_ref()
+                    .map_or((None, &[][..]), |(c, w)| (Some(c), w.as_slice()));
+                let last = self.market.read(cx).live.quote(shown).map(|q| q.last);
+                let mode = self.practice.read(cx).mode();
+                (
+                    at,
+                    chart_orders::menu(price, last, shown, contract, mode, waiting),
+                )
+            });
+        self.lots = self.lots.min(order_gate::most_of(shown));
+    }
+
+    /// Does what the menu's row `index` says, and closes it.
+    fn press_row(&mut self, index: usize, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some((_, menu)) = self.menu.take() else {
+            return;
+        };
+        match menu.rows(self.lots).into_iter().nth(index) {
+            Some((Row::Place(side, kind), _)) => {
+                if let Some(order) = menu.order(side, kind, self.lots) {
+                    order_gate::submit(order, window, cx);
+                }
+            }
+            Some((Row::Cancel(id), _)) => order_gate::cancel(&id, window, cx),
+            None => {}
+        }
+    }
+
+    /// What the chart can be compared with.
+    fn comparable(&self, cx: &App) -> Vec<Instrument> {
+        let watch = self.watch.read(cx);
+        let watched = watch.lists.list_or_first(None);
+        let near: Vec<Instrument> = self
+            .links
+            .read(cx)
+            .links
+            .all()
+            .into_iter()
+            .chain(watched.into_iter().flat_map(|l| l.items.iter().copied()))
+            .collect();
+        comparable(self.shown(cx), self.live.compared(), &near)
     }
 
     /// Tells the linked charts where the pointer is, or that it left.
@@ -263,6 +399,81 @@ impl ChartPanel {
         self.save.update(cx, |_, cx| cx.notify());
         cx.notify();
     }
+}
+
+/// `lines` as the chart's screen draws them.
+pub fn order_lines(lines: Vec<chart_orders::Line>) -> Vec<OrderLine> {
+    lines
+        .into_iter()
+        .filter_map(|line| {
+            Some(OrderLine {
+                tag: Tag {
+                    at: f64::try_from(line.price).ok()?,
+                    text: line.tag,
+                },
+                words: line.words,
+                buy: line.buy,
+                held: line.held,
+            })
+        })
+        .collect()
+}
+
+/// `menu`, opened at `at` for orders of `lots`, as the screen draws it.
+fn drawn_menu(at: (f32, f32), menu: &OpenMenu, lots: u32) -> OrderMenu {
+    let shown = menu.shown();
+    OrderMenu {
+        at,
+        title: menu.title(),
+        why: menu.why.to_owned(),
+        count: ticket_view::count(shown, lots),
+        can: (
+            lots > order_gate::MIN_LOTS,
+            lots < order_gate::most_of(shown),
+        ),
+        names: (order_words::FEWER.to_owned(), order_words::MORE.to_owned()),
+        rows: menu
+            .rows(lots)
+            .into_iter()
+            .map(|(row, words)| {
+                let buy = match row {
+                    Row::Place(side, _) => Some(side == TradeSide::Buy),
+                    Row::Cancel(_) => None,
+                };
+                (words, buy)
+            })
+            .collect(),
+    }
+}
+
+/// The instrument a chart saved to compare with.
+#[must_use]
+pub fn saved_compared(saved: Option<&Value>) -> Option<Instrument> {
+    serde_json::from_value(saved?.get("compare")?.clone()).ok()
+}
+
+/// What a chart showing `shown` offers to compare with: what it is compared
+/// with now, what the link colours follow, the first watchlist and the
+/// indices' futures.
+fn comparable(
+    shown: Instrument,
+    now: Option<Instrument>,
+    followed: &[Instrument],
+) -> Vec<Instrument> {
+    let indices = INDICES.into_iter().map(Instrument::future);
+    let mut out: Vec<Instrument> = Vec::new();
+    for one in now
+        .into_iter()
+        .chain(followed.iter().copied())
+        .chain(indices)
+    {
+        if one != shown && !out.contains(&one) {
+            out.push(one);
+        }
+    }
+    // In one order, so a row stays put once it is chosen.
+    out.sort_unstable();
+    out
 }
 
 /// One lot of `shown` for the basket, bought or sold as `trade` says: an
@@ -333,9 +544,32 @@ impl ScreenPanel for ChartPanel {
                 })
                 .collect(),
         });
+        let compared = self.live.compared();
+        let none = Choice {
+            label: words_desk::COMPARE_NONE.to_owned(),
+            chosen: compared.is_none(),
+        };
+        bar.compare = Some(Menu {
+            label: words_desk::COMPARE.to_owned(),
+            rows: std::iter::once(none)
+                .chain(self.comparable(cx).into_iter().map(|one| Choice {
+                    label: one.symbol(),
+                    chosen: compared == Some(one),
+                }))
+                .collect(),
+        });
+        let chart = self.live.screen(0, quotes(market, shown, true));
+        let chart = chart.map(|mut chart| {
+            chart.orders = self.own_lines(cx);
+            chart.menu = self
+                .menu
+                .as_ref()
+                .map(|(at, menu)| drawn_menu(*at, menu, self.lots));
+            chart
+        });
         Screen::Candles(Box::new(CandleWidget {
             bar,
-            chart: self.live.screen(0, quotes(market, shown, true)),
+            chart,
             no_price: prices_words::NO_LIVE_PRICE.to_owned(),
         }))
     }
@@ -362,7 +596,43 @@ impl ScreenPanel for ChartPanel {
                 };
                 self.add_leg(trade, window, cx);
             }
+            Action::Chart {
+                chart: 0,
+                input: ChartInput::Compare { index },
+            } => {
+                let other = index
+                    .checked_sub(1)
+                    .and_then(|k| self.comparable(cx).get(k).copied());
+                self.live.compare_with(other);
+                self.refresh(cx);
+                self.save.update(cx, |_, cx| cx.notify());
+            }
+            Action::Chart {
+                chart: 0,
+                input: ChartInput::Order { index },
+            } => {
+                self.press_row(index, window, cx);
+                cx.notify();
+            }
+            Action::Chart {
+                chart: 0,
+                input: ChartInput::Lots { by },
+            } => {
+                let shown = self.shown(cx);
+                self.lots = order_gate::clamp_of(shown, i64::from(self.lots) + i64::from(by));
+                cx.notify();
+            }
             Action::Chart { chart: 0, input } => {
+                match input {
+                    ChartInput::Menu { x, y } => self.open_menu((x, y), cx),
+                    // The pointer moving over the chart leaves the menu open;
+                    // anything else done to the chart closes it.
+                    ChartInput::Hover { .. }
+                    | ChartInput::Leave
+                    | ChartInput::Release
+                    | ChartInput::Area { .. } => {}
+                    _ => self.menu = None,
+                }
                 let switched = matches!(input, ChartInput::Signals | ChartInput::Interval { .. });
                 let changed = self.live.input(input);
                 self.point(self.live.pointed(), cx);
@@ -402,6 +672,9 @@ impl BasePanel for ChartPanel {
                 "signals".to_owned(),
                 serde_json::json!(self.live.signals_on()),
             );
+            if let Some(other) = self.live.compared() {
+                map.insert("compare".to_owned(), serde_json::json!(other));
+            }
         }
         state.info = PanelInfo::panel(saved);
         state
@@ -537,5 +810,21 @@ mod tests {
         for other in [Instrument::NIFTY_FUT, Instrument::test_share(0)] {
             assert!(basket_leg(&market, other, TradeSide::Buy).is_none());
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_chart_offers_every_other_instrument_once_to_compare_with() {
+        let share = Instrument::test_share(0);
+        let followed = [Instrument::NIFTY_FUT, share, share];
+        let offered = comparable(Instrument::NIFTY_FUT, None, &followed);
+        assert!(!offered.contains(&Instrument::NIFTY_FUT));
+        assert_eq!(offered.iter().filter(|i| **i == share).count(), 1);
+        assert_eq!(offered.len(), INDICES.len());
+        // Choosing one moves no row.
+        let chosen = comparable(Instrument::NIFTY_FUT, Some(offered[1]), &followed);
+        assert_eq!(chosen, offered);
+        let saved = json!({ "compare": share });
+        assert_eq!(saved_compared(Some(&saved)), Some(share));
+        assert_eq!(saved_compared(Some(&json!({}))), None);
     }
 }

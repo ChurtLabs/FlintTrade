@@ -17,6 +17,7 @@
 //! closed.
 
 pub(crate) mod desk;
+mod record;
 mod work;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -35,6 +36,7 @@ use flinttrade_engine::session::{Session, session};
 use flinttrade_engine::{Engine, Response as Answer};
 use flinttrade_feed::history::Length;
 use flinttrade_feed::model::InstrumentId;
+use flinttrade_store::strategy_record::{Ran, RecordError};
 use flinttrade_strategy::file::{CandleSize, FillTime, Holding};
 use flinttrade_strategy::orders::Candle;
 use flinttrade_strategy::plain::{PlainFiller, PlainRules};
@@ -45,14 +47,17 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use time::{Date, Duration};
 
-use self::desk::{Contract, PracticeAccount};
+use self::desk::{Contract, Fills, PracticeAccount};
+use self::record::Recorder;
 use self::work::{End, Shown, Work, text};
 use crate::engine;
 use crate::history::History;
 use crate::listed::{refuse, success};
 use crate::prices::hub::Clock;
 use crate::proxy::Body;
-use crate::strategy_tests::ask::{Refused, mistakes, name_for_rules, saved, with_settings, wrong};
+use crate::strategy_tests::ask::{
+    Refused, latest, mistakes, name_for_rules, saved, with_settings, wrong,
+};
 use crate::strategy_tests::{candle, first_day};
 
 /// Where the routes are.
@@ -355,6 +360,18 @@ impl StrategyRuns {
             };
         };
         let (id, action) = rest.split_once('/').unwrap_or((rest, ""));
+        if id == "record" {
+            return match action.parse() {
+                _ if *method != Method::GET => {
+                    refuse(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed")
+                }
+                Ok(strategy) => match record::shown(&self.0.workspace, strategy) {
+                    Ok(shown) => success(&shown),
+                    Err(error) => record_unreadable(&error),
+                },
+                Err(_) => refuse(StatusCode::NOT_FOUND, "Not found"),
+            };
+        }
         let Some(run) = id.parse().ok().and_then(|id| self.find(id)) else {
             return refuse(StatusCode::NOT_FOUND, "run_not_found");
         };
@@ -471,8 +488,13 @@ impl StrategyRuns {
         if asked.money.is_some_and(|money| money <= Decimal::ZERO) {
             return Err(wrong("run_invalid", "The money must be above zero."));
         }
+        // Settled first, so that the record names the version that runs.
+        let version = match asked.version {
+            Some(version) => version,
+            None => latest(&shared.workspace, asked.id)?,
+        };
         let file = with_settings(
-            *saved(&shared.workspace, asked.id, asked.version)?,
+            *saved(&shared.workspace, asked.id, Some(version))?,
             &asked.settings,
         )?;
         let contract = |instrument: String, product| Contract {
@@ -523,7 +545,18 @@ impl StrategyRuns {
             return Err(answer);
         }
         let stop = Arc::new(AtomicBool::new(false));
-        let work = self.work(&file, &id, &contract, (lot, asked.money), &stop)?;
+        let ran = Ran {
+            strategy: asked.id,
+            version,
+            name: file.name.clone(),
+            settings: json!(asked.settings),
+            exchange: contract.exchange.clone(),
+            symbol: contract.symbol.clone(),
+            product: contract.product.code().to_owned(),
+        };
+        let record = Recorder::new(&shared.workspace, ran, now)
+            .map_err(|error| Box::new(record_unreadable(&error)))?;
+        let work = self.work(&file, &id, &contract, (lot, asked.money), (&stop, record))?;
         runs.last_id += 1;
         let run = Arc::new(Run {
             id: runs.last_id,
@@ -579,7 +612,7 @@ impl StrategyRuns {
         instrument: &InstrumentId,
         contract: &Contract,
         (lot, money): (u64, Option<Decimal>),
-        stop: &Arc<AtomicBool>,
+        (stop, record): (&Arc<AtomicBool>, Recorder),
     ) -> Result<Work, Refused> {
         let engine = &self.0.engine;
         let runner = Runner::new(file, name_for_rules(instrument)?)
@@ -601,10 +634,18 @@ impl StrategyRuns {
             closing: false,
             refusal: None,
             unclear: false,
+            fills: Fills::default(),
         };
         let filler = PlainFiller::through(rules, account);
-        Ok(Work::new(runner, filler, file.prices.candle, money))
+        Ok(Work::new(runner, filler, file.prices.candle, money, record))
     }
+}
+
+/// The strategy's record can't be opened, read or written.
+fn record_unreadable(error: &RecordError) -> Answer {
+    let mut answer = refuse(StatusCode::INTERNAL_SERVER_ERROR, "record_unreadable");
+    answer.body["message"] = json!(error.to_string());
+    answer
 }
 
 /// What the user should know before `file` starts on `contract`: it would

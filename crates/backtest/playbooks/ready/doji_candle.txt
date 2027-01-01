@@ -1,0 +1,15 @@
+# How it works: a day that ends where it began, while the price is below its
+# average. It sells after some days or at the candle's low.
+# When it loses: Most of the time: one candle says little about the next days,
+# and charges are paid on every guess.
+strategy("Doji candle", candle="1d", holding="overnight")
+
+hold = setting(5, min=1, max=60, step=1, label="Days to hold")
+
+average = sma(close, 20)
+
+def on_candle():
+    if position == 0 and close < average and high - low > 0.005 * close and abs(close - open) <= 0.1 * (high - low):
+        buy(equity_percent=95, stop_price=low)
+    elif position > 0 and candles_in_trade >= hold:
+        close_position()
