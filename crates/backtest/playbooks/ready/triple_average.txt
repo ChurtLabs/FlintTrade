@@ -1,0 +1,20 @@
+# How it works: three averages in step. It buys when the fast one is above the
+# middle one and the middle one above the slow one, and sells when the fast
+# one falls below the middle one.
+# When it loses: Prices that move sideways: it buys after each small rise and
+# sells after each small fall, and pays charges every time.
+strategy("Triple average", candle="1d", holding="overnight")
+
+fast = setting(5, min=2, max=100, step=1, label="Fast average, in days")
+middle = setting(20, min=3, max=200, step=1, label="Middle average, in days")
+slow = setting(50, min=4, max=400, step=1, label="Slow average, in days")
+
+fast_average = ema(close, fast)
+middle_average = ema(close, middle)
+slow_average = ema(close, slow)
+
+def on_candle():
+    if position == 0 and fast_average > middle_average and middle_average > slow_average:
+        buy(equity_percent=95)
+    elif position > 0 and fast_average < middle_average:
+        close_position()

@@ -71,6 +71,7 @@ pub mod settlement;
 pub mod snapshot;
 pub mod sqlite;
 pub mod strategies;
+pub mod strategy_record;
 mod swap;
 pub mod tries;
 pub mod vault;

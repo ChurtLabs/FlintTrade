@@ -1,0 +1,15 @@
+# How it works: an average in which days of heavy trading count for more. It
+# buys when the close is above it and sells when it is below.
+# When it loses: Prices that move sideways: it buys after each small rise and
+# sells after each small fall, and pays charges every time.
+strategy("Volume-weighted average cross", candle="1d", holding="overnight")
+
+days = setting(20, min=2, max=200, step=1, label="Days in the average")
+
+weighted = total(close * volume, days) / total(volume, days)
+
+def on_candle():
+    if position == 0 and close > weighted:
+        buy(equity_percent=95)
+    elif position > 0 and close < weighted:
+        close_position()

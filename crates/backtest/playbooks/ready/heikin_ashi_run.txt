@@ -1,0 +1,30 @@
+# How it works: averaged candles, which hide small moves. It buys after
+# several rising ones in a row and sells after the same number of falling
+# ones.
+# When it loses: Prices that turn soon after each run; the averaged candles
+# show the turn late.
+strategy("Heikin Ashi run", candle="1d", holding="overnight")
+
+run = setting(3, min=1, max=10, step=1, label="Candles in a row")
+
+average_open = remember(None)
+average_close = remember(None)
+rising = remember(0)
+falling = remember(0)
+
+def on_candle():
+    if is_missing(average_open):
+        average_open = (open + close) / 2
+    else:
+        average_open = (average_open + average_close) / 2
+    average_close = (open + high + low + close) / 4
+    if average_close > average_open:
+        rising = rising + 1
+        falling = 0
+    else:
+        falling = falling + 1
+        rising = 0
+    if position == 0 and rising >= run:
+        buy(equity_percent=95)
+    elif position > 0 and falling >= run:
+        close_position()

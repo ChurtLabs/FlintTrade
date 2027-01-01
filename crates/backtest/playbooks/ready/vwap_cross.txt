@@ -1,0 +1,19 @@
+# How it works: the day's volume-weighted average price. It buys above it and
+# sells short below it, and turns round when the price crosses.
+# When it loses: Days that swing around the line: it turns round each time and
+# pays for it.
+strategy("VWAP cross", candle="15m", holding="intraday")
+
+start = setting("10:00", label="First trade")
+distance = setting(0.2, min=0, max=3, step=0.1, label="Past the line, in percent")
+
+line = vwap()
+
+exits(square_off="15:15", last_entry="14:30", entries_per_day=3)
+
+def on_candle():
+    if time >= start:
+        if close > line * (1 + distance / 100) and position <= 0:
+            buy(equity_percent=95)
+        elif close < line * (1 - distance / 100) and position >= 0:
+            sell(equity_percent=95)

@@ -27,6 +27,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use flinttrade_backtest::library::{READY, TESTED_ON};
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Exchange;
 use flinttrade_core::ist::IstDateTime;
@@ -37,7 +38,7 @@ use flinttrade_feed::history::Length;
 use flinttrade_script::{ApartError, Setup, Times, test_apart};
 pub use flinttrade_script::{Download, Python};
 use flinttrade_strategy::candles_of;
-use flinttrade_strategy::file::CandleSize;
+use flinttrade_strategy::file::{CandleSize, Holding};
 use flinttrade_strategy::orders::{Candle, OrderUpdate};
 use flinttrade_strategy::plain::{PlainFiller, PlainRules};
 use flinttrade_strategy::runner::replay_while;
@@ -168,6 +169,44 @@ struct Shared {
     verifier: JwtVerifier,
 }
 
+/// The ready strategies: their text to copy, and what came of testing each.
+fn ready() -> Value {
+    let strategies: Vec<Value> = READY
+        .iter()
+        .map(|ready| {
+            let (file, tested) = (ready.file(), ready.tested());
+            let failed: Vec<_> = tested.failed.iter().map(|check| check.code()).collect();
+            json!({
+                "code": ready.code,
+                "name": file.name,
+                "works": ready.works(),
+                "loses": ready.loses(),
+                "candle": file.prices.candle.to_string(),
+                "closes_each_day": file.prices.holding == Holding::Intraday,
+                "text": ready.text(),
+                "result": {
+                    "passed": failed.is_empty(),
+                    "failed": failed,
+                    "trades": tested.trades,
+                    "net": tested.net,
+                    "simple": tested.simple,
+                    "beats_simple": tested.beats_simple,
+                    "random_did_better": tested.random_did_better,
+                },
+            })
+        })
+        .collect();
+    json!({
+        "tested_on": {
+            "from": TESTED_ON.from,
+            "to": TESTED_ON.to,
+            "shares": TESTED_ON.shares,
+            "money_each": TESTED_ON.money_each,
+        },
+        "strategies": strategies,
+    })
+}
+
 /// The routes.
 #[derive(Clone)]
 pub struct StrategyTests(Arc<Shared>);
@@ -242,6 +281,7 @@ impl StrategyTests {
         match rest.strip_prefix('/') {
             None if *method == Method::GET => self.list(),
             None if *method == Method::POST => self.start(&request.body, runtime),
+            Some("ready") if *method == Method::GET => success(&ready()),
             Some("python") if *method == Method::GET => success(&self.0.python.shown()),
             Some("python") if *method == Method::POST => {
                 self.0.python.fetch(runtime);

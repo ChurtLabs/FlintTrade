@@ -1,0 +1,32 @@
+# How it works: a smoother strength index that reacts within days. It buys
+# when the index climbs out of its low and sells when it drops from its high.
+# When it loses: Long falls: each pause looks like a turn.
+strategy("Laguerre RSI", candle="1d", holding="overnight")
+
+smooth = setting(0.5, min=0.1, max=0.9, step=0.1, label="Smoothing")
+
+one = remember(None)
+two = remember(None)
+three = remember(None)
+four = remember(None)
+index = remember(None)
+index_before = remember(None)
+
+def on_candle():
+    one_before = or_else(one, close)
+    two_before = or_else(two, close)
+    three_before = or_else(three, close)
+    four_before = or_else(four, close)
+    one = (1 - smooth) * close + smooth * one_before
+    two = one_before + smooth * (two_before - one)
+    three = two_before + smooth * (three_before - two)
+    four = three_before + smooth * (four_before - three)
+    rises = max(one - two, 0) + max(two - three, 0) + max(three - four, 0)
+    falls = max(two - one, 0) + max(three - two, 0) + max(four - three, 0)
+    index_before = index
+    if rises + falls > 0:
+        index = rises / (rises + falls)
+    if position == 0 and index > 0.2 and index_before <= 0.2:
+        buy(equity_percent=95)
+    elif position > 0 and index < 0.8 and index_before >= 0.8:
+        close_position()

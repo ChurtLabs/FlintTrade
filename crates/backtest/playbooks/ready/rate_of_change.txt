@@ -1,0 +1,17 @@
+# How it works: how far the price has come in some weeks. It buys while that
+# is above zero and the price is above its average, and sells when the gain is
+# gone.
+# When it loses: Turning points: it holds into the fall and comes back after
+# the rise.
+strategy("Rate of change", candle="1d", holding="overnight")
+
+days = setting(60, min=5, max=250, step=5, label="Days looked back")
+
+gain = close / close[days] - 1
+average = sma(close, days)
+
+def on_candle():
+    if position == 0 and gain > 0 and close > average:
+        buy(equity_percent=95)
+    elif position > 0 and gain < 0:
+        close_position()
