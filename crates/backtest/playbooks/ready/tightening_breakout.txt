@@ -1,0 +1,17 @@
+# How it works: ranges that shrink three times in a row above a rising
+# average, which traders call a volatility contraction. It buys a close above
+# the last range and sells below the average.
+# When it loses: Weak markets, where most breakouts fail.
+strategy("Tightening breakout", candle="1d", holding="overnight")
+
+days = setting(10, min=3, max=40, step=1, label="Days in each step")
+
+range_now = highest(high, days) - lowest(low, days)
+average = sma(close, 50)
+top = highest(high, days)
+
+def on_candle():
+    if position == 0 and range_now[1] < range_now[days] and range_now[days] < range_now[2 * days] and close > average and close > top[1]:
+        buy(equity_percent=95)
+    elif position > 0 and close < average:
+        close_position()

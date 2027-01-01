@@ -1,0 +1,16 @@
+# How it works: the strength index climbing back out of its low. It buys as
+# the index passes the low mark and sells when it is high.
+# When it loses: Real falls: a price that is far below its average can go much
+# further down, and each trade is a bet that it will not.
+strategy("RSI return", candle="1d", holding="overnight")
+
+days = setting(14, min=2, max=50, step=1, label="Days measured")
+low_mark = setting(30, min=5, max=45, step=5, label="Buy on the way up through")
+
+strength = rsi(close, days)
+
+def on_candle():
+    if position == 0 and crosses_above(strength, low_mark):
+        buy(equity_percent=95)
+    elif position > 0 and strength > 60 or strength < low_mark - 10:
+        close_position()

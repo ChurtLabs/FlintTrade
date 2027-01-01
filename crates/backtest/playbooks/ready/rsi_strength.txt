@@ -1,0 +1,16 @@
+# How it works: the relative strength index, which compares recent rises with
+# recent falls. It buys when rises win clearly and sells when they no longer
+# do.
+# When it loses: Sharp rises that are already over when the index shows them.
+strategy("RSI strength", candle="1d", holding="overnight")
+
+days = setting(14, min=2, max=50, step=1, label="Days measured")
+strong = setting(60, min=50, max=90, step=5, label="Buy above")
+
+strength = rsi(close, days)
+
+def on_candle():
+    if position == 0 and strength > strong:
+        buy(equity_percent=95)
+    elif position > 0 and strength < 50:
+        close_position()

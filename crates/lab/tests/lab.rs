@@ -2,6 +2,7 @@
 //! deliberately unfair test is caught.
 
 use flinttrade_agent::forecast::{Hours, questions};
+use flinttrade_backtest::replay::spread::{Away, Costs, Leave, Plan, Shape, Skipped, play};
 use flinttrade_backtest::replay::{
     Brokerage, Candle, Margin, Order, Quantity, Replay, Request, Setup, Slippage, Validity, View,
     find_peek,
@@ -18,7 +19,7 @@ use flinttrade_core::instrument::{
 };
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::expiry_history::Cycle;
-use flinttrade_lab::{Ask, Lab, LabError, LevelFrom, Pick, PickedOption};
+use flinttrade_lab::{Ask, IndexOptions, Lab, LabError, LevelFrom, Pick, PickedOption};
 use flinttrade_store::candles::{Candles, Downloaded, Series};
 use flinttrade_store::delivery::Deliveries;
 use flinttrade_store::events::Events;
@@ -690,4 +691,83 @@ fn an_option_settles_by_the_best_figure_kept() {
     let result = Replay::run(&setup, &candles, &mut bought).expect("a run");
     assert_eq!(result.trades.len(), 1);
     assert_eq!(result.trades[0].exit, d("10.5"));
+}
+
+#[test]
+fn a_straddle_plays_on_the_kept_options_and_says_which_days_it_lacks() {
+    let folder = TempDir::new().expect("folder");
+    let (monday, tuesday) = (date!(2026 - 06 - 01), date!(2026 - 06 - 02));
+    let names = [
+        "NFO:NIFTY:2026-06-02:1000:CE",
+        "NFO:NIFTY:2026-06-02:1000:PE",
+    ];
+    let keep = |contract: &str, day: Date| {
+        let series = Series {
+            contract,
+            interval: minute(),
+            source: "upstox",
+        };
+        let at = after(5, time!(12:00));
+        Candles::open(folder.path())
+            .expect("a store")
+            .save(series, (day, day), at, &minutes(day, 375))
+            .expect("kept");
+    };
+    for day in [monday, tuesday] {
+        keep(INDEX, day);
+    }
+    for name in names {
+        keep(name, monday);
+    }
+    Settlements::open(folder.path())
+        .expect("a store")
+        .save(
+            monday,
+            after(1, time!(20:00)),
+            &names.map(|name| Settlement {
+                contract: name.into(),
+                price: d("10"),
+                lot: 65,
+                final_level: None,
+                underlying: None,
+            }),
+        )
+        .expect("kept");
+
+    let lab = Lab::open(folder.path()).expect("a lab");
+    let options = IndexOptions {
+        underlying: "NIFTY",
+        index: INDEX,
+        exchange: Exchange::Nfo,
+        cycle: Cycle::Weekly,
+        gap: d("50"),
+        interval: minute(),
+        holidays: &[],
+    };
+    let mut chain = lab
+        .index_options(options, (monday, tuesday), after(9, time!(9:00)))
+        .expect("a chain");
+    let at = Away::Strikes(0);
+    let plan = Plan {
+        legs: Shape::ShortStraddle.legs(at, at, 1),
+        days_left: 0,
+        enter: time!(9:20),
+        leave: Leave::At(time!(15:15)),
+        stop: None,
+        target: None,
+        trail: None,
+    };
+    let costs = Costs {
+        brokerage: Brokerage::LeftOut,
+        slippage: Slippage::NONE,
+        multiple: 1,
+    };
+    let result = play(&plan, &costs, &mut chain).expect("plays");
+    assert_eq!(result.rounds.len(), 1);
+    let round = &result.rounds[0];
+    assert_eq!(round.opened_at, IstDateTime::new(monday, time!(9:20)));
+    assert_eq!(round.closed_at, IstDateTime::new(monday, time!(15:15)));
+    assert_eq!(round.legs[0].units, 65);
+    // Tuesday's options were never downloaded.
+    assert_eq!(result.skipped.get(&Skipped::NoContract), Some(&1));
 }

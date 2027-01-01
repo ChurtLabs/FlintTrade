@@ -192,7 +192,6 @@ pub fn went_wrong(order: &RunOrder) -> bool {
 mod tests {
     use super::*;
     use crate::live::book;
-    use crate::underlying::Underlying;
 
     fn run(more: &str) -> StrategyRun {
         serde_json::from_str(&format!(
@@ -256,9 +255,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn a_contract_on_screen_is_offered_once_by_its_own_code() {
         let book = IdBook::from_engine(&book::testing::engine_answer());
-        let future = Instrument::Future {
-            underlying: Underlying::NIFTY,
-        };
+        let future = Instrument::NIFTY_FUT;
         let offered = on_screen(&book, [future, future]);
         assert_eq!(offered.len(), 1);
         assert_eq!(offered[0].exchange, "NFO");

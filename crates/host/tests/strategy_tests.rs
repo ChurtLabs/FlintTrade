@@ -576,6 +576,25 @@ async fn a_download_that_is_another_file_is_not_kept() {
     assert!(!dir.path().join("python-box").exists());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn ready_strategies_come_with_their_results() {
+    let dir = signed_in_workspace();
+    let host = host(dir.path(), PathBuf::from("none"), &wheel()).await;
+    let (status, answer) = host.ask("GET", "/ready", &json!({})).await;
+    assert_eq!(status, 200, "{answer}");
+    let all = answer["data"]["strategies"].as_array().expect("strategies");
+    assert!(all.len() > 50);
+    for one in all {
+        let text = one["text"].as_str().expect("text");
+        let file = flinttrade_strategy::code::read(text).expect("it can be saved");
+        assert_eq!(one["name"], file.name.as_str());
+        assert!(one["result"]["net"].is_i64(), "{one}");
+        let failed = one["result"]["failed"].as_array().expect("failed");
+        assert_eq!(one["result"]["passed"], failed.is_empty());
+    }
+    assert_eq!(answer["data"]["tested_on"]["from"], "2023-01-11");
+}
+
 /// A small program stands in for the one that runs scripts. It keeps what it
 /// is told, and says that one share was bought and sold.
 #[cfg(unix)]

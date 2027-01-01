@@ -24,6 +24,8 @@
 //! typed across late updates: the view writes into it only when the note
 //! is read and when Clear empties it.
 
+mod coach;
+
 use std::time::Duration;
 
 use flinttrade_core::Decimal;
@@ -37,12 +39,13 @@ use flinttrade_screens::tracking::{
     plot::{Ink, Mark, Series},
 };
 use flinttrade_view::engine::{DailyNote, JournalPage, Traded};
+use flinttrade_view::helper;
 use flinttrade_view::journal::{
     self as model, Breakdown, Calendar, FillList, Journal, NoteState, Performance, Preset,
     RangeError, Row, Shade, SideFilter, Tile,
 };
 use flinttrade_view::system::Tone;
-use flinttrade_view::words::journal as w;
+use flinttrade_view::words::{helper as helper_words, journal as w};
 use gpui_kit::*;
 use time::Date;
 
@@ -53,6 +56,7 @@ use crate::{
         client::{LinkError, Part as Read},
         now_ist,
     },
+    helper_ask::HelperAsk,
     logbook,
     page::{Builder, button, column, note, state_tone, tab},
     plot_screen::PlotSpec,
@@ -83,16 +87,19 @@ pub enum Tab {
     Breakdown,
     /// Every fill, filtered, with a CSV copy.
     Fills,
+    /// What the person's own AI makes of the scores.
+    Coach,
     /// Today's note.
     Notes,
 }
 
 impl Tab {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Performance,
         Self::Calendar,
         Self::Breakdown,
         Self::Fills,
+        Self::Coach,
         Self::Notes,
     ];
 
@@ -102,6 +109,7 @@ impl Tab {
             Self::Calendar => w::CALENDAR,
             Self::Breakdown => w::BREAKDOWN,
             Self::Fills => w::FILLS,
+            Self::Coach => helper_words::COACH,
             Self::Notes => w::NOTES,
         }
     }
@@ -127,6 +135,9 @@ mod press {
     pub const COPY_CSV: &str = "copy-csv";
     pub const NOTE_RETRY: &str = "note-retry";
     pub const NOTE_CLEAR: &str = "note-clear";
+    pub const COACH: &str = "coach";
+    pub const WITH_NOTE: &str = "with-note";
+    pub const KEEP: &str = "keep:";
 }
 
 /// Where the fills stand.
@@ -212,6 +223,10 @@ pub struct JournalView {
     month: YearMonth,
     copied: bool,
     note: Note,
+    /// The Coach tab's question.
+    ask: Entity<HelperAsk>,
+    /// Whether the day's note goes with it.
+    with_note: bool,
     /// Its NSH surface, made on the first draw.
     mount: Option<Mount>,
     _subs: Vec<Subscription>,
@@ -225,7 +240,9 @@ impl JournalView {
         let range = Preset::Week.range(today);
         let engine = desk.read(cx).engine.clone();
         let appearance = desk.read(cx).appearance.clone();
+        let ask = cx.new(|_| HelperAsk::new(desk.clone()));
         let subs = vec![
+            cx.observe(&ask, |_, _, cx| cx.notify()),
             cx.observe(&engine, |this, _, cx| this.follow_link(cx)),
             cx.observe(&appearance, |_, _, cx| cx.notify()),
         ];
@@ -262,6 +279,8 @@ impl JournalView {
                 busy: None,
                 pause: None,
             },
+            ask,
+            with_note: false,
             mount: None,
             _subs: subs
                 .into_iter()
@@ -290,14 +309,15 @@ impl JournalView {
             Some(_) => {}
             None => {
                 if self.read_with.take().is_some() {
-                    self.forget();
+                    self.forget(cx);
                 }
             }
         }
         cx.notify();
     }
 
-    fn forget(&mut self) {
+    fn forget(&mut self, cx: &mut Context<'_, Self>) {
+        self.ask.update(cx, HelperAsk::clear);
         self.reading = None;
         self.fills = Fills::Idle;
         self.note.busy = None;
@@ -362,6 +382,8 @@ impl JournalView {
             Traded::AtBrokers => String::new(),
         };
         self.fills = Fills::Reading;
+        // It was about the days shown before.
+        self.ask.update(cx, HelperAsk::clear);
         self.copied = false;
         let generation = reader.generation;
         let job = cx.background_executor().spawn(async move {
@@ -526,6 +548,39 @@ impl JournalView {
         self.note.put(String::new());
         self.note.pause = None;
         self.save_note(cx);
+    }
+
+    /// Puts the coach's question together and shows it.
+    fn look(&mut self, cx: &mut Context<'_, Self>) {
+        let Fills::Read(journal) = &self.fills else {
+            return;
+        };
+        if !journal.performance().scored {
+            return;
+        }
+        let journal = journal.clone();
+        let day_note = self.with_note.then(|| self.note.text.clone());
+        self.ask.update(cx, |ask, cx| {
+            ask.look(
+                move |memory| helper::coach(&journal, day_note.as_deref(), memory),
+                cx,
+            );
+        });
+    }
+
+    /// Lets the AIs remember what the coach said to try.
+    fn keep(&mut self, at: &str, cx: &mut Context<'_, Self>) {
+        let said = self
+            .ask
+            .read(cx)
+            .told()
+            .and_then(|told| helper::coaching(&told.text));
+        let point = said
+            .zip(at.parse::<usize>().ok())
+            .and_then(|(said, at)| said.next.into_iter().nth(at));
+        if let Some(point) = point {
+            self.ask.update(cx, |ask, cx| ask.keep(point, cx));
+        }
     }
 
     fn open_system(&mut self, cx: &mut Context<'_, Self>) {
@@ -1032,12 +1087,12 @@ impl JournalView {
                 .collect(),
         )
         .rule("tabs-rule");
-        self.body(&mut b);
+        self.body(&mut b, cx);
         b.finish()
     }
 
     /// The tab's body, once the fills are read.
-    fn body(&self, b: &mut Builder) {
+    fn body(&self, b: &mut Builder, cx: &App) {
         if self.tab == Tab::Notes {
             notes(b, &self.note);
             return;
@@ -1087,13 +1142,19 @@ impl JournalView {
                 &self.search,
                 self.copied,
             ),
+            Tab::Coach => coach::coach(b, journal, self.ask.read(cx), self.with_note),
             Tab::Notes => {}
         }
     }
 
     fn press(&mut self, id: &str, cx: &mut Context<'_, Self>) {
         let reading = self.reading.is_some();
-        if let Some(i) = id.strip_prefix(press::TRADED) {
+        if self.ask.update(cx, |ask, cx| ask.press(id, cx)) {
+            return;
+        }
+        if let Some(at) = id.strip_prefix(press::KEEP) {
+            self.keep(at, cx);
+        } else if let Some(i) = id.strip_prefix(press::TRADED) {
             let kind = i.parse::<usize>().ok().and_then(|i| Traded::ALL.get(i));
             if let Some(&kind) = kind.filter(|kind| **kind != self.kind) {
                 self.kind = kind;
@@ -1136,6 +1197,7 @@ impl JournalView {
                     cx.notify();
                 }
                 press::COPY_CSV => self.copy_csv(cx),
+                press::COACH => self.look(cx),
                 press::NOTE_RETRY => self.read_note(cx),
                 press::NOTE_CLEAR
                     if !matches!(self.note.state, NoteState::Reading | NoteState::Locked) =>
@@ -1167,6 +1229,10 @@ impl ScreenPanel for JournalView {
                 _ => {}
             },
             Action::Press { id } => self.press(&id, cx),
+            Action::Check { id, on } if id == press::WITH_NOTE => {
+                self.with_note = on;
+                cx.notify();
+            }
             _ => {}
         }
     }

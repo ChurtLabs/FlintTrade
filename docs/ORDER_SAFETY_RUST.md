@@ -134,6 +134,15 @@ is by default on Linux and macOS:
   overtrading guard counts them as one entry. A pair that closes goes on as any
   exit does. No broker takes two orders as one, so in Live it is refused
   (`pair_practice_only`).
+- **Rolling to a later expiry is one order, in Practice only.** `orders/roll`
+  (`engine::roll`) closes some or all of a carried-forward future or option and
+  opens as many units of a later expiry of the same contract, on the same side,
+  or does neither. The closing side is a proven exit. The opening side passes
+  every check of an entry, with the limits and the margin read as the closing
+  one leaves the account, and counts as one entry for the overtrading guard.
+  Where it is refused nothing moves, and closing the position on its own is not
+  held up. Exits set on the old contract end with it. No broker takes two orders
+  as one, so in Live it is refused (`roll_practice_only`).
 - **An order sent in parts counts once in Practice.** The first part says how
   large the whole order is and the later ones name it (`engine::parts`), so the
   overtrading guard's wait and daily count see one entry. Its pause after losing
@@ -367,6 +376,14 @@ is by default on Linux and macOS:
   close, a smaller order, a cancel, a stop and the kill switch always go, and
   Practice is not held. A clock that could not be compared, or was changed
   since, holds nothing.
+
+  A safety notice can hold new Live orders at one broker, for a version that
+  reads that broker wrongly (`holds_live` in
+  `crates/update/data/safety-notices.json`). `new_order_hold` refuses with
+  `held_by_safety_notice` and the notice's own words, and lets the same orders
+  go as a wrong clock does. A notice counts only with GitHub's proof that
+  FlintTrade's own workflow made it, and only for the versions it names: one
+  that is missing, changed or not proved holds nothing.
 
   The first Live, and the first after its words change, needs the risk notice
   (`flinttrade_core::risk_notice`). Without Python, `POST /v1/auth/live`

@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::journal::forward::What;
 use flinttrade_engine::Engine;
 use flinttrade_engine::practice::MARKET_TICK_MAX_AGE_SECONDS;
 use flinttrade_strategy::file::{CandleSize, Side};
@@ -18,6 +19,7 @@ use time::format_description::well_known::Rfc3339;
 use time::{Date, Duration};
 
 use super::desk::{Contract, PracticeAccount};
+use super::record::Recorder;
 
 /// The lines kept of what it did.
 const KEPT_LINES: usize = 200;
@@ -98,6 +100,8 @@ pub struct Work {
     wait_until: Option<IstDateTime>,
     /// The money it began with.
     money: Option<Decimal>,
+    /// Where its fills are kept.
+    record: Recorder,
 }
 
 pub fn text(at: IstDateTime) -> String {
@@ -112,7 +116,13 @@ const fn word(side: Side) -> &'static str {
 }
 
 impl Work {
-    pub fn new(runner: Runner, book: Book, days_before: i64, money: Option<Decimal>) -> Self {
+    pub fn new(
+        runner: Runner,
+        book: Book,
+        days_before: i64,
+        money: Option<Decimal>,
+        record: Recorder,
+    ) -> Self {
         Self {
             size: runner.file().prices.candle,
             last_others: vec![None; runner.others().len()],
@@ -124,6 +134,20 @@ impl Work {
             last_candle: None,
             wait_until: None,
             money,
+            record,
+        }
+    }
+
+    /// Keeps `what` in the strategy's record, as done in the contract `leg`.
+    /// One that can't be written is shown, and the strategy goes on.
+    fn keep(&mut self, now: IstDateTime, leg: Option<usize>, what: What) {
+        let contract = leg.map(|leg| self.filler(leg).desk().contract.clone());
+        if let Err(error) = self.record.add(now, contract.as_ref(), what) {
+            let why = format!("This could not be written to the strategy's record: {error}");
+            self.line(
+                now,
+                json!({"state": "not_done", "code": "record_unwritten", "message": why}),
+            );
         }
     }
 
@@ -324,6 +348,22 @@ impl Work {
         };
         if filler.hold_at_most(there.max(Decimal::ZERO)) {
             let gone = held.units - there.max(Decimal::ZERO);
+            let side = match held.side {
+                Side::Buy => Side::Sell,
+                Side::Sell => Side::Buy,
+            };
+            let (price, charges) = filler.desk().closed_elsewhere(side, gone);
+            self.keep(
+                now,
+                Some(leg),
+                What::Filled {
+                    is_buy: side == Side::Buy,
+                    units: gone,
+                    price,
+                    charges,
+                    reason: "closed_elsewhere".to_owned(),
+                },
+            );
             let gone = gone.normalize().to_string();
             let mut line = json!({"state": "closed_elsewhere", "units": gone});
             self.name(leg, &mut line);
@@ -380,12 +420,28 @@ impl Work {
         for update in &updates {
             match &update.state {
                 OrderState::Filled(fill) => {
+                    let charges = leg.and_then(|leg| {
+                        let fills = &mut self.filler(leg).desk().fills;
+                        fills.charges.pop_front()
+                    });
+                    let reason = json!(fill.reason);
+                    self.keep(
+                        now,
+                        leg,
+                        What::Filled {
+                            is_buy: fill.side == Side::Buy,
+                            units: fill.units,
+                            price: Some(fill.price),
+                            charges: charges.unwrap_or_default(),
+                            reason: reason.as_str().unwrap_or_default().to_owned(),
+                        },
+                    );
                     let mut line = json!({
                         "state": "filled",
                         "side": word(fill.side),
                         "units": fill.units.normalize().to_string(),
                         "price": fill.price.normalize().to_string(),
-                        "reason": fill.reason,
+                        "reason": reason,
                     });
                     if let Some(leg) = leg {
                         self.name(leg, &mut line);
@@ -393,6 +449,7 @@ impl Work {
                     self.line(now, line);
                 }
                 OrderState::Refused { code } => {
+                    self.keep(now, leg, What::Refused { code: code.clone() });
                     let mut line = json!({"state": "refused", "code": code});
                     if let Some((_, why)) = refusal.as_ref().filter(|(other, _)| other == code) {
                         line["message"] = json!(why);

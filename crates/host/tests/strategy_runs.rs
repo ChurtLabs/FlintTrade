@@ -18,7 +18,7 @@ use flinttrade_core::practice::PracticeConfig;
 use flinttrade_engine::contracts::ContractListings;
 use flinttrade_engine::live::{DecisionModel, Proposal, Verdict};
 use flinttrade_engine::market::Exchange;
-use flinttrade_engine::{Engine, Market, Services, TickFeed};
+use flinttrade_engine::{Engine, InProcess, Market, Request, Services, TickFeed};
 use flinttrade_feed::listed::Listed;
 use flinttrade_host::history::History;
 use flinttrade_host::listed::ListedBook;
@@ -405,6 +405,13 @@ impl Rig {
         panic!("never {what}: {shown}");
     }
 
+    async fn record(&self) -> Value {
+        let path = format!("/record/{}", self.strategy);
+        let (status, answer) = self.ask("GET", &path, &json!({})).await;
+        assert_eq!(status, 200, "{answer}");
+        answer["data"]["versions"].clone()
+    }
+
     fn orders(&self) -> usize {
         self.engine
             .with_state(|state| state.practice.book.orders.len())
@@ -542,6 +549,14 @@ async fn an_option_it_chooses_has_its_own_price_and_stop() {
         (rig.orders(), shown["state"].as_str()),
         (2, Some("running"))
     );
+
+    let record = rig.record().await;
+    let (kept, trade) = (&record[0], &record[0]["trades"][0]);
+    assert_eq!(kept["symbol"], INDEX.1, "{record}");
+    assert_eq!(trade["symbol"], symbol, "{record}");
+    assert_ne!(trade["charges"], "0", "{record}");
+    assert_eq!(kept["score"]["trades"], 1, "{record}");
+    assert_eq!(kept["score"]["refused"]["no_such_option"], 1, "{record}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -933,4 +948,82 @@ async fn the_list_shows_what_each_did_last() {
     let (_, all) = rig.ask("GET", "", &json!({})).await;
     assert_eq!(all["data"]["runs"][0]["last_order"]["state"], "refused");
     assert_eq!(all["data"]["runs"][0]["orders"], Value::Null);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_it_did_stays_in_its_record() {
+    let dir = signed_in_workspace();
+    let rig = host(dir.path(), STOPPED).await;
+    assert_eq!(rig.record().await, json!([]), "none has run yet");
+    let run = rig.bought().await;
+    rig.now.set(26, 0);
+    rig.tick(100);
+    rig.until(run, "sold", |s| s["position"].is_null()).await;
+
+    let record = rig.record().await;
+    let (kept, trade) = (&record[0], &record[0]["trades"][0]);
+    assert_eq!(
+        (kept["version"].as_i64(), record[1].is_null()),
+        (Some(1), true)
+    );
+    assert_eq!(kept["symbol"], rig.trades.1);
+    assert_eq!(trade["reason"], "stop", "{record}");
+    assert_eq!(kept["score"]["trades"], 1);
+    assert_eq!(kept["score"]["wins"], 0);
+    let number = |value: &Value| {
+        value
+            .as_str()
+            .expect("text")
+            .parse::<Decimal>()
+            .expect("number")
+    };
+    let charged = rig
+        .engine
+        .with_state(|state| state.practice.book.total_charges());
+    assert_eq!(number(&trade["charges"]), charged);
+    assert!(charged > Decimal::ZERO);
+    let moved = number(&trade["exit"]) - number(&trade["entry"]);
+    assert_eq!(number(&trade["result"]), moved - charged);
+
+    let (status, _) = rig.ask("GET", "/record/nothing", &json!({})).await;
+    assert_eq!(status, 404);
+    let (status, _) = rig.ask("POST", "/record/1", &json!({})).await;
+    assert_eq!(status, 405);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn its_record_has_what_the_user_closed_and_what_was_refused() {
+    let dir = signed_in_workspace();
+    let rig = host(dir.path(), RULES).await;
+    let run = rig.bought().await;
+    let close = json!({
+        "exchange": rig.trades.0, "symbol": rig.trades.1, "product": "CNC", "action": "SELL",
+        "quantity": "1", "order_type": "MARKET", "strategy": "mine", "exit_only": true,
+        "note": "I have seen enough of this one for today.",
+    });
+    let mut headers = http::HeaderMap::new();
+    let practice = http::HeaderValue::from_static("practice");
+    headers.insert("X-FlintTrade-Mode", practice);
+    let (path, body) = ("/api/v1/orders/place", close.to_string().into_bytes());
+    let mut asked = Request::new(http::Method::POST, path, headers, body, "desk");
+    asked.in_process = Some(InProcess::PracticeStrategy);
+    let answer = rig.engine.handle(&asked);
+    assert!(answer.status.is_success(), "{:?}", answer.body);
+    rig.until(run, "let go", |s| s["position"].is_null()).await;
+    let record = rig.record().await;
+    let trade = &record[0]["trades"][0];
+    assert_eq!(trade["reason"], "closed_elsewhere", "{record}");
+    assert!(trade["result"].is_string(), "its price is known: {record}");
+
+    rig.deny.store(true, Ordering::Relaxed);
+    rig.candle(25, true);
+    rig.now.set(30, 3);
+    rig.tick(107);
+    rig.until(run, "refused", |s| s["orders"][0]["state"] == "refused")
+        .await;
+    let record = rig.record().await;
+    assert_eq!(
+        record[0]["score"]["refused"]["decision_model_denied"], 1,
+        "{record}"
+    );
 }

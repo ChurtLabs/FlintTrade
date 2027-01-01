@@ -136,9 +136,7 @@ impl StrategyRunner {
     /// Shows the form that starts saved strategy `id`.
     pub fn open(&mut self, id: i64, name: String, cx: &mut Context<'_, Self>) {
         let links = self.links(cx);
-        let futures = INDICES
-            .into_iter()
-            .map(|underlying| Instrument::Future { underlying });
+        let futures = INDICES.into_iter().map(Instrument::future);
         let market = self.desk.read(cx).market.read(cx);
         let on_screen = market
             .live

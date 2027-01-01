@@ -1,5 +1,6 @@
 //! The window of one open Practice position, from Manage beside it in
-//! Positions: closing some or all of it now, and where it closes by itself
+//! Positions: closing some or all of it now, moving a future or option to a
+//! later expiry, and where it closes by itself
 //! ([`flinttrade_desk_core::position_exits`]).
 //!
 //! Closing goes through the desk's one order gate as an order that only
@@ -12,19 +13,20 @@ use std::collections::BTreeSet;
 use flinttrade_core::Decimal;
 use flinttrade_desk_core::{
     close_position::Held,
-    engine::client::{Kept, LinkError},
+    engine::client::{Kept, LinkError, Local},
     position_exits::{
         self as exits, ExitChange, Typed, clock, closing, over, price, state_words, units_words,
     },
+    practice_order::Roll,
 };
 use flinttrade_screens::tracking::{
     Action, Screen, Tone,
-    page::{Field, Look, NotedField, Page},
+    page::{Control, Field, Look, NotedField, Page},
 };
 use flinttrade_view::{
     en_in,
-    engine::PracticePosition,
-    position_exits::{ExitState, PositionExit},
+    engine::{PracticePosition, route},
+    position_exits::{ExitState, LaterExpiries, LaterExpiry, PositionExit},
     words::position as w,
 };
 use gpui_kit::*;
@@ -43,6 +45,10 @@ use crate::{
 mod press {
     pub const LOTS: &str = "close-lots";
     pub const CLOSE: &str = "close-now";
+    pub const ROLL_TO: &str = "roll-to:";
+    pub const ROLL_LOTS: &str = "roll-lots";
+    pub const ROLL: &str = "roll";
+    pub const ROLL_AGAIN: &str = "roll-read-again";
     pub const STOP: &str = "stop";
     pub const TARGET: &str = "target";
     pub const TIME: &str = "time";
@@ -62,6 +68,13 @@ mod press {
 pub struct Form {
     /// How many lots to close now.
     lots: String,
+    /// The later contract to go to, and how many lots of it.
+    roll_to: Option<String>,
+    roll_lots: String,
+    /// Why it can't be rolled as the boxes say.
+    roll_fault: String,
+    /// A roll is on its way.
+    rolling: bool,
     /// One more exit.
     new: Typed,
     /// The exit whose prices and time are typed again.
@@ -83,6 +96,33 @@ enum Asked {
     Exit(ExitChange),
     /// So many units closed now.
     Close(u64),
+    /// It, or a part, moved to a later expiry.
+    Roll(Roll),
+    /// The later expiries read again.
+    ReadLater,
+}
+
+/// The later expiries of its contract.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Later {
+    /// It has none to go to: a share, an intraday position or a crypto one.
+    #[default]
+    None,
+    /// They are being read.
+    Reading,
+    /// They can't be read.
+    NotRead,
+    /// Them, the soonest first.
+    Read(Vec<LaterExpiry>),
+}
+
+/// The most expiries offered, so that an index's weeks leave room.
+const MOST_LATER: usize = 6;
+
+/// Whether `position` is one that can go to a later expiry.
+fn rolls(position: &PracticePosition) -> bool {
+    position.product == "NRML"
+        && matches!(position.exchange.as_str(), "NFO" | "BFO" | "MCX" | "CDS")
 }
 
 /// The position as the window shows it.
@@ -97,6 +137,8 @@ pub struct Shown {
     pub last: Option<Decimal>,
     /// An order to close it is on its way.
     pub on_its_way: bool,
+    /// Where it can go.
+    pub later: Later,
     /// Where it closes by itself; `None` when that can't be read.
     pub exits: Option<Vec<PositionExit>>,
     /// Today, in India.
@@ -137,6 +179,26 @@ impl Form {
                 }
             };
         }
+        if id == press::ROLL_AGAIN {
+            return Some(Asked::ReadLater);
+        }
+        if let Some(to) = id.strip_prefix(press::ROLL_TO) {
+            self.roll_to = Some(to.to_owned());
+            self.roll_fault.clear();
+            return None;
+        }
+        if id == press::ROLL {
+            return match self.roll(shown) {
+                Ok(roll) => {
+                    self.roll_fault.clear();
+                    Some(Asked::Roll(roll))
+                }
+                Err(why) => {
+                    self.roll_fault = why;
+                    None
+                }
+            };
+        }
         self.fault.clear();
         match self.change(id, shown) {
             Ok(change) => change.map(Asked::Exit),
@@ -145,6 +207,20 @@ impl Form {
                 None
             }
         }
+    }
+
+    fn roll(&self, shown: &Shown) -> Result<Roll, String> {
+        let listed = |to: &&String| match &shown.later {
+            Later::Read(later) => later.iter().any(|one| one.symbol == **to),
+            _ => false,
+        };
+        let to = self.roll_to.as_ref().filter(listed);
+        Ok(Roll {
+            exchange: shown.position.exchange.clone(),
+            symbol: shown.position.symbol.clone(),
+            to: to.ok_or(w::CHOOSE_EXPIRY)?.clone(),
+            units: exits::part(&self.roll_lots, shown.open(), shown.lots())?,
+        })
     }
 
     fn change(&mut self, id: &str, shown: &Shown) -> Result<Option<ExitChange>, String> {
@@ -196,6 +272,7 @@ impl Form {
     fn typed(&mut self, id: &str, text: String) -> bool {
         let slot = match (id, &mut self.edit) {
             (press::LOTS, _) => &mut self.lots,
+            (press::ROLL_LOTS, _) => &mut self.roll_lots,
             (press::STOP, _) => &mut self.new.stop,
             (press::TARGET, _) => &mut self.new.target,
             (press::TIME, _) => &mut self.new.time,
@@ -210,6 +287,7 @@ impl Form {
         if changed {
             self.fault.clear();
             self.close_fault.clear();
+            self.roll_fault.clear();
         }
         changed
     }
@@ -245,6 +323,7 @@ pub fn page(sight: &Sight, form: &Form) -> Page {
         b.quiet("on-its-way", w::ON_ITS_WAY);
     } else {
         close_now(&mut b, shown, form);
+        roll(&mut b, shown, form);
     }
     b.heading("by-itself", w::BY_ITSELF, None);
     let Some(list) = &shown.exits else {
@@ -285,6 +364,59 @@ fn close_now(b: &mut Builder, shown: &Shown, form: &Form) {
         "close",
         vec![button(press::CLOSE, w::CLOSE, Look::Primary, false)],
     );
+}
+
+/// Moving some or all of it to a later expiry.
+fn roll(b: &mut Builder, shown: &Shown, form: &Form) {
+    if shown.later == Later::None {
+        return;
+    }
+    b.heading("roll-heading", w::ROLL, None);
+    let later = match &shown.later {
+        Later::Read(later) if later.is_empty() => {
+            b.quiet("no-later", w::NO_LATER);
+            return;
+        }
+        Later::Read(later) => later,
+        Later::NotRead => {
+            b.quiet("later-not-read", w::LATER_NOT_READ);
+            let again = button(press::ROLL_AGAIN, w::TRY_AGAIN, Look::Outline, false);
+            b.controls("later-again", vec![again]);
+            return;
+        }
+        Later::None | Later::Reading => {
+            b.quiet("later-reading", w::LATER_READING);
+            return;
+        }
+    };
+    let tabs = later.iter().take(MOST_LATER).map(|one| Control::Tab {
+        id: format!("{}{}", press::ROLL_TO, one.symbol),
+        label: en_in::date(one.expiry),
+        chosen: form.roll_to.as_ref() == Some(&one.symbol),
+    });
+    b.controls("later", tabs.collect());
+    let what = if shown.lots() > 1 {
+        w::ROLL_LOTS
+    } else {
+        w::ROLL_UNITS
+    };
+    let mut boxed = text_box(press::ROLL_LOTS, what, w::ALL, &form.roll_lots, form);
+    boxed.field.error = exits::part(&form.roll_lots, shown.open(), shown.lots()).err();
+    boxed.field.readonly = form.rolling;
+    b.pair("roll-part", vec![boxed]);
+    if !form.roll_fault.is_empty() {
+        b.warning("roll-fault", form.roll_fault.clone());
+    }
+    let words = if form.rolling {
+        w::ROLLING
+    } else {
+        w::ROLL_NOW
+    };
+    b.controls(
+        "roll-act",
+        vec![button(press::ROLL, words, Look::Primary, form.rolling)],
+    );
+    b.quiet("roll-how", w::ROLL_HOW);
 }
 
 /// One more exit.
@@ -419,6 +551,8 @@ pub struct PositionView {
     /// The position it shows.
     key: String,
     form: Form,
+    later: Later,
+    reading_later: Option<Task<()>>,
     asking: Option<Task<()>>,
     focus: FocusHandle,
     /// Its NSH surface, made on the first draw.
@@ -451,6 +585,8 @@ impl PositionView {
             desk,
             key: String::new(),
             form: Form::default(),
+            later: Later::None,
+            reading_later: None,
             asking: None,
             focus,
             mount: None,
@@ -474,8 +610,11 @@ impl PositionView {
         self.form = Form {
             cleared: self.form.cleared + 1,
             busy: self.form.busy,
+            rolling: self.form.rolling,
             ..Form::default()
         };
+        self.read_later(cx);
+        let desk = self.desk.read(cx);
         let links = desk.links.clone();
         let watched = self.position(cx).and_then(|position| {
             let book = desk.market.read(cx).live.book();
@@ -490,6 +629,42 @@ impl PositionView {
             l.chain_shows(id, Some(shown).filter(|s| !s.is_empty()), cx);
         });
         cx.notify();
+    }
+
+    /// Reads where its contract can go, once.
+    fn read_later(&mut self, cx: &mut Context<'_, Self>) {
+        self.reading_later = None;
+        self.later = Later::None;
+        let Some(position) = self.position(cx).filter(|position| rolls(position)) else {
+            return;
+        };
+        let body = serde_json::json!({
+            "exchange": position.exchange, "symbol": position.symbol,
+        });
+        let engine = self.desk.read(cx).practice.read(cx).engine().clone();
+        let Some(reader) = engine.read(cx).reader() else {
+            self.later = Later::NotRead;
+            return;
+        };
+        self.later = Later::Reading;
+        let job = cx.background_executor().spawn(async move {
+            let body = body.to_string();
+            reader.client.local::<LaterExpiries>(
+                &reader.session,
+                route::ROLL_EXPIRIES,
+                Some(body.as_bytes()),
+            )
+        });
+        self.reading_later = Some(cx.spawn(async move |this, cx| {
+            let answer = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.later = match answer {
+                    Ok(Local::Told(told)) => Later::Read(told.expiries),
+                    _ => Later::NotRead,
+                };
+                cx.notify();
+            });
+        }));
     }
 
     fn position<'a>(&self, cx: &'a App) -> Option<&'a PracticePosition> {
@@ -522,6 +697,7 @@ impl PositionView {
                 .and_then(|one| market.quote(one))
                 .map(|quote| quote.last),
             on_its_way: held.as_ref().is_some_and(|held| closer.on_its_way(held)),
+            later: self.later.clone(),
             exits: practice
                 .book()
                 .and_then(|book| book.exits.read())
@@ -549,6 +725,21 @@ impl PositionView {
                     crate::order_gate::submit(order, window, cx);
                 }
             }
+            Some(Asked::Roll(roll)) => {
+                let this = cx.weak_entity();
+                let done = move |cx: &mut App| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.form.rolling = false;
+                        cx.notify();
+                    });
+                };
+                if crate::order_gate::submit_roll(roll, done, window, cx) {
+                    self.form.rolling = true;
+                    self.form.roll_lots.clear();
+                    self.form.cleared += 1;
+                }
+            }
+            Some(Asked::ReadLater) => self.read_later(cx),
             None => {}
         }
         cx.notify();
@@ -591,6 +782,7 @@ impl ScreenPanel for PositionView {
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<'_, Self>) {
         match action {
             // A change on its way holds no order back: closing always goes.
+            Action::Press { id } if id == press::ROLL && self.form.rolling => {}
             Action::Press { id } if !self.form.busy || id == press::CLOSE => {
                 self.pressed(&id, window, cx);
             }
@@ -635,7 +827,7 @@ impl Render for PositionView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flinttrade_screens::tracking::page::{Control, Part};
+    use flinttrade_screens::tracking::page::Part;
     use serde_json::json;
     use time::macros::date;
 
@@ -654,6 +846,7 @@ mod tests {
             lot: Some(65),
             last: None,
             on_its_way: false,
+            later: Later::None,
             exits: Some(exits.collect()),
             today: date!(2026 - 12 - 15),
         }
@@ -692,6 +885,58 @@ mod tests {
         form.typed(press::LOTS, "4".to_owned());
         assert_eq!(form.press(press::CLOSE, &shown), None);
         assert!(has(&drawn(&shown, &form), "close-fault"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn it_rolls_to_a_listed_expiry_whole_or_in_part() {
+        let mut shown = shown(&[]);
+        let mut form = Form::default();
+        assert!(!has(&drawn(&shown, &form), "roll-heading"), "none to go to");
+        let later = |day, symbol: &str| LaterExpiry {
+            expiry: day,
+            symbol: symbol.to_owned(),
+        };
+        shown.later = Later::Read(vec![
+            later(date!(2027 - 01 - 26), "JAN"),
+            later(date!(2027 - 02 - 23), "FEB"),
+        ]);
+        assert_eq!(form.press(press::ROLL, &shown), None);
+        assert!(has(&drawn(&shown, &form), "roll-fault"), "none chosen");
+        assert_eq!(form.press("roll-to:FEB", &shown), None);
+        let roll = |units| {
+            Some(Asked::Roll(Roll {
+                exchange: "NFO".to_owned(),
+                symbol: "CALL".to_owned(),
+                to: "FEB".to_owned(),
+                units,
+            }))
+        };
+        assert_eq!(form.press(press::ROLL, &shown), roll(None));
+        form.typed(press::ROLL_LOTS, "2".to_owned());
+        assert_eq!(form.press(press::ROLL, &shown), roll(Some(130)));
+        form.typed(press::ROLL_LOTS, "4".to_owned());
+        assert_eq!(form.press(press::ROLL, &shown), None, "more than there is");
+        // One on its way holds nothing but itself.
+        form.rolling = true;
+        assert_eq!(buttons(&drawn(&shown, &form)), ["close-now", "set"]);
+        shown.later = Later::NotRead;
+        assert!(buttons(&drawn(&shown, &form)).contains(&press::ROLL_AGAIN.to_owned()));
+        // A contract listed for another day's file is not gone to.
+        form.rolling = false;
+        form.typed(press::ROLL_LOTS, String::new());
+        assert_eq!(form.press(press::ROLL, &shown), None);
+    }
+
+    #[::core::prelude::v1::test]
+    fn only_a_carried_forward_contract_of_an_exchange_in_india_rolls() {
+        let of = |exchange: &str, product: &str| {
+            let mut position = shown(&[]).position;
+            exchange.clone_into(&mut position.exchange);
+            product.clone_into(&mut position.product);
+            rolls(&position)
+        };
+        assert!(of("NFO", "NRML") && of("MCX", "NRML") && of("CDS", "NRML"));
+        assert!(!of("NFO", "MIS") && !of("NSE", "CNC") && !of("CRYPTO", "NRML"));
     }
 
     #[::core::prelude::v1::test]

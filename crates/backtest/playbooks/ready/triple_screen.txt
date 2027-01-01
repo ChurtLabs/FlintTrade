@@ -1,0 +1,18 @@
+# How it works: Elder's three looks at a price. The weekly trend must rise,
+# the daily swing must be low, and the price must then pass the day before's
+# high. It sells when the weekly trend turns.
+# When it loses: Weekly trends that turn while it is buying a dip.
+strategy("Triple screen", candle="1d", holding="overnight")
+
+weeks = setting(13, min=3, max=52, step=1, label="Weeks in the average")
+low_mark = setting(40, min=10, max=60, step=5, label="Daily swing below")
+
+weekly = larger("1w", ema(close, weeks))
+weekly_before = larger("1w", ema(close, weeks), previous=True)
+swing = stochastic_k(5, 3)
+
+def on_candle():
+    if position == 0 and weekly > weekly_before and swing[1] < low_mark and close > high[1]:
+        buy(equity_percent=95)
+    elif position > 0 and weekly < weekly_before:
+        close_position()

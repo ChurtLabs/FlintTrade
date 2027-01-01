@@ -135,15 +135,14 @@ and every tab says so above its figures, so no score reads as the whole range.
 | Notes | A note that failed to load cannot be overwritten; Retry | Keep | Notes: locked until Try again reads it | Journal into flinttrade-store |
 | Notes | Word count and Clear | Keep | Notes | Journal into flinttrade-store |
 | Notes | One-time import of notes kept in the browser | Cut | Not rebuilt: the desk cannot read the browser's storage, and the React tool already moved them to the engine | Browser storage is not the desk's |
-| Coach | Behavioural state (tilt) | Cut | Not rebuilt | AI: the Studio replaces it in Phase 8 |
-| Coach | Pattern summary | Cut | Not rebuilt | AI: the Studio replaces it in Phase 8 |
-| Coach | AI coaching from a language model | Cut | Not rebuilt | AI: the Studio replaces it in Phase 8 |
+| Coach | Behavioural state (tilt) | Keep | Coach: a warning when three, or four and more, of the last five closed trades lost money | Worked out with no AI |
+| Coach | Pattern summary | Merge | Coach: What keeps costing you | Part of the AI's answer |
+| Coach | AI coaching from a language model | Keep | Coach: the user's own AI, which is asked only after the whole question and where it goes were shown | The engine's AI providers |
 
 ## Counts
 
-Rows in the table: 47. **Keep:** 31, all built. **Merge:** 7, all built.
-**Cut:** 9, none rebuilt: the Coach tab's three rows, because the Studio
-replaces AI in Phase 8; Explore's sample fills, because the desk has no example mode
+Rows in the table: 47. **Keep:** 33, all built. **Merge:** 8, all built.
+**Cut:** 6, none rebuilt: Explore's sample fills, because the desk has no example mode
 and shows no made-up fills; the Session tab's three rows read from the broker's tradebook and order
 book; and the two that live in the browser's storage.
 

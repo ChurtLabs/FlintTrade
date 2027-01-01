@@ -1,6 +1,8 @@
 //! The option a trader could have bought or sold on a day, by the expiry days
 //! of that time, and what its index settled at.
 
+use flinttrade_backtest::replay::Candle;
+use flinttrade_backtest::replay::spread::{Chain, Contract};
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Exchange;
 use flinttrade_core::data::time::BarInterval;
@@ -10,7 +12,7 @@ use flinttrade_core::orders::expiry_history::{
     Cycle, MinuteCandle, index_settles_at_its_close, monthly_expiry, next_weekly_expiry,
     settlement_estimate,
 };
-use time::Date;
+use time::{Date, Duration};
 
 use crate::{Ask, Lab, LabError};
 
@@ -29,6 +31,114 @@ pub struct Pick<'a> {
     pub strike: Decimal,
     /// A call or a put.
     pub kind: InstrumentKind,
+}
+
+/// The options on one index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IndexOptions<'a> {
+    /// As in [`Pick`].
+    pub underlying: &'a str,
+    /// As in [`Pick`].
+    pub index: &'a str,
+    /// As in [`Pick`].
+    pub exchange: Exchange,
+    /// As in [`Pick`].
+    pub cycle: Cycle,
+    /// The points between two strikes: 50 for NIFTY near its price.
+    pub gap: Decimal,
+    /// The candles' length.
+    pub interval: BarInterval,
+    /// The exchange's holidays.
+    pub holidays: &'a [Date],
+}
+
+/// [`IndexOptions`] over the kept prices. An option whose candles are not all
+/// downloaded counts as one that is not there.
+#[derive(Debug)]
+pub struct IndexChain<'a> {
+    lab: &'a Lab,
+    options: IndexOptions<'a>,
+    as_of: IstDateTime,
+    prices: Vec<Candle>,
+}
+
+impl IndexChain<'_> {
+    const fn pick(&self, strike: Decimal, kind: InstrumentKind) -> Pick<'_> {
+        Pick {
+            underlying: self.options.underlying,
+            index: self.options.index,
+            exchange: self.options.exchange,
+            cycle: self.options.cycle,
+            strike,
+            kind,
+        }
+    }
+}
+
+impl Chain for IndexChain<'_> {
+    type Error = LabError;
+
+    fn prices(&self) -> &[Candle] {
+        &self.prices
+    }
+
+    fn expiry(&mut self, on: Date, days_left: i64) -> Result<Option<Date>, LabError> {
+        let Some(from) = on.checked_add(Duration::days(days_left)) else {
+            return Ok(None);
+        };
+        let pick = self.pick(Decimal::ZERO, InstrumentKind::Call);
+        nearest(pick, from, self.options.holidays)
+    }
+
+    fn strike(
+        &mut self,
+        _on: Date,
+        _expiry: Date,
+        near: Decimal,
+        up: i32,
+    ) -> Result<Option<Decimal>, LabError> {
+        let gap = self.options.gap;
+        let strike = near
+            .checked_div(gap)
+            .and_then(|steps| steps.round().checked_add(up.into()))
+            .and_then(|steps| steps.checked_mul(gap));
+        Ok(strike.filter(|strike| *strike > Decimal::ZERO))
+    }
+
+    fn contract(
+        &mut self,
+        (on, until): (Date, Date),
+        expiry: Date,
+        strike: Decimal,
+        kind: InstrumentKind,
+    ) -> Result<Option<Contract>, LabError> {
+        let side = side(kind)?;
+        let pick = self.pick(strike, kind);
+        let option = self.lab.expiring(pick, side, (on, expiry), self.as_of)?;
+        let ask = Ask {
+            contract: &option.contract,
+            interval: self.options.interval,
+            days: (on, until),
+            as_of: self.as_of,
+        };
+        match self.lab.history(ask) {
+            Ok(history) => Ok(Some(Contract {
+                instrument: option.instrument,
+                candles: history.candles,
+                settled: option.settled.map(|(level, _)| level),
+            })),
+            Err(LabError::NotDownloaded { .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+fn side(kind: InstrumentKind) -> Result<&'static str, LabError> {
+    match kind {
+        InstrumentKind::Call => Ok("CE"),
+        InstrumentKind::Put => Ok("PE"),
+        _ => Err(LabError::NotAnIndexOption),
+    }
 }
 
 /// How the price an option settled against is known.
@@ -76,17 +186,25 @@ impl Lab {
         holidays: &[Date],
         as_of: IstDateTime,
     ) -> Result<Option<PickedOption>, LabError> {
-        let side = match pick.kind {
-            InstrumentKind::Call => "CE",
-            InstrumentKind::Put => "PE",
-            _ => return Err(LabError::NotAnIndexOption),
-        };
+        let side = side(pick.kind)?;
         if !matches!(pick.exchange, Exchange::Nfo | Exchange::Bfo) {
             return Err(LabError::NotAnIndexOption);
         }
         let Some(expiry) = nearest(pick, on, holidays)? else {
             return Ok(None);
         };
+        self.expiring(pick, side, (on, expiry), as_of).map(Some)
+    }
+
+    /// The option of `pick` that expires on the last of `days`, with its lots
+    /// over them.
+    fn expiring(
+        &self,
+        pick: Pick<'_>,
+        side: &str,
+        (on, expiry): (Date, Date),
+        as_of: IstDateTime,
+    ) -> Result<PickedOption, LabError> {
         let token = format!(
             "{}:{expiry}:{}:{side}",
             pick.underlying,
@@ -106,7 +224,7 @@ impl Lab {
             Some(level) => Some((level, LevelFrom::Exchange)),
             None => self.index_level(pick.index, expiry, as_of)?,
         };
-        Ok(Some(PickedOption {
+        Ok(PickedOption {
             instrument: Instrument {
                 id: InstrumentId::new(pick.exchange, &token)?,
                 symbol,
@@ -122,7 +240,33 @@ impl Lab {
             contract,
             expiry,
             settled,
-        }))
+        })
+    }
+
+    /// Every option on one index over `days`, to play a strategy of several
+    /// legs on with [`play`](flinttrade_backtest::replay::spread::play).
+    ///
+    /// # Errors
+    ///
+    /// As [`Lab::history`], for the index's own candles.
+    pub fn index_options<'a>(
+        &'a self,
+        options: IndexOptions<'a>,
+        days: (Date, Date),
+        as_of: IstDateTime,
+    ) -> Result<IndexChain<'a>, LabError> {
+        let prices = self.history(Ask {
+            contract: options.index,
+            interval: options.interval,
+            days,
+            as_of,
+        })?;
+        Ok(IndexChain {
+            lab: self,
+            options,
+            as_of,
+            prices: prices.candles,
+        })
     }
 
     /// What options on `index` that expired on `expiry` settled at, by the

@@ -713,6 +713,29 @@ impl PracticeDesk {
         }
     }
 
+    /// The book as `ready` would leave it, filled now; this one is unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Why it would be refused.
+    pub(crate) fn after(
+        &self,
+        ready: &Ready,
+        trader: Trader,
+        market: &dyn Market,
+        now: IstDateTime,
+    ) -> Result<PracticeBook, Response> {
+        let request = self.request(ready, trader, market, now)?;
+        let mut book = self.book.clone();
+        match book.place(&request, now) {
+            Ok(_) => Ok(book),
+            Err(refusal) => Err(entry_refusal(
+                EntryRefusal::Book(refusal),
+                &ready.order.symbol,
+            )),
+        }
+    }
+
     /// What the book is asked for `ready`, at the live price where that is
     /// what it fills at.
     fn request(

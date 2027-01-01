@@ -11,7 +11,7 @@ use flinttrade_strategy::file::Right;
 use flinttrade_strategy::legs::OptionContract;
 use time::Date;
 
-use super::expired::{Contract, Kind, Underlying};
+use super::expired::{Contract, Kind, PastOption, Underlying};
 use super::{Ask, Fault, History};
 use crate::listed::ListedBook;
 
@@ -154,8 +154,11 @@ impl History {
             .ok_or(("no_options", None))?;
         let mut expiries = Vec::new();
         if from < today {
-            let past = self.past_expiries(spot).await;
-            expiries = past.map_err(|fault| (fault.code().1, None))?;
+            let past = self.past_expiries(&on).await;
+            expiries = past.map_err(|code| (code, None))?;
+            if expiries.is_empty() {
+                return Err((Fault::Unknown.code().1, None));
+            }
             if let Some(first) = expiries.first().filter(|first| from < **first) {
                 return Err(("options_too_old", Some(*first)));
             }
@@ -184,11 +187,21 @@ impl History {
             let trading = trading.ok_or(Fault::Unlisted.code().1)?;
             return Ok(trading.into_iter().map(|one| one.contract).collect());
         }
-        let expired = self.expired_options(&chains.spot, expiry).await;
-        let expired = expired.map_err(|fault| fault.code().1)?;
-        let found = expired
-            .iter()
-            .filter_map(|known| contract(&chains.on, expiry, known.kind, known.lot_size, None));
+        let expired = self.past_options(&chains.on, expiry).await?;
+        let found = expired.iter().filter_map(|option| {
+            let PastOption {
+                strike,
+                put,
+                lot_size,
+            } = *option;
+            contract(
+                &chains.on,
+                expiry,
+                Kind::Option { strike, put },
+                lot_size,
+                None,
+            )
+        });
         Ok(found.collect())
     }
 
@@ -228,7 +241,7 @@ impl History {
             };
             self.fill(&option.name, &ask).await.map_err(code)?;
         }
-        let seen = self.seen(option.name.clone(), length.interval(), days);
+        let seen = self.named_as_seen(option.name.clone(), length.interval(), days);
         Ok(seen.await?.0.candles)
     }
 }

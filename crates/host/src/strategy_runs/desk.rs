@@ -1,6 +1,7 @@
 //! Where a strategy's trades go: the engine's own order route, by the way in
 //! that reaches the Practice account and nothing else.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -65,6 +66,16 @@ pub struct PracticeAccount {
     pub refusal: Option<(String, String)>,
     /// An order whose end is not known.
     pub unclear: bool,
+    pub fills: Fills,
+}
+
+/// What its record needs to know of the account's fills.
+#[derive(Debug, Default)]
+pub struct Fills {
+    /// The charges of its own fills not in the record yet, the oldest first.
+    pub charges: VecDeque<Decimal>,
+    /// The account's fills from this number on are not its own.
+    next: u64,
 }
 
 impl PracticeAccount {
@@ -85,6 +96,7 @@ impl PracticeAccount {
             closing: false,
             refusal: None,
             unclear: false,
+            fills: Fills::default(),
         }
     }
 
@@ -117,6 +129,68 @@ impl PracticeAccount {
             symbol, exchange, ..
         } = &self.contract;
         self.engine.price_step(exchange, symbol)
+    }
+
+    /// Takes note of the fill the account just made for this strategy.
+    fn note_fill(&mut self) {
+        let Contract {
+            symbol,
+            exchange,
+            product,
+            ..
+        } = &self.contract;
+        let (charges, next) = self.engine.with_state(|state| {
+            let book = &state.practice.book;
+            let own = book.trades.iter().rev().find(|trade| {
+                (&trade.symbol, &trade.exchange, trade.product) == (symbol, exchange, *product)
+            });
+            let charges = own.map(|trade| trade.charges.total());
+            (charges.unwrap_or_default(), book.next_trade_id)
+        });
+        self.fills.charges.push_back(charges);
+        self.fills.next = next;
+    }
+
+    /// The average price and the charges at which `units` were closed by an
+    /// order of `side` that was not this strategy's: none when the account's
+    /// fills do not explain them all.
+    pub fn closed_elsewhere(&mut self, side: Side, units: Decimal) -> (Option<Decimal>, Decimal) {
+        let Contract {
+            symbol,
+            exchange,
+            product,
+            ..
+        } = &self.contract;
+        let side = match side {
+            Side::Buy => codes::Side::Buy,
+            Side::Sell => codes::Side::Sell,
+        };
+        let from = self.fills.next;
+        let (mut left, mut worth, mut charges) = (units, Decimal::ZERO, Decimal::ZERO);
+        self.fills.next = self.engine.with_state(|state| {
+            let book = &state.practice.book;
+            let theirs = book.trades.iter().rev().take_while(|one| one.id >= from);
+            for trade in theirs.filter(|one| {
+                (&one.symbol, &one.exchange, one.product) == (symbol, exchange, *product)
+                    && one.side == side
+            }) {
+                let quantity = Decimal::from(trade.quantity);
+                let part = left.min(quantity);
+                if part.is_zero() {
+                    break;
+                }
+                left -= part;
+                worth = worth.saturating_add(part.saturating_mul(trade.price));
+                let share = trade.charges.total().saturating_mul(part);
+                charges = charges.saturating_add(share.checked_div(quantity).unwrap_or_default());
+            }
+            book.next_trade_id
+        });
+        if left.is_zero() {
+            (worth.checked_div(units), charges)
+        } else {
+            (None, Decimal::ZERO)
+        }
     }
 
     fn send(&self, path: &str, body: &Value) -> Response {
@@ -184,6 +258,14 @@ fn on_step(limit: Decimal, side: Side, step: Decimal) -> Option<Decimal> {
 
 impl Desk for PracticeAccount {
     fn trade(&mut self, trade: &ToTrade) -> Result<Decimal, NotDone> {
+        let price = self.order(trade)?;
+        self.note_fill();
+        Ok(price)
+    }
+}
+
+impl PracticeAccount {
+    fn order(&mut self, trade: &ToTrade) -> Result<Decimal, NotDone> {
         let is_entry = trade.reason == FillReason::Entry;
         if self.stopped.load(Ordering::SeqCst) && (is_entry || !self.closing) || self.unclear {
             return Err(NotDone::Later("stopped".to_owned()));

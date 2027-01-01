@@ -74,8 +74,9 @@ One window holds, inside a dock layout:
   every share Upstox lends money to buy (`…/funded-shares`), found by its
   code, with how many of it are held.
 - **Agent:** the engine's Practice agent, in Practice only. **Start in
-  Practice** takes the NSE shares it may trade, the most shares in one
-  position, entries a day, stop-loss, target and the day's loss it stops at;
+  Practice** takes the NSE shares it may trade and the most shares in one
+  position, or NIFTY and SENSEX, on which it buys one lot of a call or a put;
+  then entries a day, stop-loss, target and the day's loss it stops at;
   from then on the engine places Practice orders by itself. The widget shows
   what it holds and each thing it did with its reason, its limits, and its
   earlier runs, and **Stop and close its positions** ends it. The kill switch
@@ -107,7 +108,7 @@ The desk ships its own typefaces: Barlow, for interface text and for numbers,
 and Geist Mono. See [Typefaces](#typefaces).
 
 A separate **Settings** window (profile menu, Tools menu, Ctrl+, or Cmd+, on
-a Mac) has 17 sections in four groups. See [Settings](#settings). Closing the
+a Mac) has 18 sections in four groups. See [Settings](#settings). Closing the
 main window hides the desk to the system tray rather than quitting it, unless
 Settings > Window says to ask instead. See [Tray and quitting](#tray-and-quitting).
 A **Journal** window (Tools menu, profile menu, Ctrl+Shift+J or Cmd+Shift+J)
@@ -261,7 +262,7 @@ starts.
 One window, opened from the profile menu, the Tools menu, the tray menu or
 Ctrl+, (Cmd+, on a Mac). Escape closes it. Every change applies at once and is
 saved; there is no Save button, except for the display name. A menu
-down the left side holds the 17 sections in four groups, each under its
+down the left side holds the 18 sections in four groups, each under its
 group's name, and the window opens on the section shown last (Appearance
 the first time).
 
@@ -319,6 +320,14 @@ changes how or whether an order is sent.
   broker accounts and whether each is signed in, the brokers FlintTrade has
   adapters for and their API rate limits (see [Brokers](#brokers)).
   Connecting and signing in stay in the terminal for now.
+- **AI models:** the user's AI providers, the AI that chooses the agent's
+  trades, the one that reads the morning's news and the one that helps the
+  user, the notes they remember, and what size of model
+  this computer can run (`desk/src/settings_window/models.rs`). A key goes
+  into a masked box and is never shown again. A model gets a job once it
+  answered a test, which is timed; a cloud one trades only after the user
+  accepted what its provider's rules say. See
+  [AI providers](../../docs/API.md#ai-providers-v1aimodels).
 
 **Data and system**
 
@@ -420,6 +429,12 @@ kept, merged or cut.
   leaving the form and when it locks.
 - **What stays in the terminal.** Setting the primary account and changing rate
   limits.
+- **Coach.** The user's own AI looks at the scores of the days shown
+  (`desk/src/journal_window/coach.rs`). The tab first shows the whole question
+  and who it goes to, and only Send sends it. It holds scores, symbols and the
+  best and worst days, no account, broker or order number, and today's note
+  only when that switch is on. What it says to try can be kept as a note the
+  AIs remember. Nothing it says does anything by itself.
 - **Without the engine.** Signed out, with the engine stopped or the
   session ended, it says so and offers **Open System settings**. It shows no
   account at all, and never a made-up one. Practice needs a connected broker
@@ -522,7 +537,7 @@ A window of its own, like Settings, opened from the Tools menu, the profile
 menu or Ctrl+Shift+J (Cmd+Shift+J on a Mac); Escape closes it. It replaces
 the React terminal's Trade Journal tool, which is frozen and takes fixes only.
 [Desk Journal](../../docs/desk-journal.md) lists every React feature as kept,
-merged or cut, and why the Coach tab and everything else that uses AI is cut.
+merged or cut.
 
 - **Where it reads.** The engine on this computer, through the same link and
   session as Settings > System (see [System and the engine](#system-and-the-engine)):

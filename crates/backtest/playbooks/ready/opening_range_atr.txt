@@ -1,0 +1,26 @@
+# How it works: the range of the first minutes, left with a stop and a target
+# measured in average candle ranges.
+# When it loses: Most days: the moves are small, and the charges of a trade
+# each way are paid every day.
+strategy("Opening range with ATR stops", candle="5m", holding="intraday")
+
+range_end = setting("09:30", label="Range ends")
+reward = setting(4.0, min=0.5, max=20, step=0.5, label="Target, in ranges")
+
+range_high = remember(None)
+range_low = remember(None)
+usual = atr(14)
+
+exits(square_off="15:15", last_entry="14:00", entries_per_day=1)
+
+def on_candle():
+    if new_day:
+        range_high = None
+        range_low = None
+    if time >= "09:20" and close_time <= range_end:
+        range_high = max(or_else(range_high, high), high)
+        range_low = min(or_else(range_low, low), low)
+    elif position == 0 and close > range_high:
+        buy(equity_percent=95, stop=2 * usual, target=reward * usual)
+    elif position == 0 and close < range_low:
+        sell(equity_percent=95, stop=2 * usual, target=reward * usual)

@@ -1,0 +1,28 @@
+# How it works: the high and low of the day's first fifteen minutes. It
+# follows the first close outside them until the square-off, with the other
+# side as its stop.
+# When it loses: Most days: the moves are small, and the charges of a trade
+# each way are paid every day.
+strategy("First candle breakout", candle="15m", holding="intraday")
+
+target = setting(0, min=0, max=10, step=1, label="Target, in ranges")
+
+first_high = remember(None)
+first_low = remember(None)
+
+exits(square_off="15:15", last_entry="14:00", entries_per_day=1)
+
+def on_candle():
+    if new_day:
+        first_high = high
+        first_low = low
+    elif position == 0 and close > first_high:
+        if target > 0:
+            buy(equity_percent=95, stop_price=first_low, target_price=close + target * (first_high - first_low))
+        else:
+            buy(equity_percent=95, stop_price=first_low)
+    elif position == 0 and close < first_low:
+        if target > 0:
+            sell(equity_percent=95, stop_price=first_high, target_price=close - target * (first_high - first_low))
+        else:
+            sell(equity_percent=95, stop_price=first_high)

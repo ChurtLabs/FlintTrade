@@ -41,7 +41,7 @@ use crate::http::{Request, Response};
 use crate::live::{OrderBody, quantity_of};
 use crate::mode_switch::{automation_caller, trader};
 use crate::order_limits::full_session;
-use crate::orders::{practice_admit, practice_done, rate_identity};
+use crate::orders::{Beside, practice_admit, practice_done, rate_identity};
 use crate::session::{Mode, order_mode};
 use crate::{Body, Held, Market, Services, State, not_allowed};
 
@@ -763,7 +763,7 @@ fn place(
         return Err(unsaved());
     }
     let trader = trader(request);
-    let mut ready = practice_admit(state, services, order, trader, Decimal::ZERO)?;
+    let mut ready = practice_admit(state, services, order, trader, Beside::Nothing)?;
     let now = services.clock.now();
     let order = &ready.order;
     let mut set = None;

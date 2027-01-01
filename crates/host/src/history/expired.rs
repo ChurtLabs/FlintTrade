@@ -61,12 +61,23 @@ impl Kind {
 
 /// What a future or option is on, as `NFO:NIFTY`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Underlying {
+pub(crate) struct Underlying {
     pub(super) venue: &'static str,
     pub(super) symbol: String,
 }
 
 impl Underlying {
+    /// Reads `NFO:NIFTY`.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let (venue, symbol) = text.split_once(':')?;
+        Self::read(venue, symbol)
+    }
+
+    /// Where its contracts trade, and its symbol.
+    pub(crate) fn parts(&self) -> (&'static str, &str) {
+        (self.venue, &self.symbol)
+    }
+
     fn read(venue: &str, symbol: &str) -> Option<Self> {
         let venue = ["NFO", "BFO"].into_iter().find(|known| *known == venue)?;
         let named =
@@ -78,7 +89,7 @@ impl Underlying {
     }
 
     /// The instrument it is, by today's lists.
-    fn instrument(&self, book: &ListedBook) -> Option<InstrumentId> {
+    pub(crate) fn instrument(&self, book: &ListedBook) -> Option<InstrumentId> {
         let exchange = if self.venue == "NFO" {
             Exchange::Nse
         } else {
@@ -230,8 +241,8 @@ impl Expired {
         answer["data"].as_array().cloned().ok_or(Fault::Unavailable)
     }
 
-    /// The days before `today` that contracts of `on` expired on.
-    async fn expiries(
+    /// The days before `today` that contracts on `on` expired on.
+    async fn days(
         &self,
         on: &InstrumentId,
         today: Date,
@@ -240,14 +251,13 @@ impl Expired {
         let key = encoded_key(on).map_err(|_| Fault::Unknown)?;
         let path = format!("{EXPIRED}/expiries?instrument_key={key}");
         let rows = self.rows(&path, token).await?;
-        let days = rows.iter().filter_map(Value::as_str);
-        let days = days.filter_map(|day| Date::parse(day, &Iso8601::DATE).ok());
-        let mut days: Vec<_> = days.filter(|day| *day < today).collect();
+        let mut days: Vec<_> = rows
+            .iter()
+            .filter_map(|row| Date::parse(row.as_str()?, &Iso8601::DATE).ok())
+            .filter(|day| *day < today)
+            .collect();
         days.sort_unstable();
         days.dedup();
-        if days.is_empty() {
-            return Err(Fault::Unknown);
-        }
         Ok(days)
     }
 
@@ -291,24 +301,91 @@ impl Expired {
     }
 }
 
+/// An expired option, for a test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PastOption {
+    pub strike: Decimal,
+    pub put: bool,
+    pub lot_size: u32,
+}
+
 impl History {
-    /// The days before today that contracts of `on` expired on, by the
-    /// account that is signed in.
-    pub(super) async fn past_expiries(&self, on: &InstrumentId) -> Result<Vec<Date>, Fault> {
-        let expired = self.expired.as_ref().ok_or(Fault::SignIn)?;
-        let token = expired.upstox.token().map_err(|_| Fault::SignIn)?;
-        expired.expiries(on, self.today(), &token).await
+    /// The days options on `on` expired on, as far back as Upstox goes.
+    ///
+    /// # Errors
+    ///
+    /// The code [`super::HISTORY_PATH`] answers with.
+    pub(crate) async fn past_expiries(&self, on: &Underlying) -> Result<Vec<Date>, &'static str> {
+        let asked = async {
+            let (expired, instrument, token) = self.past(on)?;
+            expired.days(&instrument, self.today(), &token).await
+        };
+        asked.await.map_err(|fault: Fault| fault.code().1)
     }
 
-    /// The options of `on` that expired on `expiry`, likewise.
-    pub(super) async fn expired_options(
+    /// The options on `on` that expired on `expiry`, by their strikes.
+    ///
+    /// # Errors
+    ///
+    /// The code [`super::HISTORY_PATH`] answers with.
+    pub(crate) async fn past_options(
         &self,
-        on: &InstrumentId,
+        on: &Underlying,
         expiry: Date,
-    ) -> Result<Arc<Vec<Known>>, Fault> {
+    ) -> Result<Vec<PastOption>, &'static str> {
+        let asked = async {
+            let (expired, instrument, token) = self.past(on)?;
+            expired.contracts(&instrument, expiry, false, &token).await
+        };
+        let listed = asked.await.map_err(|fault: Fault| fault.code().1)?;
+        let options = listed.iter().filter_map(|known| match known.kind {
+            Kind::Option { strike, put } => Some(PastOption {
+                strike,
+                put,
+                lot_size: known.lot_size,
+            }),
+            Kind::Future => None,
+        });
+        Ok(options.collect())
+    }
+
+    /// The minutes of an option that expired, as a trader saw them then.
+    /// `None` when Upstox has none of it.
+    ///
+    /// # Errors
+    ///
+    /// The code [`super::HISTORY_PATH`] answers with.
+    pub(crate) async fn past_minutes(
+        &self,
+        on: &Underlying,
+        expiry: Date,
+        option: PastOption,
+        days: (Date, Date),
+    ) -> Result<Option<flinttrade_lab::History>, &'static str> {
+        let contract = Contract {
+            on: on.clone(),
+            expiry,
+            kind: Kind::Option {
+                strike: option.strike,
+                put: option.put,
+            },
+        };
+        match self.fill_expired(&contract, Length::Minute, days).await {
+            Ok(()) => {}
+            Err(Fault::Unknown) => return Ok(None),
+            Err(fault) => return Err(fault.code().1),
+        }
+        let interval = Length::Minute.interval();
+        let seen = self.named_as_seen(contract.to_string(), interval, days);
+        Ok(Some(seen.await?.0))
+    }
+
+    /// What an ask for the contracts of `on` needs.
+    fn past(&self, on: &Underlying) -> Result<(&Expired, InstrumentId, AccessToken), Fault> {
         let expired = self.expired.as_ref().ok_or(Fault::SignIn)?;
+        let instrument = on.instrument(&self.book).ok_or(Fault::Unlisted)?;
         let token = expired.upstox.token().map_err(|_| Fault::SignIn)?;
-        expired.contracts(on, expiry, false, &token).await
+        Ok((expired, instrument, token))
     }
 
     /// Downloads what is missing of `days` of `contract`.
@@ -385,10 +462,7 @@ impl History {
                 .map(|raw| decode(raw, true).unwrap_or_default())
         };
         let named = value("underlying").ok_or(Fault::Invalid)?;
-        let on = named
-            .split_once(':')
-            .and_then(|(venue, symbol)| Underlying::read(venue, symbol))
-            .ok_or(Fault::Invalid)?;
+        let on = Underlying::parse(&named).ok_or(Fault::Invalid)?;
         let today = self.today();
         let past = |text: &str| {
             Date::parse(text, &Iso8601::DATE)
@@ -399,11 +473,12 @@ impl History {
             Some(text) => Some(past(&text).ok_or(Fault::Invalid)?),
             None => None,
         };
-        let expired = self.expired.as_ref().ok_or(Fault::SignIn)?;
-        let instrument = on.instrument(&self.book).ok_or(Fault::Unlisted)?;
-        let token = expired.upstox.token().map_err(|_| Fault::SignIn)?;
+        let (expired, instrument, token) = self.past(&on)?;
         let Some(expiry) = expiry else {
-            let days = expired.expiries(&instrument, today, &token).await?;
+            let days = expired.days(&instrument, today, &token).await?;
+            if days.is_empty() {
+                return Err(Fault::Unknown);
+            }
             let days: Vec<_> = days.iter().map(Date::to_string).collect();
             return Ok(json!({ "underlying": on.to_string(), "expiries": days }));
         };

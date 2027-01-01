@@ -36,6 +36,7 @@ pub mod catalogue;
 pub mod momentum;
 pub(crate) mod numeric;
 pub mod pivots;
+pub mod swing;
 pub mod trend;
 pub mod volatility;
 pub mod volume;
@@ -50,6 +51,7 @@ pub use momentum::{
     squeeze_momentum, stoch_rsi, stochastic, trix, vortex, williams_r,
 };
 pub use pivots::{PivotLevels, PivotMethod, pivot_levels};
+pub use swing::{SwingPoints, Turns, swing_points};
 pub use trend::{
     Dmi, ParabolicSar, Supertrend, SupertrendStart, adx, dmi, ichimoku, parabolic_sar, supertrend,
 };

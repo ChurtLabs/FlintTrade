@@ -1,0 +1,18 @@
+# How it works: two exponential averages, which lean towards the newest
+# prices. It buys when the faster one is above the slower one and sells when
+# it is below.
+# When it loses: Prices that move sideways: it buys after each small rise and
+# sells after each small fall, and pays charges every time.
+strategy("EMA cross", candle="1d", holding="overnight")
+
+fast = setting(9, min=2, max=200, step=1, label="Fast average, in days")
+slow = setting(21, min=3, max=400, step=1, label="Slow average, in days")
+
+fast_average = ema(close, fast)
+slow_average = ema(close, slow)
+
+def on_candle():
+    if position == 0 and fast_average > slow_average:
+        buy(equity_percent=95)
+    elif position > 0 and fast_average < slow_average:
+        close_position()

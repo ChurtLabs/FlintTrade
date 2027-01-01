@@ -1,8 +1,10 @@
 //! The Practice agent: `/api/v1/ai/agent/…`.
 //!
-//! The person starts it with the shares it may trade and its limits. From
-//! then on it looks at the market every minute, asks a chat model in the
-//! Unsloth Studio connected for AI orders to buy, sell or hold
+//! The person starts it with the shares it may trade, or the indices whose
+//! options it may buy ([`options`]), and its limits. From
+//! then on it looks at the market every minute, asks the AI the
+//! user chose ([`crate::ai_models`]), else a chat model in the Unsloth Studio
+//! connected for AI orders, to buy, sell or hold
 //! ([`question`]), and does what the limits let it ([`work`]). Its orders go
 //! through the engine's own route by the way in that reaches the Practice
 //! account and nothing else
@@ -20,6 +22,7 @@
 //! ([`flinttrade_store::agent_runs`]), written before and after each order.
 //! The question and the model's keys are not.
 
+mod options;
 mod plan;
 mod question;
 mod work;
@@ -39,15 +42,17 @@ use flinttrade_feed::history::Length;
 use flinttrade_feed::model::InstrumentId;
 use flinttrade_store::agent_runs::{AgentRunRow, AgentRunsDb, AgentRunsError, DB_NAME};
 use flinttrade_studio::api::ChatRequest;
+use flinttrade_view::ai_models::reason;
 use flinttrade_view::engine::route;
 use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 use serde_json::{Value, json};
 use time::Duration;
 
-use self::plan::Plan;
+use self::options::Options;
+use self::plan::{Plan, Trades};
 use self::question::{Choice, Seen};
-use self::work::{End, Ledger, Why, Work, later};
+use self::work::{End, Ledger, Look, Why, Work, later};
 use crate::engine;
 use crate::history::History;
 use crate::prices::hub::Clock;
@@ -72,6 +77,11 @@ const RUNS_LISTED: usize = 20;
 const CUT_OFF: &str = "FlintTrade was closed while the agent was at work. What it held then is \
     still in your Practice account, without the agent's stop-loss. Look at Positions.";
 
+const NO_PRICES: &str = "There are no live prices now. Connect a broker that gives them first.";
+/// How old the last finished minute of an index may be. Its candles are all
+/// the agent reads of it.
+const INDEX_AGE: Duration = Duration::minutes(3);
+
 /// Why the AI model gave no answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unanswered {
@@ -79,10 +89,72 @@ pub enum Unanswered {
     NotConnected,
     /// It did not answer, or not with a whole answer.
     NoAnswer,
+    /// The AI the user chose may not be asked now, or its provider gave no
+    /// answer: a code of [`flinttrade_view::ai_models::reason`].
+    Because(&'static str),
+}
+
+/// The AI of one run, which stays the same to its end.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Picked {
+    /// The model's name.
+    pub model: String,
+    /// Its provider's code; empty for the model loaded in Unsloth Studio.
+    pub provider: String,
+    /// The name of this exact choice; empty likewise.
+    pub version: String,
 }
 
 /// The chat models the agent may ask. Its calls block.
 pub trait ChatHost: Send + Sync {
+    /// What the person asked their AIs to remember.
+    fn remembered(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// The AI for a new run, where the person may have named the model they
+    /// `wanted`.
+    ///
+    /// # Errors
+    ///
+    /// Why there is none, in words.
+    fn pick(&self, wanted: &str) -> Result<Picked, String> {
+        let loaded = self.models().map_err(|why| {
+            match why {
+                Unanswered::NotConnected => reason("not_connected"),
+                Unanswered::NoAnswer => "Unsloth Studio did not answer. Check that it is running.",
+                Unanswered::Because(code) => reason(code),
+            }
+            .to_owned()
+        })?;
+        let model = if wanted.is_empty() {
+            let first = loaded.into_iter().next();
+            first.ok_or("Load a chat model in Unsloth Studio first.")?
+        } else if loaded.iter().any(|model| model == wanted) {
+            wanted.to_owned()
+        } else {
+            return Err(format!("{wanted} is not loaded in Unsloth Studio."));
+        };
+        Ok(Picked {
+            model,
+            ..Picked::default()
+        })
+    }
+
+    /// The whole answer to `asked` from the AI of a run, and from no other.
+    ///
+    /// # Errors
+    ///
+    /// Why there is none.
+    fn chat_as(
+        &self,
+        _picked: &Picked,
+        asked: &ChatRequest,
+        limit: Wait,
+    ) -> Result<String, Unanswered> {
+        self.chat(asked, limit)
+    }
+
     /// The chat models loaded now.
     ///
     /// # Errors
@@ -420,15 +492,17 @@ impl AgentRuns {
         }
         let mut contracts = Vec::new();
         for symbol in &plan.symbols {
-            contracts.push(
-                self.contract(&plan, symbol)
-                    .map_err(|(status, why)| refuse(status, why))?,
-            );
+            let contract = match plan.trades {
+                Trades::Shares => self.contract(&plan, symbol),
+                Trades::IndexOptions => self.option(symbol, now),
+            };
+            let contract = contract.map_err(|(status, why)| refuse(status, why))?;
+            contracts.push((symbol.clone(), contract));
         }
         let held: Vec<_> = contracts
             .iter()
-            .filter(|contract| net(engine, contract) != 0)
-            .map(|contract| contract.symbol.as_str())
+            .filter(|(_, contract)| plan.trades == Trades::Shares && net(engine, contract) != 0)
+            .map(|(symbol, _)| symbol.as_str())
             .collect();
         if !held.is_empty() {
             return Err(conflict(&format!(
@@ -436,7 +510,11 @@ impl AgentRuns {
                 held.join(", ")
             )));
         }
-        plan.model = self.model(&plan.model).map_err(|why| conflict(&why))?;
+        let picked = shared.model.pick(&plan.model);
+        let picked = picked.map_err(|why| conflict(&why))?;
+        plan.model.clone_from(&picked.model);
+        plan.provider.clone_from(&picked.provider);
+        plan.ai_version.clone_from(&picked.version);
         if engine.decision_model_is_down() {
             return Err(conflict(
                 "The decision model is not ready, and every AI order needs its answer. Look at it in Settings, under Unsloth Studio.",
@@ -480,6 +558,7 @@ impl AgentRuns {
             engine: Arc::clone(engine),
             history: Arc::clone(&shared.history),
             model: Arc::clone(&shared.model),
+            picked,
             clock: Arc::clone(&shared.clock),
         };
         runtime.spawn(async move {
@@ -513,32 +592,29 @@ impl AgentRuns {
                 StatusCode::BAD_REQUEST,
                 format!("{symbol} is not in today's list of {exchange} shares."),
             )),
-            Err(_) => Err((
-                StatusCode::CONFLICT,
-                "There are no live prices now. Connect a broker that gives them first.".to_owned(),
-            )),
+            Err(_) => Err((StatusCode::CONFLICT, NO_PRICES.to_owned())),
         }
     }
 
-    /// The loaded model to ask: `wanted`, else the first.
-    fn model(&self, wanted: &str) -> Result<String, String> {
-        let loaded = self.0.model.models().map_err(|why| {
-            match why {
-                Unanswered::NotConnected => {
-                    "Unsloth Studio is not connected for AI orders. Connect it in Settings, under Unsloth Studio."
-                }
-                Unanswered::NoAnswer => "Unsloth Studio did not answer. Check that it is running.",
-            }
-            .to_owned()
-        })?;
-        if wanted.is_empty() {
-            let first = loaded.into_iter().next();
-            return first.ok_or_else(|| "Load a chat model in Unsloth Studio first.".to_owned());
-        }
-        if loaded.iter().any(|model| model == wanted) {
-            Ok(wanted.to_owned())
-        } else {
-            Err(format!("{wanted} is not loaded in Unsloth Studio."))
+    /// An option on `index`, to begin with: each look takes the one nearest to
+    /// the index then.
+    fn option(&self, index: &str, now: IstDateTime) -> Result<Contract, (StatusCode, String)> {
+        let conflict = |why: String| (StatusCode::CONFLICT, why);
+        let missing = || {
+            conflict(format!(
+                "Today's list of {index} options has not come yet. Check your internet connection and try again in a minute."
+            ))
+        };
+        let options = Options::on(self.0.history.listed(), index, now.date());
+        let pair = options.and_then(|options| options.middle());
+        let option = pair.ok_or_else(missing)?.call;
+        let Contract {
+            exchange, symbol, ..
+        } = &option;
+        match self.0.engine.watch_contract(exchange, symbol) {
+            Ok(Some(_)) => Ok(option),
+            Ok(None) => Err(missing()),
+            Err(_) => Err(conflict(NO_PRICES.to_owned())),
         }
     }
 }
@@ -572,6 +648,7 @@ struct Parts {
     engine: Arc<Engine>,
     history: Arc<History>,
     model: Arc<dyn ChatHost>,
+    picked: Picked,
     clock: Arc<dyn Clock>,
 }
 
@@ -579,8 +656,8 @@ struct Parts {
 struct Looked {
     /// The shares with no price, or no candles of today, and which.
     missing: Vec<(String, &'static str)>,
-    /// What the model chose; `None` when it did not answer.
-    choices: Option<BTreeMap<String, Choice>>,
+    /// What the model chose, or why there is nothing.
+    choices: Result<BTreeMap<String, Choice>, Unanswered>,
 }
 
 /// Works `run`, which began at `began`, until it is over.
@@ -636,8 +713,14 @@ fn take(work: &mut Work, looked: &Looked, now: IstDateTime) -> Result<(), End> {
         work.lacked("data_unavailable", &data, now)?;
     }
     match &looked.choices {
-        Some(choices) => work.act(choices, now),
-        None => work.lacked("model_unavailable", &json!({"operation": "analysis"}), now),
+        Ok(choices) => work.act(choices, now),
+        Err(why) => {
+            let mut data = json!({"operation": "analysis"});
+            if let Unanswered::Because(code) = why {
+                data["reason"] = json!(code);
+            }
+            work.lacked("model_unavailable", &data, now)
+        }
     }
 }
 
@@ -646,64 +729,127 @@ fn take(work: &mut Work, looked: &Looked, now: IstDateTime) -> Result<(), End> {
 async fn look(parts: Parts, run: Arc<Run>, now: IstDateTime) -> Option<Looked> {
     let (engine, working) = (Arc::clone(&parts.engine), Arc::clone(&run));
     let ready = tokio::task::spawn_blocking(move || {
-        let (shares, exchange) = {
+        let (looks, trades) = {
             let work = lock(&working.work);
-            (work.to_look_at(now), work.plan.exchange.clone())
+            (work.to_look_at(now), work.plan.trades)
         };
         // The broker's sign-in may have ended meanwhile.
-        for (contract, ..) in &shares {
-            let _ = engine.watch_contract(&exchange, &contract.symbol);
+        for Look { contract, .. } in &looks {
+            let _ = engine.watch_contract(&contract.exchange, &contract.symbol);
         }
-        shares
+        (looks, trades)
     });
+    let (looks, trades) = ready.await.ok()?;
     let mut missing = Vec::new();
     let mut seen = Vec::new();
-    for (contract, price, held, entries_left) in ready.await.ok()? {
-        let figures = match price {
-            Some(_) => figures(&parts, &contract, now).await,
-            None => None,
+    for look in looks {
+        let found = match trades {
+            Trades::Shares => share_seen(&parts, &look, now).await,
+            Trades::IndexOptions => index_seen(&parts, &run, &look, now).await,
         };
-        match (price, figures) {
-            (Some(last), Some(figures)) => seen.push(Seen {
-                symbol: contract.symbol,
-                last,
-                figures,
-                held,
-                entries_left,
-            }),
-            (None, _) => missing.push((contract.symbol, "price")),
-            _ => missing.push((contract.symbol, "candles")),
+        match found {
+            Ok(one) => seen.push(one),
+            Err(lacks) => missing.push((look.name, lacks)),
         }
     }
     if seen.is_empty() {
         return (!missing.is_empty()).then(|| Looked {
             missing,
-            choices: Some(BTreeMap::new()),
+            choices: Ok(BTreeMap::new()),
         });
     }
     let asked = tokio::task::spawn_blocking(move || {
+        let notes = parts.model.remembered();
         let (question, symbols) = {
             let symbols: Vec<_> = seen.iter().map(|one| one.symbol.clone()).collect();
             let may = run.work(now, |work| {
                 let may = work.may_ask(now)?;
-                Ok(may.then(|| question::ask(&work.plan, work.closed_today(), &seen, now)))
+                Ok(may.then(|| question::ask(&work.plan, work.closed_today(), &seen, &notes, now)))
             });
             (may??, symbols)
         };
-        let answer = parts.model.chat(&question, ANSWER_LIMIT).ok();
-        Some(answer.and_then(|answer| question::read(&answer, &symbols)))
+        let answer = parts.model.chat_as(&parts.picked, &question, ANSWER_LIMIT);
+        Some(answer.and_then(|answer| {
+            question::read(&answer, trades, &symbols).ok_or(Unanswered::Because("unreadable"))
+        }))
     });
     let choices = asked.await.ok()??;
     Some(Looked { missing, choices })
 }
 
-/// The measures of `contract`'s candles.
+/// One share for the question, or what it lacks.
+async fn share_seen(parts: &Parts, look: &Look, now: IstDateTime) -> Result<Seen, &'static str> {
+    let last = look.price.ok_or("price")?;
+    let instrument = look.contract.instrument.parse().ok();
+    let figures = match instrument {
+        Some(instrument) => figures(parts, &instrument, now).await,
+        None => None,
+    };
+    Ok(Seen {
+        symbol: look.name.clone(),
+        last,
+        figures: figures.ok_or("candles")?,
+        held: look.held.clone(),
+        option: None,
+        entries_left: look.entries_left,
+    })
+}
+
+/// One index for the question, or what it lacks. Where nothing is held, the
+/// options nearest to it now become the ones to buy, and their live prices are
+/// asked for, so that they are there when the model has answered.
+async fn index_seen(
+    parts: &Parts,
+    run: &Arc<Run>,
+    look: &Look,
+    now: IstDateTime,
+) -> Result<Seen, &'static str> {
+    let options = Options::on(parts.history.listed(), &look.name, now.date()).ok_or("options")?;
+    let figures = figures(parts, &options.spot, now).await;
+    let figures = figures
+        .filter(|figures| {
+            let until = figures.until.map(|until| later(until, INDEX_AGE));
+            until.is_some_and(|until| until >= now)
+        })
+        .ok_or("candles")?;
+    if look.held.is_none() {
+        let pair = options.nearest(figures.last).ok_or("options")?;
+        let (engine, run, name) = (
+            Arc::clone(&parts.engine),
+            Arc::clone(run),
+            look.name.clone(),
+        );
+        let offered = tokio::task::spawn_blocking(move || {
+            let watched = [&pair.call, &pair.put].map(|option| {
+                let watched = engine.watch_contract(&option.exchange, &option.symbol);
+                matches!(watched, Ok(Some(_)))
+            });
+            lock(&run.work).offer(&name, pair);
+            watched == [true; 2]
+        });
+        if !offered.await.unwrap_or(false) {
+            return Err("price");
+        }
+    }
+    let held = look.held.clone();
+    Ok(Seen {
+        symbol: look.name.clone(),
+        last: figures.last,
+        figures,
+        option: held
+            .is_some()
+            .then(|| (look.contract.symbol.clone(), look.price)),
+        held,
+        entries_left: look.entries_left,
+    })
+}
+
+/// The measures of `instrument`'s candles.
 async fn figures(
     parts: &Parts,
-    contract: &Contract,
+    instrument: &InstrumentId,
     now: IstDateTime,
 ) -> Option<question::Figures> {
-    let instrument: InstrumentId = contract.instrument.parse().ok()?;
     let today = parts.history.today();
     let days = (
         (today - Duration::days(DAYS_BEFORE)).max(first_day(Length::Minute)),
@@ -712,13 +858,13 @@ async fn figures(
     for days in History::parts(Length::Minute, days) {
         parts
             .history
-            .fetch(&instrument, Length::Minute, days)
+            .fetch(instrument, Length::Minute, days)
             .await
             .ok()?;
     }
     let read = parts
         .history
-        .as_seen(&instrument, Length::Minute.interval(), days)
+        .as_seen(instrument, Length::Minute.interval(), days)
         .await;
     let (kept, _) = read.ok()?;
     let candles: Vec<_> = kept

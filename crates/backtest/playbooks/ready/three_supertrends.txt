@@ -1,0 +1,24 @@
+# How it works: Supertrend on 15-minute, hourly and daily candles. It trades
+# only when all three point the same way and leaves when the shortest turns.
+# When it loses: Most days: the moves are small, and the charges of a trade
+# each way are paid every day.
+strategy("Supertrend on three candles", candle="15m", holding="intraday")
+
+width = setting(3.0, min=1, max=10, step=0.5, label="Distance, in ranges")
+
+short_up = supertrend_up(10, width)
+hour_up = larger("60m", supertrend_up(10, width))
+day_up = larger("1d", supertrend_up(10, width), previous=True)
+
+exits(square_off="15:15", last_entry="14:00", entries_per_day=2)
+
+def on_candle():
+    if position == 0 and time >= "09:30":
+        if short_up and hour_up and day_up:
+            buy(equity_percent=95)
+        elif not short_up and not hour_up and not day_up:
+            sell(equity_percent=95)
+    elif position > 0 and not short_up:
+        close_position()
+    elif position < 0 and short_up:
+        close_position()

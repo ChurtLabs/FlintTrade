@@ -19,7 +19,7 @@
 //! Exchange; see `history/crypto.rs`.
 
 mod crypto;
-mod expired;
+pub(crate) mod expired;
 mod options;
 
 use std::net::SocketAddr;
@@ -456,11 +456,11 @@ impl History {
         days: (Date, Date),
     ) -> Result<(flinttrade_lab::History, IstDateTime), &'static str> {
         let name = self.name(instrument).map_err(|fault| fault.code().1)?;
-        self.seen(name, interval, days).await
+        self.named_as_seen(name, interval, days).await
     }
 
-    /// The same of what is kept under `name`.
-    async fn seen(
+    /// [`Self::as_seen`] of what is kept under `name`.
+    async fn named_as_seen(
         &self,
         name: String,
         interval: BarInterval,
@@ -492,6 +492,11 @@ impl History {
         self.book
             .lasting_name(instrument, today)
             .ok_or(Fault::Unlisted)
+    }
+
+    /// The day's lists its contracts are named by.
+    pub(crate) fn listed(&self) -> &ListedBook {
+        &self.book
     }
 
     /// Today, by the clock the history goes by.

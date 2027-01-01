@@ -1,0 +1,18 @@
+# How it works: the gap between a fast and a slow average, and the average of
+# that gap. It buys when the gap is above its own average and sells when it is
+# below.
+# When it loses: Slow markets: the two lines cross again and again with little
+# between them.
+strategy("MACD cross", candle="1d", holding="overnight")
+
+fast = setting(12, min=2, max=100, step=1, label="Fast average, in days")
+slow = setting(26, min=3, max=200, step=1, label="Slow average, in days")
+
+gap = macd(close, fast, slow, 9)
+signal = macd_signal(close, fast, slow, 9)
+
+def on_candle():
+    if position == 0 and gap > signal:
+        buy(equity_percent=95)
+    elif position > 0 and gap < signal:
+        close_position()

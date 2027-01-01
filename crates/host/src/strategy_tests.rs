@@ -17,6 +17,7 @@
 
 pub(crate) mod ask;
 mod falls;
+mod legs;
 mod options;
 mod python;
 mod result;
@@ -28,6 +29,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use flinttrade_backtest::library::{READY, TESTED_ON};
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Exchange;
 use flinttrade_core::ist::IstDateTime;
@@ -40,7 +42,7 @@ use flinttrade_script::{ApartError, Other, Setup, Times, test_apart};
 pub use flinttrade_script::{Download, Python};
 use flinttrade_strategy::StrategyFile;
 use flinttrade_strategy::candles_of;
-use flinttrade_strategy::file::CandleSize;
+use flinttrade_strategy::file::{CandleSize, Holding};
 use flinttrade_strategy::orders::{Candle, OrderUpdate};
 use flinttrade_strategy::plain::{PlainFiller, PlainRules};
 use flinttrade_strategy::runner::replay_while;
@@ -50,7 +52,8 @@ use serde_json::{Value, json};
 use time::{Date, Time};
 
 use self::ask::{Ask, What};
-use self::options::Options;
+use self::legs::Options;
+use self::options::OptionsAsk;
 use self::python::PythonBox;
 use crate::engine;
 use crate::history::{Chains, History};
@@ -174,6 +177,44 @@ struct Shared {
     verifier: JwtVerifier,
 }
 
+/// The ready strategies: their text to copy, and what came of testing each.
+fn ready() -> Value {
+    let strategies: Vec<Value> = READY
+        .iter()
+        .map(|ready| {
+            let (file, tested) = (ready.file(), ready.tested());
+            let failed: Vec<_> = tested.failed.iter().map(|check| check.code()).collect();
+            json!({
+                "code": ready.code,
+                "name": file.name,
+                "works": ready.works(),
+                "loses": ready.loses(),
+                "candle": file.prices.candle.to_string(),
+                "closes_each_day": file.prices.holding == Holding::Intraday,
+                "text": ready.text(),
+                "result": {
+                    "passed": failed.is_empty(),
+                    "failed": failed,
+                    "trades": tested.trades,
+                    "net": tested.net,
+                    "simple": tested.simple,
+                    "beats_simple": tested.beats_simple,
+                    "random_did_better": tested.random_did_better,
+                },
+            })
+        })
+        .collect();
+    json!({
+        "tested_on": {
+            "from": TESTED_ON.from,
+            "to": TESTED_ON.to,
+            "shares": TESTED_ON.shares,
+            "money_each": TESTED_ON.money_each,
+        },
+        "strategies": strategies,
+    })
+}
+
 /// The routes.
 #[derive(Clone)]
 pub struct StrategyTests(Arc<Shared>);
@@ -248,6 +289,23 @@ impl StrategyTests {
         match rest.strip_prefix('/') {
             None if *method == Method::GET => self.list(),
             None if *method == Method::POST => self.start(&request.body, runtime),
+            Some(kind @ ("options" | "wheel")) if *method == Method::POST => {
+                let today = self.0.history.today();
+                let ask = if kind == "wheel" {
+                    OptionsAsk::wheel(&request.body, today)
+                } else {
+                    OptionsAsk::read(&request.body, today)
+                };
+                match ask {
+                    Ok(ask) => self.begin(
+                        runtime,
+                        || Ok(()),
+                        |shared, test| options::run(shared, test, ask),
+                    ),
+                    Err(refused) => *refused,
+                }
+            }
+            Some("ready") if *method == Method::GET => success(&ready()),
             Some("python") if *method == Method::GET => success(&self.0.python.shown()),
             Some("python") if *method == Method::POST => {
                 self.0.python.fetch(runtime);
@@ -301,14 +359,34 @@ impl StrategyTests {
             Ok(ask) => ask,
             Err(refused) => return *refused,
         };
+        let is_script = matches!(ask.what, What::Script(_));
+        let ready = || {
+            if is_script && !self.0.python.is_installed() {
+                return Err("python_not_installed");
+            }
+            if is_script && !self.0.program.is_file() {
+                return Err("script_program_missing");
+            }
+            Ok(())
+        };
+        self.begin(runtime, ready, |shared, test| run(shared, test, ask))
+    }
+
+    /// Runs what `work` makes in the background, unless a test is running or
+    /// it is not `ready`, with why.
+    fn begin<F>(
+        &self,
+        runtime: &tokio::runtime::Handle,
+        ready: impl FnOnce() -> Result<(), &'static str>,
+        work: impl FnOnce(Arc<Shared>, Arc<Test>) -> F,
+    ) -> Answer
+    where
+        F: Future<Output = State> + Send + 'static,
+    {
+        // Held meanwhile, so that Python is not removed in between.
         let mut tests = self.tests();
-        if matches!(ask.what, What::Script(_)) {
-            if !self.0.python.is_installed() {
-                return refuse(StatusCode::CONFLICT, "python_not_installed");
-            }
-            if !self.0.program.is_file() {
-                return refuse(StatusCode::CONFLICT, "script_program_missing");
-            }
+        if let Err(why) = ready() {
+            return refuse(StatusCode::CONFLICT, why);
         }
         if tests.kept.iter().any(|test| !test.state().is_over()) {
             return refuse(StatusCode::CONFLICT, "test_running");
@@ -327,9 +405,9 @@ impl StrategyTests {
         tests.kept.push_back(Arc::clone(&test));
         drop(tests);
         let answer = accepted(&test.shown(false));
-        let shared = Arc::clone(&self.0);
+        let work = work(Arc::clone(&self.0), Arc::clone(&test));
         runtime.spawn(async move {
-            let run = tokio::spawn(run(shared, Arc::clone(&test), ask));
+            let run = tokio::spawn(work);
             // A test that broke must not look as if it still ran.
             let state = run.await.unwrap_or(State::Failed("test_failed", None));
             test.stage(
@@ -497,7 +575,7 @@ fn strategy(
         }
     }
     if let Some(options) = options {
-        return options::test(test, file, runner, prices, options);
+        return legs::test(test, file, runner, prices, options);
     }
     let mut rules = PlainRules::of(file, ask.lot_size, ask.money);
     // Most platforms' scripts don't say it.
