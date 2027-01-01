@@ -8,10 +8,15 @@
 //! counts from the moment it arrives, and is gone when a later file leaves it
 //! out. A file without its proof, or older than the one kept, changes
 //! nothing.
+//!
+//! A notice may also hold new Live orders at the brokers it names. It can
+//! never hold an order that closes or reduces a position, or a cancel: the
+//! engine asks only about the others.
 
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, RwLock};
 
+use flinttrade_core::brokers::Broker;
 use flinttrade_store::Workspace;
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -56,6 +61,9 @@ pub struct Notice {
     /// The first version it is no longer for; for all when left out.
     #[serde(default, skip_serializing)]
     below: Option<Version>,
+    /// The codes of the brokers at which new Live orders wait.
+    #[serde(default, skip_serializing)]
+    holds_live: Vec<String>,
 }
 
 impl Notice {
@@ -64,6 +72,34 @@ impl Notice {
             && self.below.as_ref().is_none_or(|below| version < below)
             && self.text.chars().count() <= MOST_WORDS
     }
+
+    /// The same, with what it holds said after its words.
+    fn telling(mut self) -> Self {
+        let brokers: Vec<_> = self.holds_live.iter().filter_map(|b| named(b)).collect();
+        if !brokers.is_empty() {
+            self.text = format!(
+                "{} New Live orders at {} are on hold until FlintTrade lifts this. You can still \
+                 close positions and cancel orders.",
+                self.text.trim_end(),
+                brokers.join(" and ")
+            );
+        }
+        self
+    }
+}
+
+/// A broker's name; `None` for a code this version does not know.
+fn named(code: &str) -> Option<&'static str> {
+    Some(match Broker::from_code(code)? {
+        Broker::Dhan => "Dhan",
+        Broker::Upstox => "Upstox",
+        Broker::KotakNeo => "Kotak Neo",
+        Broker::IndMoney => "INDmoney",
+        Broker::Delta => "Delta Exchange",
+        Broker::Groww => "Groww",
+        Broker::Zerodha => "Zerodha",
+        Broker::TradeSmart => "TradeSmart",
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -134,6 +170,15 @@ impl SafetyNotices {
             .clone()
     }
 
+    /// The words of the notice that holds new Live orders at `broker` (its
+    /// code), if one does.
+    #[must_use]
+    pub fn holds_live(&self, broker: &str) -> Option<String> {
+        let now = self.now.read().unwrap_or_else(PoisonError::into_inner);
+        let holds = |notice: &&Notice| notice.holds_live.iter().any(|code| code == broker);
+        now.1.iter().find(holds).map(|notice| notice.text.clone())
+    }
+
     /// Asks GitHub for a later file, and uses it at once.
     ///
     /// # Errors
@@ -175,6 +220,7 @@ impl SafetyNotices {
             .notices
             .into_iter()
             .filter(|notice| self.version.as_ref().is_some_and(|now| notice.is_for(now)))
+            .map(Notice::telling)
             .collect();
         *self.now.write().unwrap_or_else(PoisonError::into_inner) = (file.number, here);
     }
@@ -246,6 +292,39 @@ mod tests {
     }
 
     #[test]
+    fn a_notice_holds_new_live_orders_at_the_brokers_it_names_until_it_is_lifted() {
+        let dir = tempfile::tempdir().expect("folder");
+        let open = |proved| SafetyNotices::open_with(dir.path().to_path_buf(), "0.2.0", proved);
+        let notices = open(YES);
+        let file = saved(
+            2,
+            &json!([
+                {"id": "warns", "text": "Careful."},
+                {"id": "older", "text": "Before.", "below": "0.2.0", "holds_live": ["dhan"]},
+                {"id": "lots", "text": "Lots are wrong.", "holds_live": ["upstox", "kotakneo"]},
+            ]),
+        );
+        assert_eq!(notices.holds_live("upstox"), None);
+        notices.keep(&file, YES).expect("kept");
+        let told = "Lots are wrong. New Live orders at Upstox and Kotak Neo are on hold until \
+                    FlintTrade lifts this. You can still close positions and cancel orders.";
+        for there in [&notices, &open(YES)] {
+            for broker in ["upstox", "kotakneo"] {
+                assert_eq!(there.holds_live(broker).as_deref(), Some(told));
+            }
+            for broker in ["dhan", "zerodha", ""] {
+                assert_eq!(there.holds_live(broker), None, "{broker}");
+            }
+            assert_eq!(there.here()[0].text, "Careful.");
+            assert_eq!(there.here()[1].text, told);
+        }
+        // Not proved: nothing is held.
+        assert_eq!(open(NO).holds_live("upstox"), None);
+        notices.keep(&saved(3, &json!([])), YES).expect("lifted");
+        assert_eq!(notices.holds_live("upstox"), None);
+    }
+
+    #[test]
     fn a_file_without_a_proof_changes_nothing() {
         let dir = tempfile::tempdir().expect("folder");
         let notices = SafetyNotices::open_with(dir.path().to_path_buf(), "0.2.0", proved);
@@ -272,7 +351,10 @@ mod tests {
             let words = notice.text.chars().count();
             assert!((1..=MOST_WORDS).contains(&words), "{}", notice.id);
             for name in raw.as_object().expect("an object").keys() {
-                assert!(["id", "text", "from", "below"].contains(&name.as_str()));
+                assert!(["id", "text", "from", "below", "holds_live"].contains(&name.as_str()));
+            }
+            for broker in &notice.holds_live {
+                assert!(named(broker).is_some(), "{broker} is not a broker's code");
             }
         }
     }

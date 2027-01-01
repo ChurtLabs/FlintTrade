@@ -1412,6 +1412,7 @@ Errors:
 | 403 | `practice_unsupported` | Practice session. `Advanced orders (basket, split, options-strategy, bracket) are not yet available in Practice mode. Switch to Live with PIN verified, or use single-leg orders which support practice.` |
 | 403 | `live_locked` | Live session without the PIN unlock. `Live mode not unlocked. Verify PIN first.` |
 | 503 | `clock_wrong` | This computer's clock is more than 5 seconds off, so a Live order that opens or adds to a position waits. One that closes, makes smaller or cancels always goes. |
+| 503 | `held_by_safety_notice` | A signed safety notice holds new Live orders at this broker; `message` says why. One that closes, makes smaller or cancels always goes. |
 | 422 | `oco_unsupported` | `stoploss` and `target` were both sent. Send one. |
 | 422 | `trailing_unsupported` | `trailing_sl` was sent. |
 | 422 | `gtt_unsupported` or `broker_held_unsupported` | See the `variety` field. |

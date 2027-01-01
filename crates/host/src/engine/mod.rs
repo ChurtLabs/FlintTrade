@@ -152,6 +152,8 @@ use crate::prices::PriceService;
 use crate::prices::hub::{Clock, SystemClock as HostClock};
 use crate::proxy::{self, Body, Upstream};
 use crate::strategy_tests::StrategyTests;
+use crate::updates::NoticeHolds;
+use flinttrade_update::notices::SafetyNotices;
 
 /// The switch: `0`, `false`, `no` or `off` leaves the order routes to Flask;
 /// `1`, `true`, `yes` or `on` serves them here.
@@ -356,6 +358,8 @@ pub fn answer(response: flinttrade_engine::Response) -> Response<Body> {
 pub struct Wiring {
     /// How this computer's clock stands beside the true time.
     pub clock_check: Arc<HostClockCheck>,
+    /// The safety notices, which may hold new Live orders at a broker.
+    pub notices: SafetyNotices,
     /// The workspace the session secret, the account files, the emergency
     /// journal and the audit log are in.
     pub workspace: std::path::PathBuf,
@@ -533,6 +537,7 @@ pub fn services(
     let mut services = Services::new(Box::new(SystemClock::new()));
     services.verifier = Box::new(verifier(root));
     services.clock_check = Box::new(Arc::clone(&wiring.clock_check));
+    services.makers_hold = Box::new(NoticeHolds(wiring.notices.clone()));
     services.decision = Box::new(NoteModel::new(studio));
     services.market = Box::new(Arc::clone(&market));
     services.feed = Box::new(Arc::clone(&ticks));

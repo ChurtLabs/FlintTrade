@@ -416,6 +416,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         status = status.map(|status| status.with_clock_check(Arc::clone(&clock_check)));
         let wiring = Wiring {
             clock_check,
+            notices: notices.clone(),
             workspace: workspace.root().to_path_buf(),
             flask,
             prices,
