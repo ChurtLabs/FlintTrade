@@ -412,7 +412,10 @@ fn a_restore_the_computer_stopped_is_undone_at_the_next_start() {
     fs::write(&marker, pending.to_string()).expect("marker");
     let settings = pc.read("workspace.json");
 
+    // The desk has it undone before it opens any of the files.
+    assert!(pc.workspace().restore_waits());
     drop(WorkspaceLease::acquire(&pc.workspace()).expect("lease"));
+    assert!(!pc.workspace().restore_waits());
     assert_eq!(pc.read("journal.txt"), "old");
     assert!(!pc.has("added.txt"));
     assert_eq!(pc.read("workspace.json"), settings);

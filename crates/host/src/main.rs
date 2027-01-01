@@ -35,6 +35,7 @@ use flinttrade_host::coming::ComingRoutes;
 use flinttrade_host::crypto::{CryptoRoutes, DELTA_INDIA, Perpetuals};
 use flinttrade_host::daily_backup::DailyBackup;
 use flinttrade_host::engine::{self, Wiring};
+use flinttrade_host::erase::{self, EraseRoutes};
 use flinttrade_host::flow::FlowRoutes;
 use flinttrade_host::history::{History, HistoryRoutes, UPSTOX_API};
 use flinttrade_host::holidays::Holidays;
@@ -125,7 +126,10 @@ impl Args {
 }
 
 fn main() -> ExitCode {
-    if let Some(done) = updates::helper_mode() {
+    if let Some(done) = updates::helper_mode()
+        .or_else(erase::helper_mode)
+        .or_else(backups::helper_mode)
+    {
         return done;
     }
     let args = Args::parse();
@@ -185,6 +189,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         .command
         .is_empty()
         .then(|| updates::start_rules(&workspace));
+    let notices = updates::safety_notices(&workspace);
     let daily_backup = DailyBackup::of(&workspace);
     daily_backup.before_start().await;
     let alone = args.command.is_empty();
@@ -448,8 +453,13 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         host = host.with_reports(ReportRoutes::new(&workspace, sender.clone()));
     }
     if let Some(rules) = &rules {
-        host = host.with_updates(UpdateRoutes::new(&workspace, rules.clone()));
+        host = host.with_updates(UpdateRoutes::new(
+            &workspace,
+            rules.clone(),
+            notices.clone(),
+        ));
     }
+    host = host.with_erase(EraseRoutes::new(&workspace));
     host = host.with_charges(ChargeRoutes::new(&workspace));
     host = host.with_address(AddressRoutes::new(&workspace, address::SERVICE));
     let server = tokio::spawn(host.serve(listener, receiver.clone()));
@@ -477,7 +487,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     let backing_up = tokio::spawn(daily_backup.keep());
     let reporting = sender.map(|sender| tokio::spawn(sender.keep_sending()));
     let started = tokio::spawn(updates::say_started(workspace.clone()));
-    let looking = rules.map(|rules| tokio::spawn(updates::keep_looking(workspace, rules)));
+    let looking = rules.map(|rules| tokio::spawn(updates::keep_looking(workspace, rules, notices)));
 
     let code = if let Some(backend) = &mut backend {
         let status = tokio::select! {

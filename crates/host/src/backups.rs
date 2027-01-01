@@ -1,16 +1,20 @@
 //! The backup routes, for the desk on this computer only.
 //!
 //! A restore is opened and checked here, and goes in when FlintTrade next
-//! starts ([`finish_restore`]), before anything opens the workspace's files.
+//! starts ([`finish_restore`]), before anything opens the workspace's files. The
+//! desk opens some of them itself, so it has that done by a run of the host's
+//! program of its own first ([`helper_mode`]).
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use flinttrade_store::backup::{
     BackupError, Backups, Choices, KEEP_DAILY, Reason, SecretString, desk_folder,
 };
-use flinttrade_store::{Workspace, WorkspaceLease};
+use flinttrade_store::{LeaseError, Workspace, WorkspaceLease};
 use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 use serde_json::{Map, Value, json};
@@ -19,8 +23,15 @@ use time::format_description::well_known::Rfc3339;
 use crate::engine;
 use crate::local::{SignedIn, refuse};
 use crate::proxy::Body;
+use crate::updates;
 
 const VERSION: &str = include_str!("../../../VERSION");
+
+/// What the desk runs the host's program with (`engine/launch.rs` there).
+const HELPER_ARGUMENT: &str = "--finish-restore";
+/// How long the FlintTrade that was just closed gets to let go of the
+/// workspace.
+const LETS_GO: Duration = Duration::from_secs(15);
 
 /// The backup routes on the host's workspace.
 pub struct BackupRoutes {
@@ -32,6 +43,39 @@ impl std::fmt::Debug for BackupRoutes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("BackupRoutes").finish_non_exhaustive()
     }
+}
+
+/// Puts the backup that waits in place and ends, when the program was started
+/// for that; `None` otherwise.
+#[must_use]
+pub fn helper_mode() -> Option<ExitCode> {
+    if std::env::args_os().nth(1)? != HELPER_ARGUMENT {
+        return None;
+    }
+    Some(match restore_now() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            eprintln!("flinttrade-host: the backup was not restored yet: {why}");
+            ExitCode::FAILURE
+        }
+    })
+}
+
+fn restore_now() -> Result<(), String> {
+    let workspace = Workspace::resolve().map_err(|error| error.to_string())?;
+    let began = Instant::now();
+    let lease = loop {
+        match WorkspaceLease::acquire_to_run(&workspace) {
+            Ok(lease) => break lease,
+            Err(LeaseError::Busy(_)) if began.elapsed() < LETS_GO => {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    };
+    updates::recover(&workspace, &lease).map_err(|error| error.to_string())?;
+    finish_restore(&workspace, &lease);
+    Ok(())
 }
 
 /// Put the backup that waits, if any, in place. A failure leaves the

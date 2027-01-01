@@ -19,7 +19,7 @@ on:
       only:
         description: 'Which tests to run'
         type: choice
-        options: [all, sandbox]
+        options: [all, sandbox, updates]
         default: all
 
 env:
@@ -48,12 +48,85 @@ jobs:
   # Hostile programs and Python scripts in flinttrade-sandbox. Pull requests
   # run them on Linux; how a folder is kept shut differs on these two.
   sandbox:
+    if: inputs.only != 'updates'
     uses: ./.github/workflows/sandbox.yml
     with:
       runners: '["macos-latest", "windows-latest"]'
 
-  python-tests-macos:
+  # Two versions' installers, built here, and everything a user does between
+  # them: an update, one that is undone, going back, a backup and a restore.
+  desk-updates:
+    name: Desk updates (${{ matrix.label }})
     if: inputs.only != 'sandbox'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-x64
+            runner: ubuntu-26.04
+            target: x86_64-unknown-linux-gnu
+            formats: deb,appimage
+          - label: windows-x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            formats: nsis
+          - label: mac-arm64
+            runner: macos-latest
+            target: aarch64-apple-darwin
+            formats: dmg
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PACKAGER_VERSION: '0.11.8'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: '3.14' }
+      - name: Install the two pinned Rust toolchains
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          for folder in . apps/desk; do
+            (cd "$folder" && { rustup show active-toolchain || rustup toolchain install; } && rustup target add "$TARGET")
+          done
+      - name: Install cargo-packager
+        if: runner.os != 'Linux'
+        run: cargo install cargo-packager --version "$CARGO_PACKAGER_VERSION" --locked
+      - name: Build version 0.0.1, then 0.0.2
+        env:
+          TARGET: ${{ matrix.target }}
+          FORMATS: ${{ matrix.formats }}
+        run: |
+          set -euo pipefail
+          for version in 0.0.1 0.0.2; do
+            echo "v$version" > VERSION
+            if [[ "$RUNNER_OS" == Linux ]]; then
+              scripts/build-linux-installers.sh "trial/$version"
+            else
+              python scripts/build-desk-installers.py --target "$TARGET" --formats "$FORMATS" --out "trial/$version"
+            fi
+          done
+      - name: A display, a software renderer and polkit
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends xvfb xauth mesa-vulkan-drivers pkexec polkitd
+      - name: Update, undo, go back, back up and restore
+        run: |
+          set -euo pipefail
+          screen=()
+          if [[ "$RUNNER_OS" == Linux ]]; then screen=(xvfb-run -a -s "-screen 0 1600x1000x24"); fi
+          ${screen[@]+"${screen[@]}"} python scripts/try-desk-update.py trial/0.0.1 trial/0.0.2
+
+  python-tests-macos:
+    if: inputs.only == '' || inputs.only == 'all'
     runs-on: macos-latest
     continue-on-error: true
     # Runaway guard on the priciest runner (macOS bills 10× Linux). Caps a
@@ -73,7 +146,7 @@ jobs:
       - run: uv run python -m pytest packages/*/*/tests/ tests/ -n auto --dist worksteal -q --tb=short --import-mode=importlib --timeout=60 --timeout-method=thread --durations=20
 
   python-tests-windows:
-    if: inputs.only != 'sandbox'
+    if: inputs.only == '' || inputs.only == 'all'
     runs-on: windows-latest
     continue-on-error: true
     # Runaway guard on the Windows runner (bills 2× Linux).
@@ -106,7 +179,7 @@ jobs:
   # Weekly Ubuntu floor. Hosted Linux CI runs on ubuntu-26.04 with Python
   # 3.14. This leg stays fail-soft, like the other weekly platform legs.
   python-tests-ubuntu-2604:
-    if: inputs.only != 'sandbox'
+    if: inputs.only == '' || inputs.only == 'all'
     runs-on: ubuntu-26.04
     continue-on-error: true
     timeout-minutes: 45
@@ -136,7 +209,7 @@ jobs:
   # tests/test_minimum_requirements_single_source.py asserts these versions match
   # flint.toml, so raising a target without exercising it fails CI.
   python-target-version:
-    if: inputs.only != 'sandbox'
+    if: inputs.only == '' || inputs.only == 'all'
     runs-on: ubuntu-26.04
     continue-on-error: true
     timeout-minutes: 45
@@ -154,7 +227,7 @@ jobs:
       - run: uv run python -m pytest packages/*/*/tests/ tests/ -n auto --dist worksteal -q --tb=short --import-mode=importlib --timeout=60 --timeout-method=thread --durations=20
 
   node-target-version:
-    if: inputs.only != 'sandbox'
+    if: inputs.only == '' || inputs.only == 'all'
     runs-on: ubuntu-26.04
     continue-on-error: true
     timeout-minutes: 30
@@ -175,13 +248,13 @@ jobs:
   # import-checked on every desktop platform so a macOS or Windows build break
   # surfaces here before a release needs them.
   native-wheels:
-    if: inputs.only != 'sandbox'
+    if: inputs.only == '' || inputs.only == 'all'
     uses: ./.github/workflows/native-wheels.yml
     with:
       ref: ${{ github.sha }}
 
   desktop-electron-package-smoke:
-    if: inputs.only != 'sandbox'
+    if: inputs.only == '' || inputs.only == 'all'
     strategy:
       fail-fast: false
       matrix:

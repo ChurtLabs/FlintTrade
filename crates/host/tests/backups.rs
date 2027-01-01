@@ -8,8 +8,8 @@ use std::net::SocketAddr;
 use flinttrade_host::backups::BackupRoutes;
 use flinttrade_host::signin::SignInRoutes;
 use flinttrade_host::{Host, bind_loopback};
+use flinttrade_store::Workspace;
 use flinttrade_store::backup::Backups;
-use flinttrade_store::{Workspace, WorkspaceLease};
 use serde_json::{Value, json};
 use support::random_secret;
 use tokio::sync::watch;
@@ -110,9 +110,18 @@ async fn a_backup_is_set_up_made_checked_and_restored_at_the_next_start() {
     assert_eq!(std::fs::read_to_string(&notes).expect("notes"), "after");
 
     let workspace = Workspace::at(computer.dir.path()).expect("workspace");
-    let lease = WorkspaceLease::acquire_to_run(&workspace).expect("lease");
-    let done = Backups::new(&workspace, None).finish_restore(&lease);
-    assert_eq!(done.expect("start").expect("restored").error, None);
+    assert!(workspace.restore_waits());
+    // As the desk has it done, before it opens any of the files itself.
+    let ended = std::process::Command::new(env!("CARGO_BIN_EXE_flinttrade-host"))
+        .arg("--finish-restore")
+        .env("FLINTTRADE_WORKSPACE_DIR", computer.dir.path())
+        .env("HOME", computer.dir.path())
+        .env("XDG_CONFIG_HOME", computer.dir.path().join("config"))
+        .status()
+        .expect("run");
+    assert!(ended.success() && !workspace.restore_waits());
+    let last = Backups::new(&workspace, None).last_restore();
+    assert_eq!(last.expect("restored").error, None);
     assert_eq!(std::fs::read_to_string(&notes).expect("notes"), "before");
     let (status, body) = computer.ask("GET", "/v1/backups", &json!({})).await;
     assert_eq!(status, 200, "still signed in: {body}");

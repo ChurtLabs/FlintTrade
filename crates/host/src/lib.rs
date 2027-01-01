@@ -35,6 +35,7 @@ pub mod crypto;
 pub mod daily_backup;
 mod economic_days;
 pub mod engine;
+pub mod erase;
 pub mod flow;
 pub mod history;
 pub mod holidays;
@@ -84,6 +85,7 @@ use crate::charges::ChargeRoutes;
 use crate::coming::ComingRoutes;
 use crate::crypto::CryptoRoutes;
 use crate::engine::EngineRoutes;
+use crate::erase::EraseRoutes;
 use crate::flow::FlowRoutes;
 use crate::history::HistoryRoutes;
 use crate::journal::JournalRoutes;
@@ -120,6 +122,7 @@ pub struct Host {
     recorder: Option<RecorderRoutes>,
     brokers: Option<Arc<BrokerRoutes>>,
     updates: Option<Arc<UpdateRoutes>>,
+    erase: Option<Arc<EraseRoutes>>,
     listed: Option<ListedRoutes>,
     history: Option<HistoryRoutes>,
     daily: Option<DailyRoutes>,
@@ -165,6 +168,7 @@ impl Host {
             recorder: None,
             brokers: None,
             updates: None,
+            erase: None,
             listed: None,
             history: None,
             daily: None,
@@ -238,6 +242,13 @@ impl Host {
     #[must_use]
     pub fn upstream(&self) -> Upstream {
         self.upstream.clone()
+    }
+
+    /// Serves "Delete everything" too.
+    #[must_use]
+    pub fn with_erase(mut self, routes: EraseRoutes) -> Self {
+        self.erase = Some(Arc::new(routes));
+        self
     }
 
     /// Serves the update routes too.
@@ -435,6 +446,11 @@ impl Host {
             && UpdateRoutes::serves(request.uri().path())
         {
             return updates.handle(request, peer).await;
+        }
+        if let Some(erase) = &self.erase
+            && EraseRoutes::serves(request.uri().path())
+        {
+            return erase.handle(request, peer).await;
         }
         if let Some(charges) = &self.charges
             && ChargeRoutes::serves(request.uri().path())

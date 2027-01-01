@@ -1,7 +1,7 @@
 # Install, update and roll back the desk
 
 The native desk (`apps/desk`) ships as five **unsigned** installers, one
-release at a time, with a `SHA256SUMS.txt` over all five:
+release at a time, with a `SHA256SUMS.txt` over all of them:
 
 | System | File |
 |---|---|
@@ -39,7 +39,10 @@ built. It never runs on pull requests, merge queues or pushes. Before it
 uploads an installer, it installs it on the system it is for and checks that
 its engine starts, answers and ends (`scripts/try-desk-installer.py`). Each run
 uploads one artifact, `flinttrade-desk-installers-<version>`, that holds the
-five installers and `SHA256SUMS.txt`.
+five installers, `SHA256SUMS.txt`, and
+`FlintTrade-Desk-<version>-packages.cdx.json`: every outside Rust package in
+them with its version, licence and checksum, in the CycloneDX format
+(`scripts/generate-sbom.py`).
 
 ## Unsigned: what to expect
 
@@ -122,6 +125,9 @@ FlintTrade can fetch and install a new version itself, from **Settings**,
    you or your trades.
    At the same time it looks for newer order rules and charges. Those need no
    installer: once proved, they are used from the next start.
+   Every half hour it also reads a small file of warnings about versions that
+   are not safe to trade with. The desk says one that is about your version,
+   and **Updates** shows it for as long as it holds.
 2. When you ask, it downloads the installer, and this version's own as the way
    back. It keeps an installer only if GitHub's signed proof says that this
    repository's Desk Installers workflow built it from that version's tag.
@@ -130,7 +136,8 @@ FlintTrade can fetch and install a new version itself, from **Settings**,
 4. The desk closes. A helper copies your workspace (not the prices you can
    download again), makes your [encrypted backup](setup/backup.md) if you set
    one up, installs, and opens the new version. On Debian and Ubuntu your
-   system asks for your password.
+   system asks for your password. Without it nothing changes, and the version
+   you had opens again.
 5. If the new version does not start within three minutes, the helper puts
    back the old one and your workspace as it was, and opens it.
 
@@ -184,7 +191,11 @@ desk and restore the backup, or put back the copy, you made before updating.
 - **AppImage:** delete the file.
 - **macOS:** move **FlintTrade Desk** from Applications to the Bin.
 
-The workspace, layouts and log stay until you delete those folders yourself.
+The workspace, layouts and log stay. To remove them too, use **Settings**,
+**Delete everything** before you uninstall: it lists the folders, takes your
+PIN, then closes FlintTrade and deletes them. Positions and orders at your
+brokers stay open. Folders you chose for backups or prices are named there and
+stay. Or delete the folders yourself.
 
 ## Build the installers yourself
 
@@ -209,3 +220,7 @@ python scripts/build-desk-installers.py --formats nsis
 The files land in `dist-desk/`. Each system builds only its own formats.
 cargo-packager fetches its own helpers the first time (linuxdeploy for the
 AppImage, NSIS on Windows, create-dmg on macOS).
+
+`scripts/try-desk-update.py` takes two versions' installers through a backup
+and a restore, an update, one that is undone, and going back.
+`nightly-cross-platform.yml` runs it every week on Windows, macOS and Linux.
