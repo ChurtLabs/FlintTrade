@@ -3,7 +3,7 @@
 //! and what the host sends is what shows.
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use flinttrade_screens::tracking::{
     ACT_POST, Act, Action, SCREEN_EVENT, Screen, Shown,
@@ -154,6 +154,16 @@ fn on_screen(app: &Headless, words: &str) -> bool {
         .is_some()
 }
 
+/// Lets the engine work until `words` show, or for five seconds: a busy
+/// computer can take longer over a screen than any fixed wait.
+fn shows_in_time(app: &mut Headless, words: &str) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !on_screen(app, words) && Instant::now() < deadline {
+        app.idle(Duration::from_millis(20)).expect("settle");
+    }
+    on_screen(app, words)
+}
+
 fn posted(acts: &Acts) -> Vec<String> {
     acts.lock()
         .expect("acts")
@@ -200,7 +210,7 @@ fn a_choice_opens_posts_and_shows_what_the_host_answers() {
 #[test]
 fn the_code_shows_the_line_asked_for_and_what_is_wrong() {
     let (mut app, host, acts) = start(code(None, Vec::new()));
-    assert!(on_screen(&app, "v1 = close"));
+    assert!(shows_in_time(&mut app, "v1 = close"));
     assert!(!on_screen(&app, "last = open"));
     let wrong = CodeMistake {
         id: "mistake:0".into(),
@@ -209,8 +219,7 @@ fn the_code_shows_the_line_asked_for_and_what_is_wrong() {
         message: "there is nothing called open".into(),
     };
     show(&host, code(Some(301), vec![wrong]));
-    app.idle(Duration::from_millis(120)).expect("settle");
-    assert!(on_screen(&app, "last = open"));
-    assert!(on_screen(&app, "there is nothing called open"));
+    assert!(shows_in_time(&mut app, "last = open"));
+    assert!(shows_in_time(&mut app, "there is nothing called open"));
     assert!(posted(&acts).contains(&"caret:301".to_owned()));
 }
