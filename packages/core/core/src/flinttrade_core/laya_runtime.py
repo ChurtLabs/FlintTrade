@@ -286,6 +286,9 @@ class LayaRuntimeError(RuntimeError):
     """The managed sidecar could not be installed or started."""
 
 
+LAYA_NOT_INSTALLED = "Decision model isn't installed. Run: python -m flinttrade_core.laya_runtime install"
+
+
 def venv_python(venv_dir: Path) -> Path:
     """Return the interpreter inside a sidecar virtual environment."""
     if os.name == "nt":
@@ -1181,6 +1184,9 @@ class LayaRuntime:
         from flinttrade_engine.laya_decision import load_policy  # noqa: PLC0415
 
         policy = load_policy()
+        # The download and the launch both run the sidecar's own Python.
+        if self._process_factory == self._spawn and not venv_python(self.venv_dir).is_file():
+            raise LayaRuntimeError(LAYA_NOT_INSTALLED)
         self._ensure_dirs()
         self.stop_watch()
         spawned: Any | None = None
@@ -2660,7 +2666,11 @@ def main(argv: list[str] | None = None) -> int:
         print(runtime.install(accelerator=args.accelerator))
         return 0
     if args.command == "start":
-        print(runtime.start())
+        try:
+            print(runtime.start())
+        except LayaRuntimeError as exc:
+            print(exc, file=sys.stderr)
+            return 1
         return 0
     if args.command == "stop":
         runtime.stop()
