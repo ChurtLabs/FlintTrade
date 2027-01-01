@@ -722,10 +722,15 @@ full signed-in session is needed.
 | `overnight/reports` (**GET**) | `reports`, the newest first. The last 100 are kept, in the workspace's `overnight` folder. |
 
 The settings: `{ "on": true, "start": "18:00", "shares": ["NSE:INE154A01025"],
-"strategies": [3], "forecaster": false, "broker": "zerodha", "money": "100000" }`.
+"strategies": [3], "forecaster": false, "broker": "zerodha", "money": "100000",
+"own_percent": 100 }`.
 `start` is in India and 16:00 at the earliest. `shares` are at most 20 shares or
 funds on NSE or BSE, `strategies` at most 10 saved ones by id. The trades pay
 the published price of `broker`, and start with `money` rupees for each share.
+`own_percent` (20 to 100, and 100 when left out) is how much of a share's price
+the user pays when a strategy keeps it overnight. Below 100 the broker lends the
+rest (MTF), and the trades pay its published interest and pledge fees; a broker
+with no published interest is refused.
 `forecaster` also tests two models that pick trades (`chooser: saved strategy 3`)
 for each strategy with candles shorter than a day.
 

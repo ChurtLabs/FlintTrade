@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use flinttrade_core::Decimal;
-use flinttrade_core::codes::{OrderType, Product, Side};
+use flinttrade_core::codes::{OrderType, Side};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::tick::is_on_tick;
 use time::Date;
@@ -532,8 +532,7 @@ impl<S> Orders<'_, S> {
         if units != to_close && !units.is_multiple_of(lot) {
             return Err(Refusal::PartLot);
         }
-        if self.setup.product == Product::Cnc && order.terms.side == Side::Sell && units > to_close
-        {
+        if market.delivers() && order.terms.side == Side::Sell && units > to_close {
             return Err(Refusal::ShortDelivery);
         }
         Ok(units)

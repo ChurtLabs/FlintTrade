@@ -7109,6 +7109,12 @@ pub mod overnight {
     pub const BROKER: &str = "Broker's charges to count";
     /// The money's box.
     pub const MONEY: &str = "Money for each share, in rupees";
+    /// The own part's box.
+    pub const OWN: &str = "Your own part of a share's price, in percent";
+    /// Under it.
+    pub const OWN_DETAIL: &str = "For strategies that hold overnight. At 100 you pay in full. \
+        Below it the broker lends the rest (MTF) and its interest is counted. A broker selling \
+        your shares after a large fall is not.";
     /// The start's box.
     pub const START: &str = "Start time";
     /// Under it.
@@ -7123,6 +7129,8 @@ pub mod overnight {
     pub const NEEDS_BROKER: &str = "Choose a broker, so its charges are counted.";
     /// The money does not read.
     pub const NEEDS_MONEY: &str = "Write the money as a number above zero.";
+    /// The own part does not read, or is out of range.
+    pub const NEEDS_OWN: &str = "Write your own part as a whole number from 20 to 100.";
     /// The time does not read, or is too early.
     pub const NEEDS_START: &str = "Write a time from 16:00 to 23:59, such as 18:00.";
     /// Too many shares.

@@ -77,6 +77,8 @@ pub struct Form {
     pub broker: Option<String>,
     /// The money, as written.
     pub money: String,
+    /// The user's own part of a share's price in percent, as written.
+    pub own: String,
     /// The time it starts, as written.
     pub start: String,
 }
@@ -101,6 +103,7 @@ impl Form {
                 .collect(),
             broker: settings.broker.clone(),
             money: en_in::number(settings.money, settings.money.normalize().scale()),
+            own: settings.own_percent.to_string(),
             start: settings.start.clone(),
         }
     }
@@ -160,6 +163,15 @@ impl Form {
             .ok()
             .filter(|money| *money > Decimal::ZERO)
             .ok_or(w::NEEDS_MONEY)?;
+        let own_percent = self
+            .own
+            .trim()
+            .trim_end_matches('%')
+            .trim_end()
+            .parse()
+            .ok()
+            .filter(|own| (20..=100).contains(own))
+            .ok_or(w::NEEDS_OWN)?;
         let start = clock(&self.start)
             .filter(|start| *start >= EARLIEST)
             .ok_or(w::NEEDS_START)?;
@@ -171,6 +183,7 @@ impl Form {
             forecaster: self.forecaster,
             broker: self.broker.clone(),
             money,
+            own_percent,
         })
     }
 }
@@ -374,7 +387,7 @@ mod tests {
             serde_json::json!({
                 "on": true, "start": "18:00", "shares": ["NSE:INE154A01025"],
                 "strategies": [3], "forecaster": false, "broker": "zerodha",
-                "money": "100000",
+                "money": "100000", "own_percent": 100,
             })
         );
     }
@@ -397,6 +410,18 @@ mod tests {
             };
             assert_eq!(form.settings(), Err(w::NEEDS_MONEY), "{money}");
         }
+        for own in ["", "19", "101", "-25", "half"] {
+            let form = Form {
+                own: own.into(),
+                ..full()
+            };
+            assert_eq!(form.settings(), Err(w::NEEDS_OWN), "{own}");
+        }
+        let quarter = Form {
+            own: " 25 %".into(),
+            ..full()
+        };
+        assert_eq!(quarter.settings().map(|s| s.own_percent), Ok(25));
         for start in ["", "15:59", "24:00", "6 pm", "18:0x", "+18:00"] {
             let form = Form {
                 start: start.into(),

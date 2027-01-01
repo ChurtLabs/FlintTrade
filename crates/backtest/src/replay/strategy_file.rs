@@ -1039,7 +1039,7 @@ impl Orders {
         if self.open.len() >= entry.open_entries as usize {
             return Ok(Entered::Refused(TOO_MANY_ENTRIES));
         }
-        if market.setup.product == Product::Cnc && side == Side::Sell {
+        if market.delivers() && side == Side::Sell {
             return Ok(Entered::Refused(Refusal::ShortDelivery.code()));
         }
         if !spot.has(units) {

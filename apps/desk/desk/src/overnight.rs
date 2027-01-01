@@ -63,6 +63,7 @@ mod press {
     pub const FIND: &str = "find";
     pub const BROKER: &str = "broker:";
     pub const MONEY: &str = "money";
+    pub const OWN: &str = "own";
     pub const START: &str = "start";
 }
 
@@ -338,7 +339,7 @@ impl OvernightPage {
                 self.view.fault = None;
                 match id.as_str() {
                     press::FIND => self.find(&text, cx),
-                    press::MONEY | press::START => self.view.typed(&id, text),
+                    press::MONEY | press::OWN | press::START => self.view.typed(&id, text),
                     _ => {}
                 }
             }
@@ -447,6 +448,7 @@ impl View {
         if let Some(form) = &mut self.form {
             match id {
                 press::MONEY => form.money = text,
+                press::OWN => form.own = text,
                 press::START => form.start = text,
                 _ => {}
             }
@@ -729,7 +731,7 @@ impl View {
                 label: Some(label.to_owned()),
                 value: Some(value.to_owned()),
                 reset: self.reset,
-                numeric: at == press::MONEY,
+                numeric: at != press::START,
                 ..Field::default()
             },
             note: note.map(str::to_owned),
@@ -742,6 +744,10 @@ impl View {
                     typed(press::MONEY, w::MONEY, &form.money, None),
                     typed(press::START, w::START, &form.start, Some(w::START_DETAIL)),
                 ],
+            )
+            .pair(
+                "own-part",
+                vec![typed(press::OWN, w::OWN, &form.own, Some(w::OWN_DETAIL))],
             )
             .quiet("load", format!("{} {}", w::LEAVE_OPEN, w::LOAD));
         if let Some(fault) = &self.fault {

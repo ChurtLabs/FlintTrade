@@ -21,6 +21,7 @@
 //!   have no such minute, so candles shorter than a day leave it out. An
 //!   index's figure stands still in those minutes, so it leaves them out too.
 
+mod options;
 mod rescale;
 
 use std::collections::BTreeMap;
@@ -36,6 +37,7 @@ use flinttrade_core::data::time::{BarInterval, bar_end};
 use flinttrade_core::history::aggregate::group_bars;
 use flinttrade_core::instrument::{InstrumentError, LotRevision, LotSchedule, LotTerms};
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::orders::OrderError;
 use flinttrade_store::candles::{Candles, CandlesError, Series};
 use flinttrade_store::delivery::Deliveries;
 use flinttrade_store::events::Events;
@@ -43,6 +45,8 @@ use flinttrade_store::settlement::Settlements;
 use thiserror::Error;
 use time::macros::time;
 use time::{Date, Time};
+
+pub use options::{LevelFrom, Pick, PickedOption};
 
 /// Where the host downloads price history from.
 const SOURCE: &str = "upstox";
@@ -82,6 +86,12 @@ pub enum LabError {
     /// Candles are made from minutes or days, so of whole minutes only.
     #[error("candles of this length can't be made from the kept ones")]
     Interval,
+    /// The table of past expiry days could not be read.
+    #[error(transparent)]
+    Expiries(#[from] OrderError),
+    /// Only a call or a put of NSE's or BSE's is an index option.
+    #[error("only a call or a put on an NSE or BSE index can be picked")]
+    NotAnIndexOption,
 }
 
 /// Which prices to read.

@@ -17,7 +17,8 @@ use flinttrade_core::instrument::{
     Instrument, InstrumentId, InstrumentKind, LotSchedule, LotTerms, SettlementKind,
 };
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_lab::{Ask, Lab, LabError};
+use flinttrade_core::orders::expiry_history::Cycle;
+use flinttrade_lab::{Ask, Lab, LabError, LevelFrom, Pick, PickedOption};
 use flinttrade_store::candles::{Candles, Downloaded, Series};
 use flinttrade_store::delivery::Deliveries;
 use flinttrade_store::events::Events;
@@ -142,6 +143,7 @@ fn share() -> Setup {
         late_candles: 0,
         trade_from: None,
         rules_on: None,
+        perpetual: None,
         facts: Default::default(),
     }
 }
@@ -534,4 +536,158 @@ fn an_index_has_no_candles_after_its_shares_closed() {
         asked.contract = index;
         assert_eq!(lab.history(asked).expect("candles").candles.len(), 375);
     }
+}
+
+const INDEX: &str = "NSE_INDEX:NIFTY";
+
+fn pick(cycle: Cycle) -> Pick<'static> {
+    Pick {
+        underlying: "NIFTY",
+        index: INDEX,
+        exchange: Exchange::Nfo,
+        cycle,
+        strike: d("26000.0"),
+        kind: InstrumentKind::Call,
+    }
+}
+
+fn picked(lab: &Lab, cycle: Cycle, on: Date, holidays: &[Date]) -> PickedOption {
+    let as_of = IstDateTime::new(date!(2027 - 01 - 01), time!(9:00));
+    lab.option(pick(cycle), on, holidays, as_of)
+        .expect("read")
+        .expect("an option")
+}
+
+#[test]
+fn an_option_expires_on_the_day_of_its_own_time() {
+    let folder = TempDir::new().expect("folder");
+    let lab = Lab::open(folder.path()).expect("a lab");
+    let expiry = |cycle, on| picked(&lab, cycle, on, &[]).expiry;
+    // Thursdays until August 2025, Tuesdays since.
+    let (old, new) = (date!(2025 - 07 - 28), date!(2026 - 06 - 03));
+    assert_eq!(expiry(Cycle::Weekly, old), date!(2025 - 07 - 31));
+    assert_eq!(expiry(Cycle::Weekly, new), date!(2026 - 06 - 09));
+    assert_eq!(expiry(Cycle::Monthly, old), date!(2025 - 07 - 31));
+    assert_eq!(expiry(Cycle::Monthly, new), date!(2026 - 06 - 30));
+    // The month's last expiry has passed, into the next year.
+    let late = date!(2025 - 12 - 31);
+    assert_eq!(expiry(Cycle::Monthly, late), date!(2026 - 01 - 27));
+    let holiday = date!(2026 - 06 - 09);
+    let moved = picked(&lab, Cycle::Weekly, new, &[holiday]);
+    assert_eq!(moved.expiry, date!(2026 - 06 - 08));
+    assert_eq!(moved.contract, "NFO:NIFTY:2026-06-08:26000:CE");
+    assert_eq!(moved.instrument.expiry, Some(moved.expiry));
+    assert_eq!(moved.instrument.symbol, "NIFTY08JUN2626000CE");
+    assert_eq!(moved.settled, None);
+    let as_of = after(0, time!(9:00));
+    let mut future = pick(Cycle::Weekly);
+    future.kind = InstrumentKind::Future;
+    let refused = lab.option(future, new, &[], as_of);
+    assert!(matches!(refused, Err(LabError::NotAnIndexOption)));
+    // Bank Nifty has had no weekly options since November 2024.
+    let mut bank = pick(Cycle::Weekly);
+    bank.underlying = "BANKNIFTY";
+    assert_eq!(lab.option(bank, new, &[], as_of).expect("read"), None);
+}
+
+#[test]
+fn an_option_settles_by_the_best_figure_kept() {
+    let folder = TempDir::new().expect("folder");
+    let keep = |interval, day: Date, candles: &[Downloaded]| {
+        let series = Series {
+            contract: INDEX,
+            interval,
+            source: "upstox",
+        };
+        let at = IstDateTime::new(day + Duration::DAY, time!(9:00));
+        Candles::open(folder.path())
+            .expect("a store")
+            .save(series, (day, day), at, candles)
+            .expect("kept");
+    };
+    let (june, december) = (date!(2026 - 06 - 02), date!(2026 - 12 - 29));
+    let mut day = minutes(june, 1);
+    day[0].open_at = IstDateTime::new(june, Time::MIDNIGHT);
+    day[0].end_at = IstDateTime::new(june, time!(15:30));
+    keep(BarInterval::DAY, june, &day);
+    keep(minute(), june, &minutes(june, 375));
+    let mut last = minutes(december, 375);
+    for candle in &mut last {
+        candle.bar.volume = Some(Decimal::ZERO);
+    }
+    keep(minute(), december, &last);
+    let read = |on| {
+        let lab = Lab::open(folder.path()).expect("a lab");
+        picked(&lab, Cycle::Weekly, on, &[])
+    };
+    // The index's close was the level in June.
+    assert_eq!(
+        read(june).settled,
+        Some((day[0].bar.close, LevelFrom::Close))
+    );
+    // In late December it no longer was, and only the minutes tell.
+    let half = &last[345..];
+    let typical: Decimal = half
+        .iter()
+        .map(|c| (c.bar.high + c.bar.low + c.bar.close) / d("3"))
+        .sum();
+    let average = (typical / d("30")).round_dp(2);
+    assert_eq!(read(december).settled, Some((average, LevelFrom::Estimate)));
+    // The exchange's own figure comes first, with that day's lot.
+    let row = Settlement {
+        contract: "NFO:NIFTY:2026-12-29:26000:CE".into(),
+        price: d("10"),
+        lot: 65,
+        final_level: Some(d("26010.5")),
+        underlying: None,
+    };
+    let at = IstDateTime::new(december + Duration::DAY, time!(9:00));
+    Settlements::open(folder.path())
+        .expect("a store")
+        .save(december, at, &[row])
+        .expect("kept");
+    let told = read(december);
+    assert_eq!(told.settled, Some((d("26010.5"), LevelFrom::Exchange)));
+    let lot = told.instrument.lots.on(december).map(|t| t.lot_size);
+    assert_eq!(lot, Some(65));
+
+    // And the replay settles a bought call at it.
+    let open = IstDateTime::new(december, time!(09:15));
+    let bar = |price: i64| Bar {
+        open: Decimal::from(price),
+        high: Decimal::from(price),
+        low: Decimal::from(price),
+        close: Decimal::from(price),
+        volume: Some(Decimal::from(1000)),
+        oi: None,
+    };
+    let candles: Vec<Candle> = (0..3)
+        .map(|at| Candle {
+            open_at: later(open, at),
+            end_at: later(open, at + 1),
+            known_at: later(open, at + 1),
+            bar: bar(5),
+        })
+        .collect();
+    let mut setup = share();
+    setup.instrument = told.instrument;
+    setup.product = Product::Nrml;
+    setup.square_off = None;
+    setup.settlement_price = told.settled.map(|(level, _)| level);
+    let mut bought = |view: &View<'_>| match view.candles().len() {
+        1 => buy(view)
+            .into_iter()
+            .map(|request| match request {
+                Request::Place(mut order) => {
+                    order.quantity = Quantity::Lots(1);
+                    Request::Place(order)
+                }
+                other => other,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let result = Replay::run(&setup, &candles, &mut bought).expect("a run");
+    assert_eq!(result.trades.len(), 1);
+    assert_eq!(result.trades[0].exit, d("10.5"));
 }
