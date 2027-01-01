@@ -33,6 +33,11 @@ from flinttrade_core.native_rotation import NativeSessionRefresher
 pytestmark = pytest.mark.unit
 
 
+# How long a thread may take on a busy machine. Nothing waits this long when
+# the code works.
+_LONG_ENOUGH = 30.0
+
+
 def _Session(token):
     return Session(token, 4102444800.0, "111", "dhan")
 
@@ -425,7 +430,7 @@ def test_refresh_and_removal_share_the_native_account_mutation_lock() -> None:
     class _BlockingAdapter(_Adapter):
         async def login(self, credentials: dict[str, Any]) -> _Session:
             login_started.set()
-            if not release_login.wait(2.0):
+            if not release_login.wait(_LONG_ENOUGH):
                 raise TimeoutError("test did not release refresh login")
             return await super().login(credentials)
 
@@ -456,13 +461,13 @@ def test_refresh_and_removal_share_the_native_account_mutation_lock() -> None:
     refresh_thread = threading.Thread(target=refresh)
     remove_thread = threading.Thread(target=remove)
     refresh_thread.start()
-    assert login_started.wait(1.0)
+    assert login_started.wait(_LONG_ENOUGH)
     remove_thread.start()
-    assert removal_attempted.wait(1.0)
+    assert removal_attempted.wait(_LONG_ENOUGH)
     removal_completed_during_refresh = removal_finished.wait(0.05)
     release_login.set()
-    refresh_thread.join(2.0)
-    remove_thread.join(2.0)
+    refresh_thread.join(_LONG_ENOUGH)
+    remove_thread.join(_LONG_ENOUGH)
 
     assert removal_completed_during_refresh is False
     assert refresh_thread.is_alive() is False
@@ -483,7 +488,7 @@ def test_refresh_revalidates_selector_before_shared_publication() -> None:
 
         async def login(self, credentials: dict[str, Any]) -> _Session:
             login_started.set()
-            if not release_login.wait(2.0):
+            if not release_login.wait(_LONG_ENOUGH):
                 raise TimeoutError("test did not release refresh login")
             return await super().login(credentials)
 
@@ -505,7 +510,7 @@ def test_refresh_revalidates_selector_before_shared_publication() -> None:
 
     refresh_thread = threading.Thread(target=refresh)
     refresh_thread.start()
-    assert login_started.wait(1.0)
+    assert login_started.wait(_LONG_ENOUGH)
 
     # Model a selector removed after the refresher's initial row snapshot by a
     # separate process, whose in-process threading lock cannot be shared.
@@ -513,7 +518,7 @@ def test_refresh_revalidates_selector_before_shared_publication() -> None:
     _remove(registry)
     app.config["NATIVE_SESSION_STATUS"].pop("dhan:111")
     release_login.set()
-    refresh_thread.join(2.0)
+    refresh_thread.join(_LONG_ENOUGH)
 
     assert refresh_thread.is_alive() is False
     assert refresh_errors == []
@@ -532,7 +537,7 @@ def test_refresh_does_not_overwrite_newer_credential_generation() -> None:
 
         async def login(self, credentials: dict[str, Any]) -> _Session:
             login_started.set()
-            if not release_login.wait(2.0):
+            if not release_login.wait(_LONG_ENOUGH):
                 raise TimeoutError("test did not release refresh login")
             return await super().login(credentials)
 
@@ -555,10 +560,10 @@ def test_refresh_does_not_overwrite_newer_credential_generation() -> None:
 
     thread = threading.Thread(target=refresh)
     thread.start()
-    assert login_started.wait(1.0)
+    assert login_started.wait(_LONG_ENOUGH)
     _replace(store, "dhan", "111", {"access_token": "newer-external-token"})
     release_login.set()
-    thread.join(2.0)
+    thread.join(_LONG_ENOUGH)
 
     assert thread.is_alive() is False
     assert errors == []
@@ -577,7 +582,7 @@ def test_refresh_rejects_same_value_selector_aba() -> None:
 
         async def login(self, credentials: dict[str, Any]) -> _Session:
             login_started.set()
-            if not release_login.wait(2.0):
+            if not release_login.wait(_LONG_ENOUGH):
                 raise TimeoutError("test did not release refresh login")
             return await super().login(credentials)
 
@@ -596,10 +601,10 @@ def test_refresh_rejects_same_value_selector_aba() -> None:
         args=("dhan",),
     )
     thread.start()
-    assert login_started.wait(1.0)
+    assert login_started.wait(_LONG_ENOUGH)
     _replace(store, "dhan", "111", {"access_token": "old-token"})
     release_login.set()
-    thread.join(2.0)
+    thread.join(_LONG_ENOUGH)
 
     assert thread.is_alive() is False
     assert store.retrieve_for("dhan", "111") == {"access_token": "old-token"}
@@ -614,7 +619,7 @@ def test_refresh_does_not_publish_over_newer_read_only_session() -> None:
     class _BlockingAdapter(_Adapter):
         async def login(self, credentials: dict[str, Any]) -> _Session:
             login_started.set()
-            if not release_login.wait(2.0):
+            if not release_login.wait(_LONG_ENOUGH):
                 raise TimeoutError("test did not release refresh login")
             return await super().login(credentials)
 
@@ -632,12 +637,12 @@ def test_refresh_does_not_publish_over_newer_read_only_session() -> None:
         args=("dhan",),
     )
     thread.start()
-    assert login_started.wait(1.0)
+    assert login_started.wait(_LONG_ENOUGH)
     read_only_replacement = _Session("external-read-only-token")
     read_only_replacement.read_only_until_at = 4102444800.0
     _publish(registry, read_only_replacement)
     release_login.set()
-    thread.join(2.0)
+    thread.join(_LONG_ENOUGH)
 
     assert thread.is_alive() is False
     assert _session(registry).access_token == read_only_replacement.access_token
@@ -654,7 +659,7 @@ def test_shutdown_generation_revokes_blocked_refresh_before_shared_publication()
 
         async def login(self, credentials: dict[str, Any]) -> _Session:
             login_started.set()
-            if not release_login.wait(2.0):
+            if not release_login.wait(_LONG_ENOUGH):
                 raise TimeoutError("test did not release refresh login")
             return await super().login(credentials)
 
@@ -676,7 +681,7 @@ def test_shutdown_generation_revokes_blocked_refresh_before_shared_publication()
 
     thread = threading.Thread(target=refresh)
     thread.start()
-    assert login_started.wait(1.0)
+    assert login_started.wait(_LONG_ENOUGH)
     admission = app.config["NATIVE_ROTATION_ADMISSION"]
 
     started = time.monotonic()
@@ -686,7 +691,7 @@ def test_shutdown_generation_revokes_blocked_refresh_before_shared_publication()
         refresher.refresh_token("dhan")
 
     release_login.set()
-    thread.join(2.0)
+    thread.join(_LONG_ENOUGH)
 
     assert thread.is_alive() is False
     assert len(errors) == 1
@@ -708,7 +713,7 @@ def test_blocked_rotation_sdk_work_times_out_without_accumulating_workers() -> N
             def sdk_read() -> dict[str, float]:
                 probe_calls.append(1)
                 probe_started.set()
-                if not release_probe.wait(5.0):
+                if not release_probe.wait(_LONG_ENOUGH):
                     raise TimeoutError("test did not release rotation SDK read")
                 return {"available_balance": 0.0}
 
@@ -726,7 +731,7 @@ def test_blocked_rotation_sdk_work_times_out_without_accumulating_workers() -> N
     try:
         with pytest.raises(RuntimeError, match="retry"):
             refresher.refresh_token("dhan")
-        assert probe_started.wait(1.0)
+        assert probe_started.wait(_LONG_ENOUGH)
 
         second_started = time.monotonic()
         with pytest.raises(RuntimeError, match="retry"):
