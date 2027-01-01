@@ -59,6 +59,7 @@ mod overnight;
 mod page;
 mod panels;
 mod plot_screen;
+mod position_window;
 mod practice;
 mod practice_frame;
 mod price_alerts;

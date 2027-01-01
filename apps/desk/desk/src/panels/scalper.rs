@@ -26,12 +26,12 @@ use flinttrade_core::{
     Decimal,
     codes::{OptionKind, Side},
 };
-use flinttrade_desk_core::candles::decimal;
+use flinttrade_desk_core::{candles::decimal, exits::Exits, ticket_view::read_price};
 use flinttrade_screens::tracking::{
     Action, ChartInput, Screen,
     candles::Toolbar,
-    order_note,
-    scalper::{Card, Leg as ScreenLeg, Scalper, ScalperChart, Side as ScreenSide},
+    order_note::{self, OrderNote},
+    scalper::{Card, Leg as ScreenLeg, PRESET_STOP, Scalper, ScalperChart, Side as ScreenSide},
 };
 use flinttrade_view::{
     en_in,
@@ -91,6 +91,26 @@ fn saved_underlying(saved: Option<&Value>) -> Underlying {
     saved
         .and_then(|v| serde_json::from_value(v.get("underlying")?.clone()).ok())
         .unwrap_or_default()
+}
+
+/// The preset stop the widget saved.
+fn saved_stop(saved: Option<&Value>) -> String {
+    let text = saved.and_then(|v| v.get("stop")?.as_str());
+    text.unwrap_or_default().to_owned()
+}
+
+/// What goes with an order while the preset stop's box says `stop`; `None`
+/// when that does not read, and then nothing may be sent. In Live it is not
+/// offered yet, and the foot says so.
+#[must_use]
+pub fn preset(stop: &str, in_live: bool) -> Option<Exits> {
+    if in_live || stop.trim().is_empty() {
+        return Some(Exits::default());
+    }
+    Some(Exits {
+        stop_gap: Some(read_price(stop, None).ok()?),
+        ..Exits::default()
+    })
 }
 
 /// The prices the widget shows: the future, the options' expiry, each
@@ -206,6 +226,9 @@ pub struct ScalperPanel {
     /// Why the user places the orders, as typed; every order carries it
     /// until it is changed. Never saved.
     note: String,
+    /// How far from its fill each order's stop is, in rupees, as typed; kept
+    /// with the widget. Empty for none.
+    stop: String,
     mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
@@ -281,6 +304,7 @@ impl ScalperPanel {
             legs,
             drew: 1,
             note: String::new(),
+            stop: saved_stop(saved),
             mount: None,
             focus: cx.focus_handle(),
             _subs: subs,
@@ -399,9 +423,14 @@ impl ScalperPanel {
         };
         // In Live a press goes just past the best price, so it fills at once.
         let live = PracticeDesk::global(cx).is_some_and(|p| p.read(cx).in_live());
+        let Some(exits) = preset(&self.stop, live) else {
+            window.push_notification(Notification::warning(desk::PRESET_STOP_NOT_READ), cx);
+            return;
+        };
         let order = DeskOrder::new(intent, source)
             .with_note(&self.note)
-            .at_market(live);
+            .at_market(live)
+            .with_exits(exits);
         order_gate::submit(order, window, cx);
         cx.notify();
     }
@@ -513,6 +542,7 @@ impl ScreenPanel for ScalperPanel {
         let practice = PracticeDesk::global(cx);
         let mode = practice.as_ref().and_then(|p| p.read(cx).mode());
         let in_practice = practice.is_some_and(|p| p.read(cx).in_practice());
+        let in_live = mode == Some(flinttrade_core::codes::Mode::Live);
         let hotkeys = Self::hotkeys_on(cx);
         let shown = |price: Option<Decimal>| {
             price.map_or_else(|| desk::NOT_AVAILABLE.to_owned(), |p| en_in::rupees(p, 2))
@@ -584,7 +614,15 @@ impl ScreenPanel for ScalperPanel {
             }
             .to_owned(),
             note: super::order_note(&self.note, 0),
-            foot: if mode == Some(flinttrade_core::codes::Mode::Live) {
+            stop: (!in_live).then(|| OrderNote {
+                label: desk::PRESET_STOP.to_owned(),
+                hint: desk::PRESET_STOP_HINT.to_owned(),
+                text: self.stop.clone(),
+                reset: 0,
+            }),
+            foot: if in_live && !self.stop.trim().is_empty() {
+                desk::ORDERS_FOOTNOTE_LIVE_NO_STOP
+            } else if in_live {
                 desk::ORDERS_FOOTNOTE_LIVE
             } else {
                 desk::ORDERS_FOOTNOTE
@@ -616,6 +654,12 @@ impl ScreenPanel for ScalperPanel {
             Action::Field { id, text } if id == order_note::ID => {
                 self.note = order_gate::read_note(&text);
                 cx.notify();
+            }
+            Action::Field { id, text } if id == PRESET_STOP => {
+                if self.stop != text {
+                    self.stop = text;
+                    self.save.update(cx, |_, cx| cx.notify());
+                }
             }
             Action::Chart { chart, input } => {
                 let changed = if matches!(input, ChartInput::Undo | ChartInput::Redo) {
@@ -664,6 +708,7 @@ impl BasePanel for ScalperPanel {
         state.info = PanelInfo::panel(super::with_link(
             json!({
                 "underlying": self.own,
+                "stop": self.stop,
                 "lots": { "call": self.legs[0].lots, "put": self.legs[1].lots },
                 "charts": {
                     "call": self.legs[0].live.saved_state(),
@@ -745,6 +790,20 @@ mod tests {
             order_of(ScreenLeg::Put, ScreenSide::Buy, true, true),
             Some((OptionKind::Put, Side::Buy, Source::Hotkey))
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_preset_stop_goes_with_each_practice_order_or_nothing_goes() {
+        let gap = |stop: &str| preset(stop, false).map(|exits| exits.stop_gap);
+        assert_eq!(gap(" "), Some(None));
+        assert_eq!(gap("10.5"), Some(Some(d("10.5"))));
+        for unread in ["0", "x", "-5"] {
+            assert_eq!(gap(unread), None, "{unread}: no order without its stop");
+        }
+        // Live has none yet, and says so.
+        assert_eq!(preset("10.5", true), Some(Exits::default()));
+        assert_eq!(saved_stop(Some(&json!({ "stop": "12" }))), "12");
+        assert_eq!(saved_stop(Some(&json!({ "lots": {} }))), "");
     }
 
     #[::core::prelude::v1::test]

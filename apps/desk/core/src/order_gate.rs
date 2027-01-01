@@ -194,7 +194,7 @@ pub struct DeskOrder {
     /// It only closes a position: the engine cuts it to what is open, so no
     /// halt or size limit of the desk's holds it.
     pub closes: bool,
-    /// The stop-loss and target that go with it, in Live only.
+    /// The stop-loss and target that go with it.
     pub exits: Exits,
     /// The larger order it is a part of. In Live each part stands alone.
     pub part: Option<Part>,
@@ -216,6 +216,7 @@ impl DeskOrder {
                 stop: None,
                 target: None,
                 trail: None,
+                stop_gap: None,
             },
             part: None,
         }
@@ -912,9 +913,20 @@ pub(crate) fn decide(
     }
     // What the user asked to go with it goes with it, or nothing goes.
     if !order.exits.is_none() {
-        if mode != Some(Mode::Live) || ticket.exits.is_none() {
-            return Err(Refusal::Exits(ExitProblem::LiveOnly));
+        let live = mode == Some(Mode::Live);
+        if live && order.exits.stop_gap.is_some() {
+            return Err(Refusal::Exits(ExitProblem::GapInLive));
         }
+        if !live && order.exits.trail.is_some() {
+            return Err(Refusal::Exits(ExitProblem::TrailInPractice));
+        }
+        // One that closes a position leaves nothing to protect, and goes.
+        let protects = live || !(order.closes || ticket.closes);
+        ticket = ticket.with_exits(if protects {
+            order.exits
+        } else {
+            Exits::default()
+        });
         ticket
             .exits
             .placed(ticket.side, ticket.price)
@@ -1842,18 +1854,36 @@ mod tests {
             sent(&order("500")),
             Err(Refusal::Exits(ExitProblem::StopSide(Side::Buy)))
         );
-        // Practice sends none of it rather than the order without its stop.
-        let order = order("170");
+        // A stop measured from the fill is FlintTrade's own, in Practice.
+        let gap = trade(CALL, Side::Buy, 1).with_exits(Exits {
+            stop_gap: Some(d("10.02")),
+            ..Exits::default()
+        });
+        assert_eq!(sent(&gap), Err(Refusal::Exits(ExitProblem::GapInLive)));
+        let tried = |order: &DeskOrder, closes| {
+            let priced =
+                ticket_of(&live(), order, placed()).map(|ticket| Ticket { closes, ..ticket });
+            decide(true, order, practice, Ok(()), priced, None)
+        };
+        let ticket = tried(&order("170"), false).expect("sent");
+        assert_eq!(ticket.exits.stop, Some(d("170.00")));
+        assert_eq!(ticket.route(), "/api/v1/orders/bracket");
+        let ticket = tried(&gap, false).expect("sent");
+        assert_eq!(ticket.exits.stop_gap, Some(d("10.00")));
         assert_eq!(
-            decide(
-                true,
-                &order,
-                practice,
-                Ok(()),
-                ticket_of(&live(), &order, placed()),
-                None
-            ),
-            Err(Refusal::Exits(ExitProblem::LiveOnly))
+            tried(&order("500"), false),
+            Err(Refusal::Exits(ExitProblem::StopSide(Side::Buy)))
+        );
+        // One that closes a position is never held by them.
+        let ticket = tried(&order("500"), true).expect("sent");
+        assert!(ticket.exits.is_none());
+        let trail = trade(CALL, Side::Buy, 1).with_exits(Exits {
+            trail: Some(d("2")),
+            ..exits("170")
+        });
+        assert_eq!(
+            tried(&trail, false),
+            Err(Refusal::Exits(ExitProblem::TrailInPractice))
         );
     }
 

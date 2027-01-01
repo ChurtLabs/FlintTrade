@@ -40,6 +40,7 @@ use flinttrade_store::notices::Category;
 use flinttrade_view::en_in;
 use flinttrade_view::engine::{KillSwitchPage, OrderLimitsPage, PracticeOrders, PracticePositions};
 use flinttrade_view::group_stops::GroupState;
+use flinttrade_view::position_exits::ExitState;
 use flinttrade_view::practice::{self, Blocked, ModeReading};
 use flinttrade_view::words::settings;
 use flinttrade_view::words::top_bar::NO_MODE;
@@ -53,6 +54,7 @@ use flinttrade_desk_core::{
     live_account::{self, LiveAccount},
     live_sheet,
     pnl_view::DayLine,
+    position_exits,
 };
 use zeroize::Zeroizing;
 
@@ -816,6 +818,29 @@ impl PracticeDesk {
         }
     }
 
+    /// Says which positions closed by themselves, or are closing, since the
+    /// last read.
+    fn tell_exits(&self, now: &PracticeSnapshot, cx: &mut Context<'_, Self>) {
+        let before = self.book.as_ref().and_then(|book| book.exits.read());
+        let (Some(before), Some(now)) = (before, now.exits.read()) else {
+            return;
+        };
+        for exit in position_exits::news(before, now) {
+            let tone = match exit.state {
+                ExitState::Closed => Tone::Info,
+                ExitState::NotClosed => Tone::Error,
+                _ => Tone::Warning,
+            };
+            let text = position_exits::state_words(exit, 1, crate::engine::now_ist().date());
+            logbook::note("safety: a position's own exit moved on");
+            say(
+                Event::new(Category::Safety, tone, exit.symbol.as_str(), text)
+                    .link(WidgetKind::Positions),
+                cx,
+            );
+        }
+    }
+
     /// Says which crypto positions were liquidated since the last read.
     fn tell_liquidations(&self, now: &PracticeSnapshot, cx: &mut Context<'_, Self>) {
         let before = self.book.as_ref().and_then(|book| book.orders.read());
@@ -902,6 +927,7 @@ impl PracticeDesk {
                             if let Some(book) = &book {
                                 this.line.add(book);
                                 this.tell_groups(book, cx);
+                                this.tell_exits(book, cx);
                                 this.tell_liquidations(book, cx);
                             }
                             this.book = book;

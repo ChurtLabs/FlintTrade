@@ -409,6 +409,17 @@ pub mod desk {
     /// The footnote in Live.
     pub const ORDERS_FOOTNOTE_LIVE: &str = "Each press sends a LIMIT just past the best price to \
         your broker, with real money.";
+    /// The footnote in Live while a preset stop is set.
+    pub const ORDERS_FOOTNOTE_LIVE_NO_STOP: &str = "Each press sends a LIMIT just past the best \
+        price to your broker, with real money. Your preset stop works in Practice only for now, \
+        so no stop goes with these orders.";
+    /// The label of the stop that goes with every order.
+    pub const PRESET_STOP: &str = "Preset stop, in \u{20b9}";
+    /// In it while empty.
+    pub const PRESET_STOP_HINT: &str = "From the fill";
+    /// What was typed there is not an amount.
+    pub const PRESET_STOP_NOT_READ: &str = "The preset stop must be a number of rupees above 0, \
+        such as 10. Nothing was sent.";
     /// The label over an order's note.
     pub const ORDER_NOTE: &str = "Note for the decision model";
     /// In the empty note field.
@@ -9619,6 +9630,166 @@ pub mod study {
     }
 }
 
+/// Words for the window of one open position.
+pub mod position {
+    /// The window's title.
+    pub const TITLE: &str = "Position";
+    /// The button on the position's row.
+    pub const MANAGE: &str = "Manage";
+    /// The position the window was opened for is no longer open.
+    pub const GONE: &str = "This position is closed";
+    /// What to do then.
+    pub const GONE_DETAIL: &str = "Choose Manage beside an open one in Positions.";
+    /// The desk is not in Practice.
+    pub const PRACTICE_ONLY: &str = "Only in Practice for now";
+    /// What to use in Live.
+    pub const PRACTICE_ONLY_DETAIL: &str = "In Live, leave a position its stop at the broker, \
+        from Positions.";
+    /// The heading over closing some or all of it.
+    pub const CLOSE_NOW: &str = "Close some or all now";
+    /// The box for how many lots to close.
+    pub const LOTS: &str = "Lots to close";
+    /// The same for a share, or where the lot is not known.
+    pub const UNITS: &str = "Quantity to close";
+    /// Closes what the box says.
+    pub const CLOSE: &str = "Close at the market";
+    /// An order to close is on its way.
+    pub const ON_ITS_WAY: &str = "An order to close it is on its way.";
+    /// The desk can't make the order.
+    pub const NO_ORDER: &str = "To close part of it, place an order on the other side.";
+    /// The heading over the exits.
+    pub const BY_ITSELF: &str = "Close by itself";
+    /// How that works.
+    pub const HOW: &str = "FlintTrade watches the price and the time while it runs, also with \
+        every window closed. At the first one reached it closes at the market. Prices can jump, \
+        so it can close at a worse price than the stop.";
+    /// The stop's box.
+    pub const STOP: &str = "Stop-loss price";
+    /// The target's box.
+    pub const TARGET: &str = "Target price";
+    /// The time's box.
+    pub const TIME: &str = "Time, such as 15:10";
+    /// A box that may stay empty.
+    pub const NONE: &str = "None";
+    /// The quantity's box while empty.
+    pub const ALL: &str = "All";
+    /// Sets it.
+    pub const SET: &str = "Set";
+    /// Changes its prices and time.
+    pub const CHANGE: &str = "Change";
+    /// Saves them.
+    pub const SAVE: &str = "Save";
+    /// Puts the boxes away.
+    pub const NOT_NOW: &str = "Not now";
+    /// Takes it off.
+    pub const REMOVE: &str = "Take off";
+    /// Puts away one that is over.
+    pub const CLEAR: &str = "Clear";
+    /// It is on its way to the engine.
+    pub const ASKING: &str = "Saving\u{2026}";
+    /// None of the boxes has anything.
+    pub const EMPTY: &str = "Type a stop-loss, a target or a time.";
+    /// A price does not read.
+    pub const NOT_A_PRICE: &str = "Type a price above 0, such as 175.50.";
+    /// A time does not read.
+    pub const NOT_A_TIME: &str = "Type the time as hours and minutes, such as 15:10.";
+    /// Exits can't be read.
+    pub const NOT_READ: &str = "Where it closes by itself can't be read now.";
+    /// Nothing says whether a change was made.
+    pub const LOST: &str = "No answer came, so check the list before trying again.";
+    /// Refused with no reason given.
+    pub const REFUSED: &str = "FlintTrade did not take that, and nothing was changed.";
+    /// The order it came with has not filled.
+    pub const WAITING_FOR_ENTRY: &str = "Starts once its order has filled.";
+    /// No price young enough.
+    pub const WAITING: &str = "Waiting for a price.";
+    /// It was closed another way.
+    pub const ENDED: &str = "Over: the position was closed another way.";
+    /// A state this version doesn't know.
+    pub const UNKNOWN: &str = "Its state is not known. Look at Positions.";
+    /// It could not close.
+    pub const NOT_CLOSED: &str = "Could not close yet. FlintTrade goes on trying; look at \
+        Positions.";
+
+    /// The quantity has to be from 1 to what is open.
+    #[must_use]
+    pub fn not_a_quantity(most: &str) -> String {
+        format!("Type a whole number from 1 to {most}.")
+    }
+
+    /// What is held: `Bought 130 (2 lots), NRML, at ₹112.35`.
+    #[must_use]
+    pub fn held(bought: bool, units: &str, lots: Option<&str>, product: &str, at: &str) -> String {
+        let side = if bought { "Bought" } else { "Sold" };
+        let lots = lots.map_or_else(String::new, |lots| format!(" ({lots})"));
+        format!("{side} {units}{lots}, {product}, at {at}")
+    }
+
+    /// The last price: `Last price ₹118.20`.
+    #[must_use]
+    pub fn last(price: &str) -> String {
+        format!("Last price {price}")
+    }
+
+    /// When it closes: `All of it: at ₹98.00 or below, or at 15:10.`
+    #[must_use]
+    pub fn closes(units: Option<&str>, when: &[String]) -> String {
+        let what = units.unwrap_or("All of it");
+        format!("{what}: {}.", when.join(", or "))
+    }
+
+    /// A stop's price.
+    #[must_use]
+    pub fn stop_at(price: &str) -> String {
+        format!("stop-loss at {price}")
+    }
+
+    /// A target's price.
+    #[must_use]
+    pub fn target_at(price: &str) -> String {
+        format!("target at {price}")
+    }
+
+    /// A stop that far from the fill.
+    #[must_use]
+    pub fn stop_gap(points: &str) -> String {
+        format!("stop-loss {points} from the fill")
+    }
+
+    /// A target that far from the fill.
+    #[must_use]
+    pub fn target_gap(points: &str) -> String {
+        format!("target {points} from the fill")
+    }
+
+    /// A time of day, or a day and a time.
+    #[must_use]
+    pub fn time_at(at: &str) -> String {
+        format!("at {at}")
+    }
+
+    /// What was reached, as a sentence's start.
+    const fn reached(reason: crate::position_exits::ExitReason) -> &'static str {
+        match reason {
+            crate::position_exits::ExitReason::Stop => "Its stop-loss was reached",
+            crate::position_exits::ExitReason::Target => "Its target was reached",
+            crate::position_exits::ExitReason::Time => "Its time came",
+        }
+    }
+
+    /// It is being closed.
+    #[must_use]
+    pub fn closing(reason: crate::position_exits::ExitReason) -> String {
+        format!("{}. Closing now.", reached(reason))
+    }
+
+    /// It has closed.
+    #[must_use]
+    pub fn closed(reason: crate::position_exits::ExitReason) -> String {
+        format!("{}, and it closed.", reached(reason))
+    }
+}
+
 /// Words for the group stop widget.
 pub mod group_stop {
     /// The heading over the boxes for another one.
@@ -11506,9 +11677,19 @@ pub mod ticket {
     /// One of them does not read.
     pub const EXIT_NOT_READ: &str = "Enter the stop-loss, target and trail step in rupees above \
         zero, such as 175.50.";
-    /// Practice takes none.
-    pub const EXIT_LIVE_ONLY: &str = "A stop-loss or a target goes with a Live order only. \
-        Nothing was sent.";
+    /// The exits' note in Practice, with nothing typed.
+    pub const EXITS_PRACTICE: &str = "Optional. A stop-loss, a target or both to go with this \
+        order.";
+    /// The same with one typed.
+    pub const EXITS_WATCHED: &str = "FlintTrade watches the price once this order has filled, \
+        and closes at the market when it is reached. Keep FlintTrade running. See Manage in \
+        Positions.";
+    /// A stop measured from the fill goes with no Live order.
+    pub const EXIT_GAP_IN_LIVE: &str = "The preset stop works in Practice only for now. Nothing \
+        was sent.";
+    /// A stop that follows the price goes with no Practice order.
+    pub const EXIT_TRAIL_IN_PRACTICE: &str = "A stop that follows the price isn't available in \
+        Practice. Nothing was sent.";
     /// The broker takes one.
     pub const EXIT_ONE_ONLY: &str = "This broker takes a stop-loss or a target with an order, not \
         both. Clear one of them.";

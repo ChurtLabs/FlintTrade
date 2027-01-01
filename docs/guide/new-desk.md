@@ -24,6 +24,8 @@ A layout is yours to change. Add widgets, drag them where you want them, and kee
 
 The order ladder shows what is bid and offered at each price. Order flow estimates who was in the hurry, buyers or sellers. Your broker sends prices, not every trade, so it is an estimate and the app says so.
 
+In Practice, **Manage** beside a position closes some of its lots or all of them. It can also have FlintTrade close the position by itself at a stop-loss, at a target or at a time you choose. The Scalper can keep one stop-loss distance and add it to each new order. FlintTrade watches the prices only while it is running, and a price can jump past your stop, so the loss can be larger than you set.
+
 You can also set a price alert on an instrument. FlintTrade tells you once when the price gets there. Alerts work while FlintTrade is running, in the tray too, and stop when you quit it. They place no orders.
 
 ## Crypto

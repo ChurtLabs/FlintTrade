@@ -1138,6 +1138,48 @@ fn a_group_stop_says_why_the_engine_refused_it() {
 }
 
 #[test]
+fn a_change_to_a_positions_exits_goes_once_marked_practice() {
+    use super::client::Kept;
+    use crate::position_exits::ExitChange;
+    use serde_json::json;
+
+    let refused = r#"{"status":"error","code":"position_exit_reached","message":"Not set."}"#;
+    let fake = Fake::start(vec![
+        Reply::Sized(201, r#"{"status":"success","data":{}}"#.to_owned()),
+        Reply::Sized(409, refused.to_owned()),
+        Reply::Sized(200, r#"{"status":"success","data":{"id":4}}"#.to_owned()),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let ask = |change: ExitChange| client.change_position_exit(&session, &change);
+    assert_eq!(
+        ask(ExitChange::Set(json!({"stop": "90"}))),
+        Ok(Kept::Done(()))
+    );
+    assert_eq!(
+        ask(ExitChange::Amounts(4, json!({"stop": "99"}))),
+        Ok(Kept::Refused(Some("Not set.".to_owned())))
+    );
+    assert_eq!(ask(ExitChange::Remove(4)), Ok(Kept::Done(())));
+    let (seen, _) = fake.finish();
+    let lines: Vec<&str> = seen.iter().filter_map(|r| r.lines().next()).collect();
+    assert_eq!(
+        lines,
+        [
+            "POST /api/v1/position-exits HTTP/1.1",
+            "PUT /api/v1/position-exits/4 HTTP/1.1",
+            "DELETE /api/v1/position-exits/4 HTTP/1.1",
+        ]
+    );
+    let practice = |request: &String| {
+        request
+            .to_lowercase()
+            .contains("x-flinttrade-mode: practice")
+    };
+    assert!(seen.iter().all(practice));
+}
+
+#[test]
 fn practice_reads_the_sessions_mode_and_the_practice_account_and_writes_nothing() {
     use flinttrade_core::codes::Mode;
     use flinttrade_view::practice::{self, ModeReading};
@@ -1148,6 +1190,7 @@ fn practice_reads_the_sessions_mode_and_the_practice_account_and_writes_nothing(
         recorded("practice_funds"),
         recorded("practice_positions"),
         recorded("practice_orders"),
+        Reply::Sized(404, "{}".to_owned()),
         Reply::Sized(404, "{}".to_owned()),
         recorded("operator_status_live"),
         recorded("operator_status"),
@@ -1173,8 +1216,9 @@ fn practice_reads_the_sessions_mode_and_the_practice_account_and_writes_nothing(
     let Part::Read(orders) = &snapshot.orders else {
         panic!("orders");
     };
-    // An engine that knows no groups still tells of the account.
+    // An engine that knows no groups and no exits still tells of the account.
     assert_eq!(snapshot.groups, Part::NotOpen);
+    assert_eq!(snapshot.exits, Part::NotOpen);
     assert_eq!(positions.positions.len(), 1);
     assert_eq!(orders.orders.len(), 3);
     assert_eq!(practice::mtm(&funds.funds, positions).to_string(), "840.00");
@@ -1194,7 +1238,7 @@ fn practice_reads_the_sessions_mode_and_the_practice_account_and_writes_nothing(
         Err(practice::Blocked::NoBroker)
     );
     let (seen, connections) = fake.finish();
-    assert_eq!(connections, 9);
+    assert_eq!(connections, 10);
     let lines: Vec<&str> = seen
         .iter()
         .map(|r| r.lines().next().unwrap_or_default())
@@ -1208,6 +1252,7 @@ fn practice_reads_the_sessions_mode_and_the_practice_account_and_writes_nothing(
             "GET /v1/sandbox/positions HTTP/1.1",
             "GET /v1/sandbox/orders HTTP/1.1",
             "GET /api/v1/group-stops HTTP/1.1",
+            "GET /api/v1/position-exits HTTP/1.1",
             "GET /api/v1/operator/status HTTP/1.1",
             "GET /api/v1/operator/status HTTP/1.1",
             "GET /api/v1/accounts/status HTTP/1.1",
@@ -1292,6 +1337,7 @@ fn an_unreadable_mode_never_reads_as_practice() {
         Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
         Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
         Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
+        Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
     ]);
     let client = fake.client();
     let session = recorded_session();
@@ -1312,8 +1358,9 @@ fn an_unreadable_mode_never_reads_as_practice() {
     assert_eq!(snapshot.positions, Part::NotOpen);
     assert_eq!(snapshot.orders, Part::NotOpen);
     assert_eq!(snapshot.groups, Part::NotOpen);
+    assert_eq!(snapshot.exits, Part::NotOpen);
     let (_, connections) = fake.finish();
-    assert_eq!(connections, 7);
+    assert_eq!(connections, 8);
 }
 
 #[test]
