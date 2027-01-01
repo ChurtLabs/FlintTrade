@@ -1371,6 +1371,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         WidgetKind::Volatility,
         WidgetKind::Pairs,
         WidgetKind::Rotation,
+        WidgetKind::PastPrices,
         WidgetKind::CoveredCalls,
         WidgetKind::Rebalance,
         WidgetKind::GroupStop,

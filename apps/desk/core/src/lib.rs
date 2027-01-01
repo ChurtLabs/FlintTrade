@@ -88,6 +88,7 @@ pub mod orders_view;
 pub mod overnight;
 pub mod overnight_gap;
 pub mod parts;
+pub mod past_prices;
 pub mod payoff_view;
 pub mod pin;
 pub mod plot_scale;

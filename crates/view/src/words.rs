@@ -727,6 +727,8 @@ pub mod desk {
     pub const WIDGET_PAIRS: &str = "Pairs";
     /// The sector rotation widget.
     pub const WIDGET_ROTATION: &str = "Sector rotation";
+    /// The widget of coins' and expired contracts' past prices.
+    pub const WIDGET_PAST: &str = "Past prices";
     /// The covered calls widget.
     pub const WIDGET_COVERED: &str = "Covered calls";
     /// The rebalancing widget.
@@ -14276,6 +14278,180 @@ pub mod basket_margin {
     }
 }
 
+/// The Journal's tab of what the brokers say they charged.
+pub mod broker_charges {
+    /// The tab.
+    pub const TAB: &str = "Charges";
+    /// What it shows.
+    pub const DETAIL: &str = "What the broker says it charged on these days, beside what FlintTrade \
+        estimated for the trades it kept. Only Upstox gives this.";
+    /// While it is read.
+    pub const READING: &str = "Asking the broker what it charged.";
+    /// No account of a broker that says it.
+    pub const NO_ACCOUNT: &str = "No Upstox account is added. Other brokers do not say what they \
+        charged, so their contract notes are the place to look.";
+    /// The account is not signed in.
+    pub const SIGN_IN: &str = "Sign in to this Upstox account to see what it was charged.";
+    /// The broker did not answer.
+    pub const LATER: &str = "Upstox did not answer. Press Refresh to ask again.";
+    /// The engine is too old.
+    pub const NEVER: &str = "The engine running now cannot ask for this.";
+    /// More days than one ask takes.
+    pub const TOO_LONG: &str = "Upstox gives at most a year at once. Choose fewer days.";
+    /// Nothing was charged.
+    pub const NOTHING: &str = "Nothing was charged and FlintTrade kept no trade on these days.";
+    /// What was charged, in all.
+    pub const CHARGED: &str = "Charged";
+    /// FlintTrade's estimate.
+    pub const ESTIMATED: &str = "Estimated";
+    /// The gap between them.
+    pub const DIFFERENCE: &str = "Difference";
+    /// There is no estimate to hold it against.
+    pub const NOT_KNOWN: &str = "Not known";
+    /// The kind of trading, over its column.
+    pub const KIND: &str = "Traded";
+    /// How many trades FlintTrade kept, over its column.
+    pub const TRADES: &str = "Trades kept";
+    /// The heading over the charges by what they are for.
+    pub const BY_KIND: &str = "What it was for";
+    /// Shares.
+    pub const SHARES: &str = "Shares";
+    /// Futures and options.
+    pub const FUTURES_OPTIONS: &str = "Futures and options";
+    /// Commodities.
+    pub const COMMODITIES: &str = "Commodities";
+    /// Currency.
+    pub const CURRENCY: &str = "Currency";
+    /// The broker's own fee.
+    pub const BROKERAGE: &str = "Brokerage";
+    /// Securities or commodities transaction tax.
+    pub const STT: &str = "STT or CTT";
+    /// Goods and services tax.
+    pub const GST: &str = "GST";
+    /// Stamp duty.
+    pub const STAMP_DUTY: &str = "Stamp duty";
+    /// The exchange's fee.
+    pub const EXCHANGE: &str = "Exchange fee";
+    /// The clearing fee.
+    pub const CLEARING: &str = "Clearing fee";
+    /// The exchange's investor protection fund.
+    pub const IPFT: &str = "Investor protection fund";
+    /// SEBI's fee.
+    pub const SEBI: &str = "SEBI fee";
+    /// The depository's fee for shares sold.
+    pub const DEPOSITORY: &str = "Depository fee";
+    /// What the broker names no further.
+    pub const OTHERS: &str = "Other charges";
+
+    /// The name of a kind of trading, by the engine's code.
+    #[must_use]
+    pub fn kind(code: &str) -> &'static str {
+        match code {
+            "shares" => SHARES,
+            "futures_options" => FUTURES_OPTIONS,
+            "commodities" => COMMODITIES,
+            "currency" => CURRENCY,
+            _ => OTHERS,
+        }
+    }
+
+    /// The broker said nothing of `kinds`.
+    #[must_use]
+    pub fn unread(kinds: &[&str]) -> String {
+        format!(
+            "Upstox gave no answer for {}. The total leaves that out.",
+            kinds.join(", ").to_lowercase()
+        )
+    }
+
+    /// Why there is no difference: trades with no estimate.
+    #[must_use]
+    pub fn not_estimated(count: u32) -> String {
+        if count == 1 {
+            "FlintTrade could not estimate 1 trade, so the two cannot be compared.".to_owned()
+        } else {
+            format!("FlintTrade could not estimate {count} trades, so the two cannot be compared.")
+        }
+    }
+
+    /// FlintTrade kept fewer trades than were made, perhaps.
+    pub const KEPT_ONLY: &str = "A broker lists only the day's trades, so FlintTrade has no \
+        estimate for days it did not run. The broker's figure includes them.";
+}
+
+/// The widget of past prices: coins, and contracts that have expired.
+pub mod past {
+    /// A future, in a contract's name.
+    pub const A_FUTURE: &str = "future";
+    /// A call, in a contract's name.
+    pub const A_CALL: &str = "call";
+    /// A put, in a contract's name.
+    pub const A_PUT: &str = "put";
+    /// The list of coins.
+    pub const COINS: &str = "Coins";
+    /// The list of expired contracts.
+    pub const EXPIRED: &str = "Expired contracts";
+    /// No engine.
+    pub const NEEDS_ENGINE: &str = "No past prices yet";
+    /// What it needs.
+    pub const NEEDS_ENGINE_DETAIL: &str = "Sign in to the engine to read them.";
+    /// Goes back from a chart to the lists.
+    pub const CHOOSE: &str = "Choose another";
+    /// What the list of coins is.
+    pub const COINS_DETAIL: &str = "Press a coin for its chart, in US dollars, from Delta Exchange. \
+        No account is needed. Minutes go back a week, days two years.";
+    /// What the list of expired contracts is.
+    pub const EXPIRED_DETAIL: &str = "Futures and options of about the last six months, for going \
+        over an old trade. They need an Upstox account with its Plus plan.";
+    /// The heading of a coin's column.
+    pub const COIN: &str = "Coin";
+    /// The heading of the price's column.
+    pub const PRICE: &str = "Price";
+    /// The box that takes an index or a share.
+    pub const ON: &str = "Index or share";
+    /// What to type in it.
+    pub const ON_HINT: &str = "NIFTY, SENSEX or RELIANCE";
+    /// What was typed names neither.
+    pub const NOT_A_CODE: &str = "No index or share has this code.";
+    /// The heading over the days.
+    pub const EXPIRED_ON: &str = "Expired on";
+    /// Shows every day.
+    pub const ALL_DAYS: &str = "Show all days";
+    /// The heading over the contracts.
+    pub const CONTRACTS: &str = "Contracts";
+    /// The future's button.
+    pub const FUTURE: &str = "Future";
+    /// The heading of the strikes' column.
+    pub const STRIKE: &str = "Strike";
+    /// A call's button and its column.
+    pub const CALL: &str = "Call";
+    /// A put's button and its column.
+    pub const PUT: &str = "Put";
+    /// The box that finds a strike.
+    pub const FIND_STRIKE: &str = "Find a strike";
+    /// No strike has what was typed.
+    pub const NO_STRIKE: &str = "No strike has these figures.";
+    /// While a list is read.
+    pub const READING: &str = "Reading the list.";
+    /// While the candles are read.
+    pub const READING_CANDLES: &str = "Reading the past prices.";
+    /// The source did not answer.
+    pub const LATER: &str = "The list did not come. It is asked for again in a minute.";
+    /// The candles did not come.
+    pub const LATER_CANDLES: &str = "The past prices did not come. They are asked for again in a \
+        minute.";
+    /// There is nothing for it.
+    pub const NONE: &str = "Nothing is kept for this one.";
+    /// There are no candles.
+    pub const NO_CANDLES: &str = "There are no past prices for it. It may not have traded.";
+    /// No Upstox account is signed in.
+    pub const SIGN_IN: &str = "Sign in to an Upstox account first.";
+    /// The account has no Plus plan.
+    pub const PLAN: &str = "Upstox refused this account. Expired contracts need its Plus plan.";
+    /// The engine is too old.
+    pub const NEVER: &str = "The engine running now cannot read these.";
+}
+
 /// What an order costs before it is sent, and the brokerage of an account.
 pub mod charges {
     /// The total's label.
@@ -14964,6 +15140,7 @@ mod tests {
             desk::WIDGET_VOLATILITY,
             desk::WIDGET_PAIRS,
             desk::WIDGET_ROTATION,
+            desk::WIDGET_PAST,
             desk::GROUP_STUDIES,
             desk::WIDGET_DATES,
             desk::WIDGET_COMMODITIES,
@@ -15091,6 +15268,94 @@ mod tests {
                 assert_ne!(word, mode(value));
             }
         }
+    }
+
+    #[test]
+    fn broker_data_words_read_as_one_set() {
+        let labels = [
+            broker_charges::TAB,
+            broker_charges::CHARGED,
+            broker_charges::ESTIMATED,
+            broker_charges::DIFFERENCE,
+            broker_charges::NOT_KNOWN,
+            broker_charges::KIND,
+            broker_charges::TRADES,
+            broker_charges::BY_KIND,
+            broker_charges::SHARES,
+            broker_charges::FUTURES_OPTIONS,
+            broker_charges::COMMODITIES,
+            broker_charges::CURRENCY,
+            broker_charges::BROKERAGE,
+            broker_charges::STT,
+            broker_charges::GST,
+            broker_charges::STAMP_DUTY,
+            broker_charges::EXCHANGE,
+            broker_charges::CLEARING,
+            broker_charges::IPFT,
+            broker_charges::SEBI,
+            broker_charges::DEPOSITORY,
+            broker_charges::OTHERS,
+            past::A_FUTURE,
+            past::A_CALL,
+            past::A_PUT,
+            past::COINS,
+            past::EXPIRED,
+            past::NEEDS_ENGINE,
+            past::CHOOSE,
+            past::COIN,
+            past::PRICE,
+            past::ON,
+            past::ON_HINT,
+            past::EXPIRED_ON,
+            past::ALL_DAYS,
+            past::CONTRACTS,
+            past::FUTURE,
+            past::STRIKE,
+            past::CALL,
+            past::PUT,
+            past::FIND_STRIKE,
+        ];
+        let sentences = [
+            broker_charges::DETAIL,
+            broker_charges::READING,
+            broker_charges::NO_ACCOUNT,
+            broker_charges::SIGN_IN,
+            broker_charges::LATER,
+            broker_charges::NEVER,
+            broker_charges::TOO_LONG,
+            broker_charges::NOTHING,
+            broker_charges::KEPT_ONLY,
+            past::NEEDS_ENGINE_DETAIL,
+            past::COINS_DETAIL,
+            past::EXPIRED_DETAIL,
+            past::NOT_A_CODE,
+            past::NO_STRIKE,
+            past::READING,
+            past::READING_CANDLES,
+            past::LATER,
+            past::LATER_CANDLES,
+            past::NONE,
+            past::NO_CANDLES,
+            past::SIGN_IN,
+            past::PLAN,
+            past::NEVER,
+        ];
+        for word in labels.iter().chain(&sentences) {
+            assert_eq!(*word, word.trim());
+            assert!(!word.is_empty() && !word.contains("  "), "{word}");
+        }
+        for label in labels {
+            assert!(!label.ends_with('.'), "{label}");
+        }
+        for sentence in sentences {
+            assert!(sentence.ends_with('.'), "{sentence}");
+        }
+        assert_eq!(
+            broker_charges::unread(&[broker_charges::CURRENCY]),
+            "Upstox gave no answer for currency. The total leaves that out."
+        );
+        assert!(broker_charges::not_estimated(1).contains("1 trade,"));
+        assert!(broker_charges::not_estimated(3).contains("3 trades,"));
     }
 
     #[test]

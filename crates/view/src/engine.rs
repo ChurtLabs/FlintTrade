@@ -196,6 +196,15 @@ pub mod route {
     /// files: a full session, and a first ask can take some seconds. Answers
     /// with [`Companies`](crate::company::Companies).
     pub const PRICE_COMPANIES: &str = "/api/v1/prices/companies";
+    /// The days an index's or share's futures and options expired on, or the
+    /// contracts of one of them ([`price_expired`]), from an Upstox account
+    /// with its Plus plan. Answers with
+    /// [`ExpiredDays`](crate::past::ExpiredDays) or
+    /// [`ExpiredContracts`](crate::past::ExpiredContracts).
+    pub const PRICE_EXPIRED: &str = "/api/v1/prices/expired";
+    /// What a broker says it charged ([`journal_charges`]). Answers with
+    /// [`BrokerCharges`](crate::broker_charges::BrokerCharges).
+    pub const JOURNAL_CHARGES: &str = "/api/v1/journal/charges";
     /// Companies going public ([`price_ipos`]), from an Upstox account that
     /// is signed in. Answers with [`IpoList`](crate::dates::IpoList).
     pub const PRICE_IPOS: &str = "/api/v1/prices/ipos";
@@ -688,6 +697,46 @@ pub mod route {
         format!(
             "{PRICE_HISTORY}?instrument={}&interval={interval}&from={from}&to={to}",
             query_text(instrument)
+        )
+    }
+
+    /// [`PRICE_HISTORY`] for the expired `contract`, by what it was
+    /// (`NFO:NIFTY:2026-11-24:26000:CE`).
+    #[must_use]
+    pub fn expired_history(
+        contract: &str,
+        interval: &str,
+        from: time::Date,
+        to: time::Date,
+    ) -> String {
+        format!(
+            "{PRICE_HISTORY}?contract={}&interval={interval}&from={from}&to={to}",
+            query_text(contract)
+        )
+    }
+
+    /// [`PRICE_EXPIRED`] for `underlying` (`NFO:NIFTY`): its expiry days, or
+    /// the contracts of `expiry`.
+    #[must_use]
+    pub fn price_expired(underlying: &str, expiry: Option<time::Date>) -> String {
+        let on = query_text(underlying);
+        match expiry {
+            None => format!("{PRICE_EXPIRED}?underlying={on}"),
+            Some(day) => format!("{PRICE_EXPIRED}?underlying={on}&expiry={day}"),
+        }
+    }
+
+    /// [`JOURNAL_CHARGES`] for one broker account, both days included.
+    #[must_use]
+    pub fn journal_charges(
+        adapter: &str,
+        account: &str,
+        start: time::Date,
+        end: time::Date,
+    ) -> String {
+        format!(
+            "{JOURNAL_CHARGES}?account={}&start_date={start}&end_date={end}",
+            query_text(&format!("{adapter}/{account}"))
         )
     }
 
@@ -1438,7 +1487,9 @@ pub struct PriceShare {
 /// `ok`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct PriceHistory {
-    /// The instrument, by FlintTrade's id.
+    /// The instrument, by FlintTrade's id, or an expired contract, by what
+    /// it was.
+    #[serde(alias = "contract")]
     pub instrument: String,
     /// Its finished candles, oldest first.
     pub candles: Vec<PastCandle>,

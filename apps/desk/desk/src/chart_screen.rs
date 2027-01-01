@@ -19,6 +19,8 @@
 //! switch says so and shows none; with no adopted model it shows why and
 //! cannot be turned on.
 
+use std::rc::Rc;
+
 use flinttrade_desk_core::chart_view::{
     self, ChartState, DAY, INTERVALS, Pointed, Shape, Span, Study, Style, Tool,
 };
@@ -34,7 +36,8 @@ use serde_json::Value;
 use crate::{
     feed::OptionCandles, instrument::Instrument, market::Market, panels::chart::series_for,
 };
-use flinttrade_desk_core::candles::{Candle, Series};
+use flinttrade_desk_core::candles::{Candle, DAY_SECONDS, Series};
+use flinttrade_desk_core::past_prices::Past;
 
 /// One chart fed from the desk's market: its zoom, pan, tool and
 /// drawings, and the candles it shows.
@@ -57,6 +60,8 @@ pub struct LiveChart {
     offer: Option<Offer>,
     /// The model's calls on the closed candles.
     calls: BarSignals,
+    /// It shows a market that never closes.
+    all_day: bool,
 }
 
 /// What a chart's model signals' switch can do.
@@ -138,7 +143,43 @@ impl LiveChart {
             signals_on: false,
             offer: None,
             calls: BarSignals::default(),
+            all_day: false,
         }
+    }
+
+    /// The minutes in candles of the length the chart is set to.
+    fn grouped(&self, minutes: u32) -> Series {
+        if self.all_day {
+            self.minutes.grouped_all_day(minutes)
+        } else {
+            self.minutes.grouped(minutes)
+        }
+    }
+
+    /// Whether it is set to daily candles.
+    #[must_use]
+    pub fn is_daily(&self) -> bool {
+        self.state.setup().minutes == DAY
+    }
+
+    /// Shows the past candles of `past`, which has no live price: of
+    /// `minutes` and of `days`, either empty until it is read.
+    pub fn show_past(&mut self, past: &Past, minutes: Rc<Vec<Candle>>, days: Rc<Vec<Candle>>) {
+        let series = |candles: Rc<Vec<Candle>>, bar_seconds| Series {
+            last: candles.last().map_or(0.0, |candle| candle.close),
+            candles,
+            first_index: 0,
+            bar_seconds,
+        };
+        self.all_day = past.trades();
+        self.minutes = series(minutes, 60);
+        self.days = series(days, DAY_SECONDS);
+        self.series = match self.state.setup().minutes {
+            DAY => self.days.clone(),
+            minutes => self.grouped(minutes),
+        };
+        self.priced = !self.series.candles.is_empty();
+        self.name = past.words();
     }
 
     /// Gives the chart the model signals' switch, on as `on` says; it
@@ -308,7 +349,7 @@ impl LiveChart {
                 self.series = if minutes == DAY {
                     self.days.clone()
                 } else {
-                    self.minutes.grouped(minutes)
+                    self.grouped(minutes)
                 };
                 Changed::BOTH
             }

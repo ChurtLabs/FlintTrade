@@ -23,8 +23,10 @@ signed in with the same session as Settings > System:
   fills of a range of IST days, the same route and cap the React tool reads.
 - `GET /api/v1/journal/notes/<YYYY-MM-DD>` and `PUT` on the same route with
   `{"content": ...}`: the day's note, as the React Notes tab reads and saves it.
+- `GET /api/v1/journal/charges` for each Upstox account, when the Charges tab is
+  opened: what the broker says it charged. The React tool has nothing like it.
 
-Both routes already existed and take the session the desk signs in with, so
+The first two already existed and take the session the desk signs in with, so
 the Journal needs no new route, scope or sign-in change in the engine. The note
 is the only thing it writes, and it is not an order. The answers are recorded
 from the real Flask handlers into `crates/view/tests/vectors/engine/journal_*`
@@ -82,6 +84,7 @@ Its tabs:
 | Calendar | Trading, green and red days and the net over three months; three months ending with the chosen one, Monday first, each day shaded by its share of the largest day, today ringed, later days greyed, month totals, a legend, and each day's P&L and fill count on hover; previous, this and next month |
 | Breakdown | Average per closed fill, trading, green and red days; holding time (average, median, shortest, longest); win rate by week and by month; the five best and worst days; the eight instruments with the largest P&L either way; wins by multiple of the average loss |
 | Fills | Every fill, newest first, in IST: time, symbol, exchange, side, quantity, price, value, P&L, charges, strategy; All, Buy and Sell with counts; a symbol search; **Copy as CSV**; a footer with the count, realised P&L and charges of the rows shown |
+| Charges | Only for trades at your brokers: what Upstox says it charged on the days shown, by kind of trading and by what it was for, beside the estimates for the trades kept and the gap between them; read when the tab is opened, at most a year at once |
 | Notes | Today's note (IST), saved 0.8 seconds after typing stops, with Saving, Saved at, Not saved yet and Not saved; a note that could not be read cannot be changed until **Try again** reads it; word count and **Clear** |
 
 When the range holds more than 1,000 fills the engine sends the first 1,000

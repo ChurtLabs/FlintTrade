@@ -561,6 +561,12 @@ merged or cut, and why the Coach tab and everything else that uses AI is cut.
   average loss.
 - **Fills:** every fill, newest first, with its IST time; All, Buy and Sell
   with counts, a symbol search, **Copy as CSV** and a footer of the rows shown.
+- **Charges** (At your brokers only): what Upstox says it charged on the days
+  shown, beside the engine's estimates for the trades it kept, by kind of
+  trading, with the gap between them, and what it was for (brokerage, STT,
+  GST and the rest). Read from `GET /api/v1/journal/charges` for each Upstox
+  account when the tab is opened, at most a year at once. Where a trade has no
+  estimate there is no gap to show, and it says so.
 - **Notes:** today's note in IST, with its save state and word count, and
   **Clear**. A note that could not be read cannot be changed until **Try
   again** reads it, so a saved note is never overwritten by an empty box.
@@ -1299,7 +1305,7 @@ The **Widgets** menu adds a widget to the layout shown, in six groups:
 - **Tracking:** Positions, Portfolio, Orders, Watchlists, News, Company,
   Morning brief, Scanner, Heatmap, Commodities, Currency, Arbitrage, Crypto,
   Dates, Overnight risk, Price alerts
-- **Studies:** Seasonality, Volatility, Pairs, Sector rotation
+- **Studies:** Seasonality, Volatility, Pairs, Sector rotation, Past prices
 - **Utilities:** Assistant, Pomodoro, Calculator, Video
 - **Control:** Safety, Group stop, Automation, Agent
 - **Tools:** Basket, Payoff, Strategy builder, Covered calls, Rebalance,
@@ -1309,6 +1315,19 @@ Every widget is built. A layout saved with a placeholder for a widget that
 was not built then (the calculator, open interest, positions and the like,
 from the templates) opens the widget itself; a placeholder whose widget
 this desk does not know keeps its place and its link colour.
+
+### Past prices
+
+Charts of what the live charts do not have. It opens on two lists: **Coins**,
+Delta Exchange's perpetual futures in US dollars, which need no account, and
+**Expired contracts**, the futures and options of an index or a share by the
+day they expired on, which Upstox gives to accounts on its Plus plan. Press
+one for its chart, with the Chart widget's lengths, styles, studies and
+drawings; the menu at its left goes back to the lists and to the last six
+looked at. A coin's chart is read again each minute while it is on show; its
+hours are counted from midnight UTC, as it never closes. Nothing in it is a
+live price and nothing places an order. It is not linked. It reads
+`GET /api/v1/prices/history` and `prices/expired`.
 
 ### Link colours
 

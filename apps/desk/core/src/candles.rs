@@ -51,17 +51,29 @@ pub struct Series {
 
 /// How many of the newest candles say what decimals the prices have.
 const LOOKED_AT: usize = 20;
+/// The most decimals a price is written with.
+const FINEST: u32 = 10;
 
 impl Series {
     /// The decimals its prices are written with: two, or four where the
-    /// newest have them, as a currency's do.
+    /// newest have them, as a currency's do, and as many as a coin worth
+    /// a fraction of a cent is quoted with.
     #[must_use]
     pub fn price_places(&self) -> u32 {
         let newest = self.candles.iter().rev().take(LOOKED_AT);
         newest
             .flat_map(|c| [c.open, c.high, c.low, c.close])
             .chain([self.last])
-            .map(|price| en_in::price_places(decimal_at(price, 4)))
+            .map(|price| {
+                let (four, whole) = (decimal_at(price, 4), decimal_at(price, FINEST));
+                if price.abs() < 0.1 && four != whole {
+                    // Four figures after the noughts.
+                    let noughts = -price.abs().log10().floor();
+                    whole.normalize().scale().min(noughts as u32 + 3)
+                } else {
+                    en_in::price_places(four)
+                }
+            })
             .max()
             .unwrap_or(PRICE_PLACES)
     }
@@ -123,14 +135,29 @@ impl Series {
     #[must_use]
     #[allow(clippy::cast_sign_loss)]
     pub fn grouped(&self, minutes: u32) -> Self {
+        let step = i64::from(minutes.max(1));
+        self.grouped_by(minutes, |c| {
+            let at = i64::from(c.time.time().hour()) * 60 + i64::from(c.time.time().minute());
+            (
+                i64::from(c.time.date().to_julian_day()),
+                (at - OPENING_MINUTE).div_euclid(step),
+            )
+        })
+    }
+
+    /// As [`Self::grouped`], for a market that never closes: each candle
+    /// starts a whole number of `minutes` from midnight UTC, as crypto
+    /// exchanges' own do.
+    #[must_use]
+    pub fn grouped_all_day(&self, minutes: u32) -> Self {
+        let step = i64::from(minutes.max(1)) * 60;
+        self.grouped_by(minutes, |c| (0, c.seconds().div_euclid(step)))
+    }
+
+    fn grouped_by(&self, minutes: u32, slot: impl Fn(&Candle) -> (i64, i64)) -> Self {
         if minutes <= 1 || self.bar_seconds != 60 {
             return self.clone();
         }
-        let step = i64::from(minutes);
-        let slot = |c: &Candle| {
-            let at = i64::from(c.time.time().hour()) * 60 + i64::from(c.time.time().minute());
-            (c.time.date(), (at - OPENING_MINUTE).div_euclid(step))
-        };
         let mut out: Vec<Candle> = Vec::with_capacity(self.candles.len() / minutes as usize + 2);
         let mut last = None;
         for c in self.candles.iter() {
@@ -151,7 +178,7 @@ impl Series {
             candles: Rc::new(out),
             first_index: self.first_index / u64::from(minutes),
             last: self.last,
-            bar_seconds: step * 60,
+            bar_seconds: i64::from(minutes) * 60,
         }
     }
 }
@@ -315,6 +342,36 @@ mod tests {
     }
 
     #[test]
+    fn a_market_that_never_closes_groups_from_midnight_utc() {
+        // 05:28 to 05:31 in India is either side of midnight UTC.
+        let candle = |m: u8, close: f64| Candle {
+            time: at(14, 5, m),
+            open: close,
+            high: close,
+            low: close,
+            close,
+            volume: 1,
+        };
+        let minutes = Series {
+            candles: Rc::new(vec![
+                candle(28, 1.0),
+                candle(29, 2.0),
+                candle(30, 3.0),
+                candle(31, 4.0),
+            ]),
+            first_index: 0,
+            last: 4.0,
+            bar_seconds: 60,
+        };
+        let hours = minutes.grouped_all_day(60);
+        assert_eq!(hours.candles.len(), 2);
+        assert_eq!(hours.candles[1].time, at(14, 5, 30));
+        assert_eq!((hours.candles[1].open, hours.candles[1].close), (3.0, 4.0));
+        assert_eq!(hours.bar_seconds, 3_600);
+        assert_eq!(minutes.grouped_all_day(1).candles.len(), 4);
+    }
+
+    #[test]
     fn a_currencys_candles_have_four_decimals_and_a_shares_two() {
         assert_eq!(series().price_places(), 2);
         let mut dollar = series();
@@ -324,5 +381,11 @@ mod tests {
         let mut share = series();
         share.last = 0.1 + 0.2;
         assert_eq!(share.price_places(), 2);
+        // An option at its last paise stays at two.
+        share.last = 0.05;
+        assert_eq!(share.price_places(), 2);
+        let mut coin = series();
+        coin.last = 0.000_011_934_7;
+        assert_eq!(coin.price_places(), 8);
     }
 }
