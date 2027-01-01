@@ -60,6 +60,7 @@ mod brokerage;
 mod brokers;
 mod data;
 mod kill;
+mod models;
 mod risk;
 mod system;
 mod upkeep;
@@ -68,6 +69,7 @@ use ai::AiForm;
 use brokers::BrokersRead;
 use data::DataRead;
 use kill::KillForm;
+use models::ModelsForm;
 use risk::RiskForm;
 use system::SystemForm;
 use upkeep::UpkeepForm;
@@ -129,6 +131,8 @@ mod press {
     pub const MAKER: &str = "maker";
     pub const UPKEEP: &str = "upkeep:";
     pub const UPKEEP_FIELD: &str = "upkeep-box:";
+    pub const MODELS: &str = "models:";
+    pub const MODELS_FIELD: &str = "models-box:";
 }
 
 /// The desk's own on-or-off settings.
@@ -283,6 +287,8 @@ pub struct SettingsView {
     kill: KillForm,
     /// What was read and typed in Backup, Updates and Problem reports.
     upkeep: UpkeepForm,
+    /// What was read and typed in AI models.
+    models: ModelsForm,
     /// Its NSH surface, made on the first draw.
     mount: Option<Mount>,
     _subs: Vec<Subscription>,
@@ -309,6 +315,7 @@ impl SettingsView {
                 this.sync_ai(cx);
                 this.sync_risk(cx);
                 this.sync_upkeep(cx);
+                this.sync_models(cx);
                 cx.notify();
             }),
             cx.observe(&account, |_, _, cx| cx.notify()),
@@ -317,12 +324,14 @@ impl SettingsView {
                 this.follow_ai(cx);
                 this.follow_data(cx);
                 this.follow_upkeep(cx);
+                this.follow_models(cx);
                 cx.notify();
             }),
             cx.observe(&appearance, |_, _, cx| cx.notify()),
             cx.observe(&desk_lock, |this, _, cx| {
                 this.lock_sign_in(cx);
                 this.lock_upkeep(cx);
+                this.lock_models(cx);
                 cx.notify();
             }),
         ];
@@ -346,6 +355,7 @@ impl SettingsView {
             ai: AiForm::new(),
             kill: KillForm::new(),
             upkeep: UpkeepForm::new(),
+            models: ModelsForm::new(),
             mount: None,
             _subs: subs
                 .into_iter()
@@ -358,6 +368,7 @@ impl SettingsView {
         this.sync_ai(cx);
         this.sync_risk(cx);
         this.sync_upkeep(cx);
+        this.sync_models(cx);
         this
     }
 
@@ -378,6 +389,7 @@ impl SettingsView {
         self.sync_ai(cx);
         self.sync_risk(cx);
         self.sync_upkeep(cx);
+        self.sync_models(cx);
         cx.notify();
     }
 
@@ -903,6 +915,7 @@ impl SettingsView {
             current,
             Section::Risk
                 | Section::Brokers
+                | Section::Models
                 | Section::Data
                 | Section::System
                 | Section::Backup
@@ -917,6 +930,7 @@ impl SettingsView {
             Section::PinLock => self.pin_lock(&mut b, cx),
             Section::Security | Section::Practice => engine_part(&mut b, current),
             Section::Brokers => self.brokers_page(&mut b, cx),
+            Section::Models => self.models_page(&mut b, cx),
             Section::Appearance => self.appearance(&mut b, cx),
             Section::Shortcuts => self.shortcuts(&mut b, cx),
             Section::Sounds => self.sounds(&mut b, cx),
@@ -977,6 +991,8 @@ impl SettingsView {
             self.press_approve(id, cx);
         } else if let Some(id) = id.strip_prefix(press::UPKEEP) {
             self.press_upkeep(id, cx);
+        } else if let Some(id) = id.strip_prefix(press::MODELS) {
+            self.press_models(id, cx);
         } else if let Some(id) = id.strip_prefix(press::RECORDER) {
             self.press_recorder(id, cx);
         } else if let Some(choice) = id.strip_prefix(press::AI) {
@@ -1065,6 +1081,8 @@ impl ScreenPanel for SettingsView {
                         self.brokerage_typed(name, text, cx);
                     } else if let Some(name) = id.strip_prefix(press::UPKEEP_FIELD) {
                         self.upkeep_typed(name, text, cx);
+                    } else if let Some(name) = id.strip_prefix(press::MODELS_FIELD) {
+                        self.models_typed(name, text, cx);
                     }
                 }
             },

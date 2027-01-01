@@ -61,6 +61,7 @@ mod press {
     pub const CANCEL: &str = "cancel";
     pub const STOP: &str = "stop";
     pub const SAFETY: &str = "open-safety";
+    pub const CHOOSE_AI: &str = "choose-ai";
     /// Before a run's id.
     pub const RUN: &str = "run:";
 }
@@ -774,7 +775,11 @@ fn start_form(b: &mut Builder, form: &Form, asked: Option<Asked>, note: Option<&
             .collect()
     };
     b.title("form-title", w::START_TITLE)
-        .quiet("form-detail", w::START_DETAIL);
+        .quiet("form-detail", w::START_DETAIL)
+        .controls(
+            "form-ai",
+            vec![button(press::CHOOSE_AI, w::CHOOSE_AI, Look::Outline, busy)],
+        );
     b.field(StartBox::Symbols.id(), make(StartBox::Symbols));
     let fault = form.tried && form.boxes.fault(StartBox::Symbols).is_some();
     if let Some(note) = StartBox::Symbols.note().filter(|_| !fault) {
@@ -844,6 +849,9 @@ impl ScreenPanel for AgentPanel {
                 press::STOP => self.ask(Asked::Stop, cx),
                 press::SAFETY => {
                     Desk::global(cx).update(cx, |d, cx| d.open_settings_at(Section::Risk, cx));
+                }
+                press::CHOOSE_AI => {
+                    Desk::global(cx).update(cx, |d, cx| d.open_settings_at(Section::Models, cx));
                 }
                 other => {
                     if let Some(run) = other.strip_prefix(press::RUN) {

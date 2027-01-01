@@ -18,9 +18,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
+    ai_models::{provider_name, reason},
     en_in,
     system::{Tone, engine_time},
-    words::agent as w,
+    words::{agent as w, ai_models as ai},
 };
 
 /// The agent's state, as `GET /api/v1/ai/agent/status` answers it in a
@@ -108,6 +109,9 @@ pub struct AgentPlan {
     /// The AI model it asks.
     #[serde(default)]
     pub model: String,
+    /// Whose it is, by code; empty for the one loaded in Unsloth Studio.
+    #[serde(default)]
+    pub provider: String,
 }
 
 /// One position the agent opened.
@@ -300,7 +304,12 @@ impl AgentPlan {
             rows.push((w::DAY_LOSS, en_in::rupees(loss.abs(), 0)));
         }
         if !self.model.is_empty() {
-            rows.push((w::MODEL, self.model.clone()));
+            let model = if self.provider.is_empty() {
+                self.model.clone()
+            } else {
+                ai::model_at(&self.model, provider_name(&self.provider))
+            };
+            rows.push((w::MODEL, model));
         }
         rows
     }
@@ -375,7 +384,7 @@ pub fn deeds(events: &[AgentEvent]) -> Vec<Deed> {
     for event in events {
         match event.kind.as_str() {
             "data_unavailable" => lacked = Some(w::FAULT_PRICE),
-            "model_unavailable" => lacked = Some(w::FAULT_MODEL),
+            "model_unavailable" => lacked = Some(why_silent(&event.data).unwrap_or(w::FAULT_MODEL)),
             _ => {}
         }
         for (what, mut why, tone) in event_deeds(event, &chosen) {
@@ -403,6 +412,13 @@ pub fn deeds(events: &[AgentEvent]) -> Vec<Deed> {
     }
     told.reverse();
     told
+}
+
+/// Why the AI gave no answer, where the engine knows.
+fn why_silent(data: &Value) -> Option<&'static str> {
+    Some(text(data, "reason"))
+        .filter(|code| !code.is_empty())
+        .map(reason)
 }
 
 type Told = (String, String, Tone);
@@ -447,7 +463,10 @@ fn event_deeds(event: &AgentEvent, chosen: &BTreeMap<String, String>) -> Vec<Tol
                 Tone::Plain,
             )]
         }
-        "model_unavailable" => one(w::NO_MODEL, w::NO_MODEL_WHY, Tone::Warn),
+        "model_unavailable" => {
+            let why = why_silent(data).unwrap_or(w::NO_MODEL_WHY);
+            one(w::NO_MODEL, why, Tone::Warn)
+        }
         "model_limit_exhausted" => one(w::NO_CALLS, w::NO_CALLS_WHY, Tone::Warn),
         "safety_brake" => one(w::BRAKE, w::BRAKE_WHY, Tone::Bad),
         "status_changed" => match Stage::of(text(data, "status")) {

@@ -4824,9 +4824,11 @@ pub mod agent {
     /// The form's heading.
     pub const START_TITLE: &str = "Start the agent in Practice";
     /// Under it.
-    pub const START_DETAIL: &str = "Every minute it reads prices and asks the AI model in your \
-        Unsloth Studio to buy, sell or wait. It uses pretend money, closes all before the \
+    pub const START_DETAIL: &str = "Every minute it reads prices and asks the AI you chose in \
+        Settings, under AI models, to buy, sell or wait. It uses pretend money, closes all before the \
         market does, and goes on the next day until you stop it.";
+    /// Opens AI models in Settings.
+    pub const CHOOSE_AI: &str = "Choose its AI";
     /// The symbols' box.
     pub const BOX_SYMBOLS: &str = "NSE shares it may trade";
     /// Under it.
@@ -8944,6 +8946,18 @@ pub mod brief {
              strategies. The model gets no tools and can't place orders."
         )
     }
+
+    /// Where it goes when the person chose an AI for the news.
+    #[must_use]
+    pub fn sent_to_reader(model: &str, provider: &str) -> String {
+        format!(
+            "FlintTrade sends this to {model} at {provider}, the AI you chose for the news, with \
+             the names of your saved strategies. The model gets no tools and can't place orders."
+        )
+    }
+
+    /// Opens AI models in Settings.
+    pub const OPEN_MODELS: &str = "Open AI models";
 
     /// While the model answers.
     #[must_use]

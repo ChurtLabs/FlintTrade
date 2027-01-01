@@ -3,19 +3,23 @@
 //!
 //! The person picks a watchlist and the engine gathers the events and news.
 //! What would be sent is then shown, and only a press on Send hands it to
-//! the Unsloth Studio the desk is connected to ([`crate::ask_model`]). The
-//! engine checks the answer and keeps it for the day. No cloud AI is
+//! the Unsloth Studio the desk is connected to ([`crate::ask_model`]), or to
+//! the AI chosen for the news in Settings, AI models, which the engine asks.
+//! That one too runs at the person's own place. The engine checks the answer and keeps it for the day. No cloud AI is
 //! offered: the news is Upstox's, whose terms don't say it may go to one.
 //!
 //! Nothing acts on a brief: no order, strategy or limit reads it here.
 
 use std::time::{Duration, Instant};
 
+use flinttrade_desk_core::ai_models::{self, Told};
 use flinttrade_desk_core::draft_view::{self, Fault};
+use flinttrade_desk_core::upkeep::sentence;
 use flinttrade_screens::tracking::{
     Action, Screen, Tone,
     page::{Look, Page, Part, StoryEntry},
 };
+use flinttrade_view::ai_models::{AiSeat, provider_name, reason};
 use flinttrade_view::assistant::{Problem, Reach};
 use flinttrade_view::brief::{BriefQuestion, BriefSource, KeptBrief, Risk, SHARES, lacks, refused};
 use flinttrade_view::words::{brief as w, desk, strategies as studio};
@@ -26,15 +30,17 @@ use serde_json::Value;
 
 use super::WidgetHandles;
 use crate::{
+    app::Desk,
     ask_model::{self, Stopper},
     engine::{
         EngineLink,
-        client::{LinkError, Tested},
+        client::{LinkError, Local, Tested},
         now_ist,
     },
     instrument::Instrument,
     page::{Builder, button, tab},
     screen_host::{self, Mount, OnShow, ScreenPanel},
+    settings_panel::Section,
     share::Listed,
     shortcuts::OpenStudio,
     studio::{StudioRunner, chat::Conversation},
@@ -59,6 +65,7 @@ mod press {
     pub const SEND: &str = "send";
     pub const STOP: &str = "stop";
     pub const STUDIO: &str = "studio";
+    pub const MODELS: &str = "models";
     pub const SOURCE: &str = "source-";
 }
 
@@ -121,6 +128,8 @@ pub struct BriefPanel {
     full: bool,
     /// The model the person picked.
     model: Option<String>,
+    /// The AI chosen for the news, as the engine last told.
+    reader: Option<AiSeat>,
     stop: Option<Stopper>,
     /// The engine session all this was read in.
     generation: Option<u64>,
@@ -204,6 +213,7 @@ impl BriefPanel {
             fault: None,
             full: false,
             model: None,
+            reader: None,
             stop: None,
             generation: None,
             asked: None,
@@ -304,12 +314,18 @@ impl BriefPanel {
         self.conversation
             .update(cx, |conversation, cx| conversation.refresh(cx));
         let generation = reader.generation;
-        let job = cx
-            .background_executor()
-            .spawn(async move { reader.client.brief_question(&reader.session, &shares) });
+        let job = cx.background_executor().spawn(async move {
+            let chosen = ai_models::ask(&reader.client, &reader.session, None);
+            let question = reader.client.brief_question(&reader.session, &shares);
+            (chosen, question)
+        });
         self.work = Some(cx.spawn(async move |this, cx| {
-            let result = job.await;
+            let (chosen, result) = job.await;
             let _ = this.update(cx, |this, cx| {
+                this.reader = match chosen {
+                    Ok(Local::Told(Told::All(all))) => all.reader,
+                    _ => None,
+                };
                 match result {
                     Ok(Tested::Told(question)) => this.step = Step::Ready(Box::new(question)),
                     other => this.not_told(generation, &other, cx),
@@ -342,6 +358,11 @@ impl BriefPanel {
         let Step::Ready(question) = &self.step else {
             return;
         };
+        if let Some(seat) = &self.reader {
+            let (model, question) = (seat.model.clone(), question.clone());
+            self.send_to_reader(model, question, cx);
+            return;
+        }
         let Some(model) = ask_model::model(self.conversation.read(cx), self.model.as_ref()) else {
             return;
         };
@@ -363,6 +384,42 @@ impl BriefPanel {
                 }));
             }
         }
+    }
+
+    /// The same to the AI chosen for the news, which the engine asks.
+    fn send_to_reader(
+        &mut self,
+        model: String,
+        question: Box<BriefQuestion>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(reader) = self.engine.read(cx).reader() else {
+            return;
+        };
+        self.fault = None;
+        self.step = Step::Writing(model);
+        let asked = question.clone();
+        let job = cx
+            .background_executor()
+            .spawn(async move { ai_models::read_news(&reader.client, &reader.session, &asked) });
+        self.work = Some(cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(Local::Told(answer)) => {
+                        this.answered(question, &answer.model, Ok(answer.text), cx);
+                    }
+                    other => {
+                        this.fault = Some(match other {
+                            Ok(Local::Refused { why, .. }) => sentence(&why),
+                            _ => w::LATER.to_owned(),
+                        });
+                        this.step = Step::Ready(question);
+                    }
+                }
+                cx.notify();
+            });
+        }));
     }
 
     /// The model is done: the engine checks and keeps what it wrote.
@@ -438,6 +495,9 @@ impl BriefPanel {
                 press::FULL => self.full = !self.full,
                 press::SEND => self.send(cx),
                 press::STOP => self.stop(),
+                press::MODELS => {
+                    Desk::global(cx).update(cx, |d, cx| d.open_settings_at(Section::Models, cx));
+                }
                 press::STUDIO => cx.dispatch_action(&OpenStudio),
                 _ => {}
             }
@@ -477,6 +537,9 @@ struct View<'a> {
     address: String,
     models: Vec<String>,
     model: Option<String>,
+    reader: Option<&'a AiSeat>,
+    /// The model at work can be stopped.
+    stoppable: bool,
 }
 
 impl View<'_> {
@@ -517,8 +580,9 @@ impl View<'_> {
             Step::Ready(question) => self.sent(&mut b, question),
             Step::Writing(model) => {
                 b.heading("writing", &w::writing(model), None)
-                    .quiet("wait", studio::DRAFT_WAIT)
-                    .controls(
+                    .quiet("wait", studio::DRAFT_WAIT);
+                if self.stoppable {
+                    b.controls(
                         "stop",
                         vec![button(
                             press::STOP,
@@ -527,6 +591,7 @@ impl View<'_> {
                             false,
                         )],
                     );
+                }
             }
             Step::Checking => {
                 b.text("wait", w::CHECKING, Tone::Muted);
@@ -599,6 +664,10 @@ impl View<'_> {
             );
         }
         self.why(b);
+        if let Some(seat) = self.reader {
+            to_reader(b, seat);
+            return;
+        }
         let problem = match (self.reach, &self.model) {
             (Reach::Ready, Some(model)) => {
                 if self.models.len() > 1 {
@@ -635,6 +704,32 @@ impl View<'_> {
                     false,
                 )],
             );
+    }
+}
+
+/// Where it goes when the person chose an AI for the news.
+fn to_reader(b: &mut Builder, seat: &AiSeat) {
+    let change = button(press::MODELS, w::OPEN_MODELS, Look::Outline, false);
+    if seat.state == "ready" {
+        b.quiet(
+            "where",
+            w::sent_to_reader(&seat.model, provider_name(&seat.provider)),
+        )
+        .controls(
+            "send",
+            vec![
+                button(
+                    press::SEND,
+                    &studio::draft_send(&seat.model),
+                    Look::Primary,
+                    false,
+                ),
+                change,
+            ],
+        );
+    } else {
+        b.small("missing-model", reason(&seat.state), Tone::Warn)
+            .controls("reader", vec![change]);
     }
 }
 
@@ -722,6 +817,8 @@ impl ScreenPanel for BriefPanel {
             address: runner.address().base_url(),
             models: ask_model::models(conversation),
             model: ask_model::model(conversation, self.model.as_ref()),
+            reader: self.reader.as_ref(),
+            stoppable: self.stop.is_some(),
         };
         Screen::Page(Box::new(view.page()))
     }
@@ -838,6 +935,8 @@ mod tests {
             address: "http://127.0.0.1:8888".to_owned(),
             models: vec!["qwen".to_owned()],
             model: Some("qwen".to_owned()),
+            reader: None,
+            stoppable: true,
         };
         change(&mut view);
         view.page()
@@ -902,6 +1001,33 @@ mod tests {
             });
             assert!(!has(&shown, "send") && has(&shown, "studio"));
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_ai_chosen_for_the_news_is_named_and_gets_it() {
+        let ready = Step::Ready(Box::new(question()));
+        let mut seat = AiSeat {
+            provider: "own_server".to_owned(),
+            model: "small:4b".to_owned(),
+            state: "ready".to_owned(),
+            ..AiSeat::default()
+        };
+        let shown = page(|view| {
+            view.step = &ready;
+            view.reader = Some(Box::leak(Box::new(seat.clone())));
+            // No Studio is needed for it.
+            view.reach = Reach::NotConnected;
+        });
+        let Part::Text { text, .. } = part(&shown, "where") else {
+            panic!("no words");
+        };
+        assert!(text.contains("small:4b") && has(&shown, "send"));
+        seat.state = "no_key".to_owned();
+        let shown = page(|view| {
+            view.step = &ready;
+            view.reader = Some(Box::leak(Box::new(seat.clone())));
+        });
+        assert!(!has(&shown, "send") && has(&shown, "reader"));
     }
 
     #[::core::prelude::v1::test]

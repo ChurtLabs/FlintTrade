@@ -39,6 +39,7 @@
 //! paths and keeps the GPUI glue: its models, tasks and windows. See
 //! README.md for what is still to move.
 
+pub mod ai_models;
 pub mod analytics;
 pub mod arbitrage;
 pub mod basket;

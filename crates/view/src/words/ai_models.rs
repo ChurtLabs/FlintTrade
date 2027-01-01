@@ -238,6 +238,12 @@ pub fn cores(processor: &str, count: u32) -> String {
     }
 }
 
+/// A model and whose it is.
+#[must_use]
+pub fn model_at(model: &str, provider: &str) -> String {
+    format!("{model} at {provider}")
+}
+
 /// How long its test took.
 #[must_use]
 pub fn answered_in(millis: u64, at: Option<&str>) -> String {
