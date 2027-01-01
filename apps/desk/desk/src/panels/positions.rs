@@ -309,6 +309,10 @@ fn positions_board(practice: &PracticeDesk) -> Board {
 }
 
 impl ScreenPanel for PositionsPanel {
+    fn shows_amounts(&self) -> bool {
+        true
+    }
+
     fn screen(&self, cx: &App) -> Screen {
         let practice = self.h.practice.read(cx);
         let mut board = if practice.in_practice() {

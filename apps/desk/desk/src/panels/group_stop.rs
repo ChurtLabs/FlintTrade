@@ -495,6 +495,10 @@ fn legs(legs: &[GroupLeg]) -> Table {
 }
 
 impl ScreenPanel for GroupStopPanel {
+    fn shows_amounts(&self) -> bool {
+        true
+    }
+
     fn screen(&self, cx: &App) -> Screen {
         Screen::Page(Box::new(page(&self.sight(cx), &self.form)))
     }

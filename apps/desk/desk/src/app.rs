@@ -48,6 +48,7 @@ use crate::{
     first_run_window::FirstRunView,
     go_live_window::GoLiveView,
     gpu::GpuCheck,
+    hidden_amounts,
     instrument::LinkBus,
     journal_window::JournalView,
     kept_stops_window::{KeptStops, KeptStopsView},
@@ -77,7 +78,7 @@ use crate::{
     settings_window::SettingsView,
     shortcuts::{
         self, LockDesk, OpenAutomation, OpenEvaluation, OpenJournal, OpenLearn, OpenSettings,
-        OpenStrategies, OpenStudio, QuitDesk, StopNewOrders, ToggleNotices,
+        OpenStrategies, OpenStudio, QuitDesk, StopNewOrders, ToggleAmounts, ToggleNotices,
     },
     sign_in_window::{Offer, SignInView},
     signals::SignalDesk,
@@ -302,8 +303,9 @@ impl Desk {
         // The tray keeps the desk running with no window open; without a
         // tray the main window's close handler asks to quit.
         cx.set_quit_mode(QuitMode::Explicit);
-        shortcuts::bind(cx);
         let desk = cx.new(|cx| Self::new(options, guard, cx));
+        let own = desk.read(cx).prefs.shortcuts.clone();
+        shortcuts::bind(&own, cx);
         cx.set_global(DeskHandle(desk.clone()));
         register_panels(&desk, cx);
 
@@ -336,6 +338,9 @@ impl Desk {
         });
         // It only stops new orders, so it works with the desk locked too.
         cx.on_action(|_: &StopNewOrders, cx| order_gate::stop_orders(false, None, cx));
+        cx.on_action(|_: &ToggleAmounts, cx| {
+            Desk::global(cx).update(cx, Self::toggle_amounts);
+        });
         cx.on_action(|_: &ToggleNotices, cx| {
             let log = Self::global(cx).read(cx).notices.clone();
             log.update(cx, |l, cx| {
@@ -377,6 +382,7 @@ impl Desk {
             look,
             day: DayResult::None,
         };
+        hidden_amounts::set(initial.look.hide_amounts, cx);
         look::apply(initial.look, initial.day, cx);
         let appearance = cx.new(|_| initial);
         let desk_lock = cx.new(|_| DeskLock::new(guard));
@@ -721,12 +727,27 @@ impl Desk {
 
     /// Changes the look; it is applied and saved by the observer.
     pub fn set_look(&mut self, look: Look, cx: &mut Context<'_, Self>) {
+        // Before the widgets hear of it, as they draw again at once.
+        hidden_amounts::set(look.hide_amounts, cx);
         self.appearance.update(cx, |a, cx| {
             if a.look != look {
                 a.look = look;
                 cx.notify();
             }
         });
+    }
+
+    /// Hides the account's amounts, or shows them again.
+    pub fn toggle_amounts(&mut self, cx: &mut Context<'_, Self>) {
+        let look = self.appearance.read(cx).look;
+        let hide_amounts = !look.hide_amounts;
+        self.set_look(
+            Look {
+                hide_amounts,
+                ..look
+            },
+            cx,
+        );
     }
 
     /// Changes and saves the desk's settings: the idle lock, the hotkeys,
@@ -741,6 +762,9 @@ impl Desk {
             logbook::note(&format!("settings: could not save {}: {e}", path.display()));
         }
         let url = prefs.engine_url.clone();
+        if prefs.shortcuts != self.prefs.shortcuts {
+            shortcuts::rebind(&self.prefs.shortcuts, &prefs.shortcuts, cx);
+        }
         self.prefs = prefs;
         self.engine.update(cx, |link, cx| link.set_url(&url, cx));
         cx.notify();

@@ -109,6 +109,19 @@ view_codes! {
 }
 
 view_codes! {
+    /// The colours of a rise and a fall, a profit and a loss, a buy and a
+    /// sell.
+    MoveColours, "move_colours" {
+        /// Green and red. The default.
+        #[default]
+        GreenRed => "green_red",
+        /// Blue and orange, which most people who cannot tell green from
+        /// red can tell apart.
+        BlueOrange => "blue_orange",
+    }
+}
+
+view_codes! {
     /// The typeface for interface text: labels, headings, menus and buttons.
     InterfaceFace, "interface_face" {
         /// Barlow, which the desk ships. The default.
@@ -770,6 +783,37 @@ pub const fn palette(theme: ThemeId, day: DayResult) -> Palette {
     }
 }
 
+/// The palette for `theme` with a rise and a fall in `moves`.
+#[must_use]
+pub const fn palette_in(theme: ThemeId, day: DayResult, moves: MoveColours) -> Palette {
+    let mut p = palette(theme, day);
+    if matches!(moves, MoveColours::GreenRed) {
+        return p;
+    }
+    let (up, down);
+    if theme.is_dark() {
+        (up, down) = (rgb(0x6cb6ff), rgb(0xff9340));
+        (p.up_soft, p.down_soft) = (rgb(0x0e2036), rgb(0x36200d));
+        p.chart.buy_ink = rgb(0x10202e);
+    } else {
+        (up, down) = (rgb(0x1b62c4), rgb(0xb04a06));
+        (p.up_soft, p.down_soft) = (rgb(0xe3edfb), rgb(0xfdecdd));
+        p.chart.buy_ink = rgb(0xffffff);
+    }
+    (p.up, p.down) = (up, down);
+    (p.chart.up, p.chart.down, p.chart.buy) = (up, down, up);
+    if let (ThemeId::PnlBased, DayResult::Profit | DayResult::Loss) = (theme, day) {
+        p.page = Paint::CornerGlow {
+            under: match day {
+                DayResult::Loss => rgb(0x47311f),
+                _ => rgb(0x26374a),
+            },
+            edge: rgb(0x060809),
+        };
+    }
+    p
+}
+
 /// The three typefaces, each with the families to fall back to.
 ///
 /// All three are under the SIL Open Font License, so the app can ship them.
@@ -1048,6 +1092,40 @@ mod tests {
         // Dark themes share one look, as Light has its own.
         assert_eq!(practice_look(ThemeId::Matte), practice_look(ThemeId::Dark));
         assert_ne!(practice_look(ThemeId::Matte), practice_look(ThemeId::Light));
+    }
+
+    #[test]
+    fn blue_and_orange_change_only_the_moves_and_stay_readable() {
+        for &theme in ThemeId::ALL {
+            let day = DayResult::None;
+            let usual = palette(theme, day);
+            assert_eq!(palette_in(theme, day, MoveColours::GreenRed), usual);
+            let p = palette_in(theme, day, MoveColours::BlueOrange);
+            assert_ne!(p.up, usual.up);
+            assert_ne!(p.down, usual.down);
+            assert_eq!(
+                (p.base, p.ink, p.accent),
+                (usual.base, usual.ink, usual.accent)
+            );
+            assert_eq!(
+                (p.chart.up, p.chart.down, p.chart.buy),
+                (p.up, p.down, p.up)
+            );
+            for ink in [p.up, p.down] {
+                for ground in [p.base, p.panel, p.chart.plot_top] {
+                    assert!(
+                        ink.contrast(ground) >= 4.5,
+                        "{theme:?}: {} on {}",
+                        ink.hex(),
+                        ground.hex()
+                    );
+                }
+            }
+            // A blue and an orange: one has more blue, the other more red.
+            assert!(p.up.b > p.up.r && p.down.r > p.down.b);
+        }
+        let loss = palette_in(ThemeId::PnlBased, DayResult::Loss, MoveColours::BlueOrange);
+        assert_ne!(loss.page, palette(ThemeId::PnlBased, DayResult::Loss).page);
     }
 
     #[test]

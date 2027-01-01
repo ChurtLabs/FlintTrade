@@ -18,7 +18,7 @@ use flinttrade_core::options::implied::NoIv;
 use flinttrade_core::orders::status::OrderStatus;
 use flinttrade_core::scan::condition::{Indicator, Operator};
 
-use crate::theme::{InterfaceFace, LinkColour, NumbersFace, TextSize, ThemeId};
+use crate::theme::{InterfaceFace, LinkColour, MoveColours, NumbersFace, TextSize, ThemeId};
 
 /// The Mode chip's word.
 #[must_use]
@@ -172,6 +172,15 @@ pub const fn link_colour(value: LinkColour) -> &'static str {
         LinkColour::Green => "Green",
         LinkColour::Yellow => "Yellow",
         LinkColour::Unlinked => "Not linked",
+    }
+}
+
+/// The colours of a rise and a fall, as the Appearance settings name them.
+#[must_use]
+pub const fn move_colours(value: MoveColours) -> &'static str {
+    match value {
+        MoveColours::GreenRed => "Green and red",
+        MoveColours::BlueOrange => "Blue and orange",
     }
 }
 
@@ -461,6 +470,40 @@ pub mod desk {
     pub const PIN_LOCK: &str = "PIN lock";
     /// The link colour setting's label.
     pub const LINK_COLOUR: &str = "Link colour";
+    /// The heading over the colours of a rise and a fall.
+    pub const MOVE_COLOURS: &str = "Profit and loss colours";
+    /// Who the other colours are for.
+    pub const MOVE_COLOURS_DETAIL: &str = "Blue and orange are easier to tell apart if green \
+        and red look alike to you. They colour prices, profit, loss, buy and sell everywhere.";
+    /// The heading over the switch that hides amounts, and its menu item.
+    pub const HIDE_AMOUNTS: &str = "Hide amounts";
+    /// What the switch hides.
+    pub const HIDE_AMOUNTS_DETAIL: &str = "Shows dots in place of rupee amounts and quantities \
+        in your positions, holdings, orders, profit and loss and journal, so you can share your \
+        screen. Percentages stay. The order windows always show the real figures.";
+    /// The button that changes a shortcut's keys.
+    pub const CHANGE_KEYS: &str = "Change";
+    /// What the button says while it waits for the keys.
+    pub const PRESS_KEYS: &str = "Press the new keys";
+    /// The button that puts every shortcut back.
+    pub const USUAL_KEYS: &str = "Use the usual keys";
+    /// How a shortcut is changed.
+    pub const CHANGE_KEYS_DETAIL: &str = "Press Change, then the keys you want. Hold Ctrl, Alt \
+        or Cmd with them, or use F1 to F12 alone. Esc leaves them as they are. Keys without \
+        a Change button are fixed.";
+    /// Why the keys pressed were not taken: nothing held.
+    pub const KEYS_NEED_HELD: &str = "Hold Ctrl, Alt or Cmd with that key, or use F1 to F12.";
+    /// Why the keys pressed were not taken: typing uses them.
+    pub const KEYS_FOR_TYPING: &str = "Those keys copy, paste or undo while you type.";
+
+    /// Why the keys pressed were not taken: `other` has them.
+    #[must_use]
+    pub fn keys_taken(other: &str) -> String {
+        format!("Those keys are in use: {other}.")
+    }
+
+    /// The keys that hide amounts or show them again.
+    pub const SHORTCUT_HIDE_AMOUNTS: &str = "Hide or show amounts";
     /// Under the link colour picker.
     pub const LINK_COLOUR_DETAIL: &str = "New widgets start on this colour. \
         Widgets on the same colour follow the same instrument: pick a chart's instrument \
@@ -480,8 +523,6 @@ pub mod desk {
     pub const KEYS: &str = "Keys";
     /// The shortcut list's second column.
     pub const ACTION: &str = "Action";
-    /// Under the shortcut list.
-    pub const SHORTCUTS_DETAIL: &str = "Shortcuts cannot be changed yet.";
     /// Shortcut: opens Settings.
     pub const SHORTCUT_SETTINGS: &str = "Open Settings";
     /// The shortcut list's line for opening the Journal.
@@ -14481,7 +14522,7 @@ mod tests {
             desk::TYPEFACE_DETAIL,
             desk::KEYS,
             desk::ACTION,
-            desk::SHORTCUTS_DETAIL,
+            desk::CHANGE_KEYS_DETAIL,
             desk::SHORTCUT_SETTINGS,
             desk::SHORTCUT_LOCK,
             desk::SHORTCUT_QUIT,
@@ -14576,7 +14617,7 @@ mod tests {
             desk::LINK_COLOUR_DETAIL,
             desk::APPEARANCE_DETAIL,
             desk::TYPEFACE_DETAIL,
-            desk::SHORTCUTS_DETAIL,
+            desk::CHANGE_KEYS_DETAIL,
             desk::LOG_DETAIL,
             desk::LOG_UNAVAILABLE,
             desk::PATH_COPIED,

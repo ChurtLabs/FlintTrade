@@ -616,6 +616,10 @@ fn table(all: &[Call]) -> Table {
 }
 
 impl ScreenPanel for CoveredCallsPanel {
+    fn shows_amounts(&self) -> bool {
+        true
+    }
+
     fn on_show(&mut self) -> Option<&mut OnShow> {
         Some(&mut self.on_show)
     }

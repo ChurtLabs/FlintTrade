@@ -7,12 +7,16 @@
 //! views' key handlers rather than bound, and are listed here for the
 //! reader. So are the notice history's keys, which it reads while it has
 //! the focus.
+//! The ones that work all over the desk can be moved to the user's own keys
+//! ([`OwnKeys`], kept in the desk's settings file).
 //! `secondary` is Cmd on a Mac and Ctrl elsewhere.
 
-use std::rc::Rc;
+use std::{collections::BTreeMap, rc::Rc};
 
 use flinttrade_view::words::desk;
-use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate};
+use gpui_kit::{
+    Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, NoAction, OperatingSystem,
+};
 
 use crate::logbook;
 
@@ -29,6 +33,8 @@ gpui_kit::actions!(
         QuitDesk,
         /// Closes the Settings window.
         CloseSettings,
+        /// Hides the account's amounts, or shows them again.
+        ToggleAmounts,
         /// Shows or hides the notice history.
         ToggleNotices,
         /// Opens the Journal window, or brings it to the front.
@@ -158,6 +164,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
         keys: "secondary-q",
         what: desk::SHORTCUT_QUIT,
         action: Some(|| Box::new(QuitDesk)),
+        context: None,
+    },
+    Shortcut {
+        keys: "secondary-shift-h",
+        what: desk::SHORTCUT_HIDE_AMOUNTS,
+        action: Some(|| Box::new(ToggleAmounts)),
         context: None,
     },
     Shortcut {
@@ -298,20 +310,145 @@ pub const SHORTCUTS: &[Shortcut] = &[
     },
 ];
 
-/// Binds every shortcut in [`SHORTCUTS`] that has an action.
-pub fn bind(cx: &mut App) {
+/// The user's own keys, by [`Shortcut::name`].
+pub type OwnKeys = BTreeMap<String, String>;
+
+/// Keys that text boxes use, which no shortcut may take.
+const TYPING: [&str; 7] = [
+    "secondary-a",
+    "secondary-c",
+    "secondary-v",
+    "secondary-x",
+    "secondary-y",
+    "secondary-z",
+    "secondary-shift-z",
+];
+
+impl Shortcut {
+    /// What it is saved under: its action's name.
+    #[must_use]
+    pub fn name(&self) -> Option<&'static str> {
+        let name = (self.action?)().name();
+        Some(name.strip_prefix("desk::").unwrap_or(name))
+    }
+
+    /// Whether the user can change its keys: those that work all over the
+    /// desk. Esc closes each window, and some keys a view reads itself.
+    #[must_use]
+    pub fn editable(&self) -> bool {
+        self.action.is_some() && self.context.is_none()
+    }
+
+    /// Its keys: the user's own where they chose some that can be used.
+    #[must_use]
+    pub fn keys_in<'a>(&self, own: &'a OwnKeys) -> &'a str {
+        let chosen = self
+            .name()
+            .filter(|_| self.editable())
+            .and_then(|name| own.get(name))
+            .filter(|keys| parsed(keys).is_some());
+        chosen.map_or(self.keys, String::as_str)
+    }
+}
+
+/// `keys` as this computer reads them.
+fn parsed(keys: &str) -> Option<Keystroke> {
+    let here = if cfg!(target_os = "macos") {
+        OperatingSystem::Mac
+    } else if cfg!(target_os = "windows") {
+        OperatingSystem::Windows
+    } else {
+        OperatingSystem::Linux
+    };
+    Keystroke::parse_with_os(keys, here).ok()
+}
+
+/// Whether two sets of keys are the same press here.
+fn same(a: &str, b: &str) -> bool {
+    matches!((parsed(a), parsed(b)), (Some(a), Some(b))
+        if a.modifiers == b.modifiers && a.key == b.key)
+}
+
+/// The keys in `pressed` as they are saved, such as `ctrl-shift-h`. `None`
+/// for a modifier pressed alone.
+#[must_use]
+pub fn keys_of(pressed: &Keystroke) -> Option<String> {
+    let key = pressed.key.to_lowercase();
+    if key.is_empty()
+        || [
+            "ctrl", "control", "alt", "shift", "cmd", "platform", "super", "fn", "function",
+        ]
+        .contains(&key.as_str())
+    {
+        return None;
+    }
+    let m = pressed.modifiers;
+    let held = [
+        (m.control, "ctrl-"),
+        (m.alt, "alt-"),
+        (m.platform, "cmd-"),
+        (m.shift, "shift-"),
+    ];
+    let held: String = held.iter().filter(|(on, _)| *on).map(|(_, k)| *k).collect();
+    Some(format!("{held}{key}"))
+}
+
+/// Why `keys` cannot be the shortcut `name`'s, in words; `None` when they
+/// can.
+#[must_use]
+pub fn problem(keys: &str, name: &str, own: &OwnKeys) -> Option<String> {
+    let Some(stroke) = parsed(keys) else {
+        return Some(desk::KEYS_NEED_HELD.to_owned());
+    };
+    let m = stroke.modifiers;
+    let number = stroke
+        .key
+        .strip_prefix('f')
+        .and_then(|n| n.parse::<u8>().ok());
+    let alone = number.is_some_and(|n| (1..=12).contains(&n));
+    if !(m.control || m.alt || m.platform || alone) {
+        return Some(desk::KEYS_NEED_HELD.to_owned());
+    }
+    if TYPING.iter().any(|&typing| same(typing, keys)) {
+        return Some(desk::KEYS_FOR_TYPING.to_owned());
+    }
+    SHORTCUTS
+        .iter()
+        .filter(|s| s.name() != Some(name))
+        .find(|s| same(s.keys_in(own), keys))
+        .map(|s| desk::keys_taken(s.what))
+}
+
+/// Binds every shortcut in [`SHORTCUTS`] that has an action, on the user's
+/// own keys where they chose some.
+pub fn bind(own: &OwnKeys, cx: &mut App) {
     for shortcut in SHORTCUTS {
         let Some(make) = shortcut.action else {
             continue;
         };
-        let context = shortcut
-            .context
-            .and_then(|c| KeyBindingContextPredicate::parse(c).ok())
-            .map(Rc::new);
-        match KeyBinding::load(shortcut.keys, make(), context, false, None, cx) {
-            Ok(binding) => cx.bind_keys([binding]),
-            Err(e) => logbook::note(&format!("shortcuts: cannot bind {} ({e})", shortcut.keys)),
+        bind_one(shortcut.keys_in(own), make(), shortcut.context, cx);
+    }
+}
+
+/// Moves the shortcuts from the keys in `before` to those in `now`. Keys
+/// no longer used do nothing; later bindings win over earlier ones.
+pub fn rebind(before: &OwnKeys, now: &OwnKeys, cx: &mut App) {
+    for shortcut in SHORTCUTS.iter().filter(|s| s.editable()) {
+        let keys = shortcut.keys_in(before);
+        if !same(keys, shortcut.keys_in(now)) {
+            bind_one(keys, Box::new(NoAction), None, cx);
         }
+    }
+    bind(now, cx);
+}
+
+fn bind_one(keys: &str, action: Box<dyn Action>, context: Option<&str>, cx: &mut App) {
+    let context = context
+        .and_then(|c| KeyBindingContextPredicate::parse(c).ok())
+        .map(Rc::new);
+    match KeyBinding::load(keys, action, context, false, None, cx) {
+        Ok(binding) => cx.bind_keys([binding]),
+        Err(e) => logbook::note(&format!("shortcuts: cannot bind {keys} ({e})")),
     }
 }
 
@@ -409,6 +546,61 @@ mod tests {
                 .enumerate()
                 .all(|(i, a)| !bound[i + 1..].contains(a))
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_shortcut_takes_the_users_keys_and_falls_back_on_its_own() {
+        let journal = SHORTCUTS
+            .iter()
+            .find(|s| s.name() == Some("OpenJournal"))
+            .expect("the journal's");
+        let own = |keys: &str| OwnKeys::from([("OpenJournal".to_owned(), keys.to_owned())]);
+        assert_eq!(journal.keys_in(&OwnKeys::new()), "secondary-shift-j");
+        assert_eq!(journal.keys_in(&own("alt-j")), "alt-j");
+        // A file edited by hand into nonsense keeps the usual keys.
+        assert_eq!(journal.keys_in(&own("")), "secondary-shift-j");
+        // Esc stays what closes a window.
+        let close = SHORTCUTS.iter().find(|s| s.context.is_some());
+        assert!(close.is_some_and(|s| !s.editable()));
+    }
+
+    #[::core::prelude::v1::test]
+    fn keys_already_in_use_or_used_for_typing_are_refused() {
+        let none = OwnKeys::new();
+        assert_eq!(problem("alt-j", "OpenJournal", &none), None);
+        assert_eq!(problem("f2", "OpenJournal", &none), None);
+        // Its own keys again.
+        assert_eq!(problem("secondary-shift-j", "OpenJournal", &none), None);
+        for keys in ["j", "shift-j", "shift-up", "escape", "f20"] {
+            assert_eq!(
+                problem(keys, "OpenJournal", &none).as_deref(),
+                Some(desk::KEYS_NEED_HELD),
+                "{keys}"
+            );
+        }
+        assert_eq!(
+            problem("secondary-c", "OpenJournal", &none).as_deref(),
+            Some(desk::KEYS_FOR_TYPING)
+        );
+        assert_eq!(
+            problem("secondary-shift-k", "OpenJournal", &none),
+            Some(desk::keys_taken(desk::SHORTCUT_KILL_STOP))
+        );
+        // Keys another shortcut left are free; the ones it took are not.
+        let moved = OwnKeys::from([("StopNewOrders".to_owned(), "alt-k".to_owned())]);
+        assert_eq!(problem("secondary-shift-k", "OpenJournal", &moved), None);
+        assert!(problem("alt-k", "OpenJournal", &moved).is_some());
+    }
+
+    #[::core::prelude::v1::test]
+    fn what_was_pressed_is_saved_as_keys_that_parse() {
+        for keys in ["ctrl-shift-h", "alt-j", "f2", "ctrl-,"] {
+            let stroke = parsed(keys).expect("keys");
+            assert_eq!(keys_of(&stroke).as_deref(), Some(keys));
+        }
+        let mut alone = parsed("ctrl-shift-h").expect("keys");
+        alone.key = "shift".to_owned();
+        assert_eq!(keys_of(&alone), None);
     }
 
     #[::core::prelude::v1::test]

@@ -47,7 +47,7 @@ use flinttrade_screens::tracking::{
     page::{Control, Field, Look as ButtonLook, MenuGroup, MenuItem, Page},
 };
 use flinttrade_view::{
-    theme::{InterfaceFace, LinkColour, NumbersFace, TextSize, ThemeId},
+    theme::{InterfaceFace, LinkColour, MoveColours, NumbersFace, TextSize, ThemeId},
     words::{self, desk, settings as w, voice},
 };
 use gpui_kit::component::ActiveTheme as _;
@@ -99,6 +99,9 @@ mod press {
     pub const IDLE: &str = "idle:";
     pub const LOOK: &str = "look:";
     pub const PREF: &str = "pref:";
+    /// Changing a shortcut's keys; what follows is its name.
+    pub const KEYS: &str = "keys:";
+    pub const USUAL_KEYS: &str = "usual-keys";
     pub const SOUND: &str = "sound:";
     pub const ALOUD: &str = "aloud:";
     pub const HEAR: &str = "hear";
@@ -176,6 +179,8 @@ impl Pref {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LookPart {
     Theme,
+    Moves,
+    Amounts,
     TextSize,
     Interface,
     Numbers,
@@ -183,8 +188,10 @@ enum LookPart {
 }
 
 impl LookPart {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 7] = [
         Self::Theme,
+        Self::Moves,
+        Self::Amounts,
         Self::TextSize,
         Self::Interface,
         Self::Numbers,
@@ -195,6 +202,8 @@ impl LookPart {
     const fn len(self) -> usize {
         match self {
             Self::Theme => ThemeId::ALL.len(),
+            Self::Moves => MoveColours::ALL.len(),
+            Self::Amounts => 2,
             Self::TextSize => TextSize::ALL.len(),
             Self::Interface => InterfaceFace::ALL.len(),
             Self::Numbers => NumbersFace::ALL.len(),
@@ -208,6 +217,26 @@ impl LookPart {
             Self::Theme => {
                 let theme = *ThemeId::ALL.get(i)?;
                 (Look { theme, ..look }, words::theme(theme))
+            }
+            Self::Moves => {
+                let move_colours = *MoveColours::ALL.get(i)?;
+                (
+                    Look {
+                        move_colours,
+                        ..look
+                    },
+                    words::move_colours(move_colours),
+                )
+            }
+            Self::Amounts => {
+                let hide_amounts = *[false, true].get(i)?;
+                (
+                    Look {
+                        hide_amounts,
+                        ..look
+                    },
+                    if hide_amounts { desk::ON } else { desk::OFF },
+                )
             }
             Self::TextSize => {
                 let text_size = *TextSize::ALL.get(i)?;
@@ -283,6 +312,12 @@ pub struct SettingsView {
     kill: KillForm,
     /// What was read and typed in Backup, Updates and Problem reports.
     upkeep: UpkeepForm,
+    /// The shortcut whose new keys are waited for.
+    catching: Option<String>,
+    /// Hears the keys before anything else does, while they are waited for.
+    catcher: Option<Subscription>,
+    /// Why the last keys were not taken.
+    keys_note: Option<String>,
     /// Its NSH surface, made on the first draw.
     mount: Option<Mount>,
     _subs: Vec<Subscription>,
@@ -346,6 +381,9 @@ impl SettingsView {
             ai: AiForm::new(),
             kill: KillForm::new(),
             upkeep: UpkeepForm::new(),
+            catching: None,
+            catcher: None,
+            keys_note: None,
             mount: None,
             _subs: subs
                 .into_iter()
@@ -361,6 +399,52 @@ impl SettingsView {
         this
     }
 
+    /// Waits for the new keys of the shortcut `name`.
+    fn catch_keys(&mut self, name: &str, cx: &mut Context<'_, Self>) {
+        self.keys_note = None;
+        self.catching = Some(name.to_owned());
+        let this = cx.entity().downgrade();
+        self.catcher = Some(cx.intercept_keystrokes(move |event, _, cx| {
+            let keystroke = event.keystroke.clone();
+            let taken = this.update(cx, |this, cx| this.caught(&keystroke, cx));
+            // The keys do nothing else, above all not what they were for.
+            if taken.is_ok_and(|taken| taken) {
+                cx.stop_propagation();
+            }
+        }));
+        cx.notify();
+    }
+
+    fn stop_catching(&mut self) {
+        self.catching = None;
+        self.catcher = None;
+    }
+
+    /// Takes the keys pressed while they are waited for; `true` when they
+    /// were.
+    fn caught(&mut self, pressed: &Keystroke, cx: &mut Context<'_, Self>) -> bool {
+        let Some(name) = self.catching.clone() else {
+            return false;
+        };
+        let Some(keys) = shortcuts::keys_of(pressed) else {
+            return true;
+        };
+        if keys == "escape" {
+            self.stop_catching();
+            cx.notify();
+            return true;
+        }
+        let mut prefs = self.desk.read(cx).prefs.clone();
+        self.keys_note = shortcuts::problem(&keys, &name, &prefs.shortcuts);
+        if self.keys_note.is_none() {
+            self.stop_catching();
+            prefs.shortcuts.insert(name, keys);
+            self.desk.update(cx, |d, cx| d.set_prefs(prefs, cx));
+        }
+        cx.notify();
+        true
+    }
+
     fn section(&self, cx: &App) -> Section {
         self.desk.read(cx).settings_section
     }
@@ -368,6 +452,8 @@ impl SettingsView {
     fn show(&mut self, section: Section, cx: &mut Context<'_, Self>) {
         self.copied = false;
         self.name_note = None;
+        self.stop_catching();
+        self.keys_note = None;
         self.desk.update(cx, |d, cx| {
             d.settings_section = section;
             cx.notify();
@@ -670,6 +756,12 @@ impl SettingsView {
         };
         for (part, id, label, detail) in [
             (LookPart::Theme, "theme", desk::THEME, None),
+            (
+                LookPart::Moves,
+                "move-colours",
+                desk::MOVE_COLOURS,
+                Some(desk::MOVE_COLOURS_DETAIL),
+            ),
             (LookPart::TextSize, "text-size", desk::TEXT_SIZE, None),
             (
                 LookPart::Interface,
@@ -689,6 +781,12 @@ impl SettingsView {
                 desk::LINK_COLOUR,
                 Some(desk::LINK_COLOUR_DETAIL),
             ),
+            (
+                LookPart::Amounts,
+                "hide-amounts",
+                desk::HIDE_AMOUNTS,
+                Some(desk::HIDE_AMOUNTS_DETAIL),
+            ),
         ] {
             section_heading(b, &format!("{id}-heading"), label);
             b.controls(id, row(part));
@@ -702,6 +800,7 @@ impl SettingsView {
     fn shortcuts(&self, b: &mut Builder, cx: &App) {
         let mac = cfg!(target_os = "macos");
         let hotkeys = self.desk.read(cx).prefs.scalper_hotkeys;
+        let own = &self.desk.read(cx).prefs.shortcuts;
         section_heading(b, "scalper-hotkeys", desk::SCALPER_HOTKEYS);
         b.controls(
             "scalper-hotkeys-switch",
@@ -716,20 +815,46 @@ impl SettingsView {
                         numbers: true,
                         ..column(desk::KEYS, 180.0, false)
                     },
-                    column(desk::ACTION, 300.0, true),
+                    column(desk::ACTION, 260.0, true),
+                    column("", 150.0, false),
                 ],
                 rows: shortcuts::SHORTCUTS
                     .iter()
                     .map(|s| {
                         vec![
-                            Cell::plain(shortcuts::display(s.keys, mac)),
+                            Cell::plain(shortcuts::display(s.keys_in(own), mac)),
                             Cell::plain(s.what),
+                            s.name()
+                                .filter(|_| s.editable())
+                                .map_or_else(Cell::default, |name| {
+                                    let waiting = self.catching.as_deref() == Some(name);
+                                    Cell {
+                                        press: Some(format!("{}{name}", press::KEYS)),
+                                        ..Cell::plain(if waiting {
+                                            desk::PRESS_KEYS
+                                        } else {
+                                            desk::CHANGE_KEYS
+                                        })
+                                    }
+                                }),
                         ]
                     })
                     .collect(),
             },
         )
-        .quiet("shortcuts-detail", desk::SHORTCUTS_DETAIL);
+        .quiet("change-keys-detail", desk::CHANGE_KEYS_DETAIL);
+        if let Some(note) = &self.keys_note {
+            b.quiet("keys-note", note);
+        }
+        b.controls(
+            "usual-keys",
+            vec![button(
+                press::USUAL_KEYS,
+                desk::USUAL_KEYS,
+                ButtonLook::Outline,
+                own.is_empty(),
+            )],
+        );
     }
 
     fn sounds(&self, b: &mut Builder, cx: &App) {
@@ -952,6 +1077,24 @@ impl SettingsView {
                     self.desk.update(cx, |d, cx| d.set_look(next, cx));
                 }
             }
+        } else if let Some(name) = id.strip_prefix(press::KEYS) {
+            if self.catching.as_deref() == Some(name) {
+                self.stop_catching();
+                cx.notify();
+            } else {
+                self.catch_keys(name, cx);
+            }
+        } else if id == press::USUAL_KEYS {
+            self.stop_catching();
+            self.keys_note = None;
+            self.set_prefs(
+                |prefs| Prefs {
+                    shortcuts: shortcuts::OwnKeys::new(),
+                    ..prefs
+                },
+                cx,
+            );
+            cx.notify();
         } else if let Some(rest) = id.strip_prefix(press::PREF) {
             let mut parts = rest.split(':');
             let pref = parts.next().and_then(parse).and_then(|i| Pref::ALL.get(i));
@@ -1175,6 +1318,18 @@ mod tests {
                     LookPart::Theme => {
                         Look {
                             theme: b.theme,
+                            ..a
+                        } == b
+                    }
+                    LookPart::Moves => {
+                        Look {
+                            move_colours: b.move_colours,
+                            ..a
+                        } == b
+                    }
+                    LookPart::Amounts => {
+                        Look {
+                            hide_amounts: b.hide_amounts,
                             ..a
                         } == b
                     }

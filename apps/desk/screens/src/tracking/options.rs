@@ -316,11 +316,12 @@ pub(super) fn figure(f: Figure) -> AnyElement {
         .flex_row()
         .items_baseline()
         .gap_1p5()
-        .child(
+        .child(super::explained(
+            &label,
             text(f.label)
                 .text_xs()
                 .text_color(move || theme().muted_foreground),
-        )
+        ))
         .child(
             text(f.value)
                 .text_xs()

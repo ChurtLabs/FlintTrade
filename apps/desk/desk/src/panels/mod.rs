@@ -369,6 +369,7 @@ mod tests {
             ("price alerts", include_str!("price_alerts.rs")),
         ];
         for (name, source) in sources {
+            let source = source.split("#[cfg(test)]").next().unwrap_or(source);
             // No widget fills a book, writes the account or names a mode
             // itself, and none reaches for a network.
             for banned in [

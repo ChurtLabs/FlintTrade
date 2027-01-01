@@ -34,6 +34,7 @@ use gpui_kit::component::dock::BasePanelView;
 use gpui_kit::*;
 use nsh_platform_gpui::{App as NshApp, AppOptions, AppView};
 
+use crate::hidden_amounts;
 use crate::look::Appearance;
 use crate::practice_sheet::Sheet;
 
@@ -44,6 +45,12 @@ const APP_ID: &str = "com.churtlabs.flinttrade.desk.widget";
 pub trait ScreenPanel: Render + Sized {
     /// What its screen shows now.
     fn screen(&self, cx: &App) -> Screen;
+
+    /// Whether its screen shows what the user's own money amounts to, which
+    /// [`hidden_amounts`] then hides when they ask.
+    fn shows_amounts(&self) -> bool {
+        false
+    }
 
     /// What a press on its screen does.
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<'_, Self>);
@@ -97,6 +104,17 @@ impl Mount {
     }
 }
 
+/// What `panel`'s screen shows now, with its amounts hidden when they are to
+/// be.
+fn shown<P: ScreenPanel>(panel: &P, cx: &App) -> Screen {
+    let screen = panel.screen(cx);
+    if panel.shows_amounts() && hidden_amounts::hidden(cx) {
+        hidden_amounts::hide(screen)
+    } else {
+        screen
+    }
+}
+
 /// The widget's screen on its own NSH surface, started the first time it is
 /// drawn, and sent the screen and the desk's colours whenever either
 /// changed.
@@ -116,7 +134,7 @@ pub fn mounted<P: ScreenPanel>(
         }
         mount.theme = theme;
     }
-    let screen = panel.screen(cx);
+    let screen = shown(panel, cx);
     if mount.sent.as_ref() != Some(&screen) {
         send(&mount.view.read(cx).host(), "", Some(&screen));
         mount.sent = Some(screen);
@@ -196,7 +214,7 @@ pub trait Feed {
 
 impl<P: ScreenPanel> Feed for Entity<P> {
     fn screen(&self, cx: &App) -> Screen {
-        self.read(cx).screen(cx)
+        shown(self.read(cx), cx)
     }
 
     fn act(&self, action: Action, window: &mut Window, cx: &mut App) {

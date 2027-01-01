@@ -518,6 +518,18 @@ pub enum Tone {
     Bad,
 }
 
+/// `label`, and what it means when the pointer rests on it, where it is a
+/// trading word ([`flinttrade_view::meanings`]).
+pub(crate) fn explained(label: &str, shown: Text) -> AnyElement {
+    match flinttrade_view::meanings::of(label) {
+        Some(meaning) => view()
+            .tooltip(text(meaning).max_w(px(280.0)).text_xs())
+            .child(shown)
+            .into_element(),
+        None => shown.into_element(),
+    }
+}
+
 /// The colour of `tone` in the host's theme.
 #[must_use]
 pub fn ink(tone: Tone) -> AdaptiveColor {

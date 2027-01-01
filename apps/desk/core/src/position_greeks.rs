@@ -123,7 +123,10 @@ mod tests {
     }
 
     fn send(live: &mut LivePrices, one: Instrument, delta: f64) {
-        let id = live.book().and_then(|b| b.id_of(Target::Instrument(one))).expect("named");
+        let id = live
+            .book()
+            .and_then(|b| b.id_of(Target::Instrument(one)))
+            .expect("named");
         let quote: PriceQuote = serde_json::from_value(serde_json::json!({
             "instrument": id,
             "greeks": PriceGreeks { iv: 0.13, delta, gamma: 0.001, theta: -10.0, vega: 12.0 },

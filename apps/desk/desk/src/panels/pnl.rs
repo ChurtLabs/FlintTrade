@@ -94,6 +94,10 @@ impl Panel for PnlPanel {
     }
 }
 impl ScreenPanel for PnlPanel {
+    fn shows_amounts(&self) -> bool {
+        true
+    }
+
     fn screen(&self, cx: &App) -> Screen {
         let practice = self.h.practice.read(cx);
         if practice.in_live() {

@@ -965,11 +965,15 @@ fn tiles(part: Memo<Option<Part>>, dense: bool) -> View {
                 .border_1()
                 .border_color(move || token(LOOK_TOKENS.card_line))
                 .bg(move || token(LOOK_TOKENS.card))
-                .child(
-                    text(move || t.with(|t| t.label.clone()))
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground),
-                )
+                .child(dynamic(move || {
+                    let label = t.with(|t| t.label.clone());
+                    super::explained(
+                        &label.clone(),
+                        text(label)
+                            .text_xs()
+                            .text_color(move || theme().muted_foreground),
+                    )
+                }))
                 .child(
                     text(move || t.with(|t| t.value.clone()))
                         .text_base()
@@ -2056,12 +2060,13 @@ fn header(columns: &[Column]) -> View {
                 .role(AccessibilityRole::ColumnHeader)
                 .justify_center()
                 .when(column.end, View::items_end)
-                .child(
+                .child(super::explained(
+                    &column.title,
                     text(column.title.clone())
                         .number_of_lines(1)
                         .text_xs()
                         .text_color(move || theme().muted_foreground),
-                )
+                ))
         }))
 }
 

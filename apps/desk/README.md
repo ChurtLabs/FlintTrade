@@ -289,9 +289,15 @@ changes how or whether an order is sent.
   **Interface text** is Barlow or the system font; **Numbers and tables** is
   Barlow, Geist Mono or the system monospace font. The default link colour is the
   one a new widget takes; each widget's own colour is set from its tab menu
-  (see [Link colours](#link-colours)).
-- **Shortcuts:** every shortcut, read only, and the **Scalper hotkeys**
-  switch (off by default). The list comes from one table in
+  (see [Link colours](#link-colours)). **Rises and falls** are green and red,
+  or blue and orange for anyone who finds those two hard to tell apart; every
+  chart and figure follows. **Amounts** hides your money figures, such as
+  profit, funds and positions, behind dots until you show them again.
+- **Shortcuts:** every shortcut, and the **Scalper hotkeys** switch (off by
+  default). **Change** waits for new keys; keys that another shortcut or
+  typing uses are refused, and **Use the usual keys** puts them all back. Your
+  own keys are saved in `desk-settings.json`. The Scalper's keys and the ones
+  that close a window are fixed. The list comes from one table in
   `desk/src/shortcuts.rs`, which also binds the keys; a test fails if an
   action has a key but is missing from the table, or the other way round.
 - **Sounds:** sound effects on or off (on by default), and a button to play

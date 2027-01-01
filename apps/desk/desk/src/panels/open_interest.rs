@@ -56,7 +56,7 @@ use crate::{
     look::Appearance,
     market::Market,
     oi_book::STEP_SECONDS,
-    oi_readings::{self, Reading},
+    oi_readings::Reading,
     oi_view::{self, DEFAULT_EACH_SIDE, Inputs, MAX_EACH_SIDE, MIN_EACH_SIDE, OiView},
     plot_screen::PlotSpec,
     screen_host::{self, Mount, ScreenPanel},
@@ -990,7 +990,7 @@ mod tests {
                 strikes: Vec::new(),
                 rows: Vec::new(),
             },
-            readings: oi_readings::Readings::default(),
+            readings: crate::oi_readings::Readings::default(),
         }
     }
 
@@ -1018,10 +1018,14 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn each_view_has_its_screen_and_the_spot_moves_apart() {
-        let feed = crate::feed::Feed::test_market(
+        let mut feed = crate::feed::Feed::test_market(
             5,
             time::Date::from_calendar_date(2026, time::Month::December, 14).expect("date"),
         );
+        for _ in 0..4_501 {
+            feed.step();
+        }
+        feed.reprice();
         let v = oi_view::build(&Inputs::from_feed(&feed), DEFAULT_EACH_SIDE);
         for tab in Tab::ALL {
             let shown = screen(

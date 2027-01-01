@@ -12,12 +12,14 @@
 //! A file that cannot be read is ignored and the default used.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io,
     path::{Path, PathBuf},
 };
 
-use flinttrade_view::theme::{InterfaceFace, LinkColour, NumbersFace, TextSize, ThemeId};
+use flinttrade_view::theme::{
+    InterfaceFace, LinkColour, MoveColours, NumbersFace, TextSize, ThemeId,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// The layout file's name.
@@ -54,6 +56,14 @@ pub struct Look {
     /// read as the default, Barlow.
     #[serde(default)]
     pub numbers_face: NumbersFace,
+    /// The colours of a rise and a fall. Looks saved before it was added
+    /// read as green and red.
+    #[serde(default)]
+    pub move_colours: MoveColours,
+    /// Whether the account's amounts show as dots. Looks saved before it
+    /// was added show them.
+    #[serde(default)]
+    pub hide_amounts: bool,
 }
 
 /// The idle lock's default length, in minutes.
@@ -125,6 +135,10 @@ pub struct Prefs {
     /// The Learn lessons marked as read, by their ids.
     #[serde(default)]
     pub lessons_read: BTreeSet<String>,
+    /// The user's own keys for the desk's shortcuts, by each shortcut's
+    /// name. One that is not here has its usual keys.
+    #[serde(default)]
+    pub shortcuts: BTreeMap<String, String>,
 }
 
 /// The engine's address until the settings file names another.
@@ -165,6 +179,7 @@ impl Default for Prefs {
             studio_url: String::new(),
             decision_folder: String::new(),
             lessons_read: BTreeSet::new(),
+            shortcuts: BTreeMap::new(),
         }
     }
 }
@@ -393,6 +408,7 @@ mod tests {
                 link_colour: LinkColour::Green,
                 interface_face: InterfaceFace::Barlow,
                 numbers_face: NumbersFace::Barlow,
+                ..Look::default()
             }
         );
         // One face set and the other missing: the missing one is the default.
@@ -519,6 +535,7 @@ mod tests {
                     studio_url: String::new(),
                     decision_folder: String::new(),
                     lessons_read: BTreeSet::new(),
+                    shortcuts: BTreeMap::new(),
                     ticker: true,
                 },
                 "{text}"

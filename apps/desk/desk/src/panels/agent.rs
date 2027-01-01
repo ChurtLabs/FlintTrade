@@ -805,6 +805,10 @@ fn start_form(b: &mut Builder, form: &Form, asked: Option<Asked>, note: Option<&
 }
 
 impl ScreenPanel for AgentPanel {
+    fn shows_amounts(&self) -> bool {
+        true
+    }
+
     fn screen(&self, cx: &App) -> Screen {
         Screen::Page(Box::new(page(
             &self.sight(cx),
