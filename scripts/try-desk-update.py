@@ -10,7 +10,9 @@ and then:
 2. on Debian and Ubuntu, an update whose password is not given changes nothing;
 3. an update to the newer version keeps the user's files and account;
 4. an update that starts the wrong version is undone;
-5. going back brings the older version again.
+5. going back brings the older version again;
+6. uninstalling keeps the user's files, and "Delete everything" in an
+   installation after that removes them, but not the folder of backups.
 
 Only the download is left out: the installers are put where a proved download
 would be. This installs and removes FlintTrade Desk, so it is for a machine
@@ -48,11 +50,19 @@ SUFFIXES = {"linux": (".deb", ".AppImage"), "darwin": (".dmg",), "win32": (".exe
 NAME = re.compile(r"FlintTrade-Desk-(\d+\.\d+\.\d+)-.+")
 POLKIT_RULE = Path("/etc/polkit-1/rules.d/49-try-desk-update.rules")
 # The workspace of this trial only: made up, and gone when it ends.
-PASSWORD, PASSPHRASE = "Trial-Password-2027!", "a passphrase for this trial only"
+PASSWORD, PASSPHRASE, PIN = "Trial-Password-2027!", "a passphrase for this trial only", "482915"
 
 
 def run(*command: str | Path, **more: object) -> None:
     subprocess.run([str(part) for part in command], check=True, timeout=600, **more)
+
+
+def workspace_folder() -> Path:
+    """The workspace when nobody chose another. On Windows and macOS it is the
+    desk's own folder, as those systems do not tell the two names apart."""
+    if sys.platform == "linux":
+        return Path.home() / ".flinttrade"
+    return desk_folder().with_name("flinttrade")
 
 
 def desk_folder() -> Path:
@@ -117,18 +127,14 @@ class Trial:
     def __init__(self, older: Path, newer: Path, scratch: Path) -> None:
         self.older, self.newer = older, newer
         self.installation = Installation(older.suffix, scratch)
-        self.workspace = scratch / "flinttrade"
+        self.workspace = workspace_folder()
         self.backups = scratch / "backups"
         self.backups.mkdir()
         self.mine = self.workspace / "strategies" / "mine.py"
         self.updates = self.workspace / "updates"
         self.token = ""
         # An AppImage runs without FUSE too.
-        self.environment = {
-            **os.environ,
-            "FLINTTRADE_WORKSPACE_DIR": str(self.workspace),
-            "APPIMAGE_EXTRACT_AND_RUN": "1",
-        }
+        self.environment = {**os.environ, "APPIMAGE_EXTRACT_AND_RUN": "1"}
 
     # --- what a user does ---------------------------------------------------
 
@@ -179,7 +185,7 @@ class Trial:
     def set_up(self) -> None:
         self.installation.install(self.older)
         self.open()
-        account = {"username": "trial", "email": "trial@example.com", "password": PASSWORD, "pin": "482915"}
+        account = {"username": "trial", "email": "trial@example.com", "password": PASSWORD, "pin": PIN}
         self.token = self.ask("/v1/auth/setup", account)["token"]
         if not self.ask("/v1/auth/status")["vault_open"]:
             self.ask("/v1/auth/setup/vault", {"master_password": "0f" * 32})
@@ -236,6 +242,21 @@ class Trial:
         expect(self.mine.read_text(encoding="utf-8"), "first", "the user's file")
         self.still_mine()
 
+    def delete_everything(self) -> None:
+        folders = [folder for folder in (self.workspace, desk_folder(), log_folder()) if folder.exists()]
+        standing = self.ask("/v1/erase")
+        listed = [Path(folder["path"]) for folder in standing["goes"]]
+        for folder in folders:
+            expect(any(folder.samefile(one) for one in listed), True, f"whether {folder} is listed")
+        expect([Path(folder).samefile(self.backups) for folder in standing["stays"]], [True], "what stays")
+        standing = self.ask("/v1/erase/start", {"pin": PIN, "sure": True})
+        expect(standing["waiting_for_close"], True, "whether it waits for the desk to close")
+        end_the_desk()
+        self.wait("everything to be deleted", 60, lambda: not any(folder.exists() for folder in folders))
+        beside = [path.name for path in self.workspace.parent.glob(".flinttrade.*")]
+        expect(beside, [], "what is left beside the workspace")
+        expect(len(list(self.backups.glob("*.ftbackup"))) > 0, True, "whether the backups stay")
+
     def still_mine(self) -> None:
         """The session opens with a key in the workspace, so this needs it."""
         expect(self.ask("/v1/auth/status")["is_setup"], True, "whether the account is there")
@@ -265,6 +286,11 @@ class Trial:
         self.close()
         self.installation.remove()
         expect(self.mine.is_file(), True, "whether the user's files stay")
+        step("install again and delete everything")
+        self.installation.install(self.older)
+        self.open()
+        self.delete_everything()
+        self.installation.remove()
 
 
 def step(what: str) -> None:
@@ -332,7 +358,7 @@ def main(argv: list[str] | None = None) -> int:
             # Windows may still hold a program that has just ended.
             with tempfile.TemporaryDirectory(prefix="flinttrade-try-", ignore_cleanup_errors=True) as scratch:
                 trial = Trial(older, newer, Path(scratch).resolve())
-                for there in (trial.installation.desk, desk_folder()):
+                for there in (trial.installation.desk, desk_folder(), workspace_folder()):
                     if there.exists():
                         raise RuntimeError(f"{there} is already there; this needs a machine without FlintTrade")
                 if answering():
@@ -348,11 +374,10 @@ def main(argv: list[str] | None = None) -> int:
                 finally:
                     with suppress(subprocess.CalledProcessError):
                         end_the_desk()
-                shutil.rmtree(desk_folder(), ignore_errors=True)
     except RuntimeError as error:
         print(f"failed: {error}", file=sys.stderr)
         return 1
-    print("every installer updates, goes back and restores")
+    print("every installer updates, goes back, restores and deletes everything")
     return 0
 
 
