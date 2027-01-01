@@ -143,7 +143,7 @@ pub enum Part {
         /// Small (else the body size).
         #[serde(default)]
         small: bool,
-        /// In the numbers typeface.
+        /// In the code typeface, as it is typed.
         #[serde(default)]
         mono: bool,
     },
@@ -943,7 +943,9 @@ fn words(part: Memo<Option<Part>>) -> Text {
         .selectable(true)
         .when(small, |t| t.text_xs())
         .when(!small, |t| t.text_sm())
-        .when(mono, |t| t.font_family(numbers).tabular_nums())
+        .when(mono, |t| {
+            t.font_family(code).font_feature_settings(CODE_FEATURES)
+        })
         .text_color(move || ink(found.get().1))
 }
 

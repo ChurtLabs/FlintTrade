@@ -1402,7 +1402,14 @@ mod tests {
         assert_eq!(stops.matches("stops.send(send, cx)").count(), 1);
         // A price alert set or removed places no order.
         assert_eq!(client.matches("route::PRICE_ALERT").count(), 3);
-        assert_eq!(client.matches("Method::Post").count(), 24);
+        // A test of an option strategy runs on past prices and reaches none.
+        assert_eq!(
+            client
+                .matches("self.strategy_test_ask(session, Method::Post, path, body)")
+                .count(),
+            1
+        );
+        assert_eq!(client.matches("Method::Post").count(), 25);
         // A share and its future at once: the engine places both or neither,
         // in Practice alone, and the gate alone sends them.
         assert_eq!(client.matches("route::ORDER_PAIR,").count(), 1);

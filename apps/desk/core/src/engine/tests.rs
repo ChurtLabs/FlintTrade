@@ -2858,6 +2858,63 @@ fn the_overnight_run_is_read_set_and_stopped() {
 }
 
 #[test]
+fn ready_strategies_a_record_and_option_tests_read_as_the_engine_writes_them() {
+    use super::client::Tested;
+    use crate::option_test::OptionTest;
+    use flinttrade_view::option_test::OptionResult;
+    let ok = |status: u16, data: &str| {
+        Reply::Sized(status, format!(r#"{{"status":"ok","data":{data}}}"#))
+    };
+    let fake = Fake::start(vec![
+        ok(
+            200,
+            r#"{"tested_on":{"from":"2023-01-11","to":"2025-12-31","shares":["ITC"],"money_each":100000},"strategies":[{"code":"average_cross","name":"Average cross","works":"W","loses":"L","candle":"1d","closes_each_day":false,"text":"T","result":{"passed":false,"failed":["random_entries","many_tries"],"trades":180,"net":329820,"simple":508879,"beats_simple":false,"random_did_better":0.994}}]}"#,
+        ),
+        ok(
+            200,
+            r#"{"strategy":3,"versions":[{"version":2,"name":"Cross","settings":{"fast":12},"exchange":"NSE","symbol":"ITC","product":"MIS","from":"2026-12-24T10:05:00+05:30","to":"2026-12-24T10:10:00+05:30","score":{"trades":1,"wins":1,"net":"12.50","charges":"2.10","best":"12.50","worst":"12.50","worst_fall":"0","unknown":0,"open":1,"entries":2,"refused":{"no_size":3}},"trades":[{"is_long":true,"units":"5","opened":"2026-12-24T10:05:00+05:30","entry":"410","closed":"2026-12-24T10:10:00+05:30","exit":null,"charges":"2.10","result":null,"reason":"closed_elsewhere"}]}]}"#,
+        ),
+        ok(202, r#"{"id":5,"state":"prices"}"#),
+        ok(
+            200,
+            r#"{"id":5,"state":"done","result":{"kind":"options","shape":"short_straddle","net":"-120.5","charges":"80","slippage":"12","won":0,"worst":"-120.5","luck":1.0,"skipped":{"no_entry":2},"untraded_closes":0,"brokerage_left_out":4,"later_brokerage":0,"estimated_charges":0,"rounds":[{"opened_at":"2026-12-24T09:20:00+05:30","closed_at":"2026-12-24T15:15:00+05:30","expiry":"2026-12-29","ended":"time","premium":"9000","gross":"-40.5","charges":"80","net":"-120.5","legs":[{"symbol":"NIFTY29DEC2626000CE","side":"SELL","units":65,"entry":"70","exit":"71","net":"-60"}]}],"as_of":"2027-01-01T10:00:00+05:30"}}"#,
+        ),
+        ok(
+            200,
+            r#"{"id":6,"state":"done","result":{"kind":"wheel","net":"100","charges":"8","holding":"-40","shares":0,"skipped":{},"brokerage_left_out":0,"later_brokerage":0,"estimated_charges":0,"steps":[{"at":"2026-12-01T09:30:00+05:30","step":"sold_put","symbol":"ITC29DEC26400PE","price":"4.5","units":1600}]}}"#,
+        ),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let Ok(Tested::Told(ready)) = client.ready_strategies(&session) else {
+        panic!("the ready strategies");
+    };
+    assert_eq!(ready.strategies[0].result.failed.len(), 2);
+    let Ok(Tested::Told(record)) = client.strategy_record(&session, 3) else {
+        panic!("the record");
+    };
+    let version = &record.versions[0];
+    assert_eq!(
+        (version.score.open, version.score.refused["no_size"]),
+        (1, 3)
+    );
+    assert_eq!(version.trades[0].exit, None);
+    assert!(matches!(
+        client.start_option_test(&session, OptionTest::Legs, b"{}"),
+        Ok(Tested::Told(test)) if test.id == 5
+    ));
+    let found = |id| match client.strategy_test::<OptionResult>(&session, id) {
+        Ok(Tested::Told(test)) => *test.result.expect("a result"),
+        other => panic!("{other:?}"),
+    };
+    assert!(matches!(
+        found(5),
+        OptionResult::Options(rounds) if rounds.rounds[0].legs.len() == 1
+    ));
+    assert!(matches!(found(6), OptionResult::Wheel(wheel) if wheel.steps[0].units == 1600));
+}
+
+#[test]
 fn a_strategy_test_is_started_followed_and_stopped() {
     use super::client::Tested;
     use flinttrade_view::engine::{DownloadState, TestLabel, TestState};
@@ -2895,10 +2952,12 @@ fn a_strategy_test_is_started_followed_and_stopped() {
         Ok(Tested::Told(test)) if test.id == 4 && test.state == TestState::Prices
     ));
     assert!(matches!(
-        client.strategy_test(&session, 4),
+        client.strategy_test::<flinttrade_view::engine::TestResult>(&session, 4),
         Ok(Tested::Told(test)) if (test.done, test.of) == (Some(2), Some(12))
     ));
-    let Ok(Tested::Told(test)) = client.strategy_test(&session, 4) else {
+    let Ok(Tested::Told(test)) =
+        client.strategy_test::<flinttrade_view::engine::TestResult>(&session, 4)
+    else {
         panic!("the result");
     };
     let result = test.result.expect("a result");
@@ -2918,7 +2977,10 @@ fn a_strategy_test_is_started_followed_and_stopped() {
         Ok(Tested::Told(download)) if download.state == DownloadState::Downloading
     ));
     for _ in 0..2 {
-        assert_eq!(client.strategy_test(&session, 4), Ok(Tested::NotThere));
+        assert_eq!(
+            client.strategy_test::<flinttrade_view::engine::TestResult>(&session, 4),
+            Ok(Tested::NotThere)
+        );
     }
     let (seen, _) = fake.finish();
     for (request, line) in seen.iter().zip([

@@ -649,8 +649,9 @@ engine, no broker and no internet.
 ## Strategies
 
 A window of its own, opened from the Tools menu, the profile menu or
-Ctrl+Shift+S (Cmd+Shift+S on a Mac); Escape closes it. It has three sections,
-**Import**, **Saved** and **Running**.
+Ctrl+Shift+S (Cmd+Shift+S on a Mac); Escape closes it. Its
+sections are **Import**, **Saved**, **Ready strategies**, **Running**,
+**Option strategies** and **Overnight**.
 
 - **Import.** Paste a script or open its file, and choose **Convert**. The
   platform is worked out from the text and can be picked by hand. The candle
@@ -677,6 +678,19 @@ Ctrl+Shift+S (Cmd+Shift+S on a Mac); Escape closes it. It has three sections,
   the answer is lost, the window says it is not known whether it was saved.
 - **Saved.** `GET /api/v1/strategy-files`, with **Remove** (`DELETE`) and
   **Undo**, which brings it back with `POST`.
+- **Record.** What a saved strategy has done on the Practice account, by
+  version (`GET /api/v1/strategy-runs/record/{id}`,
+  `desk/src/strategy_record.rs`): what it made or lost after estimated charges,
+  its best and worst trade, its deepest fall and its newest 200 trades. Above
+  them it says what the figures leave out: entries not closed while it ran,
+  trades closed at a price that is not known, and entries refused, with why.
+  With fewer than 30 trades it says that the result may be luck.
+- **Ready strategies.** Well-known trading rules to read and copy, each with
+  what came of its test (`GET /api/v1/strategy-tests/ready`,
+  `desk/src/ready_strategies.rs`). One that failed says so in the list, where
+  its rules are read, directly above **Save a copy**, and again on the form
+  that starts a saved one with the same rules, whatever its name. A switch
+  hides the failed ones. None is recommended.
 - **Editor.** **Edit** opens a saved strategy, and **New strategy** starts one.
   Its rules are a list of blocks. The block chosen has boxes beside it, or the
   whole strategy shows as code, with completions and mistakes by line. Both
@@ -693,6 +707,15 @@ Ctrl+Shift+S (Cmd+Shift+S on a Mac); Escape closes it. It has three sections,
   match, the likely reason, and every trade that differs, side by side. The
   trades have no charges and no slippage, so the page never adds them up to
   a profit. A script needs a one-time download, which is asked for first.
+- **Option strategies.** Fourteen strategies of several options, grouped by
+  what the price should do, and the wheel on a share, tried minute by minute on
+  the past prices of options that have expired
+  (`POST /api/v1/strategy-tests/options` and `.../wheel`,
+  `desk/src/option_tester.rs`). Upstox keeps these for about six months, for
+  accounts with its Plus plan. The result says how often trading with no edge
+  would do as well, that six months may hold none of the days on which sold
+  options lose most, and what it leaves out. It has been tried with a stand-in
+  for Upstox, not with a real account.
 - **Running.** **Start** beside a saved strategy asks what it trades (a share,
   an index future, or a contract a chart or ticket shows) and with how much
   Practice money, then sends one `POST /api/v1/strategy-runs`

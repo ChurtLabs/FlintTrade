@@ -290,6 +290,14 @@ pub mod route {
     pub const OVERNIGHT_REPORTS: &str = "/api/v1/overnight/reports";
     /// The optional download that testing a script unchanged needs.
     pub const STRATEGY_TESTS_PYTHON: &str = "/api/v1/strategy-tests/python";
+    /// The ready strategies, each with what came of its test
+    /// ([`crate::ready`]).
+    pub const READY_STRATEGIES: &str = "/api/v1/strategy-tests/ready";
+    /// A test of an option strategy of several legs is posted here, and read
+    /// and stopped as every other ([`crate::option_test`]).
+    pub const OPTION_TESTS: &str = "/api/v1/strategy-tests/options";
+    /// The same for the wheel.
+    pub const WHEEL_TESTS: &str = "/api/v1/strategy-tests/wheel";
     /// Saved strategies at work on the Practice account: one is posted here,
     /// and all are read here. None can reach a Live account.
     pub const STRATEGY_RUNS: &str = "/api/v1/strategy-runs";
@@ -618,6 +626,13 @@ pub mod route {
     #[must_use]
     pub fn strategy_run(id: u64) -> String {
         format!("{STRATEGY_RUNS}/{id}")
+    }
+
+    /// What a saved strategy has done on the Practice account so far
+    /// ([`crate::strategy_record`]).
+    #[must_use]
+    pub fn strategy_record(id: i64) -> String {
+        format!("{STRATEGY_RUNS}/record/{id}")
     }
 
     /// Stops one.
@@ -2981,9 +2996,11 @@ pub struct StrategySaved {
     pub version: i64,
 }
 
-/// A test of a strategy, as [`route::strategy_test`] gives it.
+/// A test of a strategy, as [`route::strategy_test`] gives it. `R` is what a
+/// test of its kind finds.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct StrategyTest {
+#[serde(bound(deserialize = "R: Deserialize<'de>"))]
+pub struct StrategyTest<R = TestResult> {
     /// Its number.
     pub id: u64,
     /// Where it is.
@@ -2996,7 +3013,7 @@ pub struct StrategyTest {
     pub of: Option<u64>,
     /// What it found, once done.
     #[serde(default)]
-    pub result: Option<Box<TestResult>>,
+    pub result: Option<Box<R>>,
     /// Why it failed: a stable code.
     #[serde(default)]
     pub error: Option<String>,
@@ -3225,7 +3242,7 @@ pub enum DownloadState {
 
 /// Why a test was not started: a stable code, and words where the code does
 /// not say it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct TestRefusal {
     /// The code.
     pub error: String,

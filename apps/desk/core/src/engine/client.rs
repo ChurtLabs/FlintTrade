@@ -8,7 +8,6 @@
 //! decides the state (not running, signed out, not allowed), never the
 //! engine's English message.
 
-use crate::past_prices::Past;
 use flinttrade_core::codes::Mode;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_strategy::StrategyFile;
@@ -41,10 +40,13 @@ use flinttrade_view::evaluation;
 use flinttrade_view::flow::{self, FlowRead};
 use flinttrade_view::group_stops::GroupStops;
 use flinttrade_view::live_orders::{Brackets, KeptExits, UnclearOrders};
+use flinttrade_view::option_test::OptionResult;
 use flinttrade_view::past::{ExpiredContracts, ExpiredDays};
 use flinttrade_view::position_exits::PositionExits;
 use flinttrade_view::price_alerts::{AlertChange, PriceAlertList};
+use flinttrade_view::ready::ReadyStrategies;
 use flinttrade_view::scanner::{ScanAsk, ScanList};
+use flinttrade_view::strategy_record::StrategyRecord;
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::Value;
@@ -59,6 +61,8 @@ use crate::group_stops::GroupChange;
 use crate::kept_stops::{self, CancelKept, KeptAccount, KeptCheck, Leave, LeaveAnswer};
 use crate::live_check::{Checked, LiveCheck, Word};
 use crate::loss_exit::{self, Told, Turn};
+use crate::option_test::OptionTest;
+use crate::past_prices::Past;
 use crate::practice_order::{self, Answer as OrderAnswer, Roll, Ticket};
 use crate::selling::{Selling, ToApprove, page_address};
 
@@ -2191,20 +2195,65 @@ impl Client {
         self.strategy_test_ask(session, Method::Post, route::STRATEGY_TESTS, body)
     }
 
+    /// Starts a test of an option strategy, or of the wheel, that `body`
+    /// describes ([`crate::option_test::Asked::body`]). It reaches no order.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start_strategy_test`].
+    pub fn start_option_test(
+        &self,
+        session: &Session,
+        kind: OptionTest,
+        body: &[u8],
+    ) -> Result<Tested<StrategyTest<OptionResult>>, LinkError> {
+        let path = match kind {
+            OptionTest::Legs => route::OPTION_TESTS,
+            OptionTest::Wheel => route::WHEEL_TESTS,
+        };
+        self.strategy_test_ask(session, Method::Post, path, body)
+    }
+
+    /// The ready strategies, each with what came of its test.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn ready_strategies(
+        &self,
+        session: &Session,
+    ) -> Result<Tested<ReadyStrategies>, LinkError> {
+        self.strategy_test_ask(session, Method::Get, route::READY_STRATEGIES, b"")
+    }
+
+    /// What saved strategy `id` has done on the Practice account so far.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn strategy_record(
+        &self,
+        session: &Session,
+        id: i64,
+    ) -> Result<Tested<StrategyRecord>, LinkError> {
+        self.strategy_test_ask(session, Method::Get, &route::strategy_record(id), b"")
+    }
+
     /// Test `id`, with its result once it is done.
     ///
     /// # Errors
     ///
     /// As every read's.
-    pub fn strategy_test(
+    pub fn strategy_test<R: DeserializeOwned>(
         &self,
         session: &Session,
         id: u64,
-    ) -> Result<Tested<StrategyTest>, LinkError> {
+    ) -> Result<Tested<StrategyTest<R>>, LinkError> {
         self.strategy_test_ask(session, Method::Get, &route::strategy_test(id), b"")
     }
 
-    /// Stops test `id`.
+    /// Stops test `id`, of either kind. What it says of the test is left
+    /// unread: the page that follows it hears of its end.
     ///
     /// # Errors
     ///
@@ -2213,7 +2262,7 @@ impl Client {
         &self,
         session: &Session,
         id: u64,
-    ) -> Result<Tested<StrategyTest>, LinkError> {
+    ) -> Result<Tested<StrategyTest<IgnoredAny>>, LinkError> {
         self.strategy_test_ask(session, Method::Delete, &route::strategy_test(id), b"{}")
     }
 

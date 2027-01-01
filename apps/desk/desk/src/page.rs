@@ -306,8 +306,54 @@ pub const fn state_tone(t: StateTone) -> Tone {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+    use serde_json::Value;
+
+    /// What `draw` puts on a window's page.
+    pub fn drawn(draw: impl FnOnce(&mut Builder)) -> Page {
+        let mut b = Builder::window();
+        draw(&mut b);
+        b.finish()
+    }
+
+    fn walk(value: &Value, see: &mut impl FnMut(&serde_json::Map<String, Value>)) {
+        match value {
+            Value::Array(list) => list.iter().for_each(|v| walk(v, see)),
+            Value::Object(map) => {
+                see(map);
+                map.values().for_each(|v| walk(v, see));
+            }
+            _ => {}
+        }
+    }
+
+    /// Everything a page says, from its top.
+    pub fn words(page: &Page) -> Vec<String> {
+        const SAID: [&str; 7] = [
+            "text", "label", "value", "note", "title", "detail", "heading",
+        ];
+        let mut found = Vec::new();
+        walk(&serde_json::to_value(page).expect("json"), &mut |map| {
+            found.extend(
+                SAID.iter()
+                    .filter_map(|key| map.get(*key)?.as_str())
+                    .map(str::to_owned),
+            );
+        });
+        found
+    }
+
+    /// The ids of its buttons, from its top.
+    pub fn buttons(page: &Page) -> Vec<String> {
+        let mut found = Vec::new();
+        walk(&serde_json::to_value(page).expect("json"), &mut |map| {
+            if map.contains_key("disabled") && map.contains_key("label") {
+                found.extend(map["id"].as_str().map(str::to_owned));
+            }
+        });
+        found
+    }
 
     #[::core::prelude::v1::test]
     fn a_built_page_keeps_its_blocks_in_order_with_their_ids() {
