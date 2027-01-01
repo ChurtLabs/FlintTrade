@@ -817,8 +817,23 @@ impl SettingsView {
             "scalper-hotkeys-switch",
             pair(Pref::ScalperHotkeys, hotkeys, (desk::ON, desk::OFF)),
         )
-        .quiet("scalper-hotkeys-detail", desk::SCALPER_HOTKEYS_DETAIL)
-        .table(
+        .quiet("scalper-hotkeys-detail", desk::SCALPER_HOTKEYS_DETAIL);
+        // Over the list, which is longer than the window.
+        section_heading(b, "change-keys", desk::SHORTCUTS);
+        b.quiet("change-keys-detail", desk::CHANGE_KEYS_DETAIL);
+        if let Some(note) = &self.keys_note {
+            b.quiet("keys-note", note);
+        }
+        b.controls(
+            "usual-keys",
+            vec![button(
+                press::USUAL_KEYS,
+                desk::USUAL_KEYS,
+                ButtonLook::Outline,
+                own.is_empty(),
+            )],
+        );
+        b.table(
             "shortcut-list",
             Table {
                 columns: vec![
@@ -852,19 +867,6 @@ impl SettingsView {
                     })
                     .collect(),
             },
-        )
-        .quiet("change-keys-detail", desk::CHANGE_KEYS_DETAIL);
-        if let Some(note) = &self.keys_note {
-            b.quiet("keys-note", note);
-        }
-        b.controls(
-            "usual-keys",
-            vec![button(
-                press::USUAL_KEYS,
-                desk::USUAL_KEYS,
-                ButtonLook::Outline,
-                own.is_empty(),
-            )],
         );
     }
 

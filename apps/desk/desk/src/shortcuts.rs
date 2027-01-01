@@ -477,7 +477,8 @@ pub fn display(keys: &str, mac: bool) -> String {
             "down" => "Down".to_owned(),
             "left" => "Left".to_owned(),
             "right" => "Right".to_owned(),
-            other if i > 0 || other.chars().count() == 1 => other.to_uppercase(),
+            // A letter, or F1 to F12.
+            other if i > 0 || other.len() <= 3 => other.to_uppercase(),
             other => other.to_owned(),
         })
         .collect::<Vec<_>>()
