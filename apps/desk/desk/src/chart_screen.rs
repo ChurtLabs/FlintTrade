@@ -100,8 +100,32 @@ struct Tools {
 struct WorkedFrom {
     studies: Vec<Study>,
     bar_seconds: i64,
-    /// Each series' candles, its first's opening and its newest's.
-    spans: [(usize, i64, i64); 3],
+    name: String,
+    spans: [Reach; 3],
+}
+
+/// What tells a series' closed candles from another's: how many there are,
+/// when the first and the newest opened, and the prices of the last closed.
+#[derive(Clone, PartialEq)]
+struct Reach {
+    count: usize,
+    first: i64,
+    newest: i64,
+    closed: Option<[f64; 4]>,
+}
+
+impl Reach {
+    fn of(series: &Series) -> Self {
+        let candles = &series.candles;
+        let opened = |c: Option<&Candle>| c.map_or(0, Candle::seconds);
+        let closed = candles.len().checked_sub(2).map(|k| &candles[k]);
+        Self {
+            count: candles.len(),
+            first: opened(candles.first()),
+            newest: opened(candles.last()),
+            closed: closed.map(|c| [c.open, c.high, c.low, c.close]),
+        }
+    }
 }
 
 /// What a chart's model signals' switch can do.
@@ -208,19 +232,12 @@ impl LiveChart {
     /// Works out what is drawn over the candles, when a candle closed or
     /// something was turned on or off.
     fn work_out(&mut self) {
-        let span = |s: &Series| {
-            let opened = |c: Option<&Candle>| c.map_or(0, Candle::seconds);
-            (
-                s.candles.len(),
-                opened(s.candles.first()),
-                opened(s.candles.last()),
-            )
-        };
         let studies = &self.state.setup().studies;
         let from = WorkedFrom {
             studies: studies.clone(),
             bar_seconds: self.series.bar_seconds,
-            spans: [&self.series, &self.minutes, &self.days].map(span),
+            name: self.name.clone(),
+            spans: [&self.series, &self.minutes, &self.days].map(Reach::of),
         };
         if self.worked_from.as_ref() != Some(&from) {
             let (series, days) = (&self.series, &self.days);
@@ -243,7 +260,7 @@ impl LiveChart {
         }
         // The newest candle may close a gap before it ends.
         if studies.contains(&Study::Gaps) {
-            self.tools.gaps = chart_tools::gaps(&self.series, &self.days);
+            self.tools.gaps = chart_tools::gaps(&self.series, &self.minutes, &self.days);
         }
     }
 
@@ -1344,7 +1361,10 @@ mod tests {
         let day =
             |n: u8| time::Date::from_calendar_date(2026, time::Month::December, n).expect("date");
         let candle = |n: u8, minute: u8, open: f64, close: f64| Candle {
-            time: IstDateTime::new(day(n), time::Time::from_hms(10, minute, 0).expect("time")),
+            time: IstDateTime::new(
+                day(n),
+                time::Time::from_hms(9, 15 + minute, 0).expect("time"),
+            ),
             open,
             high: open.max(close) + 0.5,
             low: open.min(close) - 0.5,
@@ -1400,6 +1420,24 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
+    fn another_instruments_levels_are_its_own() {
+        let mut chart = two_day_chart();
+        turn_on(&mut chart, Study::Pivots);
+        // The same minutes, at twice the price.
+        let mut candles = chart.minutes.candles.to_vec();
+        for c in &mut candles {
+            (c.open, c.high) = (c.open * 2.0, c.high * 2.0);
+            (c.low, c.close) = (c.low * 2.0, c.close * 2.0);
+        }
+        chart.minutes.candles = std::rc::Rc::new(candles);
+        chart.days = chart.minutes.days(&[]);
+        chart.series = chart.minutes.clone();
+        chart.work_out();
+        let shown = chart.screen(0, None).expect("a chart");
+        assert_eq!(said(&shown, "Pivots, classic"), "200.00");
+    }
+
+    #[::core::prelude::v1::test]
     fn a_gap_is_shaded_until_it_closes_and_put_in_words() {
         let mut chart = two_day_chart();
         turn_on(&mut chart, Study::Gaps);
@@ -1414,7 +1452,7 @@ mod tests {
                 up: true
             }]
         );
-        assert_eq!(said(&shown, "Opening gaps"), "up 1.00%, closed 10:01");
+        assert_eq!(said(&shown, "Opening gaps"), "up 1.00%, closed 09:16");
     }
 
     #[::core::prelude::v1::test]
@@ -1422,7 +1460,7 @@ mod tests {
         let mut chart = two_day_chart();
         turn_on(&mut chart, Study::Patterns);
         let shown = chart.screen(0, None).expect("a chart");
-        // The fall at 10:01 covers the rise before it.
+        // The fall at 09:16 covers the rise before it.
         let mark = shown.patterns.last().expect("a mark");
         assert_eq!((mark.at, mark.up, mark.anchor), (3.0, Some(false), 102.5));
         assert!(said(&shown, "Candle patterns").starts_with("Bearish engulfing, 15 Dec"));

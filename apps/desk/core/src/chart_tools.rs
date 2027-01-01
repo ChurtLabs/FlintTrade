@@ -123,10 +123,16 @@ impl Gap {
 /// The smallest gap shown, in per cent of the close before it.
 pub const LEAST_GAP: f64 = 0.2;
 
+/// Minutes past midnight by which a day's first candle has opened when
+/// nothing is missing before it: no exchange here opens after 09:15, and the
+/// first trade may come a minute later.
+const OPENED_BY: u16 = 9 * 60 + 16;
+
 /// The days of `series` that opened at least [`LEAST_GAP`] away from the
-/// close before them in `days`.
+/// close before them in `days`. A day whose `minutes` begin later than the
+/// opening is left out: its first price is not where it opened.
 #[must_use]
-pub fn gaps(series: &Series, days: &Series) -> Vec<Gap> {
+pub fn gaps(series: &Series, minutes: &Series, days: &Series) -> Vec<Gap> {
     let candles = series.candles.as_slice();
     let mut out = Vec::new();
     for (day, from, _) in runs(candles, |c| c.time.date()) {
@@ -134,6 +140,14 @@ pub fn gaps(series: &Series, days: &Series) -> Vec<Gap> {
         let Some(close) = before.checked_sub(1).map(|k| days.candles[k].close) else {
             continue;
         };
+        let first = minutes.candles.partition_point(|c| c.time.date() < day);
+        let late = |c: &Candle| {
+            let at = c.time.time();
+            c.time.date() == day && u16::from(at.hour()) * 60 + u16::from(at.minute()) > OPENED_BY
+        };
+        if minutes.candles.get(first).is_some_and(late) {
+            continue;
+        }
         let open = candles[from].open;
         let mut gap = Gap {
             from,
@@ -356,7 +370,7 @@ mod tests {
     #[test]
     fn a_gap_runs_until_a_candle_trades_back_to_the_close() {
         let minutes = two_days();
-        let found = gaps(&minutes, &minutes.days(&[]));
+        let found = gaps(&minutes, &minutes, &minutes.days(&[]));
         assert_eq!(found.len(), 1);
         let gap = found[0];
         assert_eq!((gap.from, gap.to), (2, 4));
@@ -366,12 +380,29 @@ mod tests {
         // Until then it runs on to the newest candle.
         let mut early = two_days();
         Rc::make_mut(&mut early.candles).truncate(4);
-        let gap = gaps(&early, &early.days(&[]))[0];
+        let gap = gaps(&early, &early, &early.days(&[]))[0];
         assert_eq!((gap.to, gap.filled), (3, None));
         // A smaller one is not shown.
         let mut close = two_days();
         Rc::make_mut(&mut close.candles)[2].open = 100.1;
-        assert!(gaps(&close, &close.days(&[])).is_empty());
+        assert!(gaps(&close, &close, &close.days(&[])).is_empty());
+    }
+
+    #[test]
+    fn a_day_whose_opening_is_missing_has_no_gap() {
+        // Prices began at 11:40: the move since yesterday is no gap.
+        let mut late = two_days();
+        for (k, c) in Rc::make_mut(&mut late.candles)[2..].iter_mut().enumerate() {
+            c.time = at(TUE, 145 + k as u16);
+        }
+        let days = late.days(&[]);
+        assert!(gaps(&late, &late, &days).is_empty());
+        assert!(gaps(&late.grouped(15), &late, &days).is_empty());
+        assert!(gaps(&days, &late, &days).is_empty());
+        // The exchange's own daily candle has the day's true opening.
+        let mut today = late.clone();
+        Rc::make_mut(&mut today.candles).truncate(2);
+        assert_eq!(gaps(&days, &today, &days).len(), 1);
     }
 
     #[test]
@@ -379,12 +410,12 @@ mod tests {
         let wed = date!(2026 - 12 - 16);
         let mut minutes = two_days();
         Rc::make_mut(&mut minutes.candles).push(candle(at(wed, 0), 105.0, 105.0, 104.0, 104.5));
-        let found = gaps(&minutes, &minutes.days(&[]));
+        let found = gaps(&minutes, &minutes, &minutes.days(&[]));
         assert_eq!(found.len(), 2);
         assert_eq!(closed_same_day(&minutes, &found), (1, 1));
         let today = two_days();
         assert_eq!(
-            closed_same_day(&today, &gaps(&today, &today.days(&[]))),
+            closed_same_day(&today, &gaps(&today, &today, &today.days(&[]))),
             (0, 0)
         );
     }
