@@ -609,8 +609,10 @@ impl Workspace {
         );
         Some(match kind {
             WidgetKind::Chart => {
-                let (sg, bk) = (d.signals.clone(), d.basket.clone());
-                panel_handle(cx.new(|cx| ChartPanel::new(m, a, ln, sv, st, sg, bk, None, link, cx)))
+                let (sg, bk, wa) = (d.signals.clone(), d.basket.clone(), d.watch.clone());
+                panel_handle(
+                    cx.new(|cx| ChartPanel::new(m, a, ln, sv, st, sg, bk, wa, None, link, cx)),
+                )
             }
             WidgetKind::Scalper => {
                 panel_handle(cx.new(|cx| ScalperPanel::new(m, a, ln, sv, st, None, link, cx)))

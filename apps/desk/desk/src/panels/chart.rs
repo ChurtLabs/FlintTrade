@@ -51,6 +51,7 @@ use crate::{
     screen_host::{self, Mount, ScreenPanel},
     signals::SignalDesk,
     stats::FrameStats,
+    watchlist::WatchStore,
 };
 
 /// The name the layout knows this panel by.
@@ -119,6 +120,7 @@ pub struct ChartPanel {
     stats: Entity<FrameStats>,
     signals: Entity<SignalDesk>,
     basket: Entity<BasketStore>,
+    watch: Entity<WatchStore>,
     live: LiveChart,
     link: LinkColour,
     /// The chart's own pick, kept for when it is not linked.
@@ -139,6 +141,7 @@ impl ChartPanel {
         stats: Entity<FrameStats>,
         signals: Entity<SignalDesk>,
         basket: Entity<BasketStore>,
+        watch: Entity<WatchStore>,
         saved: Option<&Value>,
         default_link: LinkColour,
         cx: &mut Context<'_, Self>,
@@ -182,6 +185,7 @@ impl ChartPanel {
             stats,
             signals,
             basket,
+            watch,
             live,
             link: super::saved_link(saved, default_link),
             own: saved_instrument(saved),
@@ -249,11 +253,17 @@ impl ChartPanel {
 
     /// What the chart can be compared with.
     fn comparable(&self, cx: &App) -> Vec<Instrument> {
-        comparable(
-            self.shown(cx),
-            self.live.compared(),
-            &self.links.read(cx).links.all(),
-        )
+        let watch = self.watch.read(cx);
+        let watched = watch.lists.list_or_first(None);
+        let near: Vec<Instrument> = self
+            .links
+            .read(cx)
+            .links
+            .all()
+            .into_iter()
+            .chain(watched.into_iter().flat_map(|l| l.items.iter().copied()))
+            .collect();
+        comparable(self.shown(cx), self.live.compared(), &near)
     }
 
     /// Tells the linked charts where the pointer is, or that it left.
@@ -291,7 +301,8 @@ pub fn saved_compared(saved: Option<&Value>) -> Option<Instrument> {
 }
 
 /// What a chart showing `shown` offers to compare with: what it is compared
-/// with now, what the link colours follow, and the indices' futures.
+/// with now, what the link colours follow, the first watchlist and the
+/// indices' futures.
 fn comparable(
     shown: Instrument,
     now: Option<Instrument>,
