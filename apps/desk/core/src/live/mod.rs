@@ -40,10 +40,13 @@ use crate::{
 };
 use source::{Account, Accounts, EngineFailure, EngineSide, Incoming, PriceStream};
 
-/// The broker whose prices the desk reads. Only Upstox for now.
-pub const ADAPTER: &str = "upstox";
-/// What the engine's broker accounts say about live prices: the primary
-/// Upstox account with a session first, then any Upstox account with one.
+/// The brokers Indian prices come from, in the order they are picked where
+/// the user's first account is at none of them. Delta Exchange's are of
+/// crypto alone, which is shown without an account.
+pub const PRICE_BROKERS: [&str; 3] = ["upstox", "zerodha", "tradesmart"];
+
+/// What the engine's broker accounts say about live prices: of the accounts
+/// with a session, the primary one, then by [`PRICE_BROKERS`].
 #[must_use]
 pub fn pick_account(accounts: &VaultAccounts, now: IstDateTime) -> Accounts {
     let now_unix = now.unix_millis().div_euclid(1000);
@@ -59,22 +62,25 @@ pub fn pick_account(accounts: &VaultAccounts, now: IstDateTime) -> Accounts {
             && a.needs_relogin != Some(true)
             && a.expires_at.as_ref().is_none_or(ends_later)
     };
-    let upstox: Vec<&VaultAccount> = accounts
+    let place = |a: &VaultAccount| PRICE_BROKERS.iter().position(|code| *code == a.adapter_id);
+    let priced: Vec<(usize, &VaultAccount)> = accounts
         .accounts
         .iter()
-        .filter(|a| a.adapter_id == ADAPTER)
+        .filter_map(|a| Some((place(a)?, a)))
         .collect();
-    let mut signed_in: Vec<&VaultAccount> = upstox.iter().copied().filter(|a| live(a)).collect();
-    signed_in.sort_by_key(|a| !a.is_primary);
-    if let Some(account) = signed_in.first() {
-        return Accounts::Upstox(Account {
+    let first = priced
+        .iter()
+        .filter(|(_, a)| live(a))
+        .min_by_key(|(place, a)| (!a.is_primary, *place));
+    if let Some((_, account)) = first {
+        return Accounts::Ready(Account {
             adapter: account.adapter_id.clone(),
             account: account.account_id.clone(),
             session: account.expires_at.as_ref().map(ToString::to_string),
         });
     }
-    if !upstox.is_empty() {
-        return Accounts::UpstoxSignedOut;
+    if !priced.is_empty() {
+        return Accounts::SignedOut;
     }
     if accounts.accounts.iter().any(live) {
         Accounts::OtherBrokerOnly

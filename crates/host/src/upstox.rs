@@ -12,7 +12,7 @@ use serde_json::Value;
 use time::Date;
 
 use crate::link::AccessToken;
-use crate::prices::PriceService;
+use crate::prices::{PriceService, upstox};
 
 /// How long one ask may take.
 const CALL_LIMIT: Duration = Duration::from_secs(15);
@@ -56,11 +56,7 @@ impl Upstox {
 
     /// The token of an account that is signed in.
     pub(crate) fn token(&self) -> Result<AccessToken, Fault> {
-        self.prices
-            .hubs()
-            .into_iter()
-            .find_map(|(_, hub)| hub.usable_token())
-            .ok_or(Fault::SignIn)
+        self.prices.token_at(upstox::ADAPTER).ok_or(Fault::SignIn)
     }
 
     /// The answer to `path`, of at most `limit` bytes.

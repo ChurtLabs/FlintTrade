@@ -88,8 +88,8 @@ One window holds, inside a dock layout:
   previous close, and news of the shares held and watched.
   See [Tracking widgets](#tracking-widgets).
 
-In Practice with an Upstox account connected, every widget that needs prices
-shows the live ones the engine streams from Upstox's feed; see
+In Practice with a broker account connected, every widget that needs prices
+shows the live ones the engine streams from that broker's feed; see
 [Live prices](#live-prices). Without them each shows a plain empty state: "No
 market data. Connect a broker." Nothing on the desk makes up a price.
 
@@ -177,7 +177,7 @@ always the shared `signal_model`'s.
   Practice can be chosen once the engine confirms a Practice session and a
   connected broker; see [Practice](#practice). Live is shown locked and
   nothing on the desk unlocks it. There is no example or made-up mode.
-- **No made-up market.** The only prices are Upstox's, in Practice, and
+- **No made-up market.** The only prices are your broker's, in Practice, and
   only the chart, the Scalper, the order ticket, the watchlists, the
   heatmap, the option chain, open interest and the depth widget read them;
   the other price widgets say they have no market data. The tick
@@ -983,7 +983,7 @@ live prices. Nothing reaches a broker.
   order, and trips at a ₹25,000 day loss. Before the account has been read
   there is no Practice MTM, so the breaker does not trip on nothing. Hotkeys
   stay off by default.
-- **Prices.** With an Upstox account connected, the chart, the Scalper, the
+- **Prices.** With a broker account connected, the chart, the Scalper, the
   order ticket, the watchlists, the heatmap, the option chain, open interest
   and the depth widget show live prices, and the basket prices and places
   its legs at them (see
@@ -994,7 +994,7 @@ live prices. Nothing reaches a broker.
 ### Running a Practice day
 
 1. Start the engine in Practice: run it as usual, with its Practice sandbox
-   and tick capture on, and connect an Upstox account in the React Brokers
+   and tick capture on, and connect a broker account in the React Brokers
    page.
 2. On the desk, open Settings > System and sign in to the engine with the
    account password (and the authenticator code when one is set up).
@@ -1009,15 +1009,15 @@ live prices. Nothing reaches a broker.
 
 ## Live prices
 
-In Practice, with an Upstox account connected in Brokers, the chart, the
+In Practice, with a broker account connected in Brokers, the chart, the
 Scalper, the order ticket, the watchlists, the heatmap, the option chain,
 open interest and the depth widget show live prices. The
-engine runs Upstox's market feed itself and streams FlintTrade's own price
+engine runs the broker's market feed itself and streams FlintTrade's own price
 model to the desk; the desk never opens
-a connection to Upstox, never holds the Upstox access token, and reads the
-same model whichever broker the engine's feed comes from. Only Upstox is
-read for now; with another broker connected and no Upstox account a notice
-says "Live prices come from Upstox for now. Connect Upstox in Brokers."
+a connection to a broker, never holds its access token, and reads the same
+model whichever broker the engine's feed comes from. Any broker in
+`PRICE_BROKERS` (`core/src/live/mod.rs`) will do. With only Delta Exchange
+connected, which has no Indian prices, a notice says so.
 
 - **How often it is drawn.** Prices that arrive together are drawn together, at
   most once a frame. None is skipped: each one still reaches the candles.
@@ -1038,8 +1038,9 @@ says "Live prices come from Upstox for now. Connect Upstox in Brokers."
   "No live price for this symbol". When the next day's instruments name a
   new future or a new expiry, the old contract's prices and candles are
   dropped, even where the desk's name for it stays the same.
-- **How.** The desk finds the Upstox account with a session in the engine's
-  broker accounts (`GET /api/v1/native/accounts`, the primary one first)
+- **How.** The desk finds an account with a session in the engine's broker
+  accounts (`GET /api/v1/native/accounts`): the primary one, or else the
+  first by the order of `PRICE_BROKERS`. It opens the stream there
   and reads NIFTY's instruments once a day by FlintTrade's ids
   (`GET /api/v1/prices/instruments?account=upstox%2F<account>&underlying=NIFTY`:
   `NSE_INDEX:Nifty 50`, the future as `NFO:<token>`, each strike's call and
@@ -1088,19 +1089,19 @@ says "Live prices come from Upstox for now. Connect Upstox in Brokers."
   instruments read only at `last` have none.
 - **The top bar.** "Prices live" while prices arrive, "Prices stale" after
   30 seconds without one in the session (or while the engine reconnects to
-  Upstox), "Last prices" once the market has closed, and "No prices" when
+  the broker), "Last prices" once the market has closed, and "No prices" when
   nothing runs.
 - **What the engine says.** The stream's status events decide what the
-  desk does. `sign_in_needed` (Upstox refused the account's sign-in, as it
-  does once its session ends early every morning) closes the stream and a
-  notice says "Your Upstox sign-in has ended. Sign in to Upstox again in
-  Brokers to get live prices." The desk then only reads the broker
+  desk does. `sign_in_needed` (the broker refused the account's sign-in, as most
+  do once its session ends early every morning) closes the stream and a
+  notice says "Your broker sign-in has ended. Sign in again in Brokers to
+  get live prices." The desk then only reads the broker
   accounts once a minute, opening nothing, and opens the stream again on
   its own once the account has a new session (its end time changes); an
-  Upstox account the engine reports signed out, or whose session's end has
+  account the engine reports signed out, or whose session's end has
   passed, does the same. In case a new sign-in leaves the account's details
   as they were, it also opens the stream again quietly every ten minutes:
-  the engine answers `sign_in_needed` at once while Upstox's token is still
+  the engine answers `sign_in_needed` at once while the broker's token is still
   the refused one, and the notice is not repeated. The token stays in the
   engine. `market_closed` keeps the last prices,
   closes the stream and waits for the next open the engine gave (looking
@@ -1112,7 +1113,7 @@ says "Live prices come from Upstox for now. Connect Upstox in Brokers."
   The wait goes back to one second only after a stream has stayed open for
   30 seconds, so a stream that connects and drops at once keeps doubling
   it.
-  While the engine is reconnecting to Upstox the stream stays open and the
+  While the engine is reconnecting to the broker the stream stays open and the
   top bar says the prices are stale.
 - **Stopping.** Leaving Practice, signing out of the engine or locking the
   desk closes the stream and clears the live prices.
@@ -1142,8 +1143,9 @@ gate read the live prices for Practice orders (see [Practice](#practice)).
   many as the widget's strikes-each-side setting. Each side shows the last price and its change
   on the day, the best bid and ask, volume in units, open interest in lots
   of the contract (Upstox counts it in units; the lot is the one the engine
-  gives), and the IV and Greeks as Upstox sends them, per unit (theta per
-  day, vega per IV point; Upstox's IV is in percent). Prices stay exact
+  gives), and the IV and Greeks as the broker sends them, per unit (theta per
+  day, vega per IV point). Where it sends none the engine works them out from
+  the last prices. Prices stay exact
   `Decimal` as sent; IV and the Greeks are floats, as the price model has
   them. The synthetic future is the core's put-call parity on the live last
   prices (read with no rate: the desk has no rate source for live prices
@@ -1168,7 +1170,7 @@ gate read the live prices for Practice orders (see [Practice](#practice)).
   the bar under the book splits the five levels shown. The day's open, high
   and low come from the live one-minute candles, the previous close and the
   change from the quote. A depth widget that closes stops asking.
-- **Empty and closed.** With no prices (not in Practice, no Upstox account,
+- **Empty and closed.** With no prices (not in Practice, no broker account,
   the contracts not read yet) both keep their "No market data. Connect a
   broker." empty state. Once the market closes they keep the last values,
   as the chart does. Leaving Practice clears them.
@@ -1387,7 +1389,7 @@ the strategy builder per position (lots × lot size), each labelled.
   **IV smile** and **Greeks heatmap**. On the test market, four expiries,
   each priced by Black-76 on its own synthetic future from put-call parity,
   with IVs from the core's solver; on the live prices, every listed
-  expiry with Upstox's own IV and Greeks. A strike with no IV says **No IV**,
+  expiry with the engine's IV and Greeks. A strike with no IV says **No IV**,
   never a made-up figure. Clicking a NIFTY price adds a
   leg to the basket. The whole widget (its controls, its figures and its
   views) is an NSH screen (`flinttrade-screens`' `tracking::chain`),
@@ -1446,7 +1448,7 @@ its link colour and its own settings in the saved layout.
 - **Watchlists.** Tabs of watchlists (up to ten, each up to 50 symbols) and
   scan views (a saved scan's matches, evaluated with `flinttrade_core::scan`
   on the closed one-minute candles), saved in `desk-watchlists.json`. In
-  Practice with Upstox connected each row shows its live last price and its
+  Practice with a broker connected each row shows its live last price and its
   change from the previous close; a symbol with no live price (a share the
   engine does not know, or a strike Upstox does not list for the nearest
   expiry) shows dashes. Any share on NSE or BSE can join a list: **Find a
@@ -1609,7 +1611,7 @@ its link colour and its own settings in the saved layout.
 - **Heatmap.** One tile per symbol, coloured by the change from the previous
   close in seven steps of the theme's colours, of NIFTY's future
   and every share on the watchlists, or of one watchlist (a scan view's matches included). In Practice with
-  Upstox connected the tiles show the live prices the watchlists and link
+  a broker connected the tiles show the live prices the watchlists and link
   colours already read (it asks for no instrument of its own); a symbol
   with no live price shows dashes on the flat step. With no prices at all
   it shows the empty state.

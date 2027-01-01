@@ -1879,6 +1879,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "keyring-core",
+ "kiteconnect",
  "rayon",
  "regex",
  "reqwest",

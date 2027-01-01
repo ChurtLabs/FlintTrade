@@ -14,7 +14,7 @@ use flinttrade_host::link::{FlaskLink, LinkSecret};
 use flinttrade_host::nse_lists::NseLists;
 use flinttrade_host::price_alerts::PriceAlerts;
 use flinttrade_host::prices::hub::SystemClock;
-use flinttrade_host::prices::source::UpstoxConnector;
+use flinttrade_host::prices::upstox::{UpstoxConnector, UpstoxFeed};
 use flinttrade_host::prices::{PriceService, ServiceConfig};
 use flinttrade_host::signin::SignInRoutes;
 use flinttrade_host::{Host, bind_loopback};
@@ -43,7 +43,7 @@ async fn desk(sign_in: bool) -> Desk {
             flask,
             LinkSecret::generate().expect("secret"),
         )),
-        Arc::new(UpstoxConnector::default()),
+        UpstoxFeed::only(Arc::new(UpstoxConnector::default())),
         Arc::new(SystemClock),
         ServiceConfig::default(),
     );

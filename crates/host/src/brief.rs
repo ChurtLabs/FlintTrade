@@ -35,6 +35,7 @@ use serde_json::{Value, json};
 use time::macros::time;
 use time::{Date, Duration, Time, Weekday};
 
+use crate::economic_days;
 use crate::engine;
 use crate::listed::{ListedBook, refuse, success};
 use crate::nse_days::{DailyRoutes, changes_shares};
@@ -265,9 +266,12 @@ impl Shared {
             return refuse(StatusCode::SERVICE_UNAVAILABLE, "brief_unavailable");
         };
 
-        // Nobody gives FlintTrade the days of rate decisions and the like.
-        let mut missing = vec!["economic_calendar"];
-        let mut events = self.expiries(now.date(), &listed, &shares);
+        let mut missing = Vec::new();
+        if !economic_days::is_known(now.date()) {
+            missing.push("economic_calendar");
+        }
+        let mut events = economic_days::on(now.date());
+        events.extend(self.expiries(now.date(), &listed, &shares));
         match self.company_events(now, &shares).await {
             Some((found, is_whole)) => {
                 events.extend(found);

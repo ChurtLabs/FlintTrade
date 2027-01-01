@@ -142,6 +142,7 @@ impl Running {
         let account = AccountRef::parse("upstox/main").expect("account");
         let credential = FeedCredential {
             token: AccessToken::new(TOKEN),
+            user: String::new(),
             expires_at: 4_102_444_800,
         };
         *self.rig.link.kept.lock().expect("kept") = Some(vec![(account, credential)]);
