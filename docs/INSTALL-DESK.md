@@ -1,7 +1,7 @@
 # Install, update and roll back the desk
 
 The native desk (`apps/desk`) ships as five **unsigned** installers, one
-release at a time, with a `SHA256SUMS.txt` over all five:
+release at a time, with a `SHA256SUMS.txt` over all of them:
 
 | System | File |
 |---|---|
@@ -39,7 +39,10 @@ built. It never runs on pull requests, merge queues or pushes. Before it
 uploads an installer, it installs it on the system it is for and checks that
 its engine starts, answers and ends (`scripts/try-desk-installer.py`). Each run
 uploads one artifact, `flinttrade-desk-installers-<version>`, that holds the
-five installers and `SHA256SUMS.txt`.
+five installers, `SHA256SUMS.txt`, and
+`FlintTrade-Desk-<version>-packages.cdx.json`: every outside Rust package in
+them with its version, licence and checksum, in the CycloneDX format
+(`scripts/generate-sbom.py`).
 
 ## Unsigned: what to expect
 
