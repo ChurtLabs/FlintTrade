@@ -26,6 +26,8 @@ The order ladder shows what is bid and offered at each price. Order flow estimat
 
 In Practice, **Manage** beside a position closes some of its lots or all of them. It can also have FlintTrade close the position by itself at a stop-loss, at a target or at a time you choose. The Scalper can keep one stop-loss distance and add it to each new order. FlintTrade watches the prices only while it is running, and a price can jump past your stop, so the loss can be larger than you set.
 
+The same window moves a future or option to a later expiry, at the market and as one order. Either both sides are done or neither is, so you are never left with half of it. This works in Practice only.
+
 You can also set a price alert on an instrument. FlintTrade tells you once when the price gets there. Alerts work while FlintTrade is running, in the tray too, and stop when you quit it. They place no orders.
 
 ## Crypto

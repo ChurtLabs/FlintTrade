@@ -134,6 +134,15 @@ is by default on Linux and macOS:
   overtrading guard counts them as one entry. A pair that closes goes on as any
   exit does. No broker takes two orders as one, so in Live it is refused
   (`pair_practice_only`).
+- **Rolling to a later expiry is one order, in Practice only.** `orders/roll`
+  (`engine::roll`) closes some or all of a carried-forward future or option and
+  opens as many units of a later expiry of the same contract, on the same side,
+  or does neither. The closing side is a proven exit. The opening side passes
+  every check of an entry, with the limits and the margin read as the closing
+  one leaves the account, and counts as one entry for the overtrading guard.
+  Where it is refused nothing moves, and closing the position on its own is not
+  held up. Exits set on the old contract end with it. No broker takes two orders
+  as one, so in Live it is refused (`roll_practice_only`).
 - **An order sent in parts counts once in Practice.** The first part says how
   large the whole order is and the later ones name it (`engine::parts`), so the
   overtrading guard's wait and daily count see one entry. Its pause after losing

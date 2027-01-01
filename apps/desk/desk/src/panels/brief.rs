@@ -959,7 +959,7 @@ mod tests {
         lists.lists[0].items = vec![
             Instrument::NIFTY_FUT,
             Instrument::Share(itc),
-            Instrument::Future { underlying: on },
+            Instrument::future(on),
             Instrument::Share(Share::new(Listed::Bse, "TCS").expect("share")),
         ];
         let first = picked(&lists, None);

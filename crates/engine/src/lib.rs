@@ -29,6 +29,8 @@
 //!   (row 28). In Practice the engine holds them itself.
 //! - [`position_exits`]: the stop, target and time at which one Practice
 //!   position, or a part of it, closes by itself.
+//! - `roll`: a Practice future or option closed and opened again at a later
+//!   expiry, both orders or neither.
 //! - [`group_stops`]: one stop for a group of Practice positions.
 //! - [`kept`]: a stop, a target or both, left at the broker for days, for a
 //!   position that is open; what is kept, and cancelling one.
@@ -98,6 +100,7 @@ pub mod pin;
 pub mod position_exits;
 pub mod practice;
 pub mod risk_notice;
+mod roll;
 pub mod session;
 pub mod settlement;
 pub mod signin;
@@ -528,7 +531,7 @@ impl Engine {
         match rest {
             "place" | "pair" | "modify" | "cancel" | "cancel-all" | "unclear" | "settle"
             | "bracket" | "brackets" | "kept-exit" | "kept-exits" | "kept-exit-cancel"
-            | "loss-exit" | "smart-route" | "options-strategy" => true,
+            | "loss-exit" | "roll" | "roll-expiries" | "smart-route" | "options-strategy" => true,
             _ => rest.split_once('/').is_some_and(|(broker, action)| {
                 !broker.is_empty()
                     && broker

@@ -49,6 +49,13 @@ pub trait ContractListings: Send + Sync {
         None
     }
 
+    /// The contracts like `symbol` on `exchange` that expire after it, with
+    /// their expiries, the soonest first; empty when not known.
+    fn later(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Vec<(Date, String)> {
+        let _ = (exchange, symbol, at);
+        Vec::new()
+    }
+
     /// The step in rupees that prices of the contract or share `symbol` on
     /// `exchange` move in at `at`; `None` when not known.
     fn price_step(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<Decimal> {
@@ -87,6 +94,10 @@ impl<T: ContractListings + ?Sized> ContractListings for Arc<T> {
 
     fn key(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<String> {
         (**self).key(exchange, symbol, at)
+    }
+
+    fn later(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Vec<(Date, String)> {
+        (**self).later(exchange, symbol, at)
     }
 
     fn price_step(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<Decimal> {
@@ -392,6 +403,13 @@ impl ContractListings for LoadedListings {
 
     fn key(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<String> {
         Self::key(self, exchange, symbol, at)
+    }
+
+    fn later(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Vec<(Date, String)> {
+        let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
+        current(&held, exchange, at)
+            .map(|listing| listing.later(exchange, symbol))
+            .unwrap_or_default()
     }
 
     fn price_step(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<Decimal> {

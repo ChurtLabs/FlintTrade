@@ -104,6 +104,8 @@ pub struct World {
     pub while_asked: Option<Box<dyn FnOnce() + Send>>,
     /// The broker's contract file, by `EXCHANGE:SYMBOL`.
     pub terms: BTreeMap<String, ContractTerms>,
+    /// The same contract's later expiries, by `EXCHANGE:SYMBOL`.
+    pub later: BTreeMap<String, Vec<(Date, String)>>,
     /// The step prices move in, by `EXCHANGE:SYMBOL`.
     /// Whether the broker holds a stop and target with their entry.
     pub takes_whole: bool,
@@ -464,6 +466,11 @@ impl ContractListings for Shared {
         self.with(|w| w.keys.get(&format!("{exchange}:{symbol}")).cloned())
     }
 
+    fn later(&self, exchange: &str, symbol: &str, _at: IstDateTime) -> Vec<(Date, String)> {
+        let later = self.with(|w| w.later.get(&format!("{exchange}:{symbol}")).cloned());
+        later.unwrap_or_default()
+    }
+
     fn price_step(&self, exchange: &str, symbol: &str, _at: IstDateTime) -> Option<Decimal> {
         self.with(|w| w.price_steps.get(&format!("{exchange}:{symbol}")).copied())
     }
@@ -720,6 +727,7 @@ fn build(
         banned: Vec::new(),
         no_intraday: Vec::new(),
         fills: Vec::new(),
+        later: BTreeMap::new(),
         terms: BTreeMap::from([(
             format!("NFO:{NIFTY_CALL}"),
             ContractTerms {

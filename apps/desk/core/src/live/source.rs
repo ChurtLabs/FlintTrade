@@ -625,6 +625,8 @@ impl<E: EngineSide> Feed<E> {
             .all
             .iter()
             .filter_map(|&instrument| {
+                // The first answer named every future already.
+                instrument.as_option()?;
                 let day = book.named(instrument).expiry()?;
                 let on = instrument.written_on()?;
                 let listed = book.chain(on)?.expiries().contains(&day);
