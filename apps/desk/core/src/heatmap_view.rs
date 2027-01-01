@@ -2,8 +2,11 @@
 //! coloured by the change from the close before in the theme's up and down
 //! colours, stronger as the move grows.
 
+use std::collections::BTreeMap;
+
 use flinttrade_core::Decimal;
 use flinttrade_view::{
+    company::{Companies, Placed},
     theme::{Palette, Rgba, rgb},
     words::desk,
 };
@@ -12,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::feed::Feed;
 use crate::instrument::Instrument;
 use crate::quotes::{self, Quote};
+use crate::share::{Listed, Share};
 use crate::watchlist::Watchlists;
 
 /// How far a symbol has moved, in seven steps from a big fall to a big
@@ -190,11 +194,148 @@ pub enum Source {
     /// default.
     #[default]
     Market,
+    /// The [`LARGEST`] largest companies on NSE.
+    Largest,
     /// A watchlist, by its id (a scan view shows its matches).
     Watchlist {
         /// The watchlist's id.
         id: u32,
     },
+}
+
+/// How many companies [`Source::Largest`] shows.
+pub const LARGEST: usize = 100;
+
+/// How the tiles are laid out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Arrange {
+    /// Each tile as large as its company, not all the same.
+    pub by_size: bool,
+    /// The tiles of a sector together.
+    pub by_sector: bool,
+}
+
+impl Arrange {
+    /// Whether the companies' sizes and sectors are needed for it.
+    #[must_use]
+    pub const fn needs_companies(self) -> bool {
+        self.by_size || self.by_sector
+    }
+}
+
+/// What NSE's lists say of each company.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Known {
+    /// The day the sizes are of, `2026-12-28`.
+    pub as_of: Option<String>,
+    by_code: BTreeMap<String, Placed>,
+    largest: Vec<Instrument>,
+}
+
+impl Known {
+    /// What was `read`, ready to be looked up.
+    #[must_use]
+    pub fn of(read: Companies) -> Self {
+        let mut sized: Vec<(Decimal, &str)> = read
+            .companies
+            .iter()
+            .filter_map(|company| Some((company.size?, company.symbol.as_str())))
+            .collect();
+        sized.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+        let largest = sized
+            .into_iter()
+            .filter_map(|(_, code)| Share::new(Listed::Nse, code).map(Instrument::Share))
+            .take(LARGEST)
+            .collect();
+        Self {
+            as_of: read.as_of,
+            largest,
+            by_code: read
+                .companies
+                .into_iter()
+                .map(|company| (company.symbol.clone(), company))
+                .collect(),
+        }
+    }
+
+    /// The largest companies, the largest first.
+    #[must_use]
+    pub fn largest(&self) -> &[Instrument] {
+        &self.largest
+    }
+
+    /// What is known of `instrument`, when it is a share. NSE's lists hold
+    /// for the same company's shares on BSE where the code is the same.
+    fn company(&self, instrument: Instrument) -> Option<&Placed> {
+        self.by_code.get(instrument.as_share()?.symbol.as_str())
+    }
+}
+
+/// Where the tiles go: each one's group and size, and the groups' names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Places {
+    /// The groups, the largest first; none when the tiles are not in any.
+    pub groups: Vec<String>,
+    /// For each tile in the order to draw them: which of the instruments it
+    /// is, its group, and its size in crores of rupees, 1 or more (1 for all
+    /// when they are the same size, 0 for one whose size is not known).
+    pub tiles: Vec<(usize, usize, u32)>,
+}
+
+/// Where `instruments` go on a map laid out as `arrange` says. One NSE's
+/// lists do not have goes into a group of its own that says so; neither its
+/// sector nor its size is guessed.
+#[must_use]
+pub fn places(instruments: &[Instrument], arrange: Arrange, known: &Known) -> Places {
+    let crore = Decimal::from(10_000_000);
+    let crores = |size: Decimal| {
+        let whole = (size / crore).ceil();
+        u32::try_from(whole).unwrap_or(u32::MAX).max(1)
+    };
+    let mut groups: BTreeMap<Option<String>, Vec<(usize, u32)>> = BTreeMap::new();
+    for (index, &instrument) in instruments.iter().enumerate() {
+        let company = known.company(instrument);
+        let size = if arrange.by_size {
+            company.and_then(|c| c.size).map_or(0, crores)
+        } else {
+            1
+        };
+        let sector = if arrange.by_sector {
+            company.and_then(|c| c.sector.clone())
+        } else {
+            Some(String::new())
+        };
+        let group = sector.filter(|_| size > 0);
+        groups.entry(group).or_default().push((index, size));
+    }
+    let mut groups: Vec<_> = groups.into_iter().collect();
+    for (_, tiles) in &mut groups {
+        tiles.sort_by_key(|&(index, size)| (std::cmp::Reverse(size), index));
+    }
+    // Those not in the lists come last, whatever they are worth.
+    groups.sort_by_cached_key(|(name, tiles)| {
+        let worth: u64 = tiles.iter().map(|&(_, size)| u64::from(size)).sum();
+        (name.is_none(), std::cmp::Reverse(worth), name.clone())
+    });
+    let named = arrange.by_sector || groups.iter().any(|(name, _)| name.is_none());
+    Places {
+        groups: groups
+            .iter()
+            .filter(|_| named)
+            .map(|(name, _)| {
+                name.clone()
+                    .unwrap_or_else(|| desk::TILES_NOT_PLACED.to_owned())
+            })
+            .collect(),
+        tiles: groups
+            .iter()
+            .enumerate()
+            .flat_map(|(group, (_, tiles))| {
+                tiles.iter().map(move |&(index, size)| (index, group, size))
+            })
+            .collect(),
+    }
 }
 
 /// One tile.
@@ -261,6 +402,15 @@ pub fn saved_source(saved: Option<&serde_json::Value>) -> Source {
         .unwrap_or_default()
 }
 
+/// How a widget saved its tiles' layout, or all equal and together.
+#[must_use]
+pub fn saved_arrange(saved: Option<&serde_json::Value>) -> Arrange {
+    saved
+        .and_then(|v| v.get("arrange"))
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default()
+}
+
 /// Every symbol, as the heatmap lists them: the future and each share on
 /// any of the watchlists, once.
 #[must_use]
@@ -318,6 +468,102 @@ mod tests {
         assert_eq!(tiles[1].ltp, desk::NO_VALUE);
         assert_eq!(tiles[1].change_pct, desk::NO_VALUE);
         assert_eq!(tiles[1].bucket, Bucket::Flat);
+    }
+
+    fn known() -> Known {
+        let company = |symbol: &str, sector: Option<&str>, crores: Option<i64>| Placed {
+            symbol: symbol.to_owned(),
+            sector: sector.map(str::to_owned),
+            size: crores.map(|c| Decimal::from(c * 10_000_000)),
+        };
+        Known::of(Companies {
+            as_of: Some("2026-12-28".to_owned()),
+            companies: vec![
+                company("ITC", Some("Consumer"), Some(500)),
+                company("INFY", Some("Technology"), Some(700)),
+                company("TCS", Some("Technology"), Some(1_200)),
+                company("NEW", Some("Power"), None),
+                company("TINY", None, Some(90)),
+            ],
+        })
+    }
+
+    fn share(code: &str) -> Instrument {
+        Instrument::Share(Share::new(Listed::Nse, code).expect("a share"))
+    }
+
+    #[test]
+    fn the_largest_companies_come_largest_first() {
+        let largest = ["TCS", "INFY", "ITC", "TINY"].map(share);
+        assert_eq!(known().largest(), largest);
+    }
+
+    #[test]
+    fn tiles_go_by_sector_and_size_and_nothing_is_guessed() {
+        let shown = ["ITC", "INFY", "NEW", "TINY", "TCS"].map(share);
+        let mut shown = shown.to_vec();
+        shown.push(Instrument::NIFTY_FUT);
+        let at = |by_size, by_sector| {
+            let arrange = Arrange { by_size, by_sector };
+            places(&shown, arrange, &known())
+        };
+        let plain = at(false, false);
+        assert!(plain.groups.is_empty());
+        let order: Vec<_> = (0..6).map(|i| (i, 0, 1)).collect();
+        assert_eq!(plain.tiles, order);
+
+        let others = desk::TILES_NOT_PLACED;
+        let sized = at(true, false);
+        assert_eq!(sized.groups, ["", others]);
+        assert_eq!(
+            sized.tiles,
+            [
+                (4, 0, 1_200),
+                (1, 0, 700),
+                (0, 0, 500),
+                (3, 0, 90),
+                (2, 1, 0),
+                (5, 1, 0)
+            ]
+        );
+
+        let sectors = at(false, true);
+        assert_eq!(sectors.groups, ["Technology", "Consumer", "Power", others]);
+        assert_eq!(sectors.tiles[0], (1, 0, 1));
+
+        // Known by its size alone, or its sector alone: with the others.
+        let both = at(true, true);
+        assert_eq!(both.groups, ["Technology", "Consumer", others]);
+        assert_eq!(
+            both.tiles,
+            [
+                (4, 0, 1_200),
+                (1, 0, 700),
+                (0, 1, 500),
+                (3, 2, 90),
+                (2, 2, 0),
+                (5, 2, 0)
+            ]
+        );
+    }
+
+    #[test]
+    fn the_layout_saves_and_old_state_loads() {
+        use serde_json::json;
+        assert_eq!(saved_arrange(None), Arrange::default());
+        assert_eq!(
+            saved_arrange(Some(&json!({"link": "blue"}))),
+            Arrange::default()
+        );
+        let arrange = Arrange {
+            by_size: true,
+            by_sector: false,
+        };
+        let saved = json!({ "arrange": arrange });
+        assert_eq!(saved_arrange(Some(&saved)), arrange);
+        assert!(arrange.needs_companies() && !Arrange::default().needs_companies());
+        let largest = serde_json::to_value(Source::Largest).expect("json");
+        assert_eq!(largest, json!({"kind": "largest"}));
     }
 
     #[test]

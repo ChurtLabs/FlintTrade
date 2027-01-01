@@ -250,6 +250,40 @@ async fn a_damaged_file_is_said_and_not_passed_over() {
 }
 
 #[tokio::test]
+async fn a_crypto_order_pays_delta_exchanges_fee() {
+    let computer = Computer::new().await;
+    let perpetual = json!({"symbol": "BTCUSD", "exchange": "CRYPTO", "product": "NRML",
+        "side": "BUY", "quantity": 10, "price": "7650"});
+    let mut option = perpetual.clone();
+    option["symbol"] = json!("C-BTC-90000-310127");
+    option["price"] = json!("459");
+    for account in ["practice", "deltaexchange:main"] {
+        let told = computer.estimate(account, json!([perpetual])).await;
+        let leg = &told["legs"][0];
+        assert_eq!(charge(leg, "exchange"), Some("38.25"), "{told}");
+        assert_eq!(charge(leg, "gst"), Some("6.89"));
+        assert_eq!(told["total"], "45.14");
+        assert!(leg["estimate"]["break_even"].as_str() > Some("7650"));
+        // An option's fee is not known without its coins' worth.
+        let told = computer.estimate(account, json!([perpetual, option])).await;
+        assert_eq!(told["legs"][1]["estimate"], Value::Null);
+        assert_eq!(told["total"], Value::Null, "{told}");
+        let mut whole = option.clone();
+        whole["coins_worth"] = json!("7650");
+        let told = computer.estimate(account, json!([whole])).await;
+        assert_eq!(told["total"], "27.08", "{told}");
+    }
+    // A share broker sells none of it.
+    let told = computer.estimate("upstox:main", json!([perpetual])).await;
+    assert_eq!(told["total"], Value::Null, "{told}");
+    let bad = json!({"account": "practice", "legs": [
+        {"symbol": "C-BTC-90000-310127", "exchange": "CRYPTO", "product": "NRML",
+            "side": "BUY", "quantity": 1, "price": "459", "coins_worth": "-1"}]});
+    let (status, _) = computer.ask("POST", "/v1/charges/estimate", &bad).await;
+    assert_eq!(status, 400);
+}
+
+#[tokio::test]
 async fn an_order_that_is_no_order_is_refused() {
     let computer = Computer::new().await;
     for (key, value) in [

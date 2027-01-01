@@ -199,18 +199,19 @@ fn risky_lines_are_never_guessed() {
             "order group",
         ),
         ("strategy.exit('X', 'L', profit=5, limit=high)", "two ways"),
-        ("strategy.order('L', strategy.long)", "strategy.order"),
+        ("strategy.order('L', strategy.long)", "beside other orders"),
         (
-            "strategy.risk.max_cons_loss_days(3)",
-            "strategy.risk.max_cons_loss_days",
+            "strategy.risk.max_cons_loss_days(bar_index)",
+            "while the strategy runs",
         ),
+        ("strategy.risk.max_position_size(3)", "after others"),
         (
             "strategy.risk.max_intraday_loss(close, strategy.cash)",
             "while the strategy runs",
         ),
         (
-            "strategy.entry('L', strategy.long, qty=array.get(a, 0))",
-            "arrays",
+            "m = map.new<string, float>()\nm.put('a', close)\nstrategy.entry('L', strategy.long, qty=m.get('a'))",
+            "maps",
         ),
         (
             "strategy.entry('L', strategy.long, qty=strategy.grossprofit / close)",
@@ -403,8 +404,235 @@ if close > array.max(levels)
     strategy.entry('L', strategy.long)
 ",
     );
-    assert_eq!(marks(&import)[1], Mark::NotConverted);
+    assert!(import.report.can_start(), "{:#?}", import.report);
+    assert_eq!(marks(&import)[1], Mark::Converted);
     assert_eq!(marks(&import)[3], Mark::LeftOut);
+    assert!(!written(&import).contains("shown"));
+}
+
+/// Every order here depends on a list or an object that FlintTrade would
+/// change in another way than Pine, so none of it may be converted.
+#[test]
+fn lists_and_objects_are_refused_where_they_would_differ() {
+    const OWN: &str = "type Zone
+    float top
+    bool used = false
+var zones = array.new<Zone>()
+if close > open
+    zones.push(Zone.new(high))
+";
+    const PLAIN: &str = "var xs = array.new_float()
+xs.push(close)
+";
+    for (start, lines, why) in [
+        // One object under two names, changed through one of them.
+        (
+            OWN,
+            "var Zone kept = na
+if zones.size() > 2
+    kept := zones.get(0)
+    kept.used := true
+if zones.size() > 0 and zones.get(0).used
+    strategy.entry('L', strategy.long)",
+            "one object in two places",
+        ),
+        (
+            OWN,
+            "z = Zone.new(low)
+zones.push(z)
+z.used := true
+if zones.get(0).used
+    strategy.entry('L', strategy.long)",
+            "again after it went into a list",
+        ),
+        (
+            OWN,
+            "add(Zone z) =>
+    zones.push(z)
+    true
+z = Zone.new(low)
+add(z)
+z.used := true
+if zones.get(0).used
+    strategy.entry('L', strategy.long)",
+            "again after it went into a list",
+        ),
+        // An object whose place in the list is another's by now.
+        (
+            OWN,
+            "if zones.size() > 3
+    z = zones.get(0)
+    zones.shift()
+    z.used := true
+if zones.size() > 0 and zones.get(0).used
+    strategy.entry('L', strategy.long)",
+            "changed its order",
+        ),
+        (
+            OWN,
+            "if zones.size() > 3
+    z = zones.get(1)
+    if close > open
+        zones.remove(0)
+    if close > z.top
+        z.used := true
+        strategy.entry('L', strategy.long)",
+            "changed its order",
+        ),
+        (
+            OWN,
+            "if zones.size() > 3
+    z = zones.get(1)
+    for i = 0 to 1
+        if z.top > close
+            z.used := true
+            strategy.entry('L', strategy.long)
+        zones.shift()",
+            "changed its order",
+        ),
+        // A list changed while it is gone through, or read in the same value.
+        (
+            PLAIN,
+            "for x in xs
+    if x < close
+        xs.shift()
+if xs.size() > 3
+    strategy.entry('L', strategy.long)",
+            "while going through it",
+        ),
+        (
+            PLAIN,
+            "if xs.get(0) + xs.shift() > 3
+    strategy.entry('L', strategy.long)",
+            "in one value",
+        ),
+        (
+            PLAIN,
+            "if close > open and xs.pop() > 3
+    strategy.entry('L', strategy.long)",
+            "not always work out",
+        ),
+        (
+            PLAIN,
+            "x = close > open ? xs.pop() : 0
+if xs.size() > 3
+    strategy.entry('L', strategy.long)",
+            "not always work out",
+        ),
+        (
+            PLAIN,
+            "label.new(bar_index, close > open ? xs.pop() : high)
+if xs.size() > 3
+    strategy.entry('L', strategy.long)",
+            "not always work out",
+        ),
+        // Two names for one list, one of which gets another list later.
+        (
+            PLAIN,
+            "ys = xs
+if close > open
+    ys := array.new_float()
+if ys.size() > 3
+    strategy.entry('L', strategy.long)",
+            "one list two names",
+        ),
+        // Words FlintTrade's lists have not.
+        (
+            PLAIN,
+            "if xs.covariance(xs) > 3
+    strategy.entry('L', strategy.long)",
+            "no covariance",
+        ),
+        (
+            PLAIN,
+            "f(float a) => a
+f(int a, int b) => a + b
+if f(close) > xs.sum()
+    strategy.entry('L', strategy.long)",
+            "several functions called f",
+        ),
+    ] {
+        let import = convert(&format!("{start}{lines}\n"));
+        let why_not: Vec<_> = import
+            .report
+            .lines
+            .iter()
+            .flat_map(|l| &l.reasons)
+            .collect();
+        assert!(!import.report.can_start(), "{lines}\n{}", written(&import));
+        assert!(
+            why_not.iter().any(|reason| reason.contains(why)),
+            "{lines}: {why_not:#?}"
+        );
+        assert_eq!(import.strategy.unwrap().check(), Ok(()), "{lines}");
+    }
+}
+
+/// What an effect does to a list is never dropped because what it gives back
+/// is not used, or only drawn.
+#[test]
+fn a_change_to_a_list_is_kept_wherever_it_stands() {
+    for line in [
+        "old = xs.shift()",
+        "label.new(bar_index, xs.shift())",
+        "trim(array<float> list) => list.shift()\ntrim(xs)",
+        "trim(array<float> list) => list.shift()\nlabel.new(bar_index, trim(xs))",
+        "ys = xs\nys.shift()",
+        "shown = xs.shift() > close ? color.red : color.green",
+        "array.shift(xs)",
+        "(xs).shift()",
+    ] {
+        let import = convert(&format!(
+            "var xs = array.new_float()
+xs.push(close)
+{line}
+if xs.size() > 3
+    strategy.entry('L', strategy.long)
+"
+        ));
+        let code = written(&import);
+        let is_kept = code.contains("xs.remove(0)");
+        assert!(is_kept || !import.report.can_start(), "{line}\n{code}");
+        assert!(is_kept, "{line}\n{code}\n{:#?}", import.report);
+    }
+}
+
+#[test]
+fn plain_orders_that_would_differ_are_refused() {
+    for (order, why) in [
+        (
+            "strategy.order('L', strategy.long, limit=low)",
+            "waits for a price",
+        ),
+        (
+            "strategy.order('L', strategy.long, stop=high)",
+            "waits for a price",
+        ),
+        (
+            "strategy.order('A', strategy.long)\nstrategy.order('B', strategy.long)\nstrategy.exit('X', 'B', stop=low)",
+            "can't tell its orders apart",
+        ),
+        (
+            "strategy.order('L', strategy.long)\nstrategy.close('L')",
+            "beside other orders",
+        ),
+    ] {
+        let import = convert(&format!(
+            "if close > open\n    {}\n",
+            order.replace('\n', "\n    ")
+        ));
+        let reasons: Vec<_> = import
+            .report
+            .lines
+            .iter()
+            .flat_map(|l| &l.reasons)
+            .collect();
+        assert!(!import.report.can_start(), "{order}");
+        assert!(
+            reasons.iter().any(|r| r.contains(why)),
+            "{order}: {reasons:#?}"
+        );
+    }
 }
 
 #[test]
@@ -566,9 +794,9 @@ fn functions_that_change_what_they_keep_are_not_guessed() {
             "how often its loop goes round",
         ),
         (
-            "x = 0.0\n    for i = 0 to 9\n        if close[i] > open\n            break\n        x += 1\n    x",
-            "strategy.entry('L', strategy.long, qty=f())",
-            "stop early",
+            "x = array.from(1.0, 2.0)\n    x.push(close)\n    x.sum()",
+            "strategy.entry('L', strategy.long, qty=close > open ? f() : 1)",
+            "does not always work out",
         ),
     ] {
         let import = convert(&format!("f() =>\n    {body}\n{order}\n"));

@@ -8,6 +8,11 @@ name: Publish safety notices
 #     {"id": "2027-01-lots", "from": "0.2.0", "below": "0.2.2",
 #      "text": "This version counts lots wrongly. Update before you trade."}]}
 #
+# `"holds_live": ["upstox"]` beside them also holds new Live orders at that
+# broker, by its code; orders that close a position always go, and the app
+# adds the words that say so. Give a notice that starts or stops holding a new
+# `id`, or it is not said again.
+#
 # `from` and `below` may be left out. To take one back, remove it and give the
 # file the next number. When the change is merged, GitHub signs where the file
 # was made and this puts both on the `safety-notices` branch, where the app

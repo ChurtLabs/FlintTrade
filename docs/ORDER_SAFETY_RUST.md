@@ -368,6 +368,14 @@ is by default on Linux and macOS:
   Practice is not held. A clock that could not be compared, or was changed
   since, holds nothing.
 
+  A safety notice can hold new Live orders at one broker, for a version that
+  reads that broker wrongly (`holds_live` in
+  `crates/update/data/safety-notices.json`). `new_order_hold` refuses with
+  `held_by_safety_notice` and the notice's own words, and lets the same orders
+  go as a wrong clock does. A notice counts only with GitHub's proof that
+  FlintTrade's own workflow made it, and only for the versions it names: one
+  that is missing, changed or not proved holds nothing.
+
   The first Live, and the first after its words change, needs the risk notice
   (`flinttrade_core::risk_notice`). Without Python, `POST /v1/auth/live`
   answers `risk_notice_needed` until the PIN comes with the notice's date and

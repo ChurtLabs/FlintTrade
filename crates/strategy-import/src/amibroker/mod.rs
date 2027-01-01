@@ -8,6 +8,7 @@
 
 mod eval;
 mod library;
+mod loops;
 mod syntax;
 mod trades;
 
@@ -81,9 +82,9 @@ pub fn convert(source: &str, options: &Options) -> Import {
             );
         }
     }
+    drop_unread(&mut reader);
     told.append(&mut reader.file.rules);
     reader.file.rules = told;
-    drop_unread(&mut reader);
     if code::write(&reader.file).contains("or_else(candles_since(") {
         notes.push(LATCH.to_owned());
     }
@@ -190,6 +191,13 @@ fn in_rules(steps: &[Step], names: &mut HashSet<String>) {
 fn drop_unread(reader: &mut Reader<'_>) {
     let mut names = HashSet::new();
     in_rules(&reader.file.rules, &mut names);
+    let mut steps = std::mem::take(&mut reader.steps);
+    loops::drop_unread(&mut steps, &mut names, &note);
+    reader.file.rules.splice(0..0, steps);
+    reader
+        .file
+        .remembered
+        .retain(|own| names.contains(&own.name));
     // A calculation reads only what stands above it.
     for own in reader.file.calculations.iter().rev() {
         if names.contains(&own.name) {

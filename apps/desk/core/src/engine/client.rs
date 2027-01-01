@@ -18,7 +18,7 @@ use flinttrade_view::brief::{BriefQuestion, KeptBrief};
 use flinttrade_view::broker_held::{AccountChanges, ApprovalPage};
 use flinttrade_view::broker_sign_in::Problem;
 use flinttrade_view::brokers::masked_id;
-use flinttrade_view::company::{CompanyEvents, CompanyResults, DeliveryDays, Every};
+use flinttrade_view::company::{Companies, CompanyEvents, CompanyResults, DeliveryDays, Every};
 use flinttrade_view::crypto::CryptoTable;
 use flinttrade_view::crypto_options::OptionTable;
 use flinttrade_view::dates::{Calendar, Ipo, IpoList, Stage};
@@ -26,8 +26,8 @@ use flinttrade_view::engine::{
     AccountChanged, AccountFunds, AccountHolding, AccountList, AccountOrder, AccountPosition,
     AccountRefusal, AccountStatusPage, ActionLogPage, Adoption, AdoptionPage, Ai, AiPermissionPage,
     Alive, Answer, AuditDay, AuthStatus, AutomationNotices, BrokerCatalogue, BrokerPage, DailyNote,
-    DatasetCatalogue, DayReport, DecisionLink, Experiment, ExperimentPage, Health, JobList,
-    JournalPage, KillSwitchPage, Latency, LiveQualification, ModelFilePage, MtfLoans,
+    DatasetCatalogue, DayReport, DecisionLink, Experiment, ExperimentPage, FundedShares, Health,
+    JobList, JournalPage, KillSwitchPage, Latency, LiveQualification, ModelFilePage, MtfLoans,
     NOT_IN_THIS_VERSION, OperatorStatus, OrderLimitsPage, Overnight, OvernightReports,
     OvernightSettings, Ping, PracticeFundsAnswer, PracticeOrders, PracticePositions,
     PriceCommodities, PriceHistory, PriceInstruments, PriceShares, RateLimits, ReadingRefused,
@@ -2487,6 +2487,12 @@ impl Client {
         company_read_of(&answer, "calendar")
     }
 
+    /// How large each company on NSE is and its sector.
+    pub fn price_companies(&self, session: &Session) -> Result<CompanyRead<Companies>, LinkError> {
+        let answer = self.files_get(route::PRICE_COMPANIES, session)?;
+        company_read_of(&answer, "companies")
+    }
+
     /// The contracts MCX lists that FlintTrade knows the size of.
     pub fn price_commodities(
         &self,
@@ -3030,6 +3036,16 @@ impl Client {
         now: IstDateTime,
     ) -> Result<PortfolioSnapshot, LinkError> {
         self.portfolio_of(session, picked, now, true)
+    }
+
+    /// The shares the broker of `id` lends money to buy. The engine holds
+    /// the list, so it asks nobody.
+    pub fn funded_shares(
+        &self,
+        session: &Session,
+        id: &AccountId,
+    ) -> Result<Held<FundedShares>, LinkError> {
+        self.held(session, id, route::FUNDED_SHARES)
     }
 
     fn portfolio_of(

@@ -128,6 +128,9 @@ FlintTrade can fetch and install a new version itself, from **Settings**,
    Every half hour it also reads a small file of warnings about versions that
    are not safe to trade with. The desk says one that is about your version,
    and **Updates** shows it for as long as it holds.
+   Such a warning can also put new Live orders at one broker on hold, until a
+   later file lifts it. You can still close positions and cancel orders. If
+   you turned looking off, **Look for a new version** reads the file too.
 2. When you ask, it downloads the installer, and this version's own as the way
    back. It keeps an installer only if GitHub's signed proof says that this
    repository's Desk Installers workflow built it from that version's tag.

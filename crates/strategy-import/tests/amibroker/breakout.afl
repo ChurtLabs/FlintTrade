@@ -1,0 +1,10 @@
+// A breakout that trades where the price breaks out
+SetTradeDelays(0, 0, 0, 0);
+SetOption("AllowSameBarExit", False);
+top = Ref(HHV(H, 20), -1);
+bottom = Ref(LLV(L, 10), -1);
+Buy = H > top AND Ref(C > MA(C, 50), -1);
+BuyPrice = Max(Open, top);
+Sell = L < bottom;
+SellPrice = Min(Open, bottom);
+SetPositionSize(1, spsShares);

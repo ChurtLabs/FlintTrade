@@ -336,3 +336,79 @@ fn the_words_offered_start_with_the_strategys_own() {
     assert_eq!(ema.insert, "ema(");
     assert!(ema.help.starts_with("(source, period)"));
 }
+
+const LEVELS: &str = r#"strategy("Levels", candle="5m", holding="intraday")
+
+highs = list("number")
+days = list("yes_no")
+
+exits(square_off="15:15", losing_days=3)
+
+def on_candle():
+    highs.add(high)
+    highs.insert(0, low)
+    highs.replace(-1, close)
+    days.add(close > open)
+    if list_size(highs) > 20:
+        highs.remove(0)
+    if close > list_highest(highs):
+        buy(lots=1)
+    highs.sort(down=True)
+    highs.reverse()
+    highs.fill(3, close)
+    highs.copy(highs, 0, 2)
+    days.clear()
+"#;
+
+#[test]
+fn a_list_is_shown_and_changed_as_blocks() {
+    let mut draft = draft(LEVELS);
+    let rows: Vec<String> = draft
+        .rows()
+        .into_iter()
+        .map(|row| format!("{} {}", row.lead, row.detail).trim().to_owned())
+        .collect();
+    for words in [
+        "Lists the rules keep",
+        "highs numbers",
+        "days yes or no",
+        "Change a list highs: add high at the end",
+        "Change a list highs: put low in at place 0",
+        "Change a list highs: make place -1 hold close",
+        "Change a list highs: take out place 0",
+        "Change a list highs: order it, largest first",
+        "Change a list highs: turn it round",
+        "Change a list highs: hold close, 3 times",
+        "Change a list highs: hold what highs has from place 0 to 2",
+        "Change a list days: empty it",
+        "Exits for every entry close everything at 15:15, stop after 3 losing days in a row",
+    ] {
+        assert!(rows.iter().any(|row| row == words), "{words}: {rows:#?}");
+    }
+    // Every box takes back what it holds.
+    for row in draft.rows().iter().filter(|row| !row.place.is_empty()) {
+        for slot in draft.boxes(&row.place).iter().flat_map(|line| &line.slots) {
+            let mut same = draft.clone();
+            assert_eq!(same.set(&row.place, &slot.id, &slot.value), Ok(()));
+            assert_eq!(same.code(), draft.code(), "{} {}", row.place, slot.id);
+        }
+    }
+    // What is changed stays when how it is changed does not use less of it.
+    draft.set("/rules/0", "how", "insert").unwrap();
+    assert!(draft.code().contains("highs.insert(0, high)"));
+    draft.set("/rules/0", "how", "sort_down").unwrap();
+    assert!(
+        draft
+            .code()
+            .contains("    highs.sort(down=True)\n    highs.insert(0, low)")
+    );
+    // A new name goes everywhere.
+    draft.set("/lists/0", "name", "tops").unwrap();
+    assert!(!draft.code().contains("highs"), "{}", draft.code());
+    draft.set("/exits", "losing_days", "").unwrap();
+    assert!(!draft.code().contains("losing_days"));
+    // What is not a list is refused, and a list still used stays.
+    assert!(draft.set("/rules/0", "list", "nothing").is_err());
+    assert!(draft.remove("/lists/0").is_err());
+    assert!(draft.known().iter().any(|word| word.name == "tops"));
+}

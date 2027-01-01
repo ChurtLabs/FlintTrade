@@ -2,13 +2,15 @@
 
 use flinttrade_core::Decimal;
 use flinttrade_strategy::file::{
-    Action, Entry, Expr, FillTime, Level, Loss, Part, Protection, Side, Size, Trail,
+    Action, CompareOp, Entry, Expr, FillTime, Level, Loss, Part, Protection, Side, Size, Trail,
 };
 use pinewasm_syntax::ast::{CallArg, Expr as Pine, StrategyDecl};
 
 use super::inputs::plain;
-use super::value::{Val, both, call, mul, num};
-use super::{Block, Read, Reader, shown};
+use flinttrade_strategy::words::Kind;
+
+use super::value::{self, Val, above, add, below, both, call, choose, equal, mul, name, num, sub};
+use super::{Block, Place, Read, Reader, shown};
 
 /// What a size without a quantity of its own counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +26,15 @@ pub struct OwnExit {
     id: String,
     is_named: bool,
     takes_all: bool,
+}
+
+/// What a candle's `strategy.order` calls add up to, as units to buy, and the
+/// names they gave their buys and sells.
+#[derive(Debug, Clone)]
+pub struct Net {
+    name: String,
+    ids: [Option<String>; 2],
+    line: usize,
 }
 
 /// The inputs of `strategy(...)`, in order.
@@ -215,6 +226,18 @@ impl Reader<'_> {
                 "alert_message",
                 "disable_alert",
             ],
+            "strategy.order" => &[
+                "id",
+                "direction",
+                "qty",
+                "limit",
+                "stop",
+                "oca_name",
+                "oca_type",
+                "comment",
+                "alert_message",
+                "disable_alert",
+            ],
             "strategy.exit" => &[
                 "id",
                 "from_entry",
@@ -254,6 +277,8 @@ impl Reader<'_> {
             "strategy.risk.allow_entry_in" => return self.allow(args),
             "strategy.risk.max_intraday_loss"
             | "strategy.risk.max_drawdown"
+            | "strategy.risk.max_cons_loss_days"
+            | "strategy.risk.max_position_size"
             | "strategy.risk.max_intraday_filled_orders" => return self.limit(callee, args),
             _ if callee.starts_with("strategy.risk.") => {
                 return Err(format!(
@@ -277,6 +302,7 @@ impl Reader<'_> {
         let mut steps = Block::default();
         match callee {
             "strategy.entry" => self.entry(args, &mut steps)?,
+            "strategy.order" => self.net_order(args, &mut steps)?,
             "strategy.exit" => self.exit(args, &mut steps)?,
             "strategy.close" | "strategy.close_all" => {
                 let id = args.take("id").map(|id| self.id(id)).transpose()?;
@@ -334,12 +360,14 @@ impl Reader<'_> {
 
     /// A limit that ends the day or the strategy.
     fn limit(&mut self, callee: &str, args: &[CallArg]) -> Read<()> {
-        let counts = callee == "strategy.risk.max_intraday_filled_orders";
-        let inputs: &[&str] = if counts {
-            &["count", "alert_message"]
-        } else {
-            &["value", "type", "alert_message"]
+        let inputs: &[&str] = match callee {
+            "strategy.risk.max_position_size" => &["contracts"],
+            "strategy.risk.max_cons_loss_days" | "strategy.risk.max_intraday_filled_orders" => {
+                &["count", "alert_message"]
+            }
+            _ => &["value", "type", "alert_message"],
         };
+        let counts = inputs[0] != "value";
         let mut args = Args::new(callee, args, inputs)?;
         let most = self.number(args.need(inputs[0])?)?;
         let unit = if counts {
@@ -374,12 +402,43 @@ impl Reader<'_> {
             }
             *limit = Some(loss);
         } else {
-            if self.file.exits.orders_per_day.is_some() {
+            let limit = match callee {
+                "strategy.risk.max_position_size" => {
+                    return self.most_held(most);
+                }
+                "strategy.risk.max_cons_loss_days" => {
+                    self.note(
+                        "a day counts as lost when it ends with less money than the day before",
+                    );
+                    &mut self.file.exits.losing_days
+                }
+                _ => &mut self.file.exits.orders_per_day,
+            };
+            if limit.is_some() {
                 return again();
             }
-            self.file.exits.orders_per_day = Some(most);
+            *limit = Some(most);
         }
         self.note("it is checked when a candle has finished, and then closes at the next price; Pine checks inside the candle and closes at once");
+        Ok(())
+    }
+
+    /// The most units entries may open. With one entry open at a time, that is
+    /// the most each may buy or sell.
+    fn most_held(&mut self, most: Expr) -> Read<()> {
+        if self.entered {
+            return Err("it limits the size of entries after others were sent".to_owned());
+        }
+        if self.file.exits.open_entries > 1 {
+            return Err(
+                "it limits what several entries hold together, which FlintTrade can't check when each is sent"
+                    .to_owned(),
+            );
+        }
+        self.most_held = Some(match self.most_held.take() {
+            Some(known) => call("min", [known, most]),
+            None => most,
+        });
         Ok(())
     }
 
@@ -434,25 +493,25 @@ impl Reader<'_> {
         Ok((price != Expr::Missing).then_some(price))
     }
 
-    fn entry(&mut self, mut args: Args<'_>, out: &mut Block) -> Read<()> {
-        let id = args.need("id")?;
-        let id = self.id(id)?;
-        let group = self.group(&mut args)?;
+    fn direction(&mut self, args: &mut Args<'_>) -> Read<Val> {
         let way = match args.take("direction") {
             Some(way) => way,
             None => args.need("long")?,
         };
-        let way = match self.value(way)? {
+        Ok(match self.value(way)? {
             // Version 2 wrote true for long and false for short.
             Val::Expr(Expr::Truth(true)) => Val::Side(Side::Buy),
             Val::Expr(Expr::Truth(false)) => Val::Side(Side::Sell),
             way => way,
-        };
+        })
+    }
+
+    fn size(&mut self, args: &mut Args<'_>) -> Read<Size> {
         let quantity = match args.take("qty") {
             Some(quantity) => Some(self.number(quantity)?).filter(|q| *q != Expr::Missing),
             None => None,
         };
-        let size = match quantity {
+        Ok(match quantity {
             Some(quantity) if self.is_whole(&quantity) => Size::Units(quantity),
             Some(quantity) => {
                 self.note("the quantity is rounded down to whole units");
@@ -465,6 +524,176 @@ impl Reader<'_> {
                     SizeUnit::Money => Size::Money(quantity),
                     SizeUnit::EquityPercent => Size::EquityPercent(quantity),
                 }
+            }
+        })
+    }
+
+    /// `strategy.order`, which adds to what is held or takes from it. Those
+    /// of one candle all fill at one price, so they are added up and sent as
+    /// one order after the rules.
+    fn net_order(&mut self, mut args: Args<'_>, out: &mut Block) -> Read<()> {
+        let id = args.need("id")?;
+        let id = self.id(id)?;
+        let way = self.direction(&mut args)?;
+        let Size::Units(units) = self.size(&mut args)? else {
+            return Err("the size of strategy.order is money, not a number of units".to_owned());
+        };
+        if self.price(&mut args, "limit")?.is_some() || self.price(&mut args, "stop")?.is_some() {
+            return Err(
+                "strategy.order waits for a price; FlintTrade's entries do that".to_owned(),
+            );
+        }
+        if self.group(&mut args)?.is_some() {
+            return Err("strategy.order is in an order group".to_owned());
+        }
+        args.done()?;
+        let others = self.live.orders.iter().any(|order| {
+            !matches!(
+                order.as_str(),
+                "strategy.order"
+                    | "strategy.exit"
+                    | "strategy.risk.max_drawdown"
+                    | "strategy.risk.max_intraday_loss"
+                    | "strategy.risk.max_cons_loss_days"
+            )
+        });
+        if others {
+            return Err(
+                "it uses strategy.order beside other orders, and what both do on one candle may differ"
+                    .to_owned(),
+            );
+        }
+        let sides = match &way {
+            Val::Side(side) => vec![*side],
+            Val::SideIf(_, first, second) => vec![*first, *second],
+            _ => return Err("it is not clear whether it buys or sells".to_owned()),
+        };
+        let mut net = self.net.clone().unwrap_or_else(|| {
+            let name = self.fresh("to_buy");
+            self.remember_name(&name, Kind::Number, Place::Rules);
+            Net {
+                name,
+                ids: [None, None],
+                line: self.line,
+            }
+        });
+        for side in &sides {
+            let known = net.ids[usize::from(*side == Side::Sell)].get_or_insert(id.clone());
+            if *known != id && self.live.orders.contains("strategy.exit") {
+                return Err("its exits can't tell its orders apart".to_owned());
+            }
+        }
+        // It takes no notice of how many entries may be open.
+        self.file.exits.open_entries = 1000;
+        self.entered = true;
+        self.note("strategy.order calls on one candle are added up and sent as one order");
+        let signed = |side| match side {
+            Side::Buy => units.clone(),
+            Side::Sell => Expr::Minus(Box::new(units.clone())),
+        };
+        let change = match way {
+            Val::SideIf(when, first, second) => choose(*when, signed(first), signed(second)),
+            _ => signed(sides[0]),
+        };
+        let set = Action::Set {
+            name: net.name.clone(),
+            value: match change {
+                Expr::Minus(units) => sub(name(&net.name), *units),
+                change => add(name(&net.name), change),
+            },
+        };
+        out.push(self.line, set);
+        self.net = Some(net);
+        Ok(())
+    }
+
+    /// Sends what `strategy.order` added up to, after all the rules.
+    pub fn send_net(&self, rules: &mut Block) {
+        let Some(Net {
+            name: net,
+            ids,
+            line,
+        }) = self.net.clone()
+        else {
+            return;
+        };
+        let set = Action::Set {
+            name: net.clone(),
+            value: num(0.0),
+        };
+        let mut start = Block::default();
+        start.push(line, set);
+        rules.put_before(0, start);
+        for (side, id) in [Side::Buy, Side::Sell].into_iter().zip(ids) {
+            // Units to trade this way, and units held the other way.
+            let (units, other) = if side == Side::Buy {
+                (name(&net), Expr::Minus(Box::new(name("position"))))
+            } else {
+                (Expr::Minus(Box::new(name(&net))), name("position"))
+            };
+            let enter = |size| {
+                let entry = Entry {
+                    side,
+                    size: Size::Units(size),
+                    limit: None,
+                    trigger: None,
+                    id: id.clone(),
+                    group: None,
+                    protection: Protection::default(),
+                };
+                let mut block = Block::default();
+                block.push(line, Action::Enter(Box::new(entry)));
+                block
+            };
+            let close = |part| {
+                let mut block = Block::default();
+                block.push(line, Action::Close { id: None, part });
+                block
+            };
+            let questions = vec![
+                (
+                    value::compare(CompareOp::AtMost, other.clone(), num(0.0)),
+                    None,
+                    enter(units.clone()),
+                ),
+                (
+                    below(units.clone(), other.clone()),
+                    None,
+                    close(Some(Part::TotalUnits(units.clone()))),
+                ),
+                (equal(units.clone(), other.clone()), None, close(None)),
+            ];
+            let mut inner = Block::default();
+            self.push_if(questions, enter(sub(units.clone(), other)), &mut inner);
+            self.push_if(
+                vec![(above(units, num(0.0)), None, inner)],
+                Block::default(),
+                rules,
+            );
+        }
+    }
+
+    fn entry(&mut self, mut args: Args<'_>, out: &mut Block) -> Read<()> {
+        let id = args.need("id")?;
+        let id = self.id(id)?;
+        let group = self.group(&mut args)?;
+        let way = self.direction(&mut args)?;
+        let size = self.size(&mut args)?;
+        let size = match (self.most_held.clone(), size) {
+            (None, size) => size,
+            (Some(most), Size::Units(quantity)) => {
+                let most = if self.is_whole(&most) {
+                    most
+                } else {
+                    call("floor", [most])
+                };
+                Size::Units(call("min", [quantity, most]))
+            }
+            (Some(_), _) => {
+                return Err(
+                    "its size is money, and strategy.risk.max_position_size limits it in units"
+                        .to_owned(),
+                );
             }
         };
         let limit = self.price(&mut args, "limit")?;

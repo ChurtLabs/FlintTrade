@@ -1,0 +1,39 @@
+Converted | up = Ref(HHV(H, 12), -1);
+Converted | down = Ref(LLV(L, 12), -1);
+Converted | Buy = Cover = Cross(H, up);
+Converted | Short = Sell = Cross(down, L);
+Changed | BuyPrice = CoverPrice = up;
+    -> the order waits at this price, and trades at the open when a candle opens beyond it
+Changed | ShortPrice = SellPrice = down;
+    -> the order waits at this price, and trades at the open when a candle opens beyond it
+Converted | SetPositionSize(1, spsShares);
+* The formula does not say how many candles its orders wait (SetTradeDelays); AmiBroker's own settings do. Those at a price of their own wait none here.
+* This was read from AmiBroker's guide, and AmiBroker itself has not been run beside it. Compare its trades with AmiBroker's own list before you rely on it; the first candles, while averages still start, can differ.
+
+strategy("AmiBroker formula", candle="15m", holding="overnight")
+
+up = highest(high, 12)[1]
+down = lowest(low, 12)[1]
+
+test(fill="next_open", path="worst_first", ema_start="average", tick=0.05)
+
+def on_candle():
+    if position == 0:
+        if high <= up:
+            buy(units=1, trigger=highest(high, 12), id="Buy", group="Entries")
+        else:
+            cancel("Buy")
+        if low >= down:
+            sell(units=1, trigger=lowest(low, 12), id="Short", group="Entries")
+        else:
+            cancel("Short")
+    elif position > 0:
+        if low >= down:
+            sell(units=1, trigger=lowest(low, 12), id="Short", group="Entries")
+        else:
+            cancel("Short")
+    elif position < 0:
+        if high <= up:
+            buy(units=1, trigger=highest(high, 12), id="Buy", group="Entries")
+        else:
+            cancel("Buy")

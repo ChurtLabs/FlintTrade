@@ -1,5 +1,6 @@
 //! Values while a script is read, and short ways to write expressions.
 
+use super::lists::{ListOf, Object};
 use flinttrade_strategy::file::{Clock, CompareOp, Expr, MathOp, Side};
 
 /// A calendar unit whose start a script can ask for.
@@ -32,6 +33,10 @@ pub enum Val {
     Sides(Box<Expr>, Box<Expr>),
     /// Several values at once.
     Tuple(Vec<Val>),
+    /// An array of the script.
+    List(ListOf),
+    /// An object of one of the script's own types.
+    Object(Object),
     Moment(Moment),
     /// The candle's time while a session is on, else missing. Holds whether
     /// it is on.

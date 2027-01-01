@@ -17,8 +17,8 @@ use crate::orders::{
     OrderUpdate, Part, Quantity, TrailLevel,
 };
 use crate::program::{
-    ACCOUNT_COLUMN, Code, Do, EQUITY_COLUMN, Enter, LargerValue, Measure, PartOf, Placed, Prepare,
-    Program, Protect, Share, Sheet, Table, Unit, Value,
+    ACCOUNT_COLUMN, Code, Do, EQUITY_COLUMN, Edit, Enter, LargerValue, MAX_ITEMS, Measure, PartOf,
+    Placed, Prepare, Program, Protect, Share, Sheet, Table, Unit, Value, place,
 };
 use crate::series::{Bar, Engine};
 
@@ -81,6 +81,8 @@ pub enum RunError {
     TooMuchWork,
     /// The rules asked for too many orders on one candle.
     TooManyOrders,
+    /// The lists hold too many values.
+    TooManyItems,
     /// The candles given to restore a run are not the ones it saw.
     OtherCandles,
 }
@@ -92,6 +94,9 @@ impl fmt::Display for RunError {
             Self::BadCandle => "a candle's prices don't agree with each other",
             Self::TooMuchWork => "the rules take too long on one candle",
             Self::TooManyOrders => "the rules ask for too many orders on one candle",
+            Self::TooManyItems => {
+                "the lists hold over 10,000 values; take old ones out as new ones come"
+            }
             Self::OtherCandles => "these are not the candles the strategy ran on",
         })
     }
@@ -250,6 +255,12 @@ struct Progress {
     day_over: Option<SkipReason>,
     #[serde(default)]
     is_over: bool,
+    /// The money the day before ended with, and how many days in a row ended
+    /// with less than the one before.
+    #[serde(default)]
+    day_start: Option<Decimal>,
+    #[serde(default)]
+    losing_days: u32,
 }
 
 /// How closed trades went, before charges.
@@ -309,6 +320,9 @@ pub struct SavedRun {
     progress: Progress,
     /// The rules' values on recent candles, the latest first.
     kept: Vec<Vec<SavedValue>>,
+    /// What the lists held.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    lists: Vec<Vec<SavedValue>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -363,6 +377,8 @@ impl Runner {
         if !program.not_converted.is_empty() {
             return Err(program.not_converted);
         }
+        let mut table = Table::new(program.main.width, program.main.depth);
+        table.lists = vec![Vec::new(); program.lists];
         Ok(Self {
             file: file.clone(),
             larger: program
@@ -371,7 +387,7 @@ impl Runner {
                 .map(|(size, sheet)| OnLarger::new(*size, sheet, instrument.exchange()))
                 .collect(),
             engines: program.main.engines(),
-            table: Table::new(program.main.width, program.main.depth),
+            table,
             program,
             instrument,
             progress: Progress::default(),
@@ -452,6 +468,9 @@ impl Runner {
                         .collect()
                 })
                 .collect(),
+            lists: (self.table.lists.iter())
+                .map(|list| list.iter().map(|&value| value.into()).collect())
+                .collect(),
         }
     }
 
@@ -481,6 +500,9 @@ impl Runner {
                 runner.table.put_back(column, back, value.into());
             }
         }
+        for (list, saved) in runner.table.lists.iter_mut().zip(&saved.lists) {
+            *list = saved.iter().map(|&value| value.into()).collect();
+        }
         runner.progress = saved.progress.clone();
         Ok(runner)
     }
@@ -506,6 +528,12 @@ impl Runner {
             progress.entries_today = 0;
             progress.orders_today = 0;
             progress.day_best = progress.money;
+            if progress.money < progress.day_start {
+                progress.losing_days += 1;
+            } else {
+                progress.losing_days = 0;
+            }
+            progress.day_start = progress.money;
             progress.day_over = None;
         }
         progress.first_candle.get_or_insert(candle.open_time);
@@ -621,6 +649,7 @@ impl Runner {
                     let value = code.value(&self.table);
                     self.table.set(*column, value);
                 }
+                Do::Change(list, edit) => self.change(*list, edit)?,
                 Do::If(branches, otherwise) => {
                     let table = &self.table;
                     let chosen = branches
@@ -710,6 +739,86 @@ impl Runner {
             return Err(RunError::TooMuchWork);
         }
         Ok(Flow::On)
+    }
+
+    fn change(&mut self, index: usize, edit: &Edit) -> Result<(), RunError> {
+        let value = |code: &Code| code.value(&self.table);
+        let now = self.table.lists[index].len();
+        let at = |code: &Code| place(value(code), now);
+        // A copy may be as long as the list it is taken from.
+        let mut touched = now;
+        match edit {
+            Edit::Add(new) => {
+                let new = value(new);
+                self.table.lists[index].push(new);
+                touched = 0;
+            }
+            Edit::Insert(before, new) => {
+                let (before, new) = (value(before), value(new));
+                #[allow(clippy::cast_precision_loss)] // at most MAX_ITEMS
+                let end = before.number().is_some_and(|n| n.trunc() == now as f64);
+                let before = if end { Some(now) } else { place(before, now) };
+                if let Some(before) = before {
+                    self.table.lists[index].insert(before, new);
+                }
+            }
+            Edit::Replace(old, new) => {
+                let (old, new) = (at(old), value(new));
+                if let Some(old) = old {
+                    self.table.lists[index][old] = new;
+                }
+                touched = 0;
+            }
+            Edit::Remove(old) => {
+                if let Some(old) = at(old) {
+                    self.table.lists[index].remove(old);
+                }
+            }
+            Edit::Clear => self.table.lists[index].clear(),
+            Edit::Fill(times, new) => {
+                let (times, new) = (value(times).number().unwrap_or(0.0), value(new));
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let times = times.clamp(0.0, MAX_ITEMS as f64 + 1.0) as usize;
+                self.table.lists[index] = vec![new; times];
+                touched = times;
+            }
+            Edit::Copy(other, from, to) => {
+                let list = &self.table.lists[*other];
+                touched = list.len();
+                let edge = |at: Value| {
+                    #[allow(clippy::cast_precision_loss)] // at most MAX_ITEMS
+                    let length = touched as f64;
+                    let at = at.number()?.trunc();
+                    let at = if at < 0.0 { at + length } else { at };
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    Some(at.clamp(0.0, length) as usize)
+                };
+                let to = to.as_ref().map_or(Some(touched), |to| edge(value(to)));
+                let part = edge(value(from)).zip(to);
+                let part = part.and_then(|(from, to)| list.get(from..to));
+                self.table.lists[index] = part.unwrap_or_default().to_vec();
+            }
+            Edit::Sort(down) => {
+                let order = |value: &Value| match value {
+                    Value::Number(n) => Some(*n),
+                    Value::Clock(minutes) => Some(f64::from(*minutes)),
+                    _ => None,
+                };
+                self.table.lists[index].sort_by(|a, b| match (order(a), order(b)) {
+                    (Some(a), Some(b)) if *down => b.total_cmp(&a),
+                    (Some(a), Some(b)) => a.total_cmp(&b),
+                    (a, b) => a.is_none().cmp(&b.is_none()),
+                });
+            }
+            Edit::Reverse => self.table.lists[index].reverse(),
+        }
+        if !self.table.spend_on(touched) {
+            return Err(RunError::TooMuchWork);
+        }
+        if self.table.lists.iter().map(Vec::len).sum::<usize>() > MAX_ITEMS {
+            return Err(RunError::TooManyItems);
+        }
+        Ok(())
     }
 
     fn ask(&mut self, turn: &mut Turn<'_>, ask: Ask) {
@@ -903,13 +1012,15 @@ impl Runner {
         {
             progress.day_over.get_or_insert(SkipReason::TooManyToday);
         }
-        if limits.day_loss.is_none() && limits.drawdown.is_none() {
+        if limits.day_loss.is_none() && limits.drawdown.is_none() && limits.losing_days.is_none() {
             return progress.day_over;
         }
         let Some(money) = account.equity else {
             return Some(SkipReason::NoEquity);
         };
         progress.money = Some(money);
+        // The first day starts from what its first candle found.
+        progress.day_start.get_or_insert(money);
         let day_best = progress.day_best.map_or(money, |best| best.max(money));
         let best = progress.best.map_or(money, |best| best.max(money));
         progress.day_best = Some(day_best);
@@ -932,6 +1043,9 @@ impl Runner {
             progress.day_over = Some(SkipReason::LostTooMuch);
         }
         progress.is_over |= is_reached(&limits.drawdown, best);
+        progress.is_over |= limits.losing_days.as_ref().is_some_and(|code| {
+            most(code).is_none_or(|most| Decimal::from(progress.losing_days) >= most)
+        });
         if progress.is_over {
             return Some(SkipReason::LostTooMuch);
         }

@@ -70,7 +70,9 @@ One window holds, inside a dock layout:
   shows what the broker has lent on margin-funded shares and what a day of it
   costs (`…/mtf-loans`, asked only while there are such shares). No broker says
   either, so every figure there is called an estimate, and one that can't be
-  worked out is not given, with why.
+  worked out is not given, with why. **MTF list**, for an Upstox account, is
+  every share Upstox lends money to buy (`…/funded-shares`), found by its
+  code, with how many of it are held.
 - **Agent:** the engine's Practice agent, in Practice only. **Start in
   Practice** takes the NSE shares it may trade, the most shares in one
   position, entries a day, stop-loss, target and the day's loss it stops at;
@@ -1547,7 +1549,8 @@ its link colour and its own settings in the saved layout.
   the volatility, then what buying and what selling a number of them comes to,
   where each breaks even, the margin a sale blocks (an estimate) and the price
   that liquidates it. What is held to the end is settled at what the exchange
-  pays.
+  pays. Each also shows the price at which Delta Exchange's fee and its GST,
+  in and out, are back. By strike and expiry is the coin's volatility surface.
 - **Price alerts.** Type a price for the instrument on the widget's link
   colour, and FlintTrade tells you once when it rises or falls there, with a
   notice, its sound and a line in the history. The engine watches the prices
@@ -1611,9 +1614,13 @@ its link colour and its own settings in the saved layout.
   nothing is bought. Each order goes through the same checks as every other.
 - **Heatmap.** One tile per symbol, coloured by the change from the previous
   close in seven steps of the theme's colours, of NIFTY's future
-  and every share on the watchlists, or of one watchlist (a scan view's matches included). In Practice with
+  and every share on the watchlists, of NSE's 100 largest companies, or of one
+  watchlist (a scan view's matches included). The tiles are all the same size
+  or each as large as its company, and together or by sector, from NSE's own
+  files (`GET /api/v1/prices/companies`); one NSE's lists do not have stands
+  apart, its sector and size never guessed. In Practice with
   a broker connected the tiles show the live prices the watchlists and link
-  colours already read (it asks for no instrument of its own); a symbol
+  colours already read, and the largest companies' while they are shown; a symbol
   with no live price shows dashes on the flat step. With no prices at all
   it shows the empty state.
 - **News.** There is no news source yet and the desk makes up no headlines,
