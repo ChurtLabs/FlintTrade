@@ -1,0 +1,18 @@
+# How it works: ADX, which says how strong a trend is, and the two lines that
+# say which way it goes. It buys a strong rising trend and sells when the
+# falling line takes over.
+# When it loses: Trends that end as soon as they are strong enough to be seen.
+strategy("Trend strength", candle="1d", holding="overnight")
+
+days = setting(14, min=5, max=50, step=1, label="Days measured")
+strength = setting(20, min=5, max=60, step=5, label="Least strength")
+
+rising = plus_di(days)
+falling = minus_di(days)
+trend = adx(days)
+
+def on_candle():
+    if position == 0 and rising > falling and trend > strength:
+        buy(equity_percent=95)
+    elif position > 0 and rising < falling:
+        close_position()

@@ -1,0 +1,20 @@
+# How it works: two checks that must agree: the strength index was low in the
+# last days, and MACD has now crossed its signal line. It sells when MACD
+# crosses back or the index is high.
+# When it loses: Falls that pause and go on; both checks can agree before the
+# last drop.
+strategy("RSI and MACD", candle="1d", holding="overnight")
+
+days = setting(14, min=2, max=50, step=1, label="Days measured")
+low_mark = setting(40, min=10, max=50, step=5, label="RSI was below")
+
+strength = rsi(close, days)
+weakest = lowest(strength, 10)
+gap = macd(close, 12, 26, 9)
+signal = macd_signal(close, 12, 26, 9)
+
+def on_candle():
+    if position == 0 and weakest < low_mark and crosses_above(gap, signal):
+        buy(equity_percent=95)
+    elif position > 0 and crosses_below(gap, signal) or strength > 75:
+        close_position()

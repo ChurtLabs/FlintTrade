@@ -1,0 +1,17 @@
+# How it works: where the close stands between the lowest and highest prices
+# of some days. It buys when the fast line passes the slow one near the bottom
+# and sells when it is near the top.
+# When it loses: Real falls: a price that is far below its average can go much
+# further down, and each trade is a bet that it will not.
+strategy("Stochastic return", candle="1d", holding="overnight")
+
+days = setting(14, min=3, max=60, step=1, label="Days measured")
+
+fast_line = stochastic_k(days, 3)
+slow_line = stochastic_d(days, 3)
+
+def on_candle():
+    if position == 0 and crosses_above(fast_line, slow_line) and slow_line < 25:
+        buy(equity_percent=95)
+    elif position > 0 and fast_line > 80 or candles_in_trade >= 20:
+        close_position()

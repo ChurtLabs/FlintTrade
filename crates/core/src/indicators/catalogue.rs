@@ -9,7 +9,7 @@
 
 use super::average::{self, EmaSeed, EnvelopeAverage};
 use super::momentum::{self, KstParams, SqueezeParams};
-use super::{IndicatorError, IndicatorResult, trend, volatility, volume};
+use super::{IndicatorError, IndicatorResult, swing, trend, volatility, volume};
 
 /// The bars an indicator reads. Indicators that do not use a series ignore
 /// it; series that are used must be the same length.
@@ -121,6 +121,7 @@ pub const CODES: &[&str] = &[
     "dmi",
     "supertrend",
     "parabolic_sar",
+    "swing_points",
     "ichimoku",
     "obv",
     "ad",
@@ -471,6 +472,11 @@ pub fn compute(code: &str, bars: &Bars<'_>, params: Params<'_>) -> IndicatorResu
             let (sar, up) =
                 trend::parabolic_sar(h, l, p.float("af_step", 0.02), p.float("af_max", 0.2))?;
             vec![values("values", sar), flags("uptrend", up)]
+        }
+        "swing_points" => {
+            p.check(&["watches"])?;
+            let points = swing::swing_points(h, l, c, p.whole("watches", 2)?)?;
+            two(["high", "low"], points)
         }
         "ichimoku" => {
             p.check(&[

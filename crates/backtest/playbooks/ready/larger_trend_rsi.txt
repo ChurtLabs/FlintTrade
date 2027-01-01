@@ -1,0 +1,24 @@
+# How it works: the strength index on hourly candles for the way, and on short
+# candles for the moment. It buys when both are strong and sells short when
+# both are weak.
+# When it loses: Most days: the moves are small, and the charges of a trade
+# each way are paid every day.
+strategy("RSI with the larger trend", candle="15m", holding="intraday")
+
+strong = setting(55, min=50, max=80, step=1, label="Strong above")
+
+hourly = larger("60m", rsi(close, 14))
+strength = rsi(close, 14)
+
+exits(square_off="15:15", last_entry="14:00", entries_per_day=2)
+
+def on_candle():
+    if position == 0 and time >= "09:30":
+        if hourly > strong and crosses_above(strength, strong):
+            buy(equity_percent=95)
+        elif hourly < 100 - strong and crosses_below(strength, 100 - strong):
+            sell(equity_percent=95)
+    elif position > 0 and strength < 45:
+        close_position()
+    elif position < 0 and strength > 55:
+        close_position()

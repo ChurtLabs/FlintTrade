@@ -68,6 +68,8 @@ _DATABASES = frozenset(
         "ditto_accounts.sqlite",
         "shortcuts.duckdb",
         "strategies.db",
+        "backtest_tries.db",
+        "strategy_record.db",
     }
 )
 _SECURITY_MEMBERS = frozenset(

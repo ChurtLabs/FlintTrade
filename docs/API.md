@@ -580,9 +580,39 @@ reaches an order.
 | `strategy-tests` (**GET**) | `tests`, the newest first, without their results. The last ten are kept until the app closes. |
 | `strategy-tests/{id}` (**GET**) | `state`: `prices` (reading or downloading candles) or `running`, with `done` of `of` where that is known; `done` with the `result`; `stopped`; or `failed` with an `error` and sometimes a `message`. |
 | `strategy-tests/{id}` (**DELETE**) | Stop it. |
+| `strategy-tests/ready` (**GET**) | The ready strategies, each with its `text` to save as your own, how it `works`, when it `loses` and the `result` of its test, whether it made money or not. `tested_on` says on what. `simple` is what holding the shares made or, for one that `closes_each_day`, buying each morning and selling each afternoon. |
+| `strategy-tests/options` (**POST**) | Start a test of an option strategy of several legs. Its body is below; it is read, stopped and listed like the others. |
+| `strategy-tests/wheel` (**POST**) | The same for the wheel: a put sold, the shares taken, calls sold on them. |
 | `strategy-tests/python` (**GET**) | The optional download that a script's test needs: `state` (`absent`, `downloading`, `installed`), its size in `bytes`, how many are `done`, and the `error` of the last try (`python_unavailable`, `python_different`, `python_not_saved`). |
 | `strategy-tests/python` (**POST**) | Download it, 129 MB from PyPI. `202`. |
 | `strategy-tests/python` (**DELETE**) | Stop the download, or delete what is there. `409 test_running`. |
+
+A ready strategy:
+
+```json
+{"code": "average_cross", "name": "…", "works": "…", "loses": "…", "candle": "1d", "closes_each_day": false,
+ "text": "…", "result": {"passed": false, "failed": ["random_entries", "many_tries"], "trades": 180,
+ "net": 329820, "simple": 508879, "beats_simple": false, "random_did_better": 0.994}}
+```
+
+`net` and `simple` are rupees after every cost, on `money_each` for each of the `shares` in `tested_on`. `beats_simple` asks for more than luck explains. `random_did_better` is the part of random entries that made more. The checks in `failed` are `enough_trades`, `profit_after_costs`, `both_periods`, `double_costs`, `late_entries`, `todays_rules`, `random_entries` and `many_tries`.
+
+An option test's body:
+
+```json
+{"underlying": "NFO:NIFTY", "from": "2026-07-01", "to": "2026-12-24", "shape": "iron_condor",
+ "near": {"strikes": 2}, "far": {"percent": "3"}, "lots": 1, "expiry": "weekly", "days_left": 0,
+ "enter": "09:20", "leave": "15:15", "stop_percent": "30", "target_percent": "50", "trail_percent": null,
+ "slippage_percent": "0.5", "broker": "upstox"}
+```
+
+Only `underlying`, the days, `shape`, `enter` and `leave` are needed. `shape` is `short_straddle`, `long_straddle`, `short_strangle`, `long_strangle`, `iron_condor`, `iron_fly`, `bull_put_spread`, `bear_call_spread`, `bull_call_spread`, `bear_put_spread`, `jade_lizard`, `call_ratio_spread`, `put_ratio_spread` or `butterfly`. `near` and `far` say how far out of the money a strike is, in listed strikes or percent, two and four strikes when not given. `leave` is a time on the same day, or `expiry`. The stop, target and trail are parts of the premium. Slippage is 0.5% when not given; brokerage is left out, and counted, without a `broker`.
+
+It runs on the one-minute candles of expired options, which Upstox keeps for about six months and gives to a signed-in account with its Plus plan. Without one it fails with `history_sign_in_needed` or `history_plan_needed`. At most 200 days, all before today.
+
+The `result` has every one of the `rounds` (`opened_at`, `closed_at`, `expiry`, `ended`, `premium`, `gross`, `charges`, `net`, `legs`), their `net`, `won`, the `worst` one, and `luck`: how often rounds with no edge would do this well, from 0 to 1. `skipped` counts the days nothing was traded and why: `no_entry`, `no_expiry`, `no_contract`, `same_strike`, `no_price`, `no_settlement` or `unfinished`. Show it beside the profit. The money the broker blocks is not worked out, and six months may hold none of the days on which sold options lose most.
+
+The wheel's body is `{ "share": "NFO:ITC", "from": …, "to": …, "money": 1000000 }`, with `put_percent` and `call_percent` (5), `days_left` (7), `enter` (`09:30`), `least_premium_percent` (0.5), `stop_times`, `slippage_percent` and `broker` if other than these. Its `result` has the `steps` (`sold_put`, `bought_put`, `took_shares`, `sold_call`, `bought_call`, `gave_shares`, `expired`), the `net`, the `shares` still held, and `holding`, what buying the same shares would have made. It is `skipped` for `no_money` and `small_premium` too. Dividends, splits and bonuses are not counted.
 
 A test's body: `{ "instrument": "NSE:INE154A01025", "from": "2026-01-01", "to": "2026-12-24", … }` with one of
 
@@ -737,6 +767,7 @@ Up to ten work at once, and each keeps to one contract or share.
 | `strategy-runs` (**GET**) | `runs`, the newest first, without their orders. The last thirty are kept until the app closes. |
 | `strategy-runs/{id}` (**GET**) | One, with its `orders`. |
 | `strategy-runs/{id}/stop` (**POST**) | Stop it. It sends nothing more; with `{ "close": true }` it first closes what it holds. |
+| `strategy-runs/record/{strategy}` (**GET**) | What a saved strategy has done on the Practice account so far. `versions` has one entry for each version, settings and contract it ran with: its `score` and its last 200 `trades`, after estimated charges. |
 
 The body: `{ "id": 3, "exchange": "NSE", "symbol": "ITC" }`, and if wanted its
 `version`, `settings` (`{ "fast": 12 }`), `product` and the `money` its sizes are
@@ -757,6 +788,25 @@ what went wrong) and sometimes a `message`. A run also has its `last_candle`,
 can't be had or no decision model answers, a `problem`. `last_order` is the last
 thing it did or could not do. An order's `state` is `filled`, `refused`, `skipped`,
 `not_done` (tried again) or `closed_elsewhere`, with its `code` and `message`.
+
+```json
+{"strategy": 3, "versions": [{
+  "version": 1, "name": "Up", "settings": {}, "exchange": "NSE", "symbol": "ITC", "product": "CNC",
+  "from": "2026-12-18T09:25:03+05:30", "to": "2026-12-18T09:26:00+05:30",
+  "score": {"trades": 1, "wins": 0, "net": "-6.31", "charges": "0.10", "best": "-6.31", "worst": "-6.31",
+            "worst_fall": "6.31", "unknown": 0, "open": 0, "entries": 1, "refused": {"decision_model_denied": 1}},
+  "trades": [{"is_long": true, "units": "1", "opened": "2026-12-18T09:25:03+05:30", "entry": "106.11",
+              "closed": "2026-12-18T09:26:00+05:30", "exit": "99.9", "charges": "0.10", "result": "-6.31",
+              "reason": "stop"}]
+}]}
+```
+
+An `exit` and a `result` are null for a trade closed at a price that could not be found.
+
+The record stays when the Practice account is started afresh, and nothing in it
+can be changed. Its `score` also says what it can't count: `open` (entries not
+closed in their run), `unknown` (closed by someone else at a price that could not
+be found) and `refused` (entries not placed, by `code`).
 
 - It acts on candles that finish after its start. A signal it learns of too late opens nothing (`too_late`).
 - Its stops, targets, trails and waiting entries are watched by the app, not left as orders, so they work only while the app runs.

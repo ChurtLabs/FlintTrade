@@ -1,0 +1,18 @@
+# How it works: a running total that adds the volume of rising days and takes
+# off that of falling ones. It buys when the total and the price are both
+# above their averages and sells when the total falls below its own.
+# When it loses: Single days of huge volume, such as index changes, which move
+# the total for weeks.
+strategy("On-balance volume trend", candle="1d", holding="overnight")
+
+days = setting(20, min=5, max=120, step=5, label="Days in the averages")
+
+flow = obv()
+usual_flow = sma(flow, days)
+average = sma(close, days)
+
+def on_candle():
+    if position == 0 and flow > usual_flow and close > average:
+        buy(equity_percent=95)
+    elif position > 0 and flow < usual_flow:
+        close_position()

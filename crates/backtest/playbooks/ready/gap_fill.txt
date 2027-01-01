@@ -1,0 +1,20 @@
+# How it works: a share that opens well away from yesterday's close. It trades
+# back towards that close, and is out there, at its stop or at noon.
+# When it loses: Gaps with a real reason, such as results: they often go
+# further.
+strategy("Gap fill", candle="5m", holding="intraday")
+
+gap = setting(1.0, min=0.25, max=10, step=0.25, label="Least gap, in percent")
+
+yesterday = larger("1d", close, previous=True)
+move = remember(None)
+
+exits(square_off="12:00", last_entry="09:30", entries_per_day=1)
+
+def on_candle():
+    if new_day:
+        move = (close / yesterday - 1) * 100
+        if move > gap:
+            sell(equity_percent=95, stop=close - yesterday, target_price=yesterday)
+        elif move < -gap:
+            buy(equity_percent=95, stop=yesterday - close, target_price=yesterday)

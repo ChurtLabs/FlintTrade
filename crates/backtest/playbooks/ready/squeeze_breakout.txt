@@ -1,0 +1,19 @@
+# How it works: a quiet spell. When the usual swing is smaller than it has
+# been for most of some months, it waits for a close above the upper band, and
+# sells at the average.
+# When it loses: Quiet spells that end downwards, and false starts.
+strategy("Squeeze breakout", candle="1d", holding="overnight")
+
+quiet = setting(20, min=5, max=50, step=5, label="Quietest percent of days")
+
+width = (bollinger_upper(close, 20, 2) - bollinger_lower(close, 20, 2)) / bollinger_middle(close, 20, 2)
+rank = percent_rank(width, 120)
+quietest = lowest(rank, 10)
+upper = bollinger_upper(close, 20, 2)
+middle = bollinger_middle(close, 20, 2)
+
+def on_candle():
+    if position == 0 and quietest < quiet and close > upper:
+        buy(equity_percent=95)
+    elif position > 0 and close < middle:
+        close_position()

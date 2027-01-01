@@ -19,7 +19,7 @@
 //! Exchange; see `history/crypto.rs`.
 
 mod crypto;
-mod expired;
+pub(crate) mod expired;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -449,6 +449,16 @@ impl History {
         days: (Date, Date),
     ) -> Result<(flinttrade_lab::History, IstDateTime), &'static str> {
         let name = self.name(instrument).map_err(|fault| fault.code().1)?;
+        self.named_as_seen(name, interval, days).await
+    }
+
+    /// [`Self::as_seen`] of what is kept under `name`.
+    async fn named_as_seen(
+        &self,
+        name: String,
+        interval: BarInterval,
+        days: (Date, Date),
+    ) -> Result<(flinttrade_lab::History, IstDateTime), &'static str> {
         let as_of = self.clock.now();
         let read = move |store: &mut Candles| {
             let ask = flinttrade_lab::Ask {

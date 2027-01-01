@@ -28,7 +28,7 @@ use super::lock;
 use super::options::Pair;
 use super::plan::{Plan, Trades};
 use super::question::{Act, Choice};
-use crate::strategy_runs::desk::{Contract, PracticeAccount};
+use crate::strategy_runs::desk::{Contract, Fills, PracticeAccount};
 
 /// How long an exit that was not done waits before it is tried again.
 const TRY_AGAIN: Duration = Duration::seconds(5);
@@ -225,6 +225,7 @@ impl Work {
                 closing: false,
                 refusal: None,
                 unclear: false,
+                fills: Fills::default(),
                 contract,
             };
             let share = Share {

@@ -106,6 +106,13 @@ impl Running {
         send(self.addr, "GET", path, &headers, &json!({})).await
     }
 
+    /// The same, for what is sent.
+    pub async fn post(&self, path: &str, body: &Value) -> (u16, Value) {
+        let bearer = format!("Bearer {}", session("practice", false, "desk"));
+        let headers = [("Authorization", bearer.as_str())];
+        send(self.addr, "POST", path, &headers, body).await
+    }
+
     /// Sets Upstox's answer to the asks whose path starts with `start`.
     pub fn set(&self, start: &str, status: u16, data: &Value) {
         self.set_text(

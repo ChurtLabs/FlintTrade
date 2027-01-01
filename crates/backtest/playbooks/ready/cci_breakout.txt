@@ -1,0 +1,17 @@
+# How it works: the commodity channel index, which says how far the price is
+# from its usual level. It buys when it is unusually high and sells when it
+# falls below zero.
+# When it loses: Single wild days that push the index up with nothing after
+# them.
+strategy("CCI breakout", candle="1d", holding="overnight")
+
+days = setting(20, min=5, max=100, step=5, label="Days measured")
+
+typical = (high + low + close) / 3
+channel = (typical - sma(typical, days)) / (0.015 * mean_deviation(typical, days))
+
+def on_candle():
+    if position == 0 and channel > 100:
+        buy(equity_percent=95)
+    elif position > 0 and channel < 0:
+        close_position()
