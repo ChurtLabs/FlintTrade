@@ -653,6 +653,30 @@ All need a full session; a start needs a Practice one. Answers are
 | `ai/agent/practice/runs` (**GET**) | Its runs, the newest first; `limit` up to 100. |
 | `ai/agent/practice/runs/{run_id}/events` (**GET**) | What one run did, the oldest first, after the entry `after`; `limit` up to 1000. |
 
+### AI providers (`/v1/ai/models`)
+
+Source: `crates/host/src/ai_models.rs`, in an install without Python. The
+user's AI providers, the AI of each job, and what this computer can run. Only
+the app's own screen on this computer may ask: an API key gets `403`, and a
+remote device `403 remote_local_only`. No answer ever holds a key.
+
+| Route | What it does |
+|---|---|
+| `ai/models` (**GET**) | `providers` (each with `connected`, `has_key`, its `address` and the `warning` its rules give), `chooser` and `reader` (the AI of each job with its `state`, or `null` for the model loaded in Unsloth Studio) and `computer`. |
+| `ai/models/connect` (**POST**) | `{ "provider": "open_ai", "key": "…" }`, or with an `address` for `own_server` and `other`. Kept only once the provider listed its models for it. |
+| `ai/models/disconnect` (**POST**) | `{ "provider": … }`. Forgets its key and address. |
+| `ai/models/list` (**POST**) | `{ "provider": … }`. Its `models`, each with how it would run here when it runs on this computer, and `remaining_usd` where the provider says what is left of the key's limit. |
+| `ai/models/job` (**POST**) | `{ "job": "chooser", "provider": …, "model": … }`. Asks the model one test question and gives it the job if it answers in form. Takes up to five minutes for a model that has to load. Without a `provider`, back to Unsloth Studio. |
+| `ai/models/accept` (**POST**) | `{ "provider": …, "code": …, "read_on": … }`. Accepts the warning shown, by its code and date. It ends when the provider or its warning changes. |
+| `ai/models/read` (**POST**) | `{ "rules": …, "question": …, "schema": …, "max_tokens": … }` for the `reader`. Answers `text` and `model`. |
+
+Every one but `list` and `read` answers as the **GET** does. The providers are
+`local` (Unsloth Studio), `own_server`, `open_ai`, `claude`, `gemini`, `grok`,
+`open_router` and `other`, which speaks the OpenAI way. An address without
+https is taken only on this computer or a private network. The `reader` must be
+the user's own: the news is Upstox's, whose terms don't say that it may go to
+another company.
+
 ### Strategy runs (`/api/v1/strategy-runs`)
 
 Source: `crates/host/src/strategy_runs.rs`. Starts and stops saved strategies on

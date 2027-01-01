@@ -108,6 +108,8 @@ pub const TESTED: &str = "Tested";
 pub const STATE: &str = "Now";
 /// The accepting button.
 pub const ACCEPT: &str = "I have read its rules. Let it trade";
+/// How it stands until then.
+pub const WAITS: &str = "Waits for your yes, below.";
 /// Opens the provider's rules.
 pub const OPEN_RULES: &str = "Read its rules";
 /// Under the warning.
@@ -118,6 +120,8 @@ pub const ACCEPTED: &str = "Accepted. The agent can use it.";
 // Choosing a model.
 /// The heading over the providers to choose from.
 pub const WHOSE: &str = "Where does it run?";
+/// Beside them.
+pub const WHOSE_DETAIL: &str = "Connect a provider first to see it here.";
 /// While the list is read.
 pub const LISTING: &str = "Asking for its models";
 /// No models.
@@ -128,8 +132,10 @@ pub const FIND: &str = "Find a model, or type its exact name";
 pub const TEST: &str = "Test and use";
 /// Uses the typed name.
 pub const TEST_TYPED: &str = "Test and use this name";
-/// Under the list.
-pub const TEST_DETAIL: &str = "FlintTrade asks one short question and times the answer. Your provider may charge you for it, and for every answer after that.";
+/// Under the list, for a model at the user's own place.
+pub const TEST_DETAIL: &str = "FlintTrade asks one short question and times the answer.";
+/// Under a company's list.
+pub const TEST_DETAIL_CLOUD: &str = "FlintTrade asks one short question and times the answer. Your provider may charge you for it, and for every answer after that.";
 /// While a model is tested.
 pub const TESTING: &str =
     "Testing it. A model on your own computer can take a few minutes to load.";
@@ -158,7 +164,7 @@ pub const NOT_YET: &str = "Not connected";
 /// Not to be used.
 pub const CLOSED: &str = "Not available";
 /// Done.
-pub const NOW_CONNECTED: &str = "Connected. Choose a model for a job above.";
+pub const NOW_CONNECTED: &str = "Connected. Now choose a model for a job.";
 /// Done.
 pub const NOW_DISCONNECTED: &str = "Disconnected. FlintTrade no longer has its key.";
 /// The key's box.
@@ -199,7 +205,7 @@ pub const SIZE: &str = "Model size";
 /// What a size needs.
 pub const NEEDS: &str = "Memory it needs";
 /// How it would run.
-pub const RUNS: &str = "Here it";
+pub const RUNS: &str = "On this computer";
 /// Under the sizes.
 pub const SIZES_DETAIL: &str = "The size is in a model's name, such as 8B. These are estimates for the usual 4-bit files. The test of a model is what counts.";
 /// A weak computer.

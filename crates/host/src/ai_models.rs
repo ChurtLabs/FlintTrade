@@ -499,7 +499,7 @@ impl AiModels {
         let Some((place, key)) = &ready.way else {
             let studio = &self.0.studio;
             let loaded = studio.models().map_err(studio_code)?;
-            if !loaded.iter().any(|model| *model == asked.model) {
+            if !loaded.contains(&asked.model) {
                 return Err("not_loaded");
             }
             let text = studio.chat(asked, limit).map_err(studio_code)?;

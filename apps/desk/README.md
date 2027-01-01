@@ -105,7 +105,7 @@ The desk ships its own typefaces: Barlow, for interface text and for numbers,
 and Geist Mono. See [Typefaces](#typefaces).
 
 A separate **Settings** window (profile menu, Tools menu, Ctrl+, or Cmd+, on
-a Mac) has 17 sections in four groups. See [Settings](#settings). Closing the
+a Mac) has 18 sections in four groups. See [Settings](#settings). Closing the
 main window hides the desk to the system tray rather than quitting it, unless
 Settings > Window says to ask instead. See [Tray and quitting](#tray-and-quitting).
 A **Journal** window (Tools menu, profile menu, Ctrl+Shift+J or Cmd+Shift+J)
@@ -259,7 +259,7 @@ starts.
 One window, opened from the profile menu, the Tools menu, the tray menu or
 Ctrl+, (Cmd+, on a Mac). Escape closes it. Every change applies at once and is
 saved; there is no Save button, except for the display name. A menu
-down the left side holds the 17 sections in four groups, each under its
+down the left side holds the 18 sections in four groups, each under its
 group's name, and the window opens on the section shown last (Appearance
 the first time).
 
@@ -317,6 +317,13 @@ changes how or whether an order is sent.
   broker accounts and whether each is signed in, the brokers FlintTrade has
   adapters for and their API rate limits (see [Brokers](#brokers)).
   Connecting and signing in stay in the terminal for now.
+- **AI models:** the user's AI providers, the AI that chooses the agent's
+  trades and the one that reads the morning's news, and what size of model
+  this computer can run (`desk/src/settings_window/models.rs`). A key goes
+  into a masked box and is never shown again. A model gets a job once it
+  answered a test, which is timed; a cloud one trades only after the user
+  accepted what its provider's rules say. See
+  [AI providers](../../docs/API.md#ai-providers-v1aimodels).
 
 **Data and system**
 

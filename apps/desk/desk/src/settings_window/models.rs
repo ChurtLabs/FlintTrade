@@ -596,19 +596,17 @@ fn seat(b: &mut Builder, form: &ModelsForm, all: &AiModels, job: Job) {
         );
         b.controls(
             &named("acts"),
-            vec![
-                act(
-                    &format!("{}{code}", id::CHOOSE),
-                    w::CHOOSE,
-                    Look::Primary,
-                    form,
-                ),
-                act(id::OPEN_STUDIO, w::OPEN_STUDIO, Look::Outline, form),
-            ],
+            vec![act(
+                &format!("{}{code}", id::CHOOSE),
+                w::CHOOSE,
+                Look::Outline,
+                form,
+            )],
         );
         return;
     };
     let ready = seat.state == "ready";
+    let waits = seat.state == "warn_first";
     let at = engine_time(&seat.tested_at).map(en_in::date_time);
     facts(
         b,
@@ -627,7 +625,7 @@ fn seat(b: &mut Builder, form: &ModelsForm, all: &AiModels, job: Job) {
             ),
             (
                 w::STATE,
-                reason(&seat.state).to_owned(),
+                if waits { w::WAITS } else { reason(&seat.state) }.to_owned(),
                 if ready { Tone::Good } else { Tone::Warn },
             ),
         ],
@@ -643,7 +641,6 @@ fn seat(b: &mut Builder, form: &ModelsForm, all: &AiModels, job: Job) {
             warning(&shown.code),
             w::rules_read(&day(&shown.read_on))
         );
-        let waits = seat.state == "warn_first";
         if waits {
             b.warning(&named("warning"), words).text(
                 &named("means"),
@@ -829,6 +826,9 @@ fn choosing(
             })
             .collect(),
     );
+    if from.is_none() {
+        b.quiet("choosing-connect", w::WHOSE_DETAIL);
+    }
     said(b, form);
     if let Some((code, Some(list))) = from {
         let shown = form
@@ -838,7 +838,8 @@ fn choosing(
         if let Some(shown) = shown {
             b.quiet("choosing-warning", warning(&shown.code));
         }
-        models(b, form, list, find);
+        let own = form.provider(code).is_some_and(|one| one.own);
+        models(b, form, list, find, own);
     }
     b.controls(
         "choosing-cancel",
@@ -846,7 +847,7 @@ fn choosing(
     );
 }
 
-fn models(b: &mut Builder, form: &ModelsForm, list: &AiModelList, find: &str) {
+fn models(b: &mut Builder, form: &ModelsForm, list: &AiModelList, find: &str, own: bool) {
     if let Some(left) = list.remaining_usd {
         b.quiet("choosing-left", w::remaining(left));
     }
@@ -898,7 +899,14 @@ fn models(b: &mut Builder, form: &ModelsForm, list: &AiModelList, find: &str) {
             vec![act(id::TYPED, w::TEST_TYPED, Look::Outline, form)],
         );
     }
-    b.quiet("choosing-detail", w::TEST_DETAIL);
+    b.quiet(
+        "choosing-detail",
+        if own {
+            w::TEST_DETAIL
+        } else {
+            w::TEST_DETAIL_CLOUD
+        },
+    );
 }
 
 fn connecting(b: &mut Builder, form: &ModelsForm, code: &str) {
