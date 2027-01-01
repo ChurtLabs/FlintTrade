@@ -262,26 +262,28 @@ pub mod top_bar {
         Sign in to the engine and connect a broker in Brokers, then choose Practice here.";
 }
 
-/// Words for the desk's live prices, which the engine streams from Upstox.
+/// Words for the desk's live prices, which the engine streams from the
+/// user's broker.
 pub mod prices {
     /// The notice heading when live prices start.
     pub const STARTED: &str = "Live prices";
     /// The notice text when live prices start.
-    pub const STARTED_DETAIL: &str = "Prices from Upstox now reach the chart and the watchlists.";
+    pub const STARTED_DETAIL: &str =
+        "Prices from your broker now reach the chart and the watchlists.";
     /// The notice heading when live prices stop.
     pub const STOPPED: &str = "Live prices stopped";
-    /// The Upstox sign-in ran out, as it does early every morning.
+    /// The broker sign-in ran out, as most do early every morning.
     pub const SIGN_IN_AGAIN: &str =
-        "Your Upstox sign-in has ended. Sign in to Upstox again in Brokers to get live prices.";
-    /// No Upstox account is connected, but another broker is.
-    pub const UPSTOX_ONLY: &str =
-        "Live prices come from Upstox for now. Connect Upstox in Brokers.";
+        "Your broker sign-in has ended. Sign in again in Brokers to get live prices.";
+    /// Only a broker no Indian price comes from is connected.
+    pub const NO_PRICES_BROKER: &str = "Indian prices don't come from the broker you connected. \
+        Connect another one in Brokers.";
     /// No broker is connected at all.
-    pub const NO_BROKER: &str = "Connect Upstox in Brokers to get live prices.";
-    /// The engine does not let this session read the Upstox account's
-    /// prices (its access rules, or a session without the right).
+    pub const NO_BROKER: &str = "Connect a broker in Brokers to get live prices.";
+    /// The engine does not let this session read the account's prices
+    /// (its access rules, or a session without the right).
     pub const ENGINE_REFUSED: &str =
-        "The engine does not let this sign-in read live prices for the Upstox account.";
+        "The engine does not let this sign-in read live prices for the broker account.";
     /// The prices dropped and are being opened again, by the engine or
     /// the desk.
     pub const RECONNECTING: &str = "Live prices dropped. FlintTrade is connecting again.";
@@ -932,8 +934,8 @@ pub mod desk {
     pub const TRACKER_DETAIL: &str = "Change in open interest since the open, by strike, \
         every 15 minutes.";
     /// What the open interest widget shows on the live prices.
-    pub const OI_LIVE_DETAIL: &str = "Live from Upstox, for the nearest expiry's strikes shown. \
-        Upstox sends no open interest at the open, so the change counts from the first figure \
+    pub const OI_LIVE_DETAIL: &str = "Live from your broker, for the nearest expiry's strikes shown. \
+        It sends no open interest at the open, so the change counts from the first figure \
         the desk saw today for each contract. Those figures are kept in memory only: a desk \
         started again counts afresh.";
     /// What the tracker shows on the live prices.
@@ -1048,8 +1050,7 @@ pub mod desk {
     /// A market widget's heading while no prices arrive.
     pub const NO_MARKET_DATA: &str = "No market data. Connect a broker.";
     /// Under [`NO_MARKET_DATA`].
-    pub const NO_MARKET_DATA_DETAIL: &str = "This widget shows prices from a connected broker. \
-        For now live prices come from Upstox, once it is connected.";
+    pub const NO_MARKET_DATA_DETAIL: &str = "This widget shows prices from a connected broker.";
     /// The heading over CE, PE or FUT.
     pub const OPTION_KIND: &str = "CE/PE";
     /// The payoff's figures, beside its Greeks.
@@ -1537,8 +1538,9 @@ pub mod desk {
     pub const PRESS_SHOWS_OPTION: &str = "Click a price to show that option on the chart, \
         depth and order ticket of the same link colour. B and S add it to the basket.";
     /// Under the option chain on the live prices.
-    pub const CHAIN_LIVE_DETAIL: &str = "The nearest expiry, live from Upstox: IV and Greeks \
-        as Upstox sends them, per unit (theta per day, vega per IV point); the synthetic future \
+    pub const CHAIN_LIVE_DETAIL: &str = "The nearest expiry, live from your broker: IV and \
+        Greeks as it sends them, or worked out from the last prices where it sends none, per \
+        unit (theta per day, vega per IV point); the synthetic future \
         from put-call parity on the last prices. Open interest is in lots; OI change needs the \
         open's figure, which the feed does not send.";
     /// Why a later expiry shows no open interest and cannot be placed.
@@ -3041,7 +3043,7 @@ pub mod first_run {
     pub const BROKER: &str = "Connect your broker";
     /// Under it.
     pub const BROKER_DETAIL: &str = "FlintTrade shows your holdings and margin from your broker, \
-        and takes live prices from it. For now live prices come from an Upstox account only.";
+        and takes live prices from it.";
     /// Opens the broker page.
     pub const BROKER_OPEN: &str = "Connect a broker";
     /// Opens it for another one.
@@ -6807,7 +6809,9 @@ pub mod strategy_run {
             "contract_unknown" => "This can't be traded today.",
             "already_running" => "A strategy already trades this. Stop that one first.",
             "too_many_running" => "Ten strategies are running, which is the most. Stop one first.",
-            "prices_unavailable" => "There are no live prices for this. Sign in to Upstox first.",
+            "prices_unavailable" => {
+                "There are no live prices for this. Sign in to your broker first."
+            }
             "kill_switch_active" => "The kill switch is on. Turn it off first.",
             "run_not_found" => "It is no longer there. The engine was restarted.",
             _ => "It was not done.",
@@ -7993,8 +7997,8 @@ pub mod flow {
     /// The desk has no price for it.
     pub const NO_PRICES: &str = "No live prices for this one";
     /// Why.
-    pub const NO_PRICES_DETAIL: &str = "Order flow is counted from live prices. Sign in to Upstox \
-        in Settings, Brokers.";
+    pub const NO_PRICES_DETAIL: &str = "Order flow is counted from live prices. Sign in to your \
+        broker in Settings, Brokers.";
     /// Nothing was counted yet.
     pub const WAITING: &str = "The count starts with the next price";
     /// Why.
@@ -8847,9 +8851,9 @@ pub mod brief {
     }
 
     // What FlintTrade could not find out.
-    /// Rate decisions and the budget are never known.
-    pub const NO_CALENDAR: &str = "FlintTrade doesn't know the days of rate decisions, the budget \
-        and other economic news. Check those yourself.";
+    /// The list of rate decisions and the like ends before the day.
+    pub const NO_CALENDAR: &str = "FlintTrade's list of rate decisions, the budget and other \
+        economic news doesn't reach this day. Check those yourself.";
     /// Some of NSE's files could not be read.
     pub const NO_EVENTS: &str = "Not all of NSE's files could be read, so a board meeting or an \
         ex-date may be missing.";
@@ -14936,16 +14940,14 @@ mod tests {
         }
         // With no prices, a market widget says so and makes nothing up.
         assert!(desk::NO_MARKET_DATA.contains("Connect a broker"));
-        assert!(
-            desk::NO_MARKET_DATA_DETAIL.contains("only from Upstox")
-                || desk::NO_MARKET_DATA_DETAIL.contains("come from Upstox")
-        );
+        assert!(desk::NO_MARKET_DATA_DETAIL.contains("a connected broker"));
         // The live chain says whose IV it shows and why a column is empty.
-        assert!(desk::CHAIN_LIVE_DETAIL.contains("Upstox"));
+        assert!(desk::CHAIN_LIVE_DETAIL.contains("from your broker"));
+        assert!(desk::CHAIN_LIVE_DETAIL.contains("worked out from the last prices"));
         assert!(desk::CHAIN_LIVE_DETAIL.contains("OI change"));
         // The live open interest widget says where the change counts from
         // and that the figures it counts from are not written down.
-        assert!(desk::OI_LIVE_DETAIL.contains("Upstox"));
+        assert!(desk::OI_LIVE_DETAIL.contains("from your broker"));
         assert!(desk::OI_LIVE_DETAIL.contains("in memory only"));
         assert_eq!(
             desk::oi_counted_from("11:00", true),
@@ -16304,7 +16306,7 @@ mod tests {
         let sentences = [
             p::STARTED_DETAIL,
             p::SIGN_IN_AGAIN,
-            p::UPSTOX_ONLY,
+            p::NO_PRICES_BROKER,
             p::NO_BROKER,
             p::ENGINE_REFUSED,
             p::RECONNECTING,
@@ -16333,12 +16335,10 @@ mod tests {
                 "{label}"
             );
         }
-        // The two notices the brief names, word for word.
-        assert_eq!(
-            p::UPSTOX_ONLY,
-            "Live prices come from Upstox for now. Connect Upstox in Brokers."
-        );
-        assert!(p::SIGN_IN_AGAIN.contains("Sign in to Upstox again in Brokers"));
+        // They name no broker: the prices come from whichever is signed in.
+        for sentence in sentences {
+            assert!(!sentence.contains("Upstox"), "{sentence}");
+        }
     }
 
     #[test]

@@ -49,7 +49,8 @@ fn session(
 }
 
 /// Whether any of `exchanges` is in session at `now`, and when that
-/// changes. An exchange with no session venue (crypto) is left out; with
+/// changes. Crypto never closes, so with it the window is open, and looked at
+/// again a day on. Another exchange with no session venue is left out; with
 /// none left, the window is closed with no next open.
 #[must_use]
 pub fn window(
@@ -57,6 +58,11 @@ pub fn window(
     exchanges: impl IntoIterator<Item = Exchange>,
     now: IstDateTime,
 ) -> Window {
+    let exchanges: Vec<Exchange> = exchanges.into_iter().collect();
+    if exchanges.contains(&Exchange::Crypto) {
+        let closes = IstDateTime::from_offset(now.as_offset() + Duration::days(1));
+        return Window::Open { closes };
+    }
     let mut venues: Vec<Venue> = exchanges
         .into_iter()
         .filter_map(|exchange| Venue::from_code(exchange.code()).ok())
@@ -153,10 +159,6 @@ mod tests {
     fn nothing_with_session_hours_is_closed_with_no_next_open() {
         let now = at(date!(2026 - 12 - 18), time!(11:00));
         assert_eq!(
-            window(&builtin_special_sessions(), [Exchange::Crypto], now),
-            Window::Closed { opens: None }
-        );
-        assert_eq!(
             window(&builtin_special_sessions(), [], now),
             Window::Closed { opens: None }
         );
@@ -175,5 +177,20 @@ mod tests {
             window(&specials, [Exchange::Nfo], at(day, time!(14:30))),
             Window::Open { .. }
         ));
+    }
+
+    #[test]
+    fn crypto_is_open_at_every_hour() {
+        let specials = builtin_special_sessions();
+        let sunday = at(date!(2026 - 12 - 20), time!(03:00));
+        for exchanges in [
+            vec![Exchange::Crypto],
+            vec![Exchange::Nfo, Exchange::Crypto],
+        ] {
+            assert!(matches!(
+                window(&specials, exchanges, sunday),
+                Window::Open { closes } if closes > sunday
+            ));
+        }
     }
 }

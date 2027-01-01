@@ -350,3 +350,56 @@ fn a_currencys_contracts_are_read_from_nses_file() {
     // Not priced in rupees.
     assert!(listed.underlying("EURUSD").is_none());
 }
+
+#[test]
+fn an_option_is_found_with_what_it_is_on_and_the_others_of_its_day() {
+    let nifty = ("NIFTY", "NSE_INDEX|Nifty 50");
+    let (near, far) = (date!(2026 - 12 - 29), date!(2027 - 01 - 26));
+    let mut rows = vec![
+        equity(
+            "NSE",
+            "RELIANCE",
+            "RELIANCE",
+            "INE002A01018",
+            "INE002A01018",
+        ),
+        contract("FUT", 1, nifty, near, 0.0),
+        contract("CE", 2, nifty, near, 26_000.0),
+        contract("PE", 3, nifty, near, 26_000.0),
+        contract("CE", 4, nifty, far, 26_000.0),
+    ];
+    let listed = read(&rows).unwrap();
+    let (on, expiry, options) = listed.chain(&"NFO:3".parse().unwrap()).unwrap();
+    assert_eq!(
+        (on.to_string().as_str(), expiry),
+        ("NSE_INDEX:Nifty 50", near)
+    );
+    let ids: Vec<String> = options
+        .contracts
+        .iter()
+        .map(|o| o.instrument.to_string())
+        .collect();
+    assert_eq!(ids, ["NFO:2", "NFO:3"]);
+    assert!(
+        listed.chain(&"NFO:1".parse().unwrap()).is_none(),
+        "a future"
+    );
+
+    // A gold option is on the future that is still trading when it expires.
+    rows = [
+        ("FUT", 1, near),
+        ("FUT", 2, far),
+        ("CE", 3, date!(2027 - 01 - 20)),
+    ]
+    .into_iter()
+    .map(|(kind, token, expiry)| {
+        let mut row = contract(kind, token, ("GOLD", "MCX_COM|1"), expiry, 130_000.0);
+        row["segment"] = json!("MCX_FO");
+        row["instrument_key"] = json!(format!("MCX_FO|{token}"));
+        row
+    })
+    .collect();
+    let listed = read(&rows).unwrap();
+    let (on, ..) = listed.chain(&"MCX:3".parse().unwrap()).unwrap();
+    assert_eq!(on.to_string(), "MCX:2");
+}
