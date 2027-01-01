@@ -8840,9 +8840,9 @@ pub mod brief {
     }
 
     // What FlintTrade could not find out.
-    /// Rate decisions and the budget are never known.
-    pub const NO_CALENDAR: &str = "FlintTrade doesn't know the days of rate decisions, the budget \
-        and other economic news. Check those yourself.";
+    /// The list of rate decisions and the like ends before the day.
+    pub const NO_CALENDAR: &str = "FlintTrade's list of rate decisions, the budget and other \
+        economic news doesn't reach this day. Check those yourself.";
     /// Some of NSE's files could not be read.
     pub const NO_EVENTS: &str = "Not all of NSE's files could be read, so a board meeting or an \
         ex-date may be missing.";

@@ -2418,3 +2418,21 @@ def test_ping_and_the_order_gate_share_a_cli_stop(tmp_path: Path) -> None:
     assert blocked["message"] == "Not placed. Decision model is down. Start it from Status."
     runtime.stop()
     reset_process_laya_for_tests()
+
+
+def test_start_before_install_says_what_to_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from flinttrade_core import laya_runtime
+
+    def no_download(*_args: object) -> int:
+        raise AssertionError("nothing is downloaded before the install")
+
+    monkeypatch.setattr(laya_runtime.LayaRuntime, "_run_download", no_download)
+    monkeypatch.setattr("flinttrade_core.workspace.workspace_dir", lambda: tmp_path)
+    assert laya_runtime.main(["start"]) == 1
+    said = capsys.readouterr()
+    assert said.out == ""
+    assert said.err == (
+        "Decision model isn't installed. Run: python -m flinttrade_core.laya_runtime install\n"
+    )
