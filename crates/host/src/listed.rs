@@ -24,10 +24,12 @@ use std::path::Path;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use flinttrade_core::Decimal;
+use flinttrade_core::accounts::today::OPTIONS_CLOSE;
 use flinttrade_core::codes::Exchange as VenueCode;
 use flinttrade_core::instrument::commodity::{
     COMMODITIES, CURRENCIES, Commodity, Ending, commodity, last_day,
 };
+use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::session::{Calendar, Instrument, Venue};
 use flinttrade_engine::Response as Answer;
 use flinttrade_engine::jwt::JwtVerifier;
@@ -49,6 +51,7 @@ use crate::engine::contracts::{ContractFiles, keep, unpacked};
 use crate::holidays::Holidays;
 use crate::link::decode;
 use crate::nse_lists::NseLists;
+use crate::prices::greeks::{Chain, Chains, Strike};
 use crate::prices::hub::Clock;
 use crate::prices::{INSTRUMENTS_PATH, query};
 use crate::proxy::{self, Body};
@@ -67,6 +70,10 @@ const FIND_MOST: usize = 64;
 /// How old a file's contracts are still given: an older one misses expiries
 /// listed since. Shares are found in a file of any age.
 const CONTRACTS_AGE: time::Duration = time::Duration::days(7);
+
+/// When a commodity's options stop trading on their last day; a few minutes
+/// either way move no Greek that matters.
+const COMMODITY_OPTIONS_CLOSE: Time = time::macros::time!(23:30);
 
 /// A file, and the day it is for.
 type Held = Option<(Date, Arc<Listed>)>;
@@ -214,6 +221,49 @@ impl ListedBook {
             _ => return None,
         };
         self.list(exchange)?.price_step(instrument)
+    }
+
+    /// The chain the option `instrument` is in.
+    fn chain(&self, instrument: &InstrumentId) -> Option<Arc<Chain>> {
+        let (exchange, closes) = match instrument.exchange() {
+            VenueCode::Nfo => (Exchange::Nse, OPTIONS_CLOSE),
+            VenueCode::Bfo => (Exchange::Bse, OPTIONS_CLOSE),
+            VenueCode::Mcx => (Exchange::Mcx, COMMODITY_OPTIONS_CLOSE),
+            _ => return None,
+        };
+        let listed = self.list(exchange)?;
+        let (on, expiry, options) = listed.chain(instrument)?;
+        let mut strikes: Vec<Strike> = Vec::new();
+        // By strike, each call before its put.
+        for option in &options.contracts {
+            let strike = f64::try_from(option.strike).ok()?;
+            if strikes.last().is_none_or(|last| last.strike < strike) {
+                strikes.push(Strike {
+                    strike,
+                    call: None,
+                    put: None,
+                });
+            }
+            let last = strikes.last_mut()?;
+            let side = if option.call {
+                &mut last.call
+            } else {
+                &mut last.put
+            };
+            *side = Some(option.instrument.clone());
+        }
+        Some(Arc::new(Chain {
+            on: on.clone(),
+            expires: IstDateTime::new(expiry, closes),
+            strikes,
+        }))
+    }
+
+    /// Finds the chain an option is in, in the lists as they are then.
+    #[must_use]
+    pub fn chains(self: &Arc<Self>) -> Chains {
+        let book = Arc::clone(self);
+        Arc::new(move |instrument| book.chain(instrument))
     }
 
     fn load_kept(&self, exchange: Exchange, recorder: &Recorder) {

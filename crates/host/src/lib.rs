@@ -34,6 +34,7 @@ pub mod coming;
 pub mod companies;
 pub mod crypto;
 pub mod daily_backup;
+mod economic_days;
 pub mod engine;
 pub mod flow;
 pub mod history;

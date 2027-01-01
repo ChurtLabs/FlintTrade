@@ -47,8 +47,7 @@ use flinttrade_host::nse_lists::{NSE_ARCHIVES, NseLists};
 use flinttrade_host::overnight::Overnight;
 use flinttrade_host::price_alerts::{AlertRoutes, PriceAlerts};
 use flinttrade_host::prices::hub::SystemClock;
-use flinttrade_host::prices::source::UpstoxConnector;
-use flinttrade_host::prices::{PriceService, ServiceConfig};
+use flinttrade_host::prices::{PriceService, ServiceConfig, every_feed};
 use flinttrade_host::recorder::{Recorder, RecorderConfig, RecorderRoutes};
 use flinttrade_host::reports::{self, ReportRoutes, Sender};
 use flinttrade_host::results::ResultsRoutes;
@@ -228,6 +227,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     };
     // Where Flask holds the workspace, it keeps the broker accounts too.
     let mut accounts = None;
+    let names = brokers::names::Names::default();
     if let Some(lease) = lease.as_ref() {
         let mut signed_in_here: Vec<Arc<dyn BrokerAccount>> = vec![
             Arc::new(UpstoxAccount::live()?),
@@ -255,14 +255,14 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
             ),
             clock: Arc::new(SystemClock),
             flask: link,
-            names: brokers::names::Names::default(),
+            names: names.clone(),
         });
         accounts = Some(routes);
         link = over;
     }
     let prices = PriceService::new(
         link,
-        Arc::new(UpstoxConnector::default()),
+        every_feed(&names, &(Arc::new(SystemClock) as _)),
         Arc::new(SystemClock),
         ServiceConfig::default(),
     );
@@ -295,6 +295,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         host = host.with_brokers(accounts);
     }
     let listed = Arc::new(ListedBook::default());
+    prices.work_out_greeks(listed.chains());
     let files = engine::contracts::ContractFiles::new(engine::contracts::UPSTOX_FILES)?;
     listed.keep_loaded(&files, recorder.as_ref(), &(Arc::new(SystemClock) as _));
     let history = History::new(
