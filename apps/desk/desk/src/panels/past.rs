@@ -358,11 +358,16 @@ impl PastPanel {
     /// What to ask for next, for what is on show.
     fn next(&self, today: Date) -> Option<Ask> {
         if let Some(past) = &self.shown {
-            let daily = self.chart.is_daily();
-            let part = if daily { &self.days } else { &self.minutes };
-            if !part.due(past.trades().then_some(FRESH)) {
+            let fresh = past.trades().then_some(FRESH);
+            // A chart of minutes needs the days as well: pivots and the
+            // reading over several lengths are worked out from them.
+            let (daily, part) = if !self.chart.is_daily() && self.minutes.due(fresh) {
+                (false, &self.minutes)
+            } else if self.days.due(fresh) {
+                (true, &self.days)
+            } else {
                 return None;
-            }
+            };
             let newest = part
                 .read()
                 .and_then(|candles| candles.last())
