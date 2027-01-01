@@ -389,3 +389,22 @@ async fn says_what_is_missing_and_refuses_what_does_not_read() {
         assert_eq!(send(host.addr, method, &path, &[], &json!({})).await.0, 401);
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_reserve_banks_decision_pauses_every_share_around_its_hour() {
+    let host = host().await;
+    let day = date!(2027 - 02 - 05);
+    host.at(day, time!(8:30));
+    let question = host.ask(&[]).await;
+    // No file of NSE's stands in for that month.
+    assert_eq!(question["missing"], json!(["company_events"]));
+    let (status, answer) = host.answer(&question, QUIET).await;
+    assert_eq!(status, 200, "{answer}");
+    let brief = &answer["data"]["brief"];
+    assert_eq!(brief["risk"], "high");
+    let pauses = brief["pauses"].as_array().expect("pauses");
+    assert_eq!(pauses.len(), 1);
+    assert_eq!(pauses[0]["symbols"], json!([]));
+    assert_eq!(pauses[0]["from"], "2027-02-05T09:55:00+05:30");
+    assert_eq!(pauses[0]["until"], "2027-02-05T10:15:00+05:30");
+}

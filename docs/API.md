@@ -624,11 +624,18 @@ The brief: `version` (the model and the wording of the question), `day`,
 whatever the model says: a share whose board meets today on its results is
 paused all day.
 
-The events are NSE's board meetings and ex-dates of these shares, and the
-expiry of their options and of NIFTY's, BANKNIFTY's and SENSEX's. The news is
-Upstox's, of the last three days. `missing` always has `economic_calendar`, as
-FlintTrade has no source for the days of rate decisions or the budget. It can
-also have `company_events` when a day's file could not be read, and one of
+The events are NSE's board meetings and ex-dates of these shares, the expiry of
+their options and of NIFTY's, BANKNIFTY's and SENSEX's, and the days that move
+the whole market: the Reserve Bank's rate decisions, the Union Budget, India's
+growth and consumer prices, and the US rate decisions, consumer prices and jobs
+reports. Those come from a list in `crates/host/src/economic_days.rs`, read from
+the publishers' own calendars. What comes out after the close is an event of the
+next weekday. Every share is paused from 09:55 to 10:15 on the day of a Reserve
+Bank decision, and all day on the budget's.
+
+The news is Upstox's, of the last three days. `missing` has `economic_calendar`
+on a day the list doesn't reach, which starts at the end of India's financial
+year. It can also have `company_events` when a day's file could not be read, and one of
 `news_sign_in` (no Upstox account is signed in), `news_busy` or `news`.
 
 Errors: `400 brief_invalid`; `409 brief_market_closed` at the weekend and from
