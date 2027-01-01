@@ -27,6 +27,7 @@ pub mod agent_runs;
 pub mod arbitrage;
 pub mod backups;
 pub mod brief;
+pub mod broker_charges;
 pub mod brokers;
 pub mod charges;
 pub mod child;
@@ -80,6 +81,7 @@ use crate::agent_runs::AgentRuns;
 use crate::arbitrage::ArbitrageRoutes;
 use crate::backups::BackupRoutes;
 use crate::brief::BriefRoutes;
+use crate::broker_charges::BrokerChargesRoutes;
 use crate::brokers::BrokerRoutes;
 use crate::charges::ChargeRoutes;
 use crate::coming::ComingRoutes;
@@ -127,6 +129,7 @@ pub struct Host {
     history: Option<HistoryRoutes>,
     daily: Option<DailyRoutes>,
     results: Option<ResultsRoutes>,
+    broker_charges: Option<BrokerChargesRoutes>,
     coming: Option<ComingRoutes>,
     scan: Option<ScanRoutes>,
     arbitrage: Option<ArbitrageRoutes>,
@@ -173,6 +176,7 @@ impl Host {
             history: None,
             daily: None,
             results: None,
+            broker_charges: None,
             coming: None,
             scan: None,
             arbitrage: None,
@@ -357,6 +361,13 @@ impl Host {
         self
     }
 
+    /// Serves what a broker says it charged.
+    #[must_use]
+    pub fn with_broker_charges(mut self, routes: BrokerChargesRoutes) -> Self {
+        self.broker_charges = Some(routes);
+        self
+    }
+
     /// Serves what is coming: ex-days, results days and IPOs.
     #[must_use]
     pub fn with_coming(mut self, routes: ComingRoutes) -> Self {
@@ -491,6 +502,11 @@ impl Host {
             && DailyRoutes::serves(request.method(), request.uri().path())
         {
             return daily.handle(request, peer).await;
+        }
+        if let Some(charges) = &self.broker_charges
+            && BrokerChargesRoutes::serves(request.method(), request.uri().path())
+        {
+            return charges.handle(request, peer).await;
         }
         if let Some(results) = &self.results
             && ResultsRoutes::serves(request.method(), request.uri().path())

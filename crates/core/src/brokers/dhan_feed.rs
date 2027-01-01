@@ -26,6 +26,11 @@ pub const FEED_QUOTE_RESPONSE: u8 = 4;
 /// Full packet (quote, open interest and five depth levels).
 pub const FEED_FULL_RESPONSE: u8 = 8;
 
+/// The previous close, sent once.
+pub const FEED_PREVIOUS_CLOSE: u8 = 6;
+/// The end of a connection, on either feed.
+pub const FEED_END: u8 = 50;
+
 /// A depth-feed message for the bid side.
 pub const DEPTH_BID: u8 = 41;
 /// A depth-feed message for the ask side.
@@ -122,6 +127,11 @@ pub struct Tick {
     pub exchange: Option<Exchange>,
     /// Last traded price, to two places.
     pub ltp: Decimal,
+    /// How many last traded; a Ticker packet does not say.
+    pub last_quantity: Option<u16>,
+    /// When, in seconds; 0 for no trade. Dhan does not say from what, and
+    /// its own SDK reads it as an Indian clock's time.
+    pub last_traded: u32,
     /// The rest of the packet.
     pub detail: TickDetail,
 }
@@ -265,11 +275,17 @@ pub fn decode_tick(data: &[u8]) -> Option<Tick> {
     let read = Reader { data };
     let code = read.u8(0);
     let header = |detail| {
+        let (last_quantity, traded_at) = match detail {
+            TickDetail::Ticker => (None, 12),
+            _ => (Some(read.u16(12)), 14),
+        };
         Some(Tick {
             code,
             security_id: read.u32(4),
             exchange: segment_exchange(read.u8(3)),
             ltp: read.price(8)?,
+            last_quantity,
+            last_traded: read.u32(traded_at),
             detail,
         })
     };
@@ -307,6 +323,48 @@ pub fn decode_tick(data: &[u8]) -> Option<Tick> {
         }
         _ => None,
     }
+}
+
+/// The previous close, which Dhan sends once in a packet of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PreviousClose {
+    /// Dhan's security id.
+    pub security_id: u32,
+    /// The exchange, when the segment byte is one FlintTrade knows.
+    pub exchange: Option<Exchange>,
+    /// The close, to two places.
+    pub price: Decimal,
+}
+
+/// Decodes the live feed's previous close packet.
+#[must_use]
+pub fn decode_previous_close(data: &[u8]) -> Option<PreviousClose> {
+    if data.len() < TICKER_LEN || data.first() != Some(&FEED_PREVIOUS_CLOSE) {
+        return None;
+    }
+    let read = Reader { data };
+    Some(PreviousClose {
+        security_id: read.u32(4),
+        exchange: segment_exchange(read.u8(3)),
+        price: read.price(8)?,
+    })
+}
+
+/// The reason in the packet the live feed ends a connection with.
+#[must_use]
+pub fn decode_end(data: &[u8]) -> Option<u32> {
+    let end = data.len() >= 10 && data.first() == Some(&FEED_END);
+    end.then(|| Reader { data }.u16(8).into())
+}
+
+/// The reason in the message the depth feed ends a connection with.
+#[must_use]
+pub fn decode_depth_end(data: &[u8]) -> Option<u32> {
+    let end = data.len() >= DEPTH_HEADER_LEN && data.get(2) == Some(&FEED_END);
+    end.then(|| {
+        // Two bytes in Dhan's papers, and the header's last four in its SDK.
+        Reader { data }.u32(8) & 0xffff
+    })
 }
 
 /// Decodes a 20- or 200-level depth frame into its messages.
@@ -390,6 +448,10 @@ mod tests {
         assert_eq!(tick.exchange, Some(Exchange::Nfo));
         assert_eq!(tick.ltp, dec("24513.35"));
         assert_eq!(tick.detail, TickDetail::Ticker);
+        assert_eq!(
+            (tick.last_quantity, tick.last_traded),
+            (None, 1_765_700_000)
+        );
         assert_eq!(decode_tick(&packet[..15]), None);
     }
 
@@ -397,7 +459,7 @@ mod tests {
     fn quote_and_full() {
         let mut quote = header(4, 50, 1, 2885, 1402.5);
         quote.extend_from_slice(&5_u16.to_le_bytes()); // ltq
-        quote.extend_from_slice(&0_u32.to_le_bytes()); // ltt
+        quote.extend_from_slice(&1_765_700_000_u32.to_le_bytes()); // ltt
         quote.extend_from_slice(&1401.0_f32.to_le_bytes()); // atp
         quote.extend_from_slice(&123_456_u32.to_le_bytes()); // volume
         quote.extend_from_slice(&[0; 8]); // sell, buy quantity
@@ -416,6 +478,10 @@ mod tests {
                     low: dec("1388.10"),
                 },
             }
+        );
+        assert_eq!(
+            (tick.last_quantity, tick.last_traded),
+            (Some(5), 1_765_700_000)
         );
         // A Quote code on a packet too short for a quote is nothing.
         assert_eq!(decode_tick(&quote[..49]), None);
@@ -451,6 +517,29 @@ mod tests {
         // 21 is a request code the feed never sends back; it is not decoded.
         full[0] = 21;
         assert_eq!(decode_tick(&full), None);
+    }
+
+    #[test]
+    fn previous_close_and_end() {
+        let mut close = header(6, 16, 2, 49_081, 24_400.5);
+        close.extend_from_slice(&0_u32.to_le_bytes());
+        assert_eq!(decode_tick(&close), None);
+        let read = decode_previous_close(&close).expect("close");
+        assert_eq!(
+            (read.security_id, read.exchange, read.price),
+            (49_081, Some(Exchange::Nfo), dec("24400.50"))
+        );
+        assert_eq!(decode_previous_close(&close[..15]), None);
+
+        let mut end = vec![50, 10, 0, 0, 0, 0, 0, 0];
+        end.extend_from_slice(&807_u16.to_le_bytes());
+        assert_eq!(decode_end(&end), Some(807));
+        assert_eq!(decode_end(&end[..9]), None);
+        assert_eq!(decode_end(&close), None);
+        let mut end = vec![12, 0, 50, 0, 0, 0, 0, 0];
+        end.extend_from_slice(&806_u32.to_le_bytes());
+        assert_eq!(decode_depth_end(&end), Some(806));
+        assert_eq!(decode_depth_end(&end[..11]), None);
     }
 
     #[test]

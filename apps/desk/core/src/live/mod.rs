@@ -43,7 +43,15 @@ use source::{Account, Accounts, EngineFailure, EngineSide, Incoming, PriceStream
 /// The brokers Indian prices come from, in the order they are picked where
 /// the user's first account is at none of them. Delta Exchange's are of
 /// crypto alone, which is shown without an account.
-pub const PRICE_BROKERS: [&str; 3] = ["upstox", "zerodha", "tradesmart"];
+pub const PRICE_BROKERS: [&str; 7] = [
+    "upstox",
+    "zerodha",
+    "tradesmart",
+    "dhan",
+    "groww",
+    "indmoney",
+    "kotakneo",
+];
 
 /// What the engine's broker accounts say about live prices: of the accounts
 /// with a session, the primary one, then by [`PRICE_BROKERS`].
@@ -221,7 +229,7 @@ impl EngineSide for EngineReads {
 }
 
 /// The instruments of one stream as the engine's query names them: every
-/// one, and those raised to the Greeks or to five levels.
+/// one, and those raised to the Greeks or to depth.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StreamLists {
     all: Vec<String>,
@@ -258,7 +266,7 @@ impl StreamLists {
         self.greeks.iter().map(String::as_str).collect()
     }
 
-    /// Those wanted with five levels.
+    /// Those wanted with depth.
     #[must_use]
     pub fn depth(&self) -> Vec<&str> {
         self.depth.iter().map(String::as_str).collect()
