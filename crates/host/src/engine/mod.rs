@@ -575,7 +575,11 @@ pub fn services(
             )?;
             let writer = Arc::new(writer);
             let chain = |workspace: PathBuf| move || AuditChain::for_workspace(&workspace);
-            let orders = AuditedOrders::new(Arc::clone(&writer), chain(root.to_path_buf()));
+            let orders = AuditedOrders::new(
+                Arc::clone(&writer),
+                chain(root.to_path_buf()),
+                &root.join(live_attempts::DB_NAME),
+            );
             let brackets = Arc::new(Brackets::new(
                 orders,
                 Arc::clone(&reads),

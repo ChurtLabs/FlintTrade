@@ -42,7 +42,7 @@ use crate::live::{
 };
 use crate::live_orders::{LiveOrders, LiveWrite, Settle, Turn};
 use crate::margins::{self, Opening};
-use crate::mode_switch::trader;
+use crate::mode_switch::{Automation, automation_caller, trader};
 use crate::order_limits::{PRACTICE_ACCOUNT, loss_steps};
 use crate::practice::{FIRST_PRICE_WAIT, MARKET_TICK_MAX_AGE_SECONDS};
 use crate::session::{Mode, Session, live_session, order_mode, session};
@@ -99,6 +99,12 @@ pub fn route(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
     }
     if path == EXIT_ALL_PATH {
         return exit_all(state, services, request);
+    }
+    if automation_caller(request) == Some(Automation::ApiKey)
+        && live_claim(services, request)
+        && sends(path)
+    {
+        return key_in_live();
     }
     let Some(rest) = path.strip_prefix(ORDERS_PREFIX) else {
         return Response::error(StatusCode::NOT_FOUND, "Not found");
@@ -157,6 +163,37 @@ fn routed_write(broker: &str, action: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
         && matches!(action, "place" | "modify" | "cancel")
+}
+
+/// Whether `path` places, changes or cancels orders. The others say
+/// themselves that only a person may use them.
+fn sends(path: &str) -> bool {
+    path.strip_prefix(ORDERS_PREFIX).is_some_and(|rest| {
+        matches!(
+            rest,
+            "place"
+                | "pair"
+                | "modify"
+                | "cancel"
+                | "cancel-all"
+                | "bracket"
+                | "smart-route"
+                | "options-strategy"
+        ) || rest
+            .split_once('/')
+            .is_some_and(|(broker, action)| routed_write(broker, action))
+    })
+}
+
+/// The refusal of an API key with a person's Live session. The unlock was the
+/// person's, for their own orders, and AI's Live permission names an AI of
+/// FlintTrade's own, never a key.
+fn key_in_live() -> Response {
+    Response::coded(
+        StatusCode::FORBIDDEN,
+        "api_key_practice_only",
+        "Not sent. An API key can trade in Practice only. Live orders are yours to send from the FlintTrade screen, or for an AI you allowed in Settings, Risk and safety.",
+    )
 }
 
 /// Whether the session on `request` is a Live one.

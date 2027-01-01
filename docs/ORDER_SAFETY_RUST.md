@@ -39,7 +39,8 @@ is by default on Linux and macOS:
 - **One order size limit, in lots.** On the engine's order routes an F&O order
   that adds risk is held to 5 lots from the user, unless they change that or
   switch it off, and 1 lot from AI (an API-key or in-process caller counts as
-  AI, and so does the web terminal while it has an API key set), and never
+  AI, and so does the web terminal while it has an API key set; in Live a key
+  is refused outright, `api_key_practice_only`), and never
   above the exchange's freeze quantity. It is refused with 400
   `order_lots_limit`. This replaces the unit caps of L1 for those contracts and
   the decision model's 100 units; AI's share orders keep L1's 50,000 and the
@@ -199,8 +200,10 @@ is by default on Linux and macOS:
   that what it opens is closed too. Each write that may have reached the
   broker is in the audit log with its outcome (accepted, refused or
   unknown), who sent it and the order; a write that never left is not. The
-  record is written after the answer, so a crash in between loses it. Tried
-  only against a stand-in for each broker.
+  record is kept in `live_attempts.sqlite` before the order goes and until the
+  log has it. After a crash the next start writes what was left: an order
+  with no answer by then as `ORDER_OUTCOME_UNKNOWN`, `stopped_before_answer`,
+  whether or not it had left. Tried only against a stand-in for each broker.
 
   An order is saved in `live_attempts.sqlite` before it is sent and removed
   once the broker has answered. One with no clear answer, or in flight at a crash,
@@ -378,7 +381,9 @@ is by default on Linux and macOS:
   not used: the previous close comes from the exchanges' own files (below).
   Its prices need
   Dhan's paid data plan, without which a new order is refused too. Dhan's
-  sign-in in Rust is not switched on, so no account reaches the sender yet.
+  sign-in in Rust is used where FlintTrade runs without Python, as the
+  installers run it; beside Python, Flask signs in and no Dhan account reaches
+  the sender.
 - **What Groww's documents leave open.** Not tried with a real account:
   whether a short position's net is below zero, so its sign is worked out from
   its parts; what a trigger order's list counts its month from and how long
