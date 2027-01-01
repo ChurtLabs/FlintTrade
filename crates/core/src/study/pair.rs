@@ -67,6 +67,20 @@ fn agreement(one: &[f64], other: &[f64]) -> Option<f64> {
     Some((both / scale).clamp(-1.0, 1.0))
 }
 
+/// How closely the daily moves of `one` and `other` agree, from -1 to 1;
+/// `None` with fewer than [`FEWEST_DAYS`] days in common, or when one of them
+/// did not move.
+#[must_use]
+pub fn agree(one: &[Close], other: &[Close]) -> Option<f64> {
+    let both = together(one, other);
+    if both.len() < FEWEST_DAYS {
+        return None;
+    }
+    let first: Vec<f64> = both.iter().map(|(_, a, _)| a.ln()).collect();
+    let second: Vec<f64> = both.iter().map(|(_, _, b)| b.ln()).collect();
+    agreement(&moves(&first), &moves(&second))
+}
+
 fn moves(logs: &[f64]) -> Vec<f64> {
     logs.windows(2).map(|two| two[1] - two[0]).collect()
 }
@@ -164,5 +178,24 @@ mod tests {
         assert!(compare(&still, &second).is_none());
         // The same share twice has no gap.
         assert!(compare(&first, &first).is_none());
+    }
+
+    #[test]
+    fn two_agree_as_their_pair_says_and_not_on_too_few_days() {
+        let (one, other) = two();
+        let pair = compare(&one, &other).expect("pair");
+        assert_eq!(agree(&one, &other), Some(pair.agree));
+        let itself = agree(&one, &one).expect("itself");
+        assert!((itself - 1.0).abs() < 1e-9);
+        let upside_down: Vec<Close> = one
+            .iter()
+            .map(|c| Close {
+                day: c.day,
+                price: 1.0 / c.price,
+            })
+            .collect();
+        let against = agree(&one, &upside_down).expect("against");
+        assert!((against + 1.0).abs() < 1e-9);
+        assert_eq!(agree(&one[..FEWEST_DAYS - 1], &other), None);
     }
 }

@@ -1579,11 +1579,13 @@ its link colour and its own settings in the saved layout.
   the past. By strike and expiry shows what every strike of up to six expiries
   is priced for, as a grid that is stronger where options are dearer, says
   whether near or later expiries and puts or calls cost more, and draws the
-  money by expiry and the nearest expiry beside the last.
+  money by expiry and, by strike, the nearest expiry beside the last.
 - **Pairs.** Two shares or indices over two years: how closely their daily
   moves agree, the gap between them now in its own usual sizes, how soon half
   of a gap closes, and the rupees of the second that balance the first. When
-  they hardly agree it says the gap means little.
+  they hardly agree it says the gap means little. Or one of the first four
+  watchlists: a table of how closely its first eight shares and indices move
+  together, each with each, naming the two most alike.
 - **Sector rotation.** Thirteen of NSE's sector indices against the Nifty 50,
   grouped as leading, improving, weakening and lagging by their strength and
   its pace, each with where it stood four weeks before. A press shows a

@@ -88,7 +88,9 @@ impl Workspace {
 /// The layout of the workspace's files. Raise it when a version writes a file
 /// the version before cannot read: going back a version then brings the older
 /// files back too.
-pub const DATA_FORMAT: u32 = 1;
+///
+/// 2: `master_password` may name an entry in the system keychain.
+pub const DATA_FORMAT: u32 = 2;
 
 /// The snapshots directory's name inside the workspace.
 pub(crate) const SNAPSHOTS_DIR: &str = "snapshots";

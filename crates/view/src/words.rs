@@ -9909,6 +9909,34 @@ pub mod study {
     pub const WITHOUT_OPTIONS_DETAIL: &str = "Choose an index or a share with options to see \
         what each strike and expiry is priced for.";
 
+    // Several together.
+    /// Shows one pair.
+    pub const TWO: &str = "Two shares";
+    /// The list has fewer than two.
+    pub const LIST_SHORT: &str = "This list needs two shares or indices";
+    /// How to.
+    pub const LIST_SHORT_DETAIL: &str = "Add them in the Watchlists widget.";
+    /// Over the table.
+    pub const TOGETHER: &str = "How closely they move together";
+    /// The two that agree most.
+    #[must_use]
+    pub fn most_alike(one: &str, other: &str) -> String {
+        format!("{one} and {other} move most alike")
+    }
+    /// What the figures are.
+    pub const TOGETHER_READ: &str = "1 is always together, 0 is no link and below 0 is opposite \
+        ways. Shares that move together fall together too, so holding both spreads little risk.";
+    /// How many of a longer list are shown.
+    #[must_use]
+    pub fn first_of(shown: &str, of: &str) -> String {
+        format!("The first {shown} of the {of} in this list.")
+    }
+    /// Those with no figures.
+    #[must_use]
+    pub fn without_prices(codes: &str) -> String {
+        format!("Left out, with no past prices or too few: {codes}.")
+    }
+
     // Pairs.
     /// How closely they move.
     pub const AGREE: &str = "Move together";
