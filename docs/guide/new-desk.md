@@ -66,7 +66,7 @@ The volatility table shows how much movement each strike and expiry is priced fo
 
 The app also has a scanner for shares, a calendar of results and dividends, a journal, and a window that turns a script from another platform into a strategy you can test on past prices. With an Upstox account, the journal can show what the broker charged beside what FlintTrade estimated, and Portfolio lists the shares Upstox lends money to buy (MTF).
 
-The Market widget shows how many shares rose and fell, every index with India VIX, what foreign funds (FII) and Indian funds (DII) bought and sold, and who holds the open futures and options. The News widget shows news on the shares you hold and watch, and each story opens in your browser. The Company widget has a page on who owns the company. The heatmap can show NSE's 100 largest companies, grouped by sector, with larger tiles for larger companies.
+The Market widget shows how many shares rose and fell, every index with India VIX, what foreign funds (FII) and Indian funds (DII) bought and sold by day and by month, and who holds the open futures and options. The News widget shows news on the shares you hold and watch, and each story opens in your browser. The Company widget has a page on who owns the company. The heatmap can show NSE's 100 largest companies, grouped by sector, with larger tiles for larger companies.
 
 ## Test a strategy
 

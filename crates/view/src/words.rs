@@ -9876,9 +9876,30 @@ pub mod market {
     }
     /// Over the days.
     pub const FUND_DAYS: &str = "Shares bought less sold, in ₹ crore";
+    /// A month.
+    pub const MONTH: &str = "Month";
+    /// Over the months.
+    pub const FUND_MONTHS: &str = "The same by month, in ₹ crore";
+    /// How many days a month's sum is of.
+    #[must_use]
+    pub fn over_days(days: usize) -> String {
+        format!("over {days} {}", if days == 1 { "day" } else { "days" })
+    }
+    /// The days shown are saved ones, up to `newest`.
+    #[must_use]
+    pub fn saved_until(newest: &str, sign_in: bool) -> String {
+        let why = if sign_in {
+            "Sign in to an Upstox account for newer ones."
+        } else {
+            "Newer ones could not be read from Upstox."
+        };
+        format!("The newest saved day is {newest}. {why}")
+    }
     /// What they are.
     pub const FUNDS_NOTE: &str = "Foreign funds are FII and FPI, and Indian funds are DII: mutual \
-        funds, insurers and banks. The figures are each day's first ones, from Upstox.";
+        funds, insurers and banks. The figures are each day's first ones, from Upstox. Upstox \
+        gives about the last 45 days, and FlintTrade saves each day it reads on this computer, \
+        so the list grows.";
     /// The days need Upstox.
     pub const FUNDS_SIGN_IN: &str = "What funds bought and sold needs Upstox";
     /// How to.

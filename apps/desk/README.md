@@ -1636,7 +1636,8 @@ its link colour and its own settings in the saved layout.
   the strongest first, and India VIX. With an Upstox account signed in the
   figures are live; without one they are the last close from NSE's daily
   file, and the widget says so. **Funds** has what foreign and Indian funds
-  bought and sold of shares each day, from Upstox. **Futures and options
+  bought and sold of shares each day, from Upstox, and the sums by month. The
+  days are saved, so older ones stay, also with no account signed in. **Futures and options
   held** has which kind of trader holds the open contracts on indices and on
   shares, and how that moved on the day, from NSE's daily file. Shares split
   that day, or that did not trade, are left out of the count.

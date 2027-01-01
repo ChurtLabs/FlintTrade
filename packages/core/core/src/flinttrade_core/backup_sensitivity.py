@@ -70,6 +70,7 @@ _DATABASES = frozenset(
         "strategies.db",
         "backtest_tries.db",
         "strategy_record.db",
+        "fund_days.db",
     }
 )
 _SECURITY_MEMBERS = frozenset(

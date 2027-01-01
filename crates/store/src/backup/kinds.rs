@@ -201,6 +201,7 @@ mod tests {
             "strategies.db",
             "backtest_tries.db",
             "strategy_record.db",
+            "fund_days.db",
             "journal_screenshots/a.png",
             "strategies/token_bucket.py",
             "action_center.duckdb",
