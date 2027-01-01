@@ -1,6 +1,6 @@
-//! The heatmap widget: one tile per symbol, all the same size and together
-//! filling the widget, coloured by
-//! its change from the previous close in seven steps of the theme's rise
+//! The heatmap widget: one tile per symbol, together filling the widget, all
+//! the same size or each as large as its company, and by sector where asked,
+//! coloured by its change from the previous close in seven steps of the theme's rise
 //! and fall colours, with a legend of the steps, under a menu of which
 //! symbols it shows.
 //!
@@ -15,7 +15,7 @@ use nsh_base::{menu, menu_item, menu_separator, theme};
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::options::pill_words;
+use super::options::{Choice, pill_words, segmented, toggle_pill};
 use super::{Action, empty_state, numbers, post};
 use crate::chrome::token;
 use crate::icons::{Glyph, icon_in};
@@ -86,12 +86,23 @@ pub struct Map {
     pub source_label: String,
     /// The source's name, on its menu's button.
     pub source: String,
-    /// The sources the menu offers: every symbol first, then each
-    /// watchlist under [`Map::lists_heading`].
+    /// The sources the menu offers: every symbol and the largest companies,
+    /// then each watchlist under [`Map::lists_heading`].
     pub sources: Vec<Source>,
     /// The heading over the watchlists in the menu.
     pub lists_heading: String,
-    /// The tiles, in order.
+    /// The sizes offered: all equal, then by company.
+    pub sizes: Vec<Choice>,
+    /// The words on the switch that puts a sector's tiles together.
+    pub by_sector_label: String,
+    /// That switch is on.
+    pub by_sector: bool,
+    /// The groups the tiles are in, the first at the top left; none when
+    /// they are not in any.
+    pub groups: Vec<String>,
+    /// The tiles are as large as [`Tile::size`] says, not all the same.
+    pub sized: bool,
+    /// The tiles, in order, those of a group together.
     pub tiles: Vec<Tile>,
     /// The key of the tile on the widget's link colour.
     pub chosen: Option<String>,
@@ -114,6 +125,9 @@ pub struct Source {
     pub label: String,
     /// It is the one shown.
     pub chosen: bool,
+    /// It is a watchlist, under [`Map::lists_heading`].
+    #[serde(default)]
+    pub list: bool,
 }
 
 /// One tile.
@@ -129,6 +143,12 @@ pub struct Tile {
     pub change_pct: String,
     /// Its step, 0 (a big fall) to 6 (a big rise); 3 is flat.
     pub step: usize,
+    /// Its place in [`Map::groups`].
+    #[serde(default)]
+    pub group: usize,
+    /// How large it is beside the others, in any unit; 0 when not known.
+    #[serde(default)]
+    pub size: u32,
 }
 
 /// The colour of step `step`'s ground, or its ink.
@@ -168,6 +188,8 @@ pub(super) fn draw(key: String, heat: Memo<Heatmap>) -> AnyElement {
                     m.source.clone(),
                     m.sources.clone(),
                     m.lists_heading.clone(),
+                    m.sizes.clone(),
+                    (m.by_sector_label.clone(), m.by_sector),
                 )
             })
         });
@@ -179,8 +201,8 @@ pub(super) fn draw(key: String, heat: Memo<Heatmap>) -> AnyElement {
             .size_full()
             .flex_col()
             .child(dynamic(move || {
-                let (label, source, sources, heading) = menu.get();
-                source_bar(k1.clone(), label, source, sources, heading)
+                let (label, source, sources, heading, sizes, sector) = menu.get();
+                source_bar(k1.clone(), label, source, sources, heading, sizes, sector)
             }))
             .child(dynamic(move || {
                 if empty.get() {
@@ -195,12 +217,18 @@ pub(super) fn draw(key: String, heat: Memo<Heatmap>) -> AnyElement {
                 }
                 let key = k2.clone();
                 let room = signal((0.0_f32, 0.0_f32));
+                // A tick changes none of this, so the tiles stay where they are.
+                let placed = computed(move || {
+                    map.with(|m| {
+                        let tiles: Vec<_> = m.tiles.iter().map(|t| (t.group, t.size)).collect();
+                        (tiles, m.groups.clone(), m.sized)
+                    })
+                });
                 let fit = computed(move || {
                     let (w, h) = room.get();
-                    let n = tiles.with(Vec::len);
-                    let (_, rows) = grid(n, w, h);
-                    Fit { n, rows, h }
+                    placed.with(|(tiles, groups, sized)| lay_out(tiles, groups, *sized, w, h))
                 });
+                let heads = computed(move || fit.with(|f| f.heads.clone()));
                 view()
                     .flex_1()
                     .min_h_0()
@@ -217,7 +245,7 @@ pub(super) fn draw(key: String, heat: Memo<Heatmap>) -> AnyElement {
                                 view()
                                     .relative()
                                     .w_full()
-                                    .h(move || px(fit.get().height()))
+                                    .h(move || px(fit.with(|f| f.height)))
                                     .child(each(
                                         move || tiles.get(),
                                         |t: &Tile| t.key.clone(),
@@ -225,6 +253,11 @@ pub(super) fn draw(key: String, heat: Memo<Heatmap>) -> AnyElement {
                                             let key = key.clone();
                                             tile_view(key, tile, at, fit, chosen)
                                         },
+                                    ))
+                                    .child(each(
+                                        move || heads.get(),
+                                        |(name, _): &(String, Spot)| name.clone(),
+                                        |head, _| head_view(head),
                                     )),
                             ),
                     )
@@ -239,49 +272,192 @@ pub(super) fn draw(key: String, heat: Memo<Heatmap>) -> AnyElement {
     })
 }
 
-/// How the tiles share the room.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Fit {
-    n: usize,
-    rows: usize,
+/// A place on the map, in points from its top left.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Spot {
+    x: f32,
+    y: f32,
+    w: f32,
     h: f32,
 }
 
+/// Where everything goes.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Fit {
+    /// The tiles, in their order.
+    spots: Vec<Spot>,
+    /// The groups' names with room for them.
+    heads: Vec<(String, Spot)>,
+    /// How tall the map is; taller than the room, it scrolls.
+    height: f32,
+}
+
+/// How tall the line with a group's name is.
+const HEAD: f32 = 18.0;
+/// The least room a tile by size takes, in square points.
+const LEAST_AREA: f32 = 700.0;
+
+/// Where `tiles` (each its group and size) go in a room `w` by `h`.
 #[allow(clippy::cast_precision_loss)]
-impl Fit {
-    /// One tile's height, its gap included.
-    fn row(self) -> f32 {
-        (self.h / self.rows as f32).max(LEAST_H)
+fn lay_out(tiles: &[(usize, u32)], groups: &[String], sized: bool, w: f32, h: f32) -> Fit {
+    if groups.is_empty() && !sized {
+        return rows_of(tiles.len(), w, h);
     }
-
-    fn height(self) -> f32 {
-        self.row() * self.rows as f32
+    if w <= 0.0 || h <= 0.0 || tiles.is_empty() {
+        return Fit {
+            spots: vec![Spot::default(); tiles.len()],
+            ..Fit::default()
+        };
     }
-
-    /// The row tile `i` is on, its place there, and how many share the row:
-    /// the first rows hold one more when the tiles don't divide evenly.
-    fn place(self, i: usize) -> (usize, usize, usize) {
-        let rows = self.rows.max(1);
-        let (least, over) = (self.n / rows, self.n % rows);
-        let long = over * (least + 1);
-        if i < long {
-            (i / (least + 1), i % (least + 1), least + 1)
-        } else {
-            let (i, least) = (i - long, least.max(1));
-            (over + i / least, i % least, least)
+    let least = if sized { LEAST_AREA } else { LEAST_W * LEAST_H };
+    // Half as much again: tiles seldom come out in the best shape.
+    let heads = groups.len() as f32 * HEAD * LEAST_W;
+    let height = h.max((tiles.len() as f32 * least * 1.5 + heads) / w);
+    let sum: f32 = tiles.iter().map(|&(_, size)| size as f32).sum();
+    let floor = if sized {
+        (sum * least / (w * height)).max(f32::MIN_POSITIVE)
+    } else {
+        1.0
+    };
+    let weight = |&(_, size): &(usize, u32)| {
+        if sized { (size as f32).max(floor) } else { 1.0 }
+    };
+    let whole = Spot {
+        x: 0.0,
+        y: 0.0,
+        w,
+        h: height,
+    };
+    let parts: Vec<&[(usize, u32)]> = tiles.chunk_by(|a, b| a.0 == b.0).collect();
+    let weights: Vec<f32> = parts.iter().map(|p| p.iter().map(weight).sum()).collect();
+    let mut fit = Fit {
+        height,
+        ..Fit::default()
+    };
+    for (part, mut spot) in parts.iter().zip(treemap(&weights, whole)) {
+        let name = part.first().and_then(|&(group, _)| groups.get(group));
+        if let Some(name) = name.filter(|n| !n.is_empty() && spot.w >= 48.0 && spot.h >= HEAD * 2.0)
+        {
+            fit.heads.push((name.clone(), Spot { h: HEAD, ..spot }));
+            spot.y += HEAD;
+            spot.h -= HEAD;
         }
+        let weights: Vec<f32> = part.iter().map(weight).collect();
+        fit.spots.extend(treemap(&weights, spot));
     }
+    fit
+}
 
-    /// Where tile `i` starts and how wide it is, as parts of the room.
-    fn across(self, i: usize) -> (f32, f32) {
-        let (_, column, across) = self.place(i);
-        let part = 1.0 / across as f32;
-        (column as f32 * part, part)
+/// `n` tiles of one size in rows that fill a room `w` by `h`: the first
+/// rows hold one more when they don't divide evenly.
+#[allow(clippy::cast_precision_loss)]
+fn rows_of(n: usize, w: f32, h: f32) -> Fit {
+    let (_, rows) = grid(n, w, h);
+    let row = (h / rows as f32).max(LEAST_H);
+    let (least, over) = (n / rows, n % rows);
+    let spots = (0..rows).flat_map(|at| {
+        let across = least + usize::from(at < over);
+        let part = w / across.max(1) as f32;
+        (0..across).map(move |column| Spot {
+            x: column as f32 * part,
+            y: at as f32 * row,
+            w: part,
+            h: row,
+        })
+    });
+    Fit {
+        spots: spots.collect(),
+        heads: Vec::new(),
+        height: row * rows as f32,
     }
+}
 
-    fn top(self, i: usize) -> f32 {
-        self.place(i).0 as f32 * self.row()
+/// `room` shared out by `weights` (each above 0, the largest first), every
+/// part as near to a square as it comes: a line of parts along the shorter
+/// side, for as long as one more makes the worst of them better.
+fn treemap(weights: &[f32], mut room: Spot) -> Vec<Spot> {
+    let mut left: f32 = weights.iter().sum();
+    let mut spots = Vec::with_capacity(weights.len());
+    let mut rest = weights;
+    while let Some(&largest) = rest.first() {
+        let side = room.w.min(room.h);
+        let scale = room.w * room.h / left.max(f32::MIN_POSITIVE);
+        // The longest shape in a line that weighs `sum`, its parts from
+        // `least` to `largest`.
+        let worst = |sum: f32, least: f32| {
+            let deep = sum * scale / side;
+            let longest = |part: f32| {
+                let long = part * scale / deep;
+                (long / deep).max(deep / long)
+            };
+            longest(largest).max(longest(least))
+        };
+        let (mut count, mut sum) = (1, largest);
+        while let Some(&next) = rest.get(count) {
+            if worst(sum + next, next) > worst(sum, rest[count - 1]) {
+                break;
+            }
+            sum += next;
+            count += 1;
+        }
+        let (line, after) = rest.split_at(count);
+        let deep = if after.is_empty() {
+            room.w.max(room.h)
+        } else {
+            sum * scale / side
+        };
+        let down = room.w >= room.h;
+        let mut along = 0.0;
+        for part in line {
+            let long = side * part / sum;
+            spots.push(if down {
+                Spot {
+                    x: room.x,
+                    y: room.y + along,
+                    w: deep,
+                    h: long,
+                }
+            } else {
+                Spot {
+                    x: room.x + along,
+                    y: room.y,
+                    w: long,
+                    h: deep,
+                }
+            });
+            along += long;
+        }
+        if down {
+            room.x += deep;
+            room.w = (room.w - deep).max(0.0);
+        } else {
+            room.y += deep;
+            room.h = (room.h - deep).max(0.0);
+        }
+        left -= sum;
+        rest = after;
     }
+    spots
+}
+
+/// A group's name over its tiles.
+fn head_view(head: ReadSignal<(String, Spot)>) -> AnyElement {
+    view()
+        .absolute()
+        .left(move || px(head.with(|(_, s)| s.x)))
+        .top(move || px(head.with(|(_, s)| s.y)))
+        .w(move || px(head.with(|(_, s)| s.w)))
+        .h(move || px(head.with(|(_, s)| s.h)))
+        .px_1p5()
+        .justify_center()
+        .child(
+            text(move || head.with(|(name, _)| name.clone()))
+                .text_xs()
+                .number_of_lines(1)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || theme().muted_foreground),
+        )
+        .into_element()
 }
 
 /// The words before the source's menu, and the menu.
@@ -291,10 +467,15 @@ fn source_bar(
     source: String,
     sources: Vec<Source>,
     lists_heading: String,
+    sizes: Vec<Choice>,
+    (sector_label, by_sector): (String, bool),
 ) -> AnyElement {
+    let (size_key, sector_key) = (key.clone(), key.clone());
     let mut children = Vec::new();
+    let mut listed = false;
     for (index, s) in sources.into_iter().enumerate() {
-        if index == 1 {
+        if s.list && !listed {
+            listed = true;
             children.push(menu_separator().into_element());
             children.push(
                 text(lists_heading.clone())
@@ -334,6 +515,7 @@ fn source_bar(
         .flex_none()
         .flex_row()
         .items_center()
+        .flex_wrap()
         .gap_2()
         .px_2()
         .pt_3()
@@ -359,6 +541,22 @@ fn source_bar(
                 )
                 .children(children),
         )
+        .child(segmented(sizes, move |index| {
+            post(
+                &size_key,
+                Action::TileSize {
+                    by_size: index == 1,
+                },
+            );
+        }))
+        .child(toggle_pill(
+            "heat-by-sector",
+            sector_label,
+            by_sector,
+            move || {
+                post(&sector_key, Action::BySector { on: !by_sector });
+            },
+        ))
         .into_element()
 }
 
@@ -376,16 +574,26 @@ fn tile_view(
         link.is_some() && chosen.is_some_and(|c| tile.with(|t| t.key == c))
     });
     let link = computed(move || chosen.with(|(_, link)| link.clone()));
+    let spot = computed(move || fit.with(|f| f.spots.get(at.get()).copied().unwrap_or_default()));
+    // What there is room for: the code, the change, the price.
+    let shows = computed(move || {
+        let Spot { w, h, .. } = spot.get();
+        (
+            w >= 30.0 && h >= 18.0,
+            w >= 52.0 && h >= 38.0,
+            w >= 64.0 && h >= 64.0,
+        )
+    });
     view()
         .test_id(&format!(
             "heat-tile-{}",
             tile.with_untracked(|t| t.code.clone())
         ))
         .absolute()
-        .left(move || relative(fit.get().across(at.get()).0))
-        .top(move || px(fit.get().top(at.get())))
-        .w(move || relative(fit.get().across(at.get()).1))
-        .h(move || px(fit.get().row()))
+        .left(move || px(spot.get().x))
+        .top(move || px(spot.get().y))
+        .w(move || px(spot.get().w))
+        .h(move || px(spot.get().h))
         .p(px(GAP / 2.0))
         .on_press(move || {
             post(
@@ -412,22 +620,27 @@ fn tile_view(
                 })
                 .bg(move || step_colour(step.get(), false))
                 .hover(|s| s.opacity(0.88))
-                .child(
-                    text(move || tile.with(|t| t.code.clone()))
-                        .text_sm()
-                        .number_of_lines(1)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || step_colour(step.get(), true)),
-                )
-                .child(
-                    text(move || tile.with(|t| t.change_pct.clone()))
-                        .text_xs()
-                        .font_family(numbers)
-                        .tabular_nums()
-                        .text_color(move || step_colour(step.get(), true)),
-                )
                 .child(dynamic(move || {
-                    (fit.get().row() >= 64.0).then(|| {
+                    shows.get().0.then(|| {
+                        let small = spot.with_untracked(|s| s.w < 64.0 || s.h < 30.0);
+                        text(move || tile.with(|t| t.code.clone()))
+                            .text_size(px(if small { 10.0 } else { 14.0 }))
+                            .number_of_lines(1)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || step_colour(step.get(), true))
+                    })
+                }))
+                .child(dynamic(move || {
+                    shows.get().1.then(|| {
+                        text(move || tile.with(|t| t.change_pct.clone()))
+                            .text_xs()
+                            .font_family(numbers)
+                            .tabular_nums()
+                            .text_color(move || step_colour(step.get(), true))
+                    })
+                }))
+                .child(dynamic(move || {
+                    shows.get().2.then(|| {
                         text(move || tile.with(|t| t.ltp.clone()))
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
@@ -483,16 +696,71 @@ mod tests {
         // No room yet, or none at all: one under another.
         assert_eq!(grid(3, 0.0, 0.0), (1, 3));
         assert_eq!(grid(0, 100.0, 100.0), (1, 1));
-        let fit = Fit {
-            n: 5,
-            rows: 2,
-            h: 200.0,
-        };
-        assert_eq!(fit.across(1), (1.0 / 3.0, 1.0 / 3.0));
-        assert_eq!(fit.across(4), (0.5, 0.5));
-        assert_eq!((fit.top(4), fit.height()), (100.0, 200.0));
+        let fit = rows_of(5, 420.0, 200.0);
+        let at = |x, y, w| Spot { x, y, w, h: 100.0 };
+        assert_eq!(fit.spots[1], at(140.0, 0.0, 140.0));
+        assert_eq!(fit.spots[4], at(210.0, 100.0, 210.0));
+        assert_eq!((fit.spots.len(), fit.height), (5, 200.0));
         // Short of room, a tile keeps its least height and the rest scroll.
-        assert_eq!(Fit { h: 20.0, ..fit }.height(), LEAST_H * 2.0);
+        assert!(rows_of(5, 420.0, 20.0).height >= LEAST_H * 2.0);
+        assert!(rows_of(0, 300.0, 20.0).spots.is_empty());
+    }
+
+    /// The spots fill `area` with none over another.
+    fn fills(spots: &[Spot], area: f32) {
+        let sum: f32 = spots.iter().map(|s| s.w * s.h).sum();
+        assert!((sum - area).abs() < area * 0.001, "{sum} of {area}");
+        for (i, a) in spots.iter().enumerate() {
+            for b in &spots[i + 1..] {
+                let over = |a: f32, aw: f32, b: f32, bw: f32| (a + aw).min(b + bw) - a.max(b);
+                let both = over(a.x, a.w, b.x, b.w).min(over(a.y, a.h, b.y, b.h));
+                assert!(both < 0.05, "{a:?} is over {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tile_by_size_is_as_large_as_its_company() {
+        let room = Spot {
+            x: 0.0,
+            y: 0.0,
+            w: 600.0,
+            h: 400.0,
+        };
+        let weights = [6.0, 6.0, 4.0, 3.0, 2.0, 2.0, 1.0];
+        let spots = treemap(&weights, room);
+        fills(&spots, 240_000.0);
+        for (spot, weight) in spots.iter().zip(weights) {
+            assert!((spot.w * spot.h - weight * 10_000.0).abs() < 10.0);
+            assert!(spot.w / spot.h < 3.0 && spot.h / spot.w < 3.0, "{spot:?}");
+        }
+        assert!(treemap(&[], room).is_empty());
+    }
+
+    #[test]
+    fn a_sectors_tiles_stand_together_under_its_name() {
+        let groups = ["Banks".to_owned(), "Power".to_owned()];
+        let tiles = [(0, 2_000_000), (0, 900), (1, 400_000), (1, 0)];
+        let fit = lay_out(&tiles, &groups, true, 800.0, 500.0);
+        assert_eq!((fit.spots.len(), fit.height), (4, 500.0));
+        assert_eq!(fit.heads[0].0, "Banks");
+        let heads: Vec<Spot> = fit.heads.iter().map(|(_, s)| *s).collect();
+        fills(&[&fit.spots[..], &heads[..]].concat(), 400_000.0);
+        // The smallest, and one of no known size, can still be seen.
+        for spot in [fit.spots[1], fit.spots[3]] {
+            assert!(spot.w * spot.h > LEAST_AREA * 0.8, "{spot:?}");
+        }
+        // The same size for all, in more room than there is: it scrolls.
+        let many = vec![(0, 1); 90];
+        let fit = lay_out(&many, &groups, false, 400.0, 300.0);
+        assert!(fit.height > 300.0);
+        let (first, last) = (fit.spots[0], fit.spots[89]);
+        assert!((first.w * first.h - last.w * last.h).abs() < 5.0);
+        // All of no known size share the room.
+        let none = lay_out(&[(0, 0), (0, 0)], &groups, true, 400.0, 300.0);
+        fills(&none.spots, 400.0 * (300.0 - HEAD));
+        // Before the room is known.
+        assert_eq!(lay_out(&tiles, &groups, true, 0.0, 0.0).spots.len(), 4);
     }
 
     #[test]
@@ -502,6 +770,7 @@ mod tests {
             sources: vec![Source {
                 label: "Every symbol".into(),
                 chosen: true,
+                list: false,
             }],
             tiles: vec![Tile {
                 key: "{\"kind\":\"future\"}".into(),
@@ -509,6 +778,7 @@ mod tests {
                 ltp: "24,012.35".into(),
                 change_pct: "+0.05%".into(),
                 step: 3,
+                ..Tile::default()
             }],
             ..Map::default()
         }));

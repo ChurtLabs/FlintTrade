@@ -31,6 +31,7 @@ pub mod brokers;
 pub mod charges;
 pub mod child;
 pub mod coming;
+pub mod companies;
 pub mod crypto;
 pub mod daily_backup;
 pub mod engine;
@@ -81,6 +82,7 @@ use crate::brief::BriefRoutes;
 use crate::brokers::BrokerRoutes;
 use crate::charges::ChargeRoutes;
 use crate::coming::ComingRoutes;
+use crate::companies::CompanyRoutes;
 use crate::crypto::CryptoRoutes;
 use crate::engine::EngineRoutes;
 use crate::flow::FlowRoutes;
@@ -124,6 +126,7 @@ pub struct Host {
     daily: Option<DailyRoutes>,
     results: Option<ResultsRoutes>,
     coming: Option<ComingRoutes>,
+    companies: Option<CompanyRoutes>,
     scan: Option<ScanRoutes>,
     arbitrage: Option<ArbitrageRoutes>,
     flow: Option<FlowRoutes>,
@@ -169,6 +172,7 @@ impl Host {
             daily: None,
             results: None,
             coming: None,
+            companies: None,
             scan: None,
             arbitrage: None,
             flow: None,
@@ -352,6 +356,13 @@ impl Host {
         self
     }
 
+    /// Serves how large each company on NSE is and its sector.
+    #[must_use]
+    pub fn with_companies(mut self, routes: CompanyRoutes) -> Self {
+        self.companies = Some(routes);
+        self
+    }
+
     /// Tests strategies on past candles.
     #[must_use]
     pub fn with_strategy_tests(mut self, routes: StrategyTests) -> Self {
@@ -484,6 +495,11 @@ impl Host {
             && ComingRoutes::serves(request.method(), request.uri().path())
         {
             return coming.handle(request, peer).await;
+        }
+        if let Some(companies) = &self.companies
+            && CompanyRoutes::serves(request.method(), request.uri().path())
+        {
+            return companies.handle(request, peer).await;
         }
         if let Some(brief) = &self.brief
             && BriefRoutes::serves(request.uri().path())
