@@ -32,7 +32,7 @@ use std::sync::Arc;
 
 use flinttrade_core::risk_notice::DATE;
 use flinttrade_store::account::{
-    NewAccount, Standing, VaultPassword, keep_vault_password, vault_open,
+    NewAccount, SHORTEST_PASSWORD, Standing, VaultPassword, keep_vault_password, vault_open,
 };
 use flinttrade_store::{AccountError, AccountStore, AuthState, AuthStateError};
 use http::{Method, StatusCode};
@@ -60,6 +60,7 @@ struct Route {
 /// The route that keeps the vault's password during setup.
 pub const SETUP_VAULT_PATH: &str = "/v1/auth/setup/vault";
 
+const SHORT_PASSWORD: &str = "The new password needs at least 8 characters.";
 const MINUTE: u32 = 60;
 const HOUR: u32 = 3600;
 
@@ -432,7 +433,7 @@ impl SignIn {
 
     fn reset(&self, request: &Request, now: f64) -> Answer {
         let password = text(&request.json_object(), "password");
-        let enrolled = self.may_recover(request, now)?;
+        let enrolled = self.may_recover(request, now, false)?;
         if !password.is_empty() {
             // With an authenticator the password was already checked.
             if !enrolled && !self.password_is_right(&password, now)? {
@@ -454,7 +455,9 @@ impl SignIn {
 
     fn replace_authenticator(&self, request: &Request, now: f64) -> Answer {
         let password = text(&request.json_object(), "password");
-        self.may_recover(request, now)?;
+        // Whoever lost the phone signed in with a backup code and has no
+        // other way to a new authenticator than another of them.
+        self.may_recover(request, now, true)?;
         if password.is_empty() {
             return refuse(StatusCode::BAD_REQUEST, "Password required to reset 2FA.");
         }
@@ -598,16 +601,17 @@ impl SignIn {
         if self.standing(now)?.is_locked {
             return refuse(StatusCode::LOCKED, LOCKED_FOR_NOW);
         }
+        // Before a backup code is spent on it.
+        if new.chars().count() < SHORTEST_PASSWORD {
+            return refuse(StatusCode::BAD_REQUEST, SHORT_PASSWORD);
+        }
         // The code of an authenticator in use is asked for too.
-        self.may_recover(request, now)?;
+        self.may_recover(request, now, true)?;
         match self.accounts.change_password(&password, &new, now) {
             Ok(true) => {}
             Ok(false) => return refuse(StatusCode::UNAUTHORIZED, WRONG_PASSWORD),
             Err(AccountError::WeakPassword) => {
-                return refuse(
-                    StatusCode::BAD_REQUEST,
-                    "The new password needs at least 8 characters.",
-                );
+                return refuse(StatusCode::BAD_REQUEST, SHORT_PASSWORD);
             }
             Err(error) => return Err(unavailable(&error)),
         }
@@ -774,8 +778,14 @@ impl SignIn {
 
     /// Whether the account may be reset or given a new authenticator: from a
     /// session, and once an authenticator is enrolled with the password and
-    /// its current code too. Answers whether one is enrolled.
-    fn may_recover(&self, request: &Request, now: f64) -> Result<bool, Box<Response>> {
+    /// its current code too, or a backup code where `backup` allows one.
+    /// Answers whether one is enrolled.
+    fn may_recover(
+        &self,
+        request: &Request,
+        now: f64,
+        backup: bool,
+    ) -> Result<bool, Box<Response>> {
         let standing = self.standing(now)?;
         if !standing.is_setup {
             return Ok(false);
@@ -823,6 +833,7 @@ impl SignIn {
         if !self
             .accounts
             .verify_code(&code, now)
+            .and_then(|right| Ok(right || (backup && self.accounts.spend_backup_code(&code)?)))
             .map_err(|e| unavailable(&e))?
         {
             self.count_failure(now)?;

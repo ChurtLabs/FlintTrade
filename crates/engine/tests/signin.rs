@@ -801,3 +801,30 @@ fn the_password_changes_with_the_old_one_and_ends_the_other_sessions() {
     let with_new = desk.login(Some(&desk.code(&secret)));
     assert_eq!(with_new.status, StatusCode::OK, "{:?}", with_new.body);
 }
+
+#[test]
+fn a_backup_code_gives_whoever_lost_the_phone_a_new_authenticator() {
+    let (desk, data) = Desk::with_account();
+    let first = secret(&data["totp_uri"]);
+    let session = token(&data);
+    let on = |code: String| desk.post("totp/enable", Some(&session), &json!({"totp_code": code}));
+    assert_eq!(on(desk.code(&first)).status, StatusCode::OK);
+    let backup = data["backup_codes"][3].as_str().expect("a code");
+    let replace = |password: &str| {
+        desk.post(
+            "setup/regenerate-2fa",
+            Some(&session),
+            &json!({"password": password, "totp_code": backup}),
+        )
+    };
+    assert_eq!(replace("wrong").status, StatusCode::UNAUTHORIZED);
+    let made = replace(&desk.password);
+    assert_eq!(made.status, StatusCode::OK, "{:?}", made.body);
+    let second = secret(&made.body["data"]["totp_uri"]);
+    assert_eq!(on(desk.code(&second)).status, StatusCode::OK);
+    assert_eq!(
+        replace(&desk.password).status,
+        StatusCode::FORBIDDEN,
+        "used, and gone with the first"
+    );
+}
