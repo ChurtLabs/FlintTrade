@@ -1,8 +1,9 @@
 //! The Practice agent: `/api/v1/ai/agent/…`.
 //!
 //! The person starts it with the shares it may trade and its limits. From
-//! then on it looks at the market every minute, asks a chat model in the
-//! Unsloth Studio connected for AI orders to buy, sell or hold
+//! then on it looks at the market every minute, asks the AI the
+//! user chose ([`crate::ai_models`]), else a chat model in the Unsloth Studio
+//! connected for AI orders, to buy, sell or hold
 //! ([`question`]), and does what the limits let it ([`work`]). Its orders go
 //! through the engine's own route by the way in that reaches the Practice
 //! account and nothing else
@@ -39,6 +40,7 @@ use flinttrade_feed::history::Length;
 use flinttrade_feed::model::InstrumentId;
 use flinttrade_store::agent_runs::{AgentRunRow, AgentRunsDb, AgentRunsError, DB_NAME};
 use flinttrade_studio::api::ChatRequest;
+use flinttrade_view::ai_models::reason;
 use flinttrade_view::engine::route;
 use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
@@ -79,10 +81,67 @@ pub enum Unanswered {
     NotConnected,
     /// It did not answer, or not with a whole answer.
     NoAnswer,
+    /// The AI the user chose may not be asked now, or its provider gave no
+    /// answer: a code of [`flinttrade_view::ai_models::reason`].
+    Because(&'static str),
+}
+
+/// The AI of one run, which stays the same to its end.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Picked {
+    /// The model's name.
+    pub model: String,
+    /// Its provider's code; empty for the model loaded in Unsloth Studio.
+    pub provider: String,
+    /// The name of this exact choice; empty likewise.
+    pub version: String,
 }
 
 /// The chat models the agent may ask. Its calls block.
 pub trait ChatHost: Send + Sync {
+    /// The AI for a new run, where the person may have named the model they
+    /// `wanted`.
+    ///
+    /// # Errors
+    ///
+    /// Why there is none, in words.
+    fn pick(&self, wanted: &str) -> Result<Picked, String> {
+        let loaded = self.models().map_err(|why| {
+            match why {
+                Unanswered::NotConnected => reason("not_connected"),
+                Unanswered::NoAnswer => "Unsloth Studio did not answer. Check that it is running.",
+                Unanswered::Because(code) => reason(code),
+            }
+            .to_owned()
+        })?;
+        let model = if wanted.is_empty() {
+            let first = loaded.into_iter().next();
+            first.ok_or("Load a chat model in Unsloth Studio first.")?
+        } else if loaded.iter().any(|model| model == wanted) {
+            wanted.to_owned()
+        } else {
+            return Err(format!("{wanted} is not loaded in Unsloth Studio."));
+        };
+        Ok(Picked {
+            model,
+            ..Picked::default()
+        })
+    }
+
+    /// The whole answer to `asked` from the AI of a run, and from no other.
+    ///
+    /// # Errors
+    ///
+    /// Why there is none.
+    fn chat_as(
+        &self,
+        _picked: &Picked,
+        asked: &ChatRequest,
+        limit: Wait,
+    ) -> Result<String, Unanswered> {
+        self.chat(asked, limit)
+    }
+
     /// The chat models loaded now.
     ///
     /// # Errors
@@ -436,7 +495,11 @@ impl AgentRuns {
                 held.join(", ")
             )));
         }
-        plan.model = self.model(&plan.model).map_err(|why| conflict(&why))?;
+        let picked = shared.model.pick(&plan.model);
+        let picked = picked.map_err(|why| conflict(&why))?;
+        plan.model.clone_from(&picked.model);
+        plan.provider.clone_from(&picked.provider);
+        plan.ai_version.clone_from(&picked.version);
         if engine.decision_model_is_down() {
             return Err(conflict(
                 "The decision model is not ready, and every AI order needs its answer. Look at it in Settings, under Unsloth Studio.",
@@ -480,6 +543,7 @@ impl AgentRuns {
             engine: Arc::clone(engine),
             history: Arc::clone(&shared.history),
             model: Arc::clone(&shared.model),
+            picked,
             clock: Arc::clone(&shared.clock),
         };
         runtime.spawn(async move {
@@ -519,28 +583,6 @@ impl AgentRuns {
             )),
         }
     }
-
-    /// The loaded model to ask: `wanted`, else the first.
-    fn model(&self, wanted: &str) -> Result<String, String> {
-        let loaded = self.0.model.models().map_err(|why| {
-            match why {
-                Unanswered::NotConnected => {
-                    "Unsloth Studio is not connected for AI orders. Connect it in Settings, under Unsloth Studio."
-                }
-                Unanswered::NoAnswer => "Unsloth Studio did not answer. Check that it is running.",
-            }
-            .to_owned()
-        })?;
-        if wanted.is_empty() {
-            let first = loaded.into_iter().next();
-            return first.ok_or_else(|| "Load a chat model in Unsloth Studio first.".to_owned());
-        }
-        if loaded.iter().any(|model| model == wanted) {
-            Ok(wanted.to_owned())
-        } else {
-            Err(format!("{wanted} is not loaded in Unsloth Studio."))
-        }
-    }
 }
 
 /// A run from before the host started, as the state of the agent now.
@@ -572,6 +614,7 @@ struct Parts {
     engine: Arc<Engine>,
     history: Arc<History>,
     model: Arc<dyn ChatHost>,
+    picked: Picked,
     clock: Arc<dyn Clock>,
 }
 
@@ -579,8 +622,8 @@ struct Parts {
 struct Looked {
     /// The shares with no price, or no candles of today, and which.
     missing: Vec<(String, &'static str)>,
-    /// What the model chose; `None` when it did not answer.
-    choices: Option<BTreeMap<String, Choice>>,
+    /// What the model chose, or why there is nothing.
+    choices: Result<BTreeMap<String, Choice>, Unanswered>,
 }
 
 /// Works `run` until it is over.
@@ -636,8 +679,14 @@ fn take(work: &mut Work, looked: &Looked, now: IstDateTime) -> Result<(), End> {
         work.lacked("data_unavailable", &data, now)?;
     }
     match &looked.choices {
-        Some(choices) => work.act(choices, now),
-        None => work.lacked("model_unavailable", &json!({"operation": "analysis"}), now),
+        Ok(choices) => work.act(choices, now),
+        Err(why) => {
+            let mut data = json!({"operation": "analysis"});
+            if let Unanswered::Because(code) = why {
+                data["reason"] = json!(code);
+            }
+            work.lacked("model_unavailable", &data, now)
+        }
     }
 }
 
@@ -678,7 +727,7 @@ async fn look(parts: Parts, run: Arc<Run>, now: IstDateTime) -> Option<Looked> {
     if seen.is_empty() {
         return (!missing.is_empty()).then(|| Looked {
             missing,
-            choices: Some(BTreeMap::new()),
+            choices: Ok(BTreeMap::new()),
         });
     }
     let asked = tokio::task::spawn_blocking(move || {
@@ -690,8 +739,10 @@ async fn look(parts: Parts, run: Arc<Run>, now: IstDateTime) -> Option<Looked> {
             });
             (may??, symbols)
         };
-        let answer = parts.model.chat(&question, ANSWER_LIMIT).ok();
-        Some(answer.and_then(|answer| question::read(&answer, &symbols)))
+        let answer = parts.model.chat_as(&parts.picked, &question, ANSWER_LIMIT);
+        Some(answer.and_then(|answer| {
+            question::read(&answer, &symbols).ok_or(Unanswered::Because("unreadable"))
+        }))
     });
     let choices = asked.await.ok()??;
     Some(Looked { missing, choices })

@@ -1841,6 +1841,8 @@ dependencies = [
  "flinttrade-engine",
  "flinttrade-feed",
  "flinttrade-lab",
+ "flinttrade-models",
+ "flinttrade-providers",
  "flinttrade-recordings",
  "flinttrade-remote",
  "flinttrade-report",
@@ -1908,6 +1910,16 @@ dependencies = [
  "sha2 0.11.3",
  "thiserror 2.0.24",
  "tract-onnx",
+]
+
+[[package]]
+name = "flinttrade-providers"
+version = "0.0.0"
+dependencies = [
+ "flinttrade-models",
+ "flinttrade-studio",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

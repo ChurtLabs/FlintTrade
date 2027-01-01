@@ -27,6 +27,9 @@ flinttrade-feed = { workspace = true }
 flinttrade-lab = { workspace = true }
 # The remote-access gateway, off unless --remote-listen is given.
 flinttrade-remote = { path = "../remote" }
+# The AI providers the user can choose, and what each is asked.
+flinttrade-models = { workspace = true }
+flinttrade-providers = { workspace = true }
 flinttrade-recordings = { path = "../recordings" }
 # Problem and crash reports without personal data.
 flinttrade-report = { path = "../report" }

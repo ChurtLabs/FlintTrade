@@ -316,6 +316,25 @@ pub mod route {
     pub const REPORTS: &str = "/v1/reports";
     /// This computer's internet address, and the ones registered with brokers.
     pub const ADDRESS: &str = "/v1/address";
+    /// The AI providers, the AI of each job and this computer
+    /// ([`crate::ai_models::AiModels`]). Changes are posted below it, and
+    /// each answers as this does. Only on the computer itself.
+    pub const AI_MODELS: &str = "/v1/ai/models";
+    /// Connects a provider: `provider`, and its `key` or `address`.
+    pub const AI_CONNECT: &str = "/v1/ai/models/connect";
+    /// Forgets a provider's key and address: `provider`.
+    pub const AI_DISCONNECT: &str = "/v1/ai/models/disconnect";
+    /// The models of a `provider` ([`crate::ai_models::AiModelList`]).
+    pub const AI_LIST: &str = "/v1/ai/models/list";
+    /// Gives a `job` (`chooser` or `reader`) to a `provider`'s `model`, once
+    /// it gave one good answer; without a provider, to Unsloth Studio again.
+    pub const AI_SEAT: &str = "/v1/ai/models/job";
+    /// Accepts the warning shown for the chooser: `provider`, `code` and
+    /// `read_on`.
+    pub const AI_ACCEPT: &str = "/v1/ai/models/accept";
+    /// Asks the reader: `rules`, `question`, `schema` and `max_tokens`
+    /// ([`crate::ai_models::AiAnswer`]).
+    pub const AI_READ: &str = "/v1/ai/models/read";
     /// What orders cost before they are sent. Posted
     /// a [`crate::charges::ChargeQuestion`]; asks no broker and holds nothing back.
     pub const CHARGES_ESTIMATE: &str = "/v1/charges/estimate";

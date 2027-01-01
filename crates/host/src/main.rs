@@ -25,6 +25,7 @@ use flinttrade_brokers::upstox::UpstoxAccount;
 use flinttrade_brokers::zerodha::ZerodhaAccount;
 use flinttrade_host::address::{self, AddressRoutes};
 use flinttrade_host::agent_runs::AgentRuns;
+use flinttrade_host::ai_models::AiModels;
 use flinttrade_host::arbitrage::ArbitrageRoutes;
 use flinttrade_host::backups::{self, BackupRoutes};
 use flinttrade_host::brief::BriefRoutes;
@@ -59,6 +60,7 @@ use flinttrade_host::strategy_tests::{Python, StrategyTests, script_program};
 use flinttrade_host::terminal::Terminal;
 use flinttrade_host::updates::{self, UpdateRoutes};
 use flinttrade_host::{Host, bind_loopback};
+use flinttrade_providers::place::Place;
 use flinttrade_remote::{Gateway, GatewayConfig, PeerRule, RemoteAccess, RemoteDir};
 use flinttrade_report::{App, Reports};
 use flinttrade_store::broker_accounts::begin_settings;
@@ -419,10 +421,18 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         let routes = engine::start(&wiring, host.upstream())?;
         if alone {
             // With Python running, its own agent answers.
+            let models = AiModels::new(
+                workspace.root(),
+                routes.decision_model(),
+                Arc::new(Place::of),
+                Arc::new(SystemClock),
+                tokio::runtime::Handle::current(),
+            )?;
+            host = host.with_ai_models(models.clone());
             host = host.with_agent_runs(AgentRuns::open(
                 Arc::clone(routes.engine()),
                 Arc::clone(&history),
-                routes.decision_model(),
+                Arc::new(models),
                 workspace.root(),
                 Arc::new(SystemClock),
             )?);

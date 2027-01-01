@@ -39,6 +39,12 @@ pub struct Plan {
     pub model_output_limit: Option<u32>,
     /// The AI model asked; the one loaded when not given.
     pub model: String,
+    /// Whose model it is, and the name of that exact choice. The host sets
+    /// both; they can't be asked for.
+    #[serde(skip_deserializing, skip_serializing_if = "String::is_empty")]
+    pub provider: String,
+    #[serde(skip_deserializing, skip_serializing_if = "String::is_empty")]
+    pub ai_version: String,
 }
 
 /// Written as the number the desk reads, and read exactly from it.
@@ -80,6 +86,8 @@ impl Default for Plan {
             model_call_limit: 500,
             model_output_limit: None,
             model: String::new(),
+            provider: String::new(),
+            ai_version: String::new(),
         }
     }
 }

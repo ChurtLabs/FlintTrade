@@ -19,6 +19,8 @@ use flinttrade_core::scan::condition::{Indicator, Operator};
 
 use crate::theme::{InterfaceFace, LinkColour, NumbersFace, TextSize, ThemeId};
 
+pub mod ai_models;
+
 /// The Mode chip's word.
 #[must_use]
 pub const fn mode(value: Mode) -> &'static str {

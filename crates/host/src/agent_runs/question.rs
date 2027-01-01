@@ -152,7 +152,12 @@ fn about(seen: &Seen) -> String {
         figures,
         ..
     } = seen;
-    let mut text = format!("{symbol}: last price {last}");
+    let named = field(symbol);
+    let mut text = symbol.clone();
+    if named != *symbol {
+        let _ = write!(text, " ({named} in your answer)");
+    }
+    let _ = write!(text, ": last price {last}");
     if let Some(before) = figures.previous_close.filter(|price| !price.is_zero()) {
         let change = (*last - before) / before * Decimal::ONE_HUNDRED;
         let _ = write!(text, ", {change:+.2}% from the previous close of {before}");
@@ -212,6 +217,19 @@ fn about(seen: &Seen) -> String {
     text
 }
 
+/// `symbol` as it stands in the answer: some providers take only these
+/// characters in a name.
+fn field(symbol: &str) -> String {
+    let plain = |c: char| {
+        if c.is_ascii_alphanumeric() || "_.-".contains(c) {
+            c
+        } else {
+            '_'
+        }
+    };
+    symbol.chars().map(plain).collect()
+}
+
 /// The question for the model named in `plan`.
 pub fn ask(plan: &Plan, day_pnl: Decimal, seen: &[Seen], now: IstDateTime) -> ChatRequest {
     let time = now.time();
@@ -227,7 +245,7 @@ pub fn ask(plan: &Plan, day_pnl: Decimal, seen: &[Seen], now: IstDateTime) -> Ch
     for one in seen {
         let _ = write!(text, "\n{}\n", about(one));
     }
-    let names: Vec<&str> = seen.iter().map(|one| one.symbol.as_str()).collect();
+    let names: Vec<String> = seen.iter().map(|one| field(&one.symbol)).collect();
     let answer = json!({
         "type": "object",
         "properties": {
@@ -239,7 +257,7 @@ pub fn ask(plan: &Plan, day_pnl: Decimal, seen: &[Seen], now: IstDateTime) -> Ch
     });
     let answers: Map<_, _> = names
         .iter()
-        .map(|name| ((*name).to_owned(), answer.clone()))
+        .map(|name| (name.clone(), answer.clone()))
         .collect();
     let schema = json!({
         "type": "object",
@@ -272,7 +290,7 @@ pub fn read(answer: &str, symbols: &[String]) -> Option<BTreeMap<String, Choice>
     let said: BTreeMap<String, Value> = serde_json::from_str(inner).ok()?;
     let mut choices = BTreeMap::new();
     for symbol in symbols {
-        let choice = match said.get(symbol) {
+        let choice = match said.get(symbol).or_else(|| said.get(&field(symbol))) {
             None => Choice {
                 act: Act::Hold,
                 reason: String::new(),
@@ -292,7 +310,9 @@ pub fn read(answer: &str, symbols: &[String]) -> Option<BTreeMap<String, Choice>
         };
         choices.insert(symbol.clone(), choice);
     }
-    (said.keys().any(|name| symbols.contains(name))).then_some(choices)
+    let fields: Vec<_> = symbols.iter().map(|symbol| field(symbol)).collect();
+    let known = |name| symbols.contains(name) || fields.contains(name);
+    said.keys().any(known).then_some(choices)
 }
 
 /// `text` on one line, cut to [`LONGEST_REASON`].
@@ -393,6 +413,9 @@ mod tests {
         assert_eq!(said["ITC"].reason, "Above VWAP.");
         assert_eq!(said["TCS"].act, Act::Hold, "left out");
         assert_eq!(read("BUY"), None);
+        let named = ["M&M".to_owned()];
+        let said = super::read("{\"M_M\": {\"action\": \"SELL\"}}", &named).expect("read");
+        assert_eq!(said["M&M"].act, Act::Sell, "as the question names it");
         assert_eq!(read("{}"), None);
         assert_eq!(read("{\"OTHER\": {\"action\": \"BUY\"}}"), None);
         assert_eq!(read("{\"ITC\": {\"action\": \"SHORT\"}}"), None);
