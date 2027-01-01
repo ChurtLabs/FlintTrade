@@ -10,9 +10,9 @@
 use flinttrade_strategy::StrategyFile;
 use flinttrade_strategy::code::{self, Lines, Mistake};
 use flinttrade_strategy::file::{
-    Action, Branch, Calculation, CandleSize, Change, Clock, CompareOp, EmaStart, Entry, Expr,
-    FillTime, Holding, InstrumentRef, Item, Larger, Level, List, Part, PricePath, Protection,
-    Remembered, Setting, SettingKind, Side, Size, Step, Trail,
+    Action, Branch, Calculation, CandleSize, Change, Clock, CompareOp, EmaStart, Entry, Expiry,
+    Expr, FillTime, Holding, InstrumentRef, Item, Larger, Level, List, OptionPick, Part, PricePath,
+    Protection, Remembered, Right, Setting, SettingKind, Side, Size, Step, SymbolRef, Trail,
 };
 use flinttrade_strategy::words::{ACCOUNT_WORDS, CALL_WORDS, CANDLE_WORDS};
 use flinttrade_view::words::strategy_editor as w;
@@ -849,6 +849,11 @@ fn rows(file: &StrategyFile) -> Vec<Row> {
         rows.extend(file.calculations.iter().enumerate().map(|(i, c)| {
             let value = code::write_value(&c.value);
             let detail = match &c.larger {
+                Some(Larger {
+                    candle,
+                    of: Some(of),
+                    ..
+                }) => format!("{value}, {of} {candle}"),
                 Some(larger) => format!("{value}, {}", larger.candle),
                 None => value,
             };
@@ -1063,6 +1068,13 @@ fn change_words(how: &Change) -> String {
 fn entry_words(entry: &Entry) -> String {
     let (kind, size) = size_of(&entry.size);
     let mut words = vec![count_words(size, kind, &SIZES)];
+    words.extend(entry.option.as_ref().map(|option| {
+        w::option(
+            option.right == Right::Call,
+            &code::write_value(&option.strikes),
+            &kind_words(&EXPIRIES, option.expiry.code()),
+        )
+    }));
     for (name, price) in [(w::LIMIT, &entry.limit), (w::TRIGGER, &entry.trigger)] {
         words.extend(
             price
@@ -1110,6 +1122,17 @@ const SIZES: [(&str, &str); 4] = [
     ("units", w::UNITS),
     ("money", w::MONEY),
     ("equity_percent", w::EQUITY),
+];
+const OPTIONS: [(&str, &str); 3] = [
+    ("", w::NO_OPTION),
+    (Right::Call.code(), w::CALL),
+    (Right::Put.code(), w::PUT),
+];
+const EXPIRIES: [(&str, &str); 4] = [
+    (Expiry::Week.code(), w::THIS_WEEK),
+    (Expiry::NextWeek.code(), w::NEXT_WEEK),
+    (Expiry::Month.code(), w::THIS_MONTH),
+    (Expiry::NextMonth.code(), w::NEXT_MONTH),
 ];
 const ITEMS: [(&str, &str); 4] = [
     (Item::Number.code(), w::NUMBERS),
@@ -1536,10 +1559,23 @@ fn boxes(file: &StrategyFile, place: &str) -> Vec<Line> {
                     Takes::Text,
                     value
                         .larger
+                        .as_ref()
                         .map(|larger| larger.candle.to_string())
                         .unwrap_or_default(),
                 ),
                 w::ON_CANDLE_NOTE,
+            )]),
+            line(vec![noted(
+                slot(
+                    "other",
+                    w::OF_OTHER,
+                    Takes::Text,
+                    (value.larger.as_ref())
+                        .and_then(|larger| larger.of.as_ref())
+                        .map(ToString::to_string)
+                        .unwrap_or_default(),
+                ),
+                w::OF_OTHER_NOTE,
             )]),
             comment_line(value.comment.as_ref()),
         ];
@@ -1789,6 +1825,7 @@ fn entry_lines(entry: &Entry) -> Vec<Line> {
             ),
         ]),
     ];
+    lines.insert(1, line(option_slots(entry.option.as_ref())));
     lines.extend(protection_lines(&entry.protection));
     lines.push(line(vec![
         noted(
@@ -1811,6 +1848,37 @@ fn entry_lines(entry: &Entry) -> Vec<Line> {
         ),
     ]));
     lines
+}
+
+fn option_slots(option: Option<&OptionPick>) -> Vec<Slot> {
+    let kind = option.map_or("", |option| option.right.code());
+    let mut slots = vec![noted(
+        slot(
+            "option",
+            w::OPTION,
+            Takes::Choice(OPTIONS.to_vec()),
+            kind.to_owned(),
+        ),
+        w::OPTION_NOTE,
+    )];
+    if let Some(option) = option {
+        slots.push(noted(
+            slot(
+                "strikes",
+                w::STRIKES,
+                Takes::Value,
+                code::write_value(&option.strikes),
+            ),
+            w::STRIKES_NOTE,
+        ));
+        slots.push(slot(
+            "expiry",
+            w::EXPIRY,
+            Takes::Choice(EXPIRIES.to_vec()),
+            option.expiry.code().to_owned(),
+        ));
+    }
+    slots
 }
 
 // Changing a box.
@@ -2008,7 +2076,67 @@ fn set_setting(setting: &mut Setting, slot: &str, text: &str) -> Result<(), Stri
     Ok(())
 }
 
+/// An option before its strike is picked: the one at the price, this week.
+fn first_option(right: Right) -> OptionPick {
+    OptionPick {
+        right,
+        strikes: Expr::Number(0.0),
+        expiry: Expiry::Week,
+    }
+}
+
+/// Changes which option the entry at `place` picks. Either every entry of a
+/// strategy picks one or none does, so the others follow.
+fn set_option(file: &mut StrategyFile, place: &str, text: &str) -> Result<(), String> {
+    let right = match text {
+        "" => None,
+        "call" => Some(Right::Call),
+        "put" => Some(Right::Put),
+        _ => return Err(gone()),
+    };
+    let chosen = step_mut(file, place).ok_or_else(gone)?;
+    let Action::Enter(entry) = &mut chosen.action else {
+        return Err(gone());
+    };
+    if let (Some(right), Some(option)) = (right, &mut entry.option) {
+        option.right = right;
+        return Ok(());
+    }
+    each_entry(&mut file.rules, &mut |entry| {
+        entry.option = right.map(first_option);
+        if right.is_some() && !matches!(entry.size, Size::Lots(_) | Size::Units(_)) {
+            entry.size = Size::Lots(Expr::Number(1.0));
+        }
+    });
+    Ok(())
+}
+
+fn each_entry(steps: &mut [Step], see: &mut dyn FnMut(&mut Entry)) {
+    for step in steps {
+        match &mut step.action {
+            Action::Enter(entry) => see(entry),
+            Action::If {
+                then,
+                otherwise_if,
+                otherwise,
+                ..
+            } => {
+                each_entry(then, see);
+                for branch in otherwise_if {
+                    each_entry(&mut branch.then, see);
+                }
+                each_entry(otherwise, see);
+            }
+            Action::Repeat { body, .. } => each_entry(body, see),
+            _ => {}
+        }
+    }
+}
+
 fn set(file: &mut StrategyFile, place: &str, slot: &str, text: &str) -> Result<(), String> {
+    if slot == "option" {
+        return set_option(file, place, text);
+    }
     let is_comment = slot == "comment";
     let count = |text: &str| maybe(text, |text| text.parse::<u32>().ok(), w::BAD_WHOLE);
     match place {
@@ -2085,13 +2213,32 @@ fn set(file: &mut StrategyFile, place: &str, slot: &str, text: &str) -> Result<(
         return set_setting(setting, slot, text);
     }
     if let Some(index) = item(place, "/calculations") {
+        let own = file.prices.candle;
         let found = file.calculations.get_mut(index).ok_or_else(gone)?;
         match slot {
             "value" => found.value = value(text)?,
             "larger" => {
-                let previous = found.larger.is_some_and(|larger| larger.previous);
-                found.larger = maybe(text, CandleSize::from_code, w::BAD_CANDLE)?
-                    .map(|candle| Larger { candle, previous });
+                let candle = maybe(text, CandleSize::from_code, w::BAD_CANDLE)?;
+                let (of, previous) = (found.larger.take())
+                    .map_or((None, false), |larger| (larger.of, larger.previous));
+                // Another instrument's are read on some candle.
+                let candle = candle.or_else(|| of.is_some().then_some(own));
+                found.larger = candle.map(|candle| Larger {
+                    candle,
+                    of,
+                    previous,
+                });
+            }
+            "other" => {
+                let of = maybe(text, |text| SymbolRef::from_code(text).ok(), w::BAD_OTHER)?;
+                let (candle, previous) = (found.larger.take())
+                    .map_or((own, false), |larger| (larger.candle, larger.previous));
+                let is_needed = of.is_some() || candle != own;
+                found.larger = is_needed.then_some(Larger {
+                    candle,
+                    of,
+                    previous,
+                });
             }
             _ if is_comment => found.comment = maybe_text(text),
             _ => return Err(gone()),
@@ -2147,6 +2294,11 @@ fn set_step(action: &mut Action, slot: &str, text: &str) -> Result<(), String> {
             }
             let (kind, size) = size_of(&entry.size);
             match slot {
+                "strikes" => entry.option.as_mut().ok_or_else(gone)?.strikes = value(text)?,
+                "expiry" => {
+                    entry.option.as_mut().ok_or_else(gone)?.expiry =
+                        Expiry::from_code(text).ok_or_else(gone)?;
+                }
                 "side" => entry.side = Side::from_code(text).ok_or_else(gone)?,
                 "size" => entry.size = size_as(kind, value(text)?),
                 "size_in" => entry.size = size_as(text, size.clone()),
@@ -2342,6 +2494,9 @@ fn each_name(file: &mut StrategyFile, see: &mut dyn FnMut(&mut String)) {
                         | Size::Money(size)
                         | Size::EquityPercent(size) => expr(size, see),
                     }
+                    if let Some(option) = &mut entry.option {
+                        expr(&mut option.strikes, see);
+                    }
                     for price in [&mut entry.limit, &mut entry.trigger].into_iter().flatten() {
                         expr(price, see);
                     }
@@ -2485,8 +2640,10 @@ fn landing(file: &StrategyFile, chosen: &str) -> (String, usize) {
 
 fn add(file: &mut StrategyFile, new: New, chosen: &str) -> Result<String, String> {
     let name = |name: &str| Expr::Name(name.to_owned());
+    let option = file.picks_options().then(|| first_option(Right::Call));
     let enter = |side| {
         Action::Enter(Box::new(Entry {
+            option: option.clone(),
             side,
             size: Size::Lots(Expr::Number(1.0)),
             limit: None,

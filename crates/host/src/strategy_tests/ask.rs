@@ -156,7 +156,7 @@ impl Ask {
                     return Err(invalid("The script is empty or longer than 1 MB."));
                 }
                 let candle = CandleSize::from_code(&script.candle)
-                    .filter(|candle| *candle != CandleSize::Week)
+                    .filter(|candle| !matches!(candle, CandleSize::Week | CandleSize::Months(_)))
                     .ok_or_else(|| invalid("The candle size is not known."))?;
                 (What::Script(script), candle, None)
             }
@@ -190,7 +190,9 @@ impl Ask {
                 ),
             ));
         }
-        if matches!(ask.what, What::Strategy(_)) && asked.lot_size.is_none() && !ask.is_share() {
+        // An option has the lot its own list says.
+        let needs_lot = matches!(&ask.what, What::Strategy(file) if !file.picks_options());
+        if needs_lot && asked.lot_size.is_none() && !ask.is_share() {
             return Err(wrong(
                 "lot_size_needed",
                 "Give the units in one lot of this contract.",
@@ -214,7 +216,7 @@ impl Ask {
     pub fn length(&self) -> Length {
         match self.candle {
             CandleSize::Minutes(_) => Length::Minute,
-            CandleSize::Day | CandleSize::Week => Length::Day,
+            CandleSize::Day | CandleSize::Week | CandleSize::Months(_) => Length::Day,
         }
     }
 

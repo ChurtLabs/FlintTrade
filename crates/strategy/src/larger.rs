@@ -3,7 +3,7 @@
 use flinttrade_core::codes::Exchange;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::session::{Calendar, Instrument, Venue};
-use time::{Date, Duration, Time, Weekday};
+use time::{Date, Duration, Month, Time, Weekday};
 
 use crate::file::CandleSize;
 use crate::orders::Candle;
@@ -123,6 +123,7 @@ impl Builder {
                 end: close.map(|close| IstDateTime::new(date, close)),
             },
             CandleSize::Week => self.week(date),
+            CandleSize::Months(months) => self.months(date, months),
         }
     }
 
@@ -142,6 +143,44 @@ impl Builder {
         };
         Span {
             start: IstDateTime::new(monday.unwrap_or(date), Time::MIDNIGHT),
+            end,
+        }
+    }
+
+    fn months(&mut self, date: Date, months: u8) -> Span {
+        let always_open = self.venue.runner_schedule().always_open;
+        // The last weekday of the month `date` is in, or its last day.
+        let last = |date: Date| {
+            let last = date
+                .replace_day(date.month().length(date.year()))
+                .unwrap_or(date);
+            let past_friday = last.weekday().number_days_from_monday().saturating_sub(4);
+            if always_open {
+                last
+            } else {
+                last - Duration::days(i64::from(past_friday))
+            }
+        };
+        // As with a week, a session after the last weekday belongs to what
+        // follows.
+        let date_ = if date > last(date) {
+            date + Duration::days(7)
+        } else {
+            date
+        };
+        let months = months.clamp(1, 12);
+        let begins = (u8::from(date_.month()) - 1) / months * months + 1;
+        let month = Month::try_from(begins).unwrap_or(Month::January);
+        let start = Date::from_calendar_date(date_.year(), month, 1).unwrap_or(date_);
+        let is_last = u8::from(date_.month()) == begins + months - 1 && date == last(date);
+        let end = if is_last {
+            let close = self.session(date).1;
+            close.map(|close| IstDateTime::new(date, close))
+        } else {
+            None
+        };
+        Span {
+            start: IstDateTime::new(start, Time::MIDNIGHT),
             end,
         }
     }

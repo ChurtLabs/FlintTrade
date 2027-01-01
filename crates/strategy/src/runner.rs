@@ -1,5 +1,6 @@
 //! Runs a strategy, one finished candle at a time.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::ops::ControlFlow;
 
@@ -10,15 +11,15 @@ use flinttrade_core::ist::IstDateTime;
 use serde::{Deserialize, Serialize};
 use time::Date;
 
-use crate::file::{CandleSize, Problem, Side, StrategyFile};
+use crate::file::{CandleSize, Problem, Side, StrategyFile, SymbolRef};
 use crate::larger::Builder;
 use crate::orders::{
-    Account, Ask, Candle, ExitLevel, ExitLevels, FillReason, Filler, OrderRequest, OrderState,
-    OrderUpdate, Part, Quantity, TrailLevel,
+    Account, Ask, Candle, ExitLevel, ExitLevels, FillReason, Filler, Leg, OptionAsk, OrderRequest,
+    OrderState, OrderUpdate, Part, Quantity, TrailLevel,
 };
 use crate::program::{
-    ACCOUNT_COLUMN, Code, Do, EQUITY_COLUMN, Edit, Enter, LargerValue, MAX_ITEMS, Measure, PartOf,
-    Placed, Prepare, Program, Protect, Share, Sheet, Table, Unit, Value, place,
+    ACCOUNT_COLUMN, Code, Do, EQUITY_COLUMN, Edit, Enter, LargerValue, MAX_ITEMS, Measure, OfLeg,
+    PartOf, Placed, Prepare, Program, Protect, Share, Sheet, Table, Unit, Value, place,
 };
 use crate::series::{Bar, Engine};
 
@@ -31,6 +32,8 @@ const MAX_REQUESTS: usize = 100;
 /// Prices worked out in doubles are rounded to this many places, so
 /// 101.30000000000001 is 101.3 before anyone rounds it to a tick.
 const PRICE_PLACES: usize = 8;
+/// The furthest a strike may be from the one nearest to the price.
+const MOST_STRIKES: u32 = 100;
 
 /// What a strategy asks for on one candle.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -60,6 +63,9 @@ pub enum SkipReason {
     NoPrice,
     /// Its size needs the account's money, which was not given.
     NoEquity,
+    /// How many strikes from the price its option is was missing, or more
+    /// than any exchange lists.
+    NoStrike,
     /// As many entries are open as the strategy allows.
     TooManyOpen,
     /// The day's entries or orders are used up.
@@ -113,6 +119,9 @@ pub struct Runner {
     file: StrategyFile,
     program: Program,
     instrument: InstrumentId,
+    /// The other instruments it reads, and their candles that are not over
+    /// yet.
+    others: Vec<(SymbolRef, VecDeque<Candle>)>,
     /// What is worked out on larger candles.
     larger: Vec<OnLarger>,
     engines: Vec<Engine>,
@@ -374,6 +383,8 @@ impl Runner {
     /// [`Action::NotConverted`](crate::file::Action::NotConverted).
     pub fn new(file: &StrategyFile, instrument: InstrumentId) -> Result<Self, Vec<Problem>> {
         let program = Program::compile(file)?;
+        let others = file.others().into_iter();
+        let others = others.map(|of| (of.clone(), VecDeque::new())).collect();
         if !program.not_converted.is_empty() {
             return Err(program.not_converted);
         }
@@ -384,12 +395,17 @@ impl Runner {
             larger: program
                 .larger
                 .iter()
-                .map(|(size, sheet)| OnLarger::new(*size, sheet, instrument.exchange()))
+                .map(|(on, sheet)| {
+                    let own = || instrument.exchange();
+                    let exchange = on.of.as_ref().map_or_else(own, |of| of.exchange);
+                    OnLarger::new(on.size, sheet, exchange)
+                })
                 .collect(),
             engines: program.main.engines(),
             table,
             program,
             instrument,
+            others,
             progress: Progress::default(),
         })
     }
@@ -398,6 +414,23 @@ impl Runner {
     #[must_use]
     pub const fn file(&self) -> &StrategyFile {
         &self.file
+    }
+
+    /// The other instruments it reads, each once.
+    #[must_use]
+    pub fn others(&self) -> Vec<&SymbolRef> {
+        self.others.iter().map(|(of, _)| of).collect()
+    }
+
+    /// Gives it a finished candle of another instrument, by its place in
+    /// [`Runner::others`], of the same size as its own or smaller, in order.
+    ///
+    /// The rules know it from the first of their own candles that ends no
+    /// sooner than it, so a test may give all of them at the start.
+    pub fn give(&mut self, other: usize, candle: &Candle) {
+        if let Some((_, waiting)) = self.others.get_mut(other) {
+            waiting.push_back(candle.clone());
+        }
     }
 
     /// Takes a past candle to start the calculations, without running the
@@ -485,7 +518,27 @@ impl Runner {
         instrument: InstrumentId,
         candles: &[Candle],
     ) -> Result<Self, RestoreError> {
+        Self::restore_with(saved, instrument, candles, &[])
+    }
+
+    /// As [`Runner::restore`], for a strategy that reads others: `others`
+    /// has the candles of each of [`Runner::others`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Runner::restore`].
+    pub fn restore_with(
+        saved: &SavedRun,
+        instrument: InstrumentId,
+        candles: &[Candle],
+        others: &[Vec<Candle>],
+    ) -> Result<Self, RestoreError> {
         let mut runner = Self::new(&saved.strategy, instrument).map_err(RestoreError::Strategy)?;
+        for (other, candles) in others.iter().enumerate() {
+            for candle in candles {
+                runner.give(other, candle);
+            }
+        }
         for candle in candles {
             runner.warm_up(candle).map_err(RestoreError::Run)?;
         }
@@ -540,8 +593,25 @@ impl Runner {
         progress.last_candle = Some(candle.open_time);
 
         let number = progress.candles;
-        for (larger, (_, sheet)) in self.larger.iter_mut().zip(&self.program.larger) {
-            larger.add(sheet, candle);
+        let sheets = self.larger.iter_mut().zip(&self.program.larger);
+        for (larger, (on, sheet)) in sheets {
+            let Some(of) = &on.of else {
+                larger.add(sheet, candle);
+                continue;
+            };
+            let waiting = self.others.iter().find(|(known, _)| known == of);
+            let waiting = waiting.into_iter().flat_map(|(_, waiting)| waiting);
+            for its in waiting.take_while(|its| its.close_time <= candle.close_time) {
+                larger.add(sheet, its);
+            }
+        }
+        for (_, waiting) in &mut self.others {
+            while waiting
+                .front()
+                .is_some_and(|its| its.close_time <= candle.close_time)
+            {
+                waiting.pop_front();
+            }
         }
         let bar = start_row(&mut self.table, candle, number, new_day);
         let main = &self.program.main;
@@ -578,6 +648,16 @@ impl Runner {
         let today = candle.open_time.date();
         self.progress.entries_today += count_entries(updates, today);
         self.progress.closed_trades += count_exits(updates);
+        for (id, what, column) in &self.program.legs {
+            let leg = account.legs.iter().find(|leg| leg.id == *id);
+            let value = match (what, leg) {
+                (OfLeg::Units, None) => Some(0.0),
+                (OfLeg::Units, Some(leg)) => Some(to_f64(leg.units) * sign(leg.side)),
+                (OfLeg::EntryPrice, leg) => leg.map(|leg| to_f64(leg.average_price)),
+                (OfLeg::Price, leg) => leg.map(|leg| to_f64(leg.price)),
+            };
+            self.table.set(*column, Value::from_number(value));
+        }
         let equity = account.equity.map(to_f64);
         self.table.set(EQUITY_COLUMN, Value::from_number(equity));
         #[allow(clippy::cast_precision_loss)] // far below 2^53
@@ -620,19 +700,18 @@ impl Runner {
             _ => 0,
         };
         self.progress.trade = Some((position.opened_at, candles));
-        let sign = match position.side {
-            Side::Buy => 1.0,
-            Side::Sell => -1.0,
-        };
-        let units = to_f64(position.units) * sign;
+        let units = to_f64(position.units) * sign(position.side);
         let entry = to_f64(position.average_price);
+        let profit = if self.file.picks_options() {
+            let gain = |leg: &Leg| {
+                (to_f64(leg.price) - to_f64(leg.average_price)) * to_f64(leg.units) * sign(leg.side)
+            };
+            account.legs.iter().map(gain).sum()
+        } else {
+            (to_f64(candle.close) - entry) * units
+        };
         #[allow(clippy::cast_precision_loss)] // far below 2^53
-        let values = [
-            units,
-            entry,
-            (to_f64(candle.close) - entry) * units,
-            candles as f64,
-        ];
+        let values = [units, entry, profit, candles as f64];
         for (offset, value) in values.into_iter().enumerate() {
             self.table
                 .set(ACCOUNT_COLUMN + offset, Value::from_number(Some(value)));
@@ -822,10 +901,15 @@ impl Runner {
     }
 
     fn ask(&mut self, turn: &mut Turn<'_>, ask: Ask) {
+        self.ask_for(turn, None, ask);
+    }
+
+    fn ask_for(&mut self, turn: &mut Turn<'_>, option: Option<OptionAsk>, ask: Ask) {
         self.progress.requests += 1;
         turn.asked.requests.push(OrderRequest {
             number: self.progress.requests,
             instrument: self.instrument.clone(),
+            option,
             asked_at: turn.candle.close_time,
             ask,
         });
@@ -848,12 +932,17 @@ impl Runner {
             return Err(SkipReason::TooLate);
         }
         let open_entries = rules.open_entries;
-        let same_side = turn
-            .account
-            .position
-            .as_ref()
-            .filter(|position| position.side == entry.side)
-            .map_or(0, |position| position.entries);
+        // Each option is a position of its own.
+        let same_side = if entry.option.is_some() {
+            let legs = turn.account.legs.iter();
+            u32::from(legs.into_iter().any(|leg| leg.id == entry.id)) * open_entries
+        } else {
+            turn.account
+                .position
+                .as_ref()
+                .filter(|position| position.side == entry.side)
+                .map_or(0, |position| position.entries)
+        };
         if same_side >= open_entries {
             return Err(SkipReason::TooManyOpen);
         }
@@ -869,6 +958,20 @@ impl Runner {
                 return Err(SkipReason::TooManyToday);
             }
         }
+        let option = match &entry.option {
+            None => None,
+            Some((right, strikes, expiry)) => Some(OptionAsk {
+                right: *right,
+                strikes: self
+                    .decimal(strikes)
+                    .map(|strikes| strikes.round())
+                    .filter(|strikes| strikes.abs() <= Decimal::from(MOST_STRIKES))
+                    .and_then(|strikes| i32::try_from(strikes).ok())
+                    .ok_or(SkipReason::NoStrike)?,
+                expiry: *expiry,
+                price: turn.candle.close,
+            }),
+        };
         let price = |code: &Option<Code>| match code {
             None => Ok(None),
             Some(code) => self
@@ -899,7 +1002,7 @@ impl Runner {
             exits,
             open_entries,
         };
-        self.ask(turn, ask);
+        self.ask_for(turn, option, ask);
         Ok(())
     }
 
@@ -1205,6 +1308,13 @@ fn minute_of(moment: IstDateTime) -> u16 {
 }
 
 /// The double nearest `value`.
+const fn sign(side: Side) -> f64 {
+    match side {
+        Side::Buy => 1.0,
+        Side::Sell => -1.0,
+    }
+}
+
 fn to_f64(value: Decimal) -> f64 {
     value.to_string().parse().unwrap_or(f64::NAN)
 }

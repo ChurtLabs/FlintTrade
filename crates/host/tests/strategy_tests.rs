@@ -177,6 +177,9 @@ async fn host(workspace: &Path, program: PathBuf, expected: &[u8]) -> Running {
     let book = Arc::new(ListedBook::default());
     let listed = json!([{"segment": "NSE_EQ", "name": "ITC", "isin": "INE154A01025",
         "instrument_key": "NSE_EQ|INE154A01025", "trading_symbol": "ITC", "instrument_type": "EQ",
+        "tick_size": 10},
+        {"segment": "NSE_EQ", "name": "TCS", "isin": "INE467B01029",
+        "instrument_key": "NSE_EQ|INE467B01029", "trading_symbol": "TCS", "instrument_type": "EQ",
         "tick_size": 10}]);
     let listed = Listed::from_upstox(listed.to_string().as_bytes()).expect("a list");
     book.load(
@@ -195,7 +198,7 @@ async fn host(workspace: &Path, program: PathBuf, expected: &[u8]) -> Running {
         (book, files),
         workspace,
         program,
-        download,
+        [download; 2],
     )
     .expect("tests");
     let listener = bind_loopback(SocketAddr::from(([127, 0, 0, 1], 0)))
@@ -261,6 +264,34 @@ async fn a_saved_strategy_trades_the_stored_candles_and_is_compared() {
 }
 
 /// A price corrected later was not the one a trader saw.
+/// The stand-in gives every instrument the same prices, so a rule that
+/// compares the two holds on no candle, and one that asks for the same does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_strategy_reads_another_instruments_prices() {
+    let workspace = signed_in_workspace();
+    let host = host(workspace.path(), PathBuf::from("none"), b"").await;
+    let asks = |of: &str, rule: &str| {
+        let text = format!(
+            "strategy(\"Two\", candle=\"5m\", holding=\"overnight\")\n\nit = other(\"{of}\", \"5m\", close)\n\ndef on_candle():\n    if {rule}:\n        buy(units=1)\n"
+        );
+        body(&json!({"strategy": code::read(&text).expect("the strategy")}))
+    };
+    let same = host
+        .test(&asks("NSE:TCS", "it == close and close > open"))
+        .await;
+    assert_eq!(same["state"], "done", "{same}");
+    assert_eq!(same["result"]["open_units"], "1", "{same}");
+    let none = host.test(&asks("NSE:TCS", "it != close")).await;
+    assert_eq!(none["state"], "done", "{none}");
+    assert_eq!(none["result"]["open_units"], "0", "{none}");
+    let unknown = host.test(&asks("NSE:NOBODY", "it == close")).await;
+    assert_eq!(unknown["error"], "no_other_prices", "{unknown}");
+    assert_eq!(
+        unknown["message"], "It reads the prices of NSE:NOBODY.",
+        "{unknown}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_corrected_candle_is_used_as_first_known() {
     let dir = signed_in_workspace();
@@ -579,9 +610,14 @@ async fn a_script_is_tested_in_its_own_program_once_python_is_there() {
             "time": time, "side": side, "price": price, "units": "1", "reason": reason,
             "entry": 1, "slippage": "0", "charges": "0"}}})
     };
+    let order = |number: u64, symbol: &str| {
+        json!({"number": number, "symbol": symbol, "exchange": "NSE", "product": "MIS",
+            "time": "2026-12-17T09:20:00+05:30", "side": "buy", "kind": "market", "units": "1",
+            "price": "0", "trigger": "0", "status": "open"})
+    };
     let answer = json!({"Ok": {
-    "how": "finished", "orders": [], "notes": ["a note"], "said": "hello", "errors": "",
-    "updates": [
+    "how": "finished", "orders": [order(1, "ITC")], "notes": ["a note"], "said": "hello", "errors": "",
+    "needed": null, "updates": [
         fill("2026-12-17T09:20:00+05:30", "buy", "105", "entry"),
         fill("2026-12-17T09:25:00+05:30", "sell", "100", "close"),
     ]}});
@@ -597,7 +633,7 @@ async fn a_script_is_tested_in_its_own_program_once_python_is_there() {
     let (_, before) = host.ask("GET", "/python", &json!({})).await;
     assert_eq!(
         before["data"],
-        json!({"state": "absent", "bytes": wheel().len()})
+        json!({"state": "absent", "bytes": wheel().len() * 2})
     );
     assert_eq!(host.ask("POST", "/python", &json!({})).await.0, 202);
     host.until("/python", &["installed"]).await;
@@ -623,4 +659,65 @@ async fn a_script_is_tested_in_its_own_program_once_python_is_there() {
 
     assert_eq!(host.ask("DELETE", "/python", &json!({})).await.0, 200);
     assert!(!dir.path().join("python-box").exists());
+}
+
+/// The stand-in asks for another symbol until it is given it.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_script_gets_the_prices_of_every_symbol_it_asks_for() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = signed_in_workspace();
+    let bin = tempfile::tempdir().expect("dir");
+    let asks = |symbol: &str| {
+        json!({"Ok": {
+            "how": {"not_possible": format!("no {symbol}")}, "orders": [], "updates": [],
+            "needed": [symbol, "NSE"], "notes": [], "said": "", "errors": ""}})
+    };
+    let order = |number: u64, symbol: &str| {
+        json!({"number": number, "symbol": symbol, "exchange": "NSE", "product": "MIS",
+            "time": "2026-12-17T09:20:00+05:30", "side": "buy", "kind": "market", "units": "1",
+            "price": "0", "trigger": "0", "status": "open"})
+    };
+    let fill = |number: u64, entry: u64, minute: u64, reason: &str| {
+        json!({"number": number, "state": {"filled": {
+            "time": format!("2026-12-17T09:{minute}:00+05:30"), "price": "100", "units": "1",
+            "side": if reason == "entry" { "buy" } else { "sell" }, "reason": reason,
+            "entry": entry, "slippage": "0", "charges": "0"}}})
+    };
+    let trades = json!({"Ok": {
+        "how": "finished", "needed": null, "notes": [], "said": "", "errors": "",
+        "orders": [order(1, "ITC"), order(2, "TCS"), order(3, "TCS"), order(4, "ITC")],
+        "updates": [fill(1, 1, 20, "entry"), fill(2, 2, 20, "entry"), fill(3, 2, 25, "close"),
+            fill(4, 1, 30, "close")]}});
+    let program = bin.path().join("program");
+    let text = |last: &Value| {
+        format!(
+            "#!/bin/sh\nif /bin/grep -q '\"symbol\":\"TCS\"'; then /bin/cat <<'E'\n{last}\nE\nelse /bin/cat <<'E'\n{}\nE\nfi\n",
+            asks("TCS")
+        )
+    };
+    std::fs::write(&program, text(&trades)).expect("program");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("mode");
+
+    let host = host(dir.path(), program.clone(), &wheel()).await;
+    host.ask("POST", "/python", &json!({})).await;
+    host.until("/python", &["installed"]).await;
+    let script = json!({"text": "x", "symbol": "ITC", "exchange": "NSE", "candle": "5m"});
+    let ask = body(&json!({"script": script, "from": "2026-12-17"}));
+    let result = host.test(&ask).await["result"].clone();
+    assert_eq!(result["ended"], "finished", "{result}");
+    let symbols: Vec<_> = result["trades"]
+        .as_array()
+        .expect("trades")
+        .iter()
+        .map(|trade| trade["symbol"].as_str().expect("a symbol"))
+        .collect();
+    assert_eq!(symbols, ["TCS", "ITC"], "as they were closed");
+    assert_eq!(result["open_units"], "0");
+
+    // One that is on no list ends the test with the script's own reason.
+    std::fs::write(&program, text(&asks("NOSUCH"))).expect("program");
+    let result = host.test(&ask).await["result"].clone();
+    assert_eq!(result["ended"], json!({"not_possible": "no NOSUCH"}));
 }

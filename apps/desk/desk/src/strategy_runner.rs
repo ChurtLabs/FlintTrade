@@ -14,7 +14,7 @@ use flinttrade_desk_core::instrument::Instrument;
 use flinttrade_desk_core::ready::before_start;
 use flinttrade_desk_core::share_find;
 use flinttrade_desk_core::strategy_run::{
-    Asked, Traded, at_work, ended, on_screen, went_wrong, why,
+    Asked, Traded, at_work, ended, indices, is_holding, on_screen, went_wrong, why,
 };
 use flinttrade_desk_core::underlying::INDICES;
 use flinttrade_screens::tracking::{
@@ -23,7 +23,9 @@ use flinttrade_screens::tracking::{
     page::{Field, Look, NotedField},
 };
 use flinttrade_view::en_in;
-use flinttrade_view::engine::{PriceShare, RunPosition, StartWarning, StrategyRun, StrategyRuns};
+use flinttrade_view::engine::{
+    PriceShare, RunLeg, RunPosition, StartWarning, StrategyRun, StrategyRuns,
+};
 use flinttrade_view::system::{Line, Tone as Mark};
 use flinttrade_view::words::{strategies as sw, strategy_run as w, strategy_test as tw};
 use gpui_kit::*;
@@ -51,6 +53,7 @@ const SLOW_BEAT: Duration = Duration::from_secs(5);
 /// What the page posts, after [`PREFIX`].
 mod press {
     pub const ON_SCREEN: &str = "screen:";
+    pub const INDEX: &str = "index:";
     pub const SHARE: &str = "share:";
     pub const FIND: &str = "find";
     pub const PRODUCT: &str = "product:";
@@ -502,6 +505,13 @@ impl Shown {
                 form.asked.trade(traded.clone());
                 form.warned.clear();
             }
+        } else if let Some(code) = id.strip_prefix(press::INDEX) {
+            if let Some(form) = &mut self.form
+                && let Some(index) = indices().into_iter().find(|t| t.symbol == code)
+            {
+                form.asked.trade(index);
+                form.warned.clear();
+            }
         } else if let Some(at) = id.strip_prefix(press::SHARE) {
             if let Some(form) = &mut self.form
                 && let Some(share) = at.parse::<usize>().ok().and_then(|at| form.found.get(at))
@@ -593,7 +603,7 @@ impl Shown {
             if self.busy {
                 stops.push(button(&id(press::STOP), w::STOPPING, Look::Outline, true));
             } else {
-                if run.position.is_some() {
+                if is_holding(run) {
                     stops.push(button(
                         &id(press::STOP_CLOSE),
                         w::STOP_CLOSE,
@@ -604,11 +614,15 @@ impl Shown {
                 stops.push(button(&id(press::STOP), w::STOP, Look::Outline, false));
             }
             b.controls("stop", stops);
-            if run.position.is_some() {
+            if is_holding(run) {
                 b.quiet("stop-detail", w::STOP_DETAIL);
             }
-        } else if run.position.is_some() {
+        } else if is_holding(run) {
             b.warning("left-open", w::LEFT_OPEN);
+        }
+        if let Some(held) = run.legs.as_ref().filter(|legs| !legs.is_empty()) {
+            b.heading("legs", w::LEGS, None)
+                .table("legs-table", legs(held));
         }
         b.heading("orders", w::ORDERS, None);
         if run.orders.is_empty() {
@@ -678,7 +692,9 @@ impl Form {
                 )
             })
             .collect();
-        if let Some(share) = chosen.filter(|t| !self.on_screen.contains(t)) {
+        let indices = indices();
+        if let Some(share) = chosen.filter(|t| !self.on_screen.contains(t) && !indices.contains(t))
+        {
             offered.push(tab(&id("chosen"), &share.symbol, true));
         }
         if !offered.is_empty() {
@@ -704,6 +720,15 @@ impl Form {
             b.controls("found", shares.collect());
         }
         b.quiet("contract-detail", w::CONTRACT_DETAIL);
+        let indices = indices.iter().map(|index| {
+            tab(
+                &id(&format!("{}{}", press::INDEX, index.symbol)),
+                &index.symbol,
+                chosen == Some(index),
+            )
+        });
+        b.controls("indices", indices.collect())
+            .quiet("index-detail", w::INDEX_DETAIL);
         if let Some(traded) = chosen {
             self.products(b, traded);
         }
@@ -796,6 +821,33 @@ fn holds(held: &RunPosition) -> (String, String) {
     )
 }
 
+/// What one holds, and at what price when it is one thing.
+fn held(run: &StrategyRun) -> Option<(String, Option<String>)> {
+    if let Some(held) = &run.position {
+        let (held, at) = holds(held);
+        return Some((held, Some(at)));
+    }
+    let legs = run.legs.as_ref().filter(|legs| !legs.is_empty())?;
+    Some((w::options(legs.len()), None))
+}
+
+fn legs(held: &[RunLeg]) -> Table {
+    Table {
+        columns: vec![
+            column(w::COL_OPTION, 230.0, true),
+            column(w::COL_HOLDS, 160.0, false),
+            column(w::COL_ENTERED, 160.0, false),
+        ],
+        rows: held
+            .iter()
+            .map(|leg| {
+                let (held, at) = holds(&leg.held);
+                vec![Cell::plain(&leg.symbol), Cell::plain(held), Cell::plain(at)]
+            })
+            .collect(),
+    }
+}
+
 fn figures(run: &StrategyRun) -> Vec<Line> {
     let line = |label, value: String, tone, detail| Line {
         label,
@@ -809,8 +861,7 @@ fn figures(run: &StrategyRun) -> Vec<Line> {
         Tone::Bad => Mark::Bad,
         _ => Mark::Plain,
     };
-    let held = run.position.as_ref().map(holds);
-    let (held, average) = held.map_or((w::NOTHING.to_owned(), None), |(h, at)| (h, Some(at)));
+    let (held, average) = held(run).unwrap_or_else(|| (w::NOTHING.to_owned(), None));
     vec![
         line(
             w::COL_STATE,
@@ -862,7 +913,6 @@ fn table(runs: &[StrategyRun]) -> Table {
         rows: runs
             .iter()
             .map(|run| {
-                let held = run.position.as_ref().map(holds);
                 vec![
                     noted(
                         run.name.clone(),
@@ -875,9 +925,9 @@ fn table(runs: &[StrategyRun]) -> Table {
                         Tone::Plain,
                     ),
                     Cell::toned(w::state(run), state_tone(run)),
-                    held.map_or_else(
+                    held(run).map_or_else(
                         || Cell::toned(w::NOTHING, Tone::Muted),
-                        |(held, at)| noted(held, Some(at), Tone::Plain),
+                        |(held, at)| noted(held, at, Tone::Plain),
                     ),
                     run.profit
                         .map_or_else(Cell::default, |p| Cell::toned(en_in::signed(p, 2), sign(p))),
@@ -910,8 +960,9 @@ fn orders(run: &StrategyRun) -> Table {
                 );
                 vec![
                     Cell::toned(en_in::time(order.at.time()), Tone::Muted),
-                    Cell::toned(
+                    noted(
                         what,
+                        order.symbol.clone(),
                         if went_wrong(order) {
                             Tone::Warn
                         } else {
@@ -1018,6 +1069,31 @@ mod tests {
         let (page, text) = drawn(&shown);
         assert_eq!(buttons(&page), ["run:back"]);
         assert!(text.contains(w::LEFT_OPEN) && text.contains(w::ended("kill_switch")));
+    }
+
+    #[::core::prelude::v1::test]
+    fn options_it_picked_are_shown_each_and_can_be_closed() {
+        let legs = r#","legs":[{"symbol":"NIFTY29DEC2626000CE","side":"sell","units":"65","average_price":"120","since":"2026-12-30T10:05:00+05:30"},{"symbol":"NIFTY29DEC2626000PE","side":"sell","units":"65","average_price":"95.5","since":"2026-12-30T10:05:00+05:30"}],"orders":[{"at":"2026-12-30T10:05:00+05:30","state":"filled","side":"sell","units":"65","price":"120","reason":"entry","symbol":"NIFTY29DEC2626000CE"}]"#;
+        let shown = Shown {
+            open: Some(1),
+            detail: Some(run(1, "running", legs)),
+            ..Shown::default()
+        };
+        let (page, text) = drawn(&shown);
+        assert_eq!(buttons(&page), ["run:back", "run:stop-close", "run:stop"]);
+        for words in ["2 options", "NIFTY29DEC2626000PE", "at 95.50", "65 sold"] {
+            assert!(text.contains(words), "{words}");
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn an_index_is_offered_for_a_strategy_that_picks_its_options() {
+        let mut shown = form();
+        assert!(drawn(&shown).1.contains(w::INDEX_DETAIL));
+        shown.press("index:SENSEX");
+        let asked = shown.form.as_ref().expect("the form").asked.traded.clone();
+        assert_eq!(asked.expect("an index").exchange, "BSE_INDEX");
+        assert!(drawn(&shown).1.contains(w::CARRY));
     }
 
     #[::core::prelude::v1::test]

@@ -2,7 +2,7 @@
 
 use flinttrade_strategy::code;
 use flinttrade_strategy::file::{
-    Calculation, CandleSize, Expr, Larger, Setting, SettingKind, StrategyFile,
+    Calculation, CandleSize, Expr, Larger, Setting, SettingKind, StrategyFile, SymbolRef,
 };
 use serde_json::{Map, Value};
 
@@ -69,6 +69,7 @@ pub fn size(text: &str) -> Read<CandleSize> {
         "h" | "H" => count.checked_mul(60).ok_or_else(unknown)?,
         "D" | "d" if count == 1 => return Ok(CandleSize::Day),
         "W" | "w" if count == 1 => return Ok(CandleSize::Week),
+        "M" if count == 1 => return Ok(CandleSize::Months(1)),
         _ => return Err(unknown()),
     };
     if (1..=1440).contains(&minutes) {
@@ -217,6 +218,20 @@ impl Reader<'_> {
         }
     }
 
+    /// The instrument a node reads, when it is not the one the workflow
+    /// trades.
+    pub fn other(&self, node: &Node) -> Read<Option<SymbolRef>> {
+        if self.check_symbol(node).is_ok() {
+            return Ok(None);
+        }
+        let symbol = word(node, "symbol").filter(|symbol| !symbol.contains("{{"));
+        let Some(symbol) = symbol else {
+            return self.check_symbol(node).map(|()| None);
+        };
+        let exchange = word(node, "exchange").unwrap_or_else(|| "NSE".to_owned());
+        crate::symbols::named(&format!("{exchange}:{symbol}")).map(Some)
+    }
+
     /// Adds a calculation, or finds the same one.
     fn work_out(&mut self, wanted: &str, larger: Option<Larger>, value: Expr) -> Expr {
         if larger.is_none() && matches!(value, Expr::Name(_)) || plain(&value).is_some() {
@@ -258,7 +273,8 @@ impl Reader<'_> {
     fn place(&self, node: &Node, usual: &str) -> Read<(Option<Larger>, bool)> {
         let text = word(node, "interval").unwrap_or_else(|| usual.to_owned());
         let candle = size(&text)?;
-        if candle == CandleSize::Minutes(self.base) {
+        let of = self.other(node)?;
+        if candle == CandleSize::Minutes(self.base) && of.is_none() {
             return Ok((None, true));
         }
         let is_whole = match (candle, self.runs) {
@@ -272,13 +288,17 @@ impl Reader<'_> {
         };
         let larger = Larger {
             candle,
+            of,
             previous: false,
         };
         Ok((Some(larger), is_whole))
     }
 
     /// One of the day's prices by OpenAlgo's name for it.
-    pub fn quote(&mut self, field: &str) -> Read<Expr> {
+    pub fn quote(&mut self, field: &str, of: Option<&SymbolRef>) -> Read<Expr> {
+        if let Some(of) = of {
+            return self.quote_of(field, of);
+        }
         Ok(match field {
             "ltp" => name("close"),
             "open" => self.work_out(
@@ -291,12 +311,42 @@ impl Reader<'_> {
             "volume" => self.work_out("day_volume", None, call("total_today", [name("volume")])),
             "prev_close" => self.work_out("last_close", Some(YESTERDAY), name("close")),
             "change_percent" => {
-                let last = self.quote("prev_close")?;
+                let last = self.quote("prev_close", None)?;
                 let change = value::div(value::sub(name("close"), last.clone()), last);
                 value::mul(change, num(100.0))
             }
             _ => return Err(format!("a candle does not have the price {field}")),
         })
+    }
+
+    /// As [`Self::quote`], of another instrument.
+    fn quote_of(&mut self, field: &str, of: &SymbolRef) -> Read<Expr> {
+        let value = match field {
+            "ltp" => name("close"),
+            "open" => call("value_when", [name("new_day"), name("open")]),
+            "high" => name("day_high"),
+            "low" => name("day_low"),
+            "volume" => call("total_today", [name("volume")]),
+            "prev_close" => name("close"),
+            "change_percent" => {
+                let (now, last) = (self.quote_of("ltp", of)?, self.quote_of("prev_close", of)?);
+                let change = value::div(value::sub(now, last.clone()), last);
+                return Ok(value::mul(change, num(100.0)));
+            }
+            _ => return Err(format!("a candle does not have the price {field}")),
+        };
+        let is_last = field == "prev_close";
+        let larger = Larger {
+            candle: if is_last {
+                CandleSize::Day
+            } else {
+                CandleSize::Minutes(self.base)
+            },
+            of: Some(of.clone()),
+            previous: is_last,
+        };
+        let wanted = format!("{}_{field}", crate::symbols::short(of));
+        Ok(self.work_out(&wanted, Some(larger), value))
     }
 
     /// What a data node gives.
@@ -331,7 +381,7 @@ impl Reader<'_> {
     }
 
     fn quotes(&mut self, node: &Node) -> Read<Output> {
-        self.check_symbol(node)?;
+        let of = self.other(node)?;
         let mut fields = Vec::new();
         for field in [
             "ltp",
@@ -344,29 +394,38 @@ impl Reader<'_> {
             "bid",
             "ask",
         ] {
-            let value = self.quote(field).map(Val::Number);
+            let value = self.quote(field, of.as_ref()).map(Val::Number);
             fields.push((format!("data.{field}"), value));
         }
         Ok(Output::Fields(fields, None))
     }
 
     fn prior(&mut self, node: &Node) -> Read<Output> {
-        self.check_symbol(node)?;
+        let of = self.other(node)?;
         let period = word(node, "period").unwrap_or_else(|| "previous_day".to_owned());
         let (candle, wanted) = match period.as_str() {
             "previous_hour" => (CandleSize::Minutes(60), "last_hour"),
             "previous_day" => (CandleSize::Day, "last_day"),
             "previous_week" => (CandleSize::Week, "last_week"),
-            "previous_month" => return Err("FlintTrade has no monthly candle yet".to_owned()),
+            "previous_month" => (CandleSize::Months(1), "last_month"),
             _ => return Err(format!("OpenAlgo does not know the period {period:?}")),
         };
-        let larger = Some(Larger {
+        let wanted = match &of {
+            Some(of) => format!("{}_{wanted}", crate::symbols::short(of)),
+            None => wanted.to_owned(),
+        };
+        let larger = Larger {
             candle,
+            of,
             previous: true,
-        });
+        };
         let mut found = Vec::new();
         for price in PRICES {
-            let value = self.work_out(&format!("{wanted}_{price}"), larger, name(price));
+            let value = self.work_out(
+                &format!("{wanted}_{price}"),
+                Some(larger.clone()),
+                name(price),
+            );
             for (own, field) in [("high", "pdh"), ("low", "pdl"), ("close", "pdc")] {
                 if own == *price {
                     found.push((field, value.clone()));
@@ -379,7 +438,6 @@ impl Reader<'_> {
 
     fn bar(&mut self, at: usize) -> Read<Output> {
         let node = self.node(at);
-        self.check_symbol(node)?;
         // It drops a candle that is still being formed, as larger candles do.
         let (larger, _) = self.place(node, "D")?;
         let back = number(node, "offsetBars").unwrap_or(0.0);
@@ -392,7 +450,7 @@ impl Reader<'_> {
                 value::past(name(price), num(back))
             };
             let value = if larger.is_some() {
-                self.work_out(&format!("{wanted}_{price}"), larger, value)
+                self.work_out(&format!("{wanted}_{price}"), larger.clone(), value)
             } else {
                 value
             };
@@ -403,7 +461,6 @@ impl Reader<'_> {
 
     fn history(&mut self, at: usize) -> Read<Output> {
         let node = self.node(at);
-        self.check_symbol(node)?;
         let (larger, is_whole) = self.place(node, "1d")?;
         if !is_whole {
             self.mark(at, Mark::Changed, Some(FORMING));
@@ -556,7 +613,6 @@ impl Reader<'_> {
         let (source, larger) = match word(node, "sourceSeries") {
             Some(series) => self.nested(node, &series, indicator)?,
             None => {
-                self.check_symbol(node)?;
                 let (larger, is_whole) = self.place(node, "D")?;
                 if !is_whole {
                     self.mark(at, Mark::Changed, Some(FORMING));
@@ -651,7 +707,7 @@ impl Reader<'_> {
             } else {
                 format!("{variable}_{}", output_name(&wanted, own))
             };
-            let made = self.work_out(&wanted, larger, value);
+            let made = self.work_out(&wanted, larger.clone(), value);
             if is_output {
                 outputs.push((own.clone(), made.clone()));
             }
@@ -661,7 +717,7 @@ impl Reader<'_> {
         let mut fields = Vec::new();
         for (output, value) in &outputs {
             for (when, back) in [("latest", 0.0), ("previous", 1.0), ("at_offset", back)] {
-                let value = self.ago(value, larger, back);
+                let value = self.ago(value, larger.clone(), back);
                 fields.push((format!("{when}.{output}"), Ok(Val::Number(value))));
             }
         }
@@ -705,7 +761,7 @@ impl Reader<'_> {
                 .map(|(_, value)| value.clone())
         });
         let value = found.ok_or(format!("{variable} has no such field"))?;
-        Ok((value, series.larger))
+        Ok((value, series.larger.clone()))
     }
 }
 
@@ -724,6 +780,7 @@ const RULES: &[&str] = &[
 ];
 /// The day before the candle's own.
 const YESTERDAY: Larger = Larger {
+    of: None,
     candle: CandleSize::Day,
     previous: true,
 };

@@ -2,10 +2,10 @@
   it runs once, on one date; say here when to act
 2 fundCheck f: Changed
   this check is left out and taken as passed: a strategy here does not see the account's free money
-3 positionCheck p: Converted
+3 positionCheck p: Changed
+  OpenAlgo looks for a position in the index or share itself; here it asks about the options that the strategy has open
 4 andGate g: Converted
-5 optionsOrder o: NotConverted
-  it picks an option by its strike and expiry on every run; a strategy here trades one instrument that you pick
+5 optionsOrder o: Converted
 6 log l: LeftOut
   it places no orders
 7 log s: LeftOut
@@ -20,4 +20,4 @@ test(fill="next_open", path="worst_first", ema_start="first_value")
 def on_candle():
     not_converted("start n1, executeAt: 2099-01-01, marketHoursOnly: false, scheduleType: once", reason="it runs once, on one date; say here when to act")
     if position == 0:
-        not_converted("optionsOrder o, action: BUY, expiryType: current_week, offset: ATM, optionType: CE, outputVariable: ce, priceType: MARKET, product: NRML, quantity: 1, underlying: NIFTY", reason="it picks an option by its strike and expiry on every run; a strategy here trades one instrument that you pick")
+        buy(lots=1, option=call(0, "week"), id="buy ATM CE")

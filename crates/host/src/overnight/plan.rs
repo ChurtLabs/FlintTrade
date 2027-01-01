@@ -115,6 +115,16 @@ impl Settings {
                     .load(*id, None)
                     .map_err(|error| format!("Strategy {id}: {error}"))?;
                 interval_of(file.prices.candle).map_err(|why| format!("Strategy {id}: {why}"))?;
+                if let Some(of) = file.others().first() {
+                    return Err(format!(
+                        "Strategy {id}: it reads the prices of {of}, and a test overnight has only each share's own"
+                    ));
+                }
+                if file.picks_options() {
+                    return Err(format!(
+                        "Strategy {id}: it chooses options, and a test overnight trades the share itself"
+                    ));
+                }
             }
         }
         Ok(settings)
@@ -178,6 +188,7 @@ fn interval_of(candle: CandleSize) -> Result<BarInterval, &'static str> {
             .ok_or("this candle size can't be tested overnight"),
         CandleSize::Day => Ok(BarInterval::DAY),
         CandleSize::Week => Err("weekly candles can't be tested overnight"),
+        CandleSize::Months(_) => Err("monthly candles can't be tested overnight"),
     }
 }
 

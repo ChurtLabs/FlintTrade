@@ -15,9 +15,9 @@ use std::cell::Cell;
 use std::collections::HashMap;
 
 use crate::file::{
-    Action, Calculation, CandleSize, Change, CompareOp, EmaStart, Entry, Exits, Expr, FORMAT,
-    Holding, Item, Level, Loss, MathOp, Part, Problem, Protection, SettingKind, Side, Size, Step,
-    StrategyFile, Trail, VERSION,
+    Action, Calculation, CandleSize, Change, CompareOp, EmaStart, Entry, Exits, Expiry, Expr,
+    FORMAT, Holding, Item, Larger, Level, Loss, MathOp, Part, Problem, Protection, Right,
+    SettingKind, Side, Size, Step, StrategyFile, SymbolRef, Trail, VERSION,
 };
 use crate::series::{self, Engine, OUTPUTS};
 use crate::words::{self, ACCOUNT_WORDS, CANDLE_WORDS, Kind, Takes};
@@ -28,6 +28,8 @@ pub const MAX_BACK: usize = 5000;
 pub const CHANGING_BACK: usize = 500;
 /// The most built-in calculations in one strategy.
 const MAX_SERIES: usize = 1000;
+/// The most other instruments one strategy reads.
+const MAX_OTHERS: usize = 20;
 /// The most steps in one strategy.
 const MAX_STEPS: usize = 5000;
 /// The most cells the table may have: 16 bytes each.
@@ -526,6 +528,24 @@ pub enum Prepare {
     Larger(usize, LargerValue),
 }
 
+/// The candles a [`Sheet`] is worked out on, when they are not the strategy's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct On {
+    pub size: CandleSize,
+    /// Another instrument.
+    pub of: Option<SymbolRef>,
+}
+
+impl std::fmt::Display for On {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} candles", self.size)?;
+        match &self.of {
+            Some(of) => write!(f, " of {of}"),
+            None => Ok(()),
+        }
+    }
+}
+
 /// A value on a larger candle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LargerValue {
@@ -611,6 +631,26 @@ pub struct Enter {
     pub limit: Option<Code>,
     pub trigger: Option<Code>,
     pub exits: Protect,
+    pub option: Option<(Right, Code, Expiry)>,
+}
+
+/// What is read of an option the strategy holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OfLeg {
+    Units,
+    EntryPrice,
+    Price,
+}
+
+impl OfLeg {
+    fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "leg_units" => Self::Units,
+            "leg_entry_price" => Self::EntryPrice,
+            "leg_price" => Self::Price,
+            _ => return None,
+        })
+    }
 }
 
 /// What an entry's size counts.
@@ -659,7 +699,7 @@ pub struct Protect {
 pub struct Program {
     pub main: Sheet,
     /// What is worked out on each size of larger candle.
-    pub larger: Vec<(CandleSize, Sheet)>,
+    pub larger: Vec<(On, Sheet)>,
     /// Remembered values: column and start.
     pub remembered: Vec<(usize, Value)>,
     /// How many lists there are.
@@ -669,6 +709,8 @@ pub struct Program {
     pub rules: Vec<Do>,
     pub exits: Exits,
     pub limits: Limits,
+    /// What the rules read of each entry's option, and the column for it.
+    pub legs: Vec<(String, OfLeg, usize)>,
     /// Lines of an import that must be dealt with before it can run.
     pub not_converted: Vec<Problem>,
 }
@@ -722,6 +764,7 @@ impl Program {
             rules: c.rules,
             exits: file.exits.clone(),
             limits: c.limits,
+            legs: c.legs,
             not_converted: c.not_converted,
         })
     }
@@ -792,7 +835,7 @@ struct Compiler {
     /// ones at `on` while one of their calculations is read.
     draft: Draft,
     on: Option<usize>,
-    larger: Vec<(CandleSize, Draft)>,
+    larger: Vec<(On, Draft)>,
     remembered: Vec<(usize, Value)>,
     rules: Vec<Do>,
     steps: usize,
@@ -801,6 +844,8 @@ struct Compiler {
     default_exits: Protect,
     limits: Limits,
     ema_start: EmaStart,
+    picks_options: bool,
+    legs: Vec<(String, OfLeg, usize)>,
 }
 
 type Compiled = (Code, Kind);
@@ -827,6 +872,8 @@ impl Compiler {
             default_exits: Protect::default(),
             limits: Limits::default(),
             ema_start,
+            picks_options: false,
+            legs: Vec::new(),
         }
     }
 
@@ -930,6 +977,13 @@ impl Compiler {
         self.comment(file.comment.as_ref());
         self.comment(file.rules_comment.as_ref());
         self.prices(file);
+        self.picks_options = file.picks_options();
+        if self.picks_options
+            && matches!(file.prices.candle, CandleSize::Week | CandleSize::Months(_))
+        {
+            self.problem("a strategy that chooses options needs candles of a day or less");
+        }
+        self.all_converted = collect_entry_ids(&file.rules, &mut self.entry_ids);
         self.within(&"settings", 2, |c| {
             for (index, setting) in file.settings.iter().enumerate() {
                 c.within(&index, 1, |c| {
@@ -1014,14 +1068,14 @@ impl Compiler {
                 c.problem("the price step must be above zero");
             }
         });
-        self.all_converted = collect_entry_ids(&file.rules, &mut self.entry_ids);
         self.rules = self.within(&"rules", 2, |c| c.block(&file.rules, 0));
     }
 
     fn calculation(&mut self, calculation: &Calculation, own: CandleSize) {
         let sheet = calculation
             .larger
-            .and_then(|larger| self.within(&"larger", 1, |c| c.sheet(larger.candle, own)));
+            .as_ref()
+            .and_then(|larger| self.within(&"larger", 1, |c| c.sheet(larger, own)));
         if calculation.larger.is_some() && sheet.is_none() {
             self.name(
                 &calculation.name,
@@ -1044,7 +1098,7 @@ impl Compiler {
             .unwrap_or(NOTHING);
         let mut column = self.column(Column::Prices);
         self.draft.prepare.push(Prepare::Column(column, code));
-        let previous = calculation.larger.is_some_and(|larger| larger.previous);
+        let previous = calculation.larger.as_ref().is_some_and(|l| l.previous);
         if previous {
             self.draft.reach = self.draft.reach.max(1);
         }
@@ -1062,26 +1116,57 @@ impl Compiler {
     }
 
     /// The sheet of a larger candle size, new when it is the first of it.
-    fn sheet(&mut self, size: CandleSize, own: CandleSize) -> Option<usize> {
-        let known = self.larger.iter().position(|(known, _)| *known == size);
+    fn sheet(&mut self, larger: &Larger, own: CandleSize) -> Option<usize> {
+        let size = larger.candle;
+        let on = On {
+            size,
+            of: larger.of.clone(),
+        };
+        let known = self.larger.iter().position(|(known, _)| *known == on);
         if known.is_some() {
             return known;
         }
+        if let Some(of) = &on.of {
+            let mut known: Vec<&SymbolRef> = Vec::new();
+            for other in self.larger.iter().filter_map(|(on, _)| on.of.as_ref()) {
+                if !known.contains(&other) {
+                    known.push(other);
+                }
+            }
+            if !known.contains(&of) && known.len() >= MAX_OTHERS {
+                self.problem(format!(
+                    "a strategy reads at most {MAX_OTHERS} other instruments"
+                ));
+                return None;
+            }
+        }
         match (own, size) {
+            _ if on.of.is_some() && own == size => {}
             (CandleSize::Minutes(own), CandleSize::Minutes(size)) if own < size && size <= 1440 => {
                 if !size.is_multiple_of(own) {
                     self.problem("a larger candle must hold a whole number of the strategy's own");
                     return None;
                 }
             }
-            (CandleSize::Minutes(_), CandleSize::Day | CandleSize::Week)
-            | (CandleSize::Day, CandleSize::Week) => {}
+            (
+                CandleSize::Minutes(_),
+                CandleSize::Day | CandleSize::Week | CandleSize::Months(_),
+            )
+            | (CandleSize::Day, CandleSize::Week | CandleSize::Months(_)) => {}
+            (CandleSize::Months(own), CandleSize::Months(size))
+                if own < size && size.is_multiple_of(own) => {}
+            _ if on.of.is_some() => {
+                self.problem(
+                    "another instrument's candle must be at least as large as the strategy's own",
+                );
+                return None;
+            }
             _ => {
                 self.problem("this candle must be larger than the strategy's own");
                 return None;
             }
         }
-        self.larger.push((size, Draft::new()));
+        self.larger.push((on, Draft::new()));
         Some(self.larger.len() - 1)
     }
 
@@ -1099,10 +1184,10 @@ impl Compiler {
             if let CandleSize::Minutes(minutes) = file.prices.candle
                 && !(1..=1440).contains(&minutes)
             {
-                c.problem("a candle is 1 to 1440 minutes, 1d or 1w");
+                c.problem("a candle is 1 to 1440 minutes, 1d, 1w or 1mo");
             }
             if daily && file.prices.holding == Holding::Intraday {
-                c.problem("a strategy on daily or weekly candles must hold overnight");
+                c.problem("a strategy on daily or larger candles must hold overnight");
             }
         });
     }
@@ -1301,9 +1386,9 @@ impl Compiler {
                     (None, _) => Code::Column(*column),
                     (Some(on), Some(from)) if from.sheet == on => Code::Column(from.column),
                     (Some(on), _) => {
-                        let size = self.larger[on].0;
+                        let on = self.larger[on].0.clone();
                         self.problem(format!(
-                            "{name} is not worked out on {size} candles, so this can't read it"
+                            "{name} is not worked out on {on}, so this can't read it"
                         ));
                         return NOTHING;
                     }
@@ -1321,6 +1406,10 @@ impl Compiler {
         let built_in = CANDLE_WORDS.iter().chain(ACCOUNT_WORDS);
         for (column, word) in built_in.enumerate() {
             if word.name == name {
+                if name == "entry_price" && self.picks_options {
+                    self.problem("the options it holds have a price each; read leg_entry_price(\"...\") with the entry's name");
+                    return NOTHING;
+                }
                 return (Code::Column(column), word.kind);
             }
         }
@@ -1362,7 +1451,37 @@ impl Compiler {
         (Code::Past(Box::new(of), Box::new(back)), kind)
     }
 
+    /// What is read of the option an entry opened.
+    fn leg(&mut self, name: &str, what: OfLeg, given: &[Expr]) -> Compiled {
+        let [Expr::Text(id)] = given else {
+            self.problem(format!(
+                "{name} takes an entry's name, such as {name}(\"CE\")"
+            ));
+            return NOTHING;
+        };
+        if !self.picks_options {
+            self.problem(format!("{name} is for entries that trade an option"));
+            return NOTHING;
+        }
+        if self.on.is_some() {
+            self.problem("a calculation on other candles can't read the account");
+            return NOTHING;
+        }
+        self.known_id(Some(id));
+        let known = self.legs.iter().find(|leg| leg.0 == *id && leg.1 == what);
+        let column = known.map(|leg| leg.2).unwrap_or_else(|| {
+            let column = self.draft.columns.len();
+            self.draft.columns.push(Column::Rules);
+            self.legs.push((id.clone(), what, column));
+            column
+        });
+        (Code::Column(column), Kind::Number)
+    }
+
     fn call(&mut self, name: &str, given: &[Expr]) -> Compiled {
+        if let Some(what) = OfLeg::from_name(name) {
+            return self.leg(name, what, given);
+        }
         let Some(word) = words::find_call(name) else {
             self.problem(format!("there is no calculation called {name}"));
             return NOTHING;
@@ -1385,11 +1504,13 @@ impl Compiler {
             };
             let part = format!("call/inputs/{index}");
             let wanted = match input.takes {
-                Takes::Any | Takes::List => Kind::Unknown,
+                Takes::Any | Takes::List | Takes::Entry => Kind::Unknown,
                 Takes::Truth => Kind::Truth,
                 Takes::Number | Takes::Period | Takes::Fixed => Kind::Number,
             };
             match input.takes {
+                // Only what is read of an option takes one.
+                Takes::Entry => {}
                 Takes::List => list = self.within(&part, 3, |c| c.list(expr)),
                 Takes::Period | Takes::Fixed => {
                     let code = self.inner_wanted(&part, 3, expr, wanted);
@@ -1832,6 +1953,21 @@ impl Compiler {
         let price = |c: &mut Self, part: &str, expr: &Option<Expr>| {
             expr.as_ref().map(|expr| c.wanted(part, expr, Kind::Number))
         };
+        let option = entry.option.as_ref().map(|option| {
+            if entry.group.is_some() {
+                self.problem("an entry that trades an option can't be in a group");
+            }
+            if matches!(unit, Unit::Money | Unit::EquityPercent) {
+                self.problem("give the size of an option in lots or units");
+            }
+            let strikes = self.wanted("option/strikes", &option.strikes, Kind::Number);
+            (option.right, strikes, option.expiry)
+        });
+        if option.is_none() && self.picks_options {
+            self.problem(
+                "its other entries trade options, and a strategy trades either those or its own instrument; give this one an option too",
+            );
+        }
         let limit = price(self, "limit", &entry.limit);
         let trigger = price(self, "trigger", &entry.trigger);
         let exits = if entry.protection.is_empty() {
@@ -1848,6 +1984,7 @@ impl Compiler {
             limit,
             trigger,
             exits,
+            option,
         }
     }
 

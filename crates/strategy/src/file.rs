@@ -95,27 +95,52 @@ impl StrategyFile {
         }
     }
 
+    /// The other instruments it reads the prices of, each once.
+    #[must_use]
+    pub fn others(&self) -> Vec<&SymbolRef> {
+        let mut others = Vec::new();
+        for larger in self.calculations.iter().filter_map(|c| c.larger.as_ref()) {
+            if let Some(of) = &larger.of
+                && !others.contains(&of)
+            {
+                others.push(of);
+            }
+        }
+        others
+    }
+
     /// Whether one of its rules can sell what it does not hold.
     #[must_use]
     pub fn can_sell_first(&self) -> bool {
-        fn any(steps: &[Step]) -> bool {
+        self.any_entry(|entry| entry.side == Side::Sell)
+    }
+
+    /// Whether it trades options that it chooses itself, and not its own
+    /// instrument.
+    #[must_use]
+    pub fn picks_options(&self) -> bool {
+        self.any_entry(|entry| entry.option.is_some())
+    }
+
+    fn any_entry(&self, is_it: fn(&Entry) -> bool) -> bool {
+        fn any(steps: &[Step], is_it: fn(&Entry) -> bool) -> bool {
             steps.iter().any(|step| match &step.action {
-                Action::Enter(entry) => entry.side == Side::Sell,
+                Action::Enter(entry) => is_it(entry),
                 Action::If {
                     then,
                     otherwise_if,
                     otherwise,
                     ..
                 } => {
-                    any(then)
-                        || otherwise_if.iter().any(|branch| any(&branch.then))
-                        || any(otherwise)
+                    any(then, is_it)
+                        || otherwise_if.iter().any(|branch| any(&branch.then, is_it))
+                        || any(otherwise, is_it)
                 }
-                Action::Repeat { body, .. } => any(body),
+                Action::Repeat { body, .. } => any(body, is_it),
                 _ => false,
             })
         }
-        any(&self.rules)
+        any(&self.rules, is_it)
     }
 
     /// Reads a saved strategy and checks it.
@@ -240,7 +265,7 @@ pub enum Holding {
     Overnight,
 }
 
-/// A candle's length: `5m`, `1d` or `1w`.
+/// A candle's length: `5m`, `1d`, `1w` or `1mo`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CandleSize {
     /// 1 to 1,440 minutes.
@@ -249,15 +274,21 @@ pub enum CandleSize {
     Day,
     /// One trading week.
     Week,
+    /// 1, 2, 3, 4, 6 or 12 months of the calendar, counted from January.
+    Months(u8),
 }
 
 impl CandleSize {
-    /// Reads `5m`, `1d` or `1w`.
+    /// Reads `5m`, `1d`, `1w` or `1mo`.
     #[must_use]
     pub fn from_code(code: &str) -> Option<Self> {
         match code {
             "1d" => Some(Self::Day),
             "1w" => Some(Self::Week),
+            _ if code.ends_with("mo") => [1, 2, 3, 4, 6, 12]
+                .map(Self::Months)
+                .into_iter()
+                .find(|size| size.to_string() == code),
             _ => {
                 let digits = code.strip_suffix('m')?;
                 let minutes: u16 = digits.parse().ok()?;
@@ -275,6 +306,7 @@ impl fmt::Display for CandleSize {
             Self::Minutes(minutes) => write!(f, "{minutes}m"),
             Self::Day => f.write_str("1d"),
             Self::Week => f.write_str("1w"),
+            Self::Months(months) => write!(f, "{months}mo"),
         }
     }
 }
@@ -303,6 +335,47 @@ impl InstrumentRef {
 impl fmt::Display for InstrumentRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}:{}", self.0.exchange().code(), self.0.token())
+    }
+}
+
+/// Another instrument whose prices a strategy reads, by the name people
+/// know it by: `NSE:RELIANCE` or `NSE_INDEX:NIFTY`.
+///
+/// A strategy travels between computers and platforms, where tokens differ,
+/// so it holds no token. What runs the strategy finds the instrument.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SymbolRef {
+    /// Where it trades.
+    pub exchange: Exchange,
+    /// Its name there.
+    pub symbol: String,
+}
+
+impl SymbolRef {
+    /// Reads `NSE:RELIANCE`.
+    ///
+    /// # Errors
+    ///
+    /// What is wrong with it, in plain words.
+    pub fn from_code(code: &str) -> Result<Self, String> {
+        let wrong = || format!("{code:?} is not an exchange and a symbol such as \"NSE:RELIANCE\"");
+        let (exchange, symbol) = code.split_once(':').ok_or_else(wrong)?;
+        let is_symbol = (1..=64).contains(&symbol.len())
+            && symbol.trim() == symbol
+            && !symbol.contains(|c: char| c.is_control() || matches!(c, ':' | '"' | '\\'));
+        if !is_symbol {
+            return Err(wrong());
+        }
+        Ok(Self {
+            exchange: Exchange::from_code(exchange).map_err(|e: UnknownCode| e.to_string())?,
+            symbol: symbol.to_owned(),
+        })
+    }
+}
+
+impl fmt::Display for SymbolRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.exchange.code(), self.symbol)
     }
 }
 
@@ -368,11 +441,13 @@ macro_rules! saved_as_text {
     };
 }
 
-saved_as_text!(CandleSize, |text| CandleSize::from_code(text)
-    .ok_or_else(|| format!("{text} is not a candle such as 15m, 1d or 1w")));
+saved_as_text!(CandleSize, |text| CandleSize::from_code(text).ok_or_else(
+    || format!("{text} is not a candle such as 15m, 1d, 1w or 1mo")
+));
 saved_as_text!(Clock, |text| Clock::from_code(text)
     .ok_or_else(|| format!("{text} is not a time such as 09:15")));
 saved_as_text!(InstrumentRef, InstrumentRef::from_code);
+saved_as_text!(SymbolRef, SymbolRef::from_code);
 
 /// A value the user may change without editing the rules.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -540,27 +615,36 @@ pub struct Calculation {
     /// The user's comment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
-    /// Works it out on larger candles than the strategy's own.
+    /// Works it out on larger candles than the strategy's own, or on another
+    /// instrument's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub larger: Option<Larger>,
     /// How it is worked out: from prices, settings and calculations above.
-    /// On larger candles, only from calculations on candles of that size.
+    /// On those, only from calculations on the same candles.
     pub value: Expr,
 }
 
-/// Which larger candle a [`Calculation`] is worked out on.
+/// Which other candles a [`Calculation`] is worked out on.
 ///
 /// Larger candles are built from the strategy's own. Their hours count from
 /// the market's opening time, a day is one session, and a week runs from
 /// Monday to Friday (a session on a weekend belongs to the week after it), or
-/// to Sunday in a market that never closes. A larger candle is finished when
+/// to Sunday in a market that never closes. A month ends with its last
+/// weekday. A larger candle is finished when
 /// its time is up. Where the close is not certain, it is finished when the
 /// next one begins, so a value may come one candle late but never early.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Another instrument's candles are its own. At each of the strategy's
+/// candles, those that were over by then count.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Larger {
     /// Its size.
     pub candle: CandleSize,
+    /// Another instrument, in the place of the one the strategy trades. Its
+    /// candles may be as small as the strategy's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<SymbolRef>,
     /// False for the last larger candle that has finished, true for the one
     /// before the candle the strategy is in. They differ only from the close
     /// of a larger candle until the next one begins.
@@ -1082,9 +1166,108 @@ pub struct Entry {
     /// cancelled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// The option to trade, chosen when the rules ask for it. Its limit,
+    /// trigger and exits are then the option's own prices. The strategy's
+    /// instrument itself when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option: Option<OptionPick>,
     /// Its exits; the strategy's own when left out.
     #[serde(default, skip_serializing_if = "Protection::is_empty")]
     pub protection: Protection,
+}
+
+/// An option on the strategy's instrument, by how far its strike is from the
+/// price and how far its expiry is from the day.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OptionPick {
+    /// A call or a put.
+    pub right: Right,
+    /// How many strikes out of the money, from the one nearest to the price;
+    /// below zero is in the money.
+    pub strikes: Expr,
+    /// Which expiry.
+    pub expiry: Expiry,
+}
+
+/// A call or a put.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Right {
+    /// The right to buy.
+    Call,
+    /// The right to sell.
+    Put,
+}
+
+impl Right {
+    /// How the code writes it.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Call => "call",
+            Self::Put => "put",
+        }
+    }
+}
+
+/// An expiry, counted from the day. An option can still be chosen on the day
+/// it expires.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Expiry {
+    /// The nearest of all. It is a monthly one where there are no others.
+    Week,
+    /// The one after the nearest.
+    NextWeek,
+    /// The nearest that is the last of its month.
+    Month,
+    /// The last of the month after that.
+    NextMonth,
+}
+
+impl Expiry {
+    /// All of them.
+    pub const ALL: [Self; 4] = [Self::Week, Self::NextWeek, Self::Month, Self::NextMonth];
+
+    /// How the code writes it.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Week => "week",
+            Self::NextWeek => "next_week",
+            Self::Month => "month",
+            Self::NextMonth => "next_month",
+        }
+    }
+
+    /// Reads what the code writes.
+    #[must_use]
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|expiry| expiry.code() == code)
+    }
+
+    /// The one it is on `day`, out of all known `expiries` in any order.
+    #[must_use]
+    pub fn on(self, day: time::Date, expiries: &[time::Date]) -> Option<time::Date> {
+        let mut ahead: Vec<_> = expiries.iter().copied().filter(|e| *e >= day).collect();
+        ahead.sort_unstable();
+        ahead.dedup();
+        let of_month = |date: &time::Date| (date.year(), u8::from(date.month()));
+        let monthly = || {
+            let last = |index: &usize| {
+                let next = ahead.get(index + 1);
+                next.is_none_or(|next| of_month(next) != of_month(&ahead[*index]))
+            };
+            (0..ahead.len()).filter(last).map(|index| ahead[index])
+        };
+        match self {
+            Self::Week => ahead.first().copied(),
+            Self::NextWeek => ahead.get(1).copied(),
+            Self::Month => monthly().next(),
+            Self::NextMonth => monthly().nth(1),
+        }
+    }
 }
 
 /// How much to trade.

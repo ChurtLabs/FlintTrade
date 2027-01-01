@@ -2,7 +2,7 @@
 
 use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_script::{Market, OrderStatus, Setup};
+use flinttrade_script::{Market, OrderStatus, Other, Setup};
 use flinttrade_strategy::orders::{Candle, FillReason, Side};
 use flinttrade_strategy::plain::trades;
 use serde_json::{Value, json};
@@ -57,16 +57,20 @@ impl Talk<'_> {
             (price, "0")
         };
         self.ask(&json!({
-            "ask": "place", "action": action, "kind": kind, "quantity": quantity,
-            "price": price, "trigger": trigger, "product": "NRML",
+            "ask": "place", "symbol": "SBIN", "exchange": "NSE", "action": action, "kind": kind,
+            "quantity": quantity, "price": price, "trigger": trigger, "product": "NRML",
         }))
     }
 
+    fn look(&mut self, symbol: &str, have: usize) -> Value {
+        self.ask(&json!({"ask": "look", "symbol": symbol, "exchange": "NSE", "have": have}))
+    }
+
+    /// The units held of the first symbol that any are held of.
     fn units(&mut self) -> String {
-        self.ask(&json!({"ask": "position"}))["units"]
-            .as_str()
-            .expect("units")
-            .to_owned()
+        let held = self.ask(&json!({"ask": "positions"}));
+        let units = held["positions"][0]["units"].as_str();
+        units.unwrap_or("0").to_owned()
     }
 }
 
@@ -77,6 +81,7 @@ fn setup(candles: &[Candle]) -> Setup<'_> {
         minutes: 5,
         candles,
         from: 1,
+        others: &[],
     }
 }
 
@@ -104,18 +109,22 @@ fn traded(steps: impl FnOnce(&mut Talk<'_>)) -> Vec<(Side, String, String, Strin
 fn the_script_sees_the_past_and_only_the_opening_of_the_candle_it_is_in() {
     let candles = candles();
     let mut talk = Talk(Market::new("print(1)", &setup(&candles)));
+    assert_eq!(talk.ask(&json!({"ask": "script"}))["script"], "print(1)");
     let start = talk.ask(&json!({"ask": "start"}));
-    assert_eq!(start["script"], "print(1)");
-    assert_eq!(start["symbol"], "SBIN");
     assert_eq!(start["minutes"], 5);
+    assert_eq!(start["at"], MONDAY + 5 * MINUTE);
+    assert_eq!(start["then"], MONDAY + 10 * MINUTE);
+    let seen = talk.look("SBIN", 0);
     let past = json!([[MONDAY, "100", "101", "99", "100.5", "100"]]);
-    assert_eq!(start["past"], past);
-    assert_eq!(start["now"], json!([MONDAY + 5 * MINUTE, "101"]));
+    assert_eq!(seen["past"], past);
+    let now = json!([MONDAY + 5 * MINUTE, "101", "101", "101", "101"]);
+    assert_eq!(seen["now"], now);
 
-    let next = talk.next();
+    assert_eq!(talk.next()["at"], MONDAY + 10 * MINUTE);
+    let seen = talk.look("SBIN", 1);
     let past = json!([[MONDAY + 5 * MINUTE, "101", "104", "100", "103", "100"]]);
-    assert_eq!(next["past"], past);
-    assert_eq!(next["now"], json!([MONDAY + 10 * MINUTE, "103.5"]));
+    assert_eq!(seen["past"], past);
+    assert_eq!(seen["now"][4], "103.5");
 }
 
 #[test]
@@ -123,8 +132,9 @@ fn a_long_wait_passes_several_candles_and_the_end_is_said() {
     let candles = candles();
     let mut talk = Talk(Market::new("", &setup(&candles)));
     let next = talk.ask(&json!({"ask": "next", "until": MONDAY + 16 * MINUTE}));
-    assert_eq!(next["past"].as_array().expect("candles").len(), 2);
-    assert_eq!(next["now"][0], MONDAY + 15 * MINUTE);
+    assert_eq!(next["at"], MONDAY + 15 * MINUTE);
+    let past = talk.look("SBIN", 1);
+    assert_eq!(past["past"].as_array().expect("candles").len(), 2);
     talk.next();
     let last = talk.next();
     assert_eq!(last, json!({"over": true}));
@@ -225,7 +235,7 @@ fn a_stop_with_a_limit_waits_when_the_price_jumps_past_it() {
     talk.ask(&json!({"ask": "next", "until": MONDAY + 15 * MINUTE}));
     talk.place("BUY", "MARKET", "1", "0");
     talk.ask(&json!({
-        "ask": "place", "action": "SELL", "kind": "SL", "quantity": "1",
+        "ask": "place", "symbol": "SBIN", "exchange": "NSE", "action": "SELL", "kind": "SL", "quantity": "1",
         "price": "93", "trigger": "94", "product": "NRML",
     }));
     talk.next();
@@ -237,12 +247,12 @@ fn an_intraday_position_is_closed_with_the_day() {
     let candles = candles();
     let mut talk = Talk(Market::new("", &setup(&candles)));
     let answer = talk.ask(&json!({
-        "ask": "place", "action": "BUY", "kind": "MARKET", "quantity": "1",
+        "ask": "place", "symbol": "SBIN", "exchange": "NSE", "action": "BUY", "kind": "MARKET", "quantity": "1",
         "price": "0", "trigger": "0", "product": "MIS",
     }));
     assert_eq!(answer, json!({"order": 1}));
     talk.ask(&json!({
-        "ask": "place", "action": "SELL", "kind": "SL-M", "quantity": "1",
+        "ask": "place", "symbol": "SBIN", "exchange": "NSE", "action": "SELL", "kind": "SL-M", "quantity": "1",
         "price": "0", "trigger": "50", "product": "MIS",
     }));
     talk.ask(&json!({"ask": "next", "until": MONDAY + 24 * 60 * MINUTE}));
@@ -310,7 +320,7 @@ fn nonsense_and_a_script_that_never_waits_end_the_test() {
 
     let mut market = Market::new("", &setup(&candles));
     let asked = (0..1_000_000)
-        .take_while(|_| market.answer(br#"{"ask":"position"}"#).is_some())
+        .take_while(|_| market.answer(br#"{"ask":"positions"}"#).is_some())
         .count();
     assert!(asked < 100_000);
     assert!(market.stopped().expect("a reason").contains("wait"));
@@ -323,7 +333,7 @@ fn the_reason_the_script_side_gives_is_kept() {
     let stop = br#"{"ask":"stop","why":"client.optionchain"}"#;
     assert_eq!(market.answer(stop), None);
     assert_eq!(market.stopped(), Some("client.optionchain"));
-    assert_eq!(market.answer(br#"{"ask":"position"}"#), None);
+    assert_eq!(market.answer(br#"{"ask":"positions"}"#), None);
 }
 
 #[test]
@@ -358,4 +368,155 @@ fn a_note_is_kept_once_and_there_is_a_most() {
         talk.ask(&json!({"ask": "note", "what": format!("note {number}")}));
     }
     assert!(talk.0.notes().len() <= 50);
+}
+
+/// A second symbol, with no candle at 09:25 and one of its own at 09:35.
+fn others() -> Vec<Other> {
+    vec![Other {
+        symbol: "ITC".to_owned(),
+        exchange: "NSE".to_owned(),
+        candles: vec![
+            candle(MONDAY, ["400", "401", "399", "400"]),
+            candle(MONDAY + 5 * MINUTE, ["400", "404", "396", "402"]),
+            candle(MONDAY + 15 * MINUTE, ["403", "405", "401", "404"]),
+            candle(MONDAY + 20 * MINUTE, ["410", "411", "409", "410"]),
+        ],
+    }]
+}
+
+#[test]
+fn each_symbol_has_its_own_prices_and_position() {
+    let (candles, others) = (candles(), others());
+    let mut setup = setup(&candles);
+    setup.others = &others;
+    let mut talk = Talk(Market::new("", &setup));
+    let buy = |product: &str| {
+        json!({
+            "ask": "place", "symbol": "ITC", "exchange": "NSE", "action": "BUY", "kind": "MARKET",
+            "quantity": "5", "price": "0", "trigger": "0", "product": product,
+        })
+    };
+    // One is carried while the other is for the day.
+    talk.ask(&buy("MIS"));
+    talk.place("SELL", "MARKET", "1", "0");
+    let held = talk.ask(&json!({"ask": "positions"}));
+    assert_eq!(held["positions"][0]["units"], "-1");
+    assert_eq!(held["positions"][1]["symbol"], "ITC");
+    assert_eq!(held["positions"][1]["average"], "400");
+
+    talk.next();
+    let seen = talk.look("ITC", 2);
+    assert_eq!(seen, json!({"past": [], "now": null}), "nothing was traded");
+    talk.ask(&buy("MIS"));
+    assert_eq!(
+        talk.ask(&json!({"ask": "orders"}))["orders"][2]["status"],
+        "open"
+    );
+    talk.next();
+    let order = &talk.ask(&json!({"ask": "orders"}))["orders"][2];
+    assert_eq!(
+        (&order["average"], &order["product"]),
+        (&json!("403"), &json!("MIS"))
+    );
+    assert_eq!(
+        talk.next()["at"],
+        MONDAY + 20 * MINUTE,
+        "only the second has one"
+    );
+    assert_eq!(talk.look("SBIN", 4)["now"], Value::Null);
+
+    talk.next();
+    let held = talk.ask(&json!({"ask": "positions"}));
+    assert_eq!(held["positions"].as_array().expect("a list").len(), 1);
+    let (orders, updates) = talk.0.finish();
+    assert_eq!(
+        (orders[0].symbol.as_str(), orders[1].symbol.as_str()),
+        ("ITC", "SBIN")
+    );
+    let exits: Vec<_> = trades(&updates)
+        .iter()
+        .map(|t| t.exit.price.to_string())
+        .collect();
+    assert_eq!(exits, ["410", "410"]);
+}
+
+#[test]
+fn a_symbol_it_was_not_given_is_named() {
+    let candles = candles();
+    let mut market = Market::new("", &setup(&candles));
+    let look = br#"{"ask":"look","symbol":"TCS","exchange":"NSE","have":0}"#;
+    assert_eq!(market.answer(look), None);
+    assert_eq!(market.needed(), Some(("TCS", "NSE")));
+    assert!(market.stopped().expect("a reason").contains("TCS on NSE"));
+}
+
+/// The prices inside the first candle of the test, one by one.
+fn inside(talk: &mut Talk<'_>) -> Vec<f64> {
+    let mut prices = Vec::new();
+    loop {
+        let seen = talk.look("SBIN", 1);
+        if seen["now"][0] != MONDAY + 5 * MINUTE {
+            return prices;
+        }
+        prices.push(
+            seen["now"][4]
+                .as_str()
+                .expect("a price")
+                .parse()
+                .expect("a number"),
+        );
+        talk.ask(&json!({"ask": "price"}));
+    }
+}
+
+#[test]
+fn live_prices_go_to_both_ends_and_first_to_the_one_that_hurts() {
+    let candles = candles();
+    // Open 101, high 104, low 100, close 103.
+    for (side, low_first) in [(None, true), (Some("BUY"), true), (Some("SELL"), false)] {
+        let mut setup = setup(&candles);
+        setup.from = 0;
+        let mut talk = Talk(Market::new("", &setup));
+        talk.ask(&json!({"ask": "start", "live": true}));
+        if let Some(side) = side {
+            talk.place(side, "MARKET", "1", "0");
+        }
+        while talk.look("SBIN", 0)["now"][0] == MONDAY {
+            talk.ask(&json!({"ask": "price"}));
+        }
+        let prices = inside(&mut talk);
+        assert!((10..=40).contains(&prices.len()), "{}", prices.len());
+        assert_eq!((prices[0], prices[prices.len() - 1]), (101.0, 103.0));
+        let at = |wanted: f64| {
+            let same = |price: &f64| (price - wanted).abs() < 1e-9;
+            prices.iter().position(same).expect("it got there")
+        };
+        assert_eq!(at(100.0) < at(104.0), low_first, "{side:?}");
+        let farthest = prices.windows(2).map(|two| (two[0] - two[1]).abs());
+        assert!(farthest.fold(0.0, f64::max) < 0.5);
+    }
+}
+
+#[test]
+fn orders_follow_the_live_prices() {
+    let candles = candles();
+    let mut talk = Talk(Market::new("", &setup(&candles)));
+    talk.ask(&json!({"ask": "start", "live": true}));
+    talk.place("BUY", "MARKET", "1", "0");
+    talk.place("SELL", "SL-M", "1", "100.5");
+    talk.place("SELL", "LIMIT", "1", "103.9");
+    let first = talk.ask(&json!({"ask": "price"}));
+    assert!(first["at"].as_i64().expect("a time") < MONDAY + 10 * MINUTE);
+    assert_eq!(talk.units(), "1");
+    inside(&mut talk);
+    let (orders, updates) = talk.0.finish();
+    let price = |index: usize| match &orders[index].status {
+        OrderStatus::Filled(price) => price.to_string(),
+        status => panic!("{status:?}"),
+    };
+    assert_eq!(
+        (price(1), price(2)),
+        ("100.5".to_owned(), "103.9".to_owned())
+    );
+    assert_eq!(trades(&updates)[0].exit.reason, FillReason::Stop);
 }

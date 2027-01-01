@@ -308,6 +308,10 @@ impl Reader<'_> {
             "timeframe.isweekly" => {
                 Expr::Truth(self.options.candle == flinttrade_strategy::file::CandleSize::Week)
             }
+            "timeframe.ismonthly" => Expr::Truth(matches!(
+                self.options.candle,
+                flinttrade_strategy::file::CandleSize::Months(_)
+            )),
             // The rules only run on finished candles.
             "barstate.isconfirmed" | "barstate.isnew" | "session.ismarket" => Expr::Truth(true),
             "barstate.isfirst" => self.first_run(),
@@ -984,6 +988,7 @@ impl Reader<'_> {
             CandleSize::Minutes(minutes) => code == minutes.to_string(),
             CandleSize::Day => matches!(code, "D" | "1D"),
             CandleSize::Week => matches!(code, "W" | "1W"),
+            CandleSize::Months(months) => super::larger::months(code) == Some(months),
         }
     }
 }

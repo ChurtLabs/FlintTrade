@@ -1,0 +1,96 @@
+{
+ "name": "Index filter",
+ "nodes": [
+  {
+   "id": "start",
+   "type": "start",
+   "data": {
+    "scheduleType": "interval",
+    "intervalValue": 15,
+    "intervalUnit": "minutes"
+   }
+  },
+  {
+   "id": "month",
+   "type": "priorPeriodOhlc",
+   "data": {
+    "symbol": "NIFTY",
+    "exchange": "NSE_INDEX",
+    "period": "previous_month",
+    "outputVariable": "pm"
+   }
+  },
+  {
+   "id": "average",
+   "type": "indicator",
+   "data": {
+    "symbol": "NIFTY",
+    "exchange": "NSE_INDEX",
+    "interval": "15m",
+    "indicatorName": "ema",
+    "params": {
+     "period": 20
+    },
+    "outputVariable": "index_ema"
+   }
+  },
+  {
+   "id": "ask",
+   "type": "priceCondition",
+   "data": {
+    "symbol": "NIFTY",
+    "exchange": "NSE_INDEX",
+    "field": "ltp",
+    "operator": ">",
+    "value": "{{index_ema.latest.value}}"
+   }
+  },
+  {
+   "id": "above",
+   "type": "priceCondition",
+   "data": {
+    "symbol": "NIFTY",
+    "exchange": "NSE_INDEX",
+    "field": "ltp",
+    "operator": ">",
+    "value": "{{pm.high}}"
+   }
+  },
+  {
+   "id": "buy",
+   "type": "placeOrder",
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "BUY",
+    "quantity": 1,
+    "priceType": "MARKET",
+    "product": "CNC"
+   }
+  }
+ ],
+ "edges": [
+  {
+   "source": "start",
+   "target": "month"
+  },
+  {
+   "source": "month",
+   "target": "average"
+  },
+  {
+   "source": "average",
+   "target": "ask"
+  },
+  {
+   "source": "ask",
+   "target": "above",
+   "sourceHandle": "yes"
+  },
+  {
+   "source": "above",
+   "target": "buy",
+   "sourceHandle": "yes"
+  }
+ ]
+}

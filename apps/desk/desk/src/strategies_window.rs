@@ -790,7 +790,7 @@ const fn mark_words(mark: Mark) -> &'static str {
 pub fn candle_words(candle: CandleSize) -> String {
     w::candle(match candle {
         CandleSize::Minutes(minutes) => Some(minutes),
-        CandleSize::Day | CandleSize::Week => None,
+        CandleSize::Day | CandleSize::Week | CandleSize::Months(_) => None,
     })
 }
 

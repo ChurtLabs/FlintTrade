@@ -54,8 +54,17 @@ fn installed(program: &str) -> (TempDir, Python) {
         bytes: bytes.len() as u64,
         sha256: Sha256::digest(&bytes).into(),
     };
-    let python = Python::new(&folder.path().join("python"), download);
-    python.install(&file).expect("installed");
+    let empty = folder.path().join("empty");
+    let none = ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let none = none.finish().expect("a zip").into_inner();
+    fs::write(&empty, &none).expect("written");
+    let other = Download {
+        url: "https://example.com/none",
+        bytes: none.len() as u64,
+        sha256: Sha256::digest(&none).into(),
+    };
+    let python = Python::new(&folder.path().join("python"), [download, other]);
+    python.install([&file, &empty]).expect("installed");
     (folder, python)
 }
 
@@ -76,6 +85,7 @@ fn run(python: &Python, times: Times, stop: &AtomicBool) -> Result<Tested, Apart
         minutes: 5,
         candles: &[candle],
         from: 0,
+        others: &[],
     };
     let program = Command::new(env!("CARGO_BIN_EXE_flinttrade-script"));
     let done = AtomicUsize::new(0);
@@ -96,6 +106,7 @@ fn it_says_how_far_it_is_before_the_result() {
         minutes: 5,
         candles: &[],
         from: 0,
+        others: &[],
     };
     let (stop, done) = (AtomicBool::new(false), AtomicUsize::new(0));
     let tested = thread::scope(|scope| {

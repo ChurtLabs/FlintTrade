@@ -6,10 +6,10 @@ use flinttrade_core::Decimal;
 
 use super::lex::{Kind, Token, lex, problem};
 use crate::file::{
-    Action, Branch, Calculation, CandleSize, Change, Clock, CompareOp, EmaStart, Entry, Expr,
-    FillTime, Holding, InstrumentRef, Item, Larger, Level, List, Loss, MAX_FILE_BYTES, MathOp,
-    Part, PricePath, Problem, Protection, Remembered, Setting, SettingKind, Side, Size, Step,
-    StrategyFile, Trail,
+    Action, Branch, Calculation, CandleSize, Change, Clock, CompareOp, EmaStart, Entry, Expiry,
+    Expr, FillTime, Holding, InstrumentRef, Item, Larger, Level, List, Loss, MAX_FILE_BYTES,
+    MathOp, OptionPick, Part, PricePath, Problem, Protection, Remembered, Right, Setting,
+    SettingKind, Side, Size, Step, StrategyFile, SymbolRef, Trail,
 };
 use crate::words;
 
@@ -205,6 +205,43 @@ impl Inputs {
 
     fn text(&mut self, name: &str) -> Read<Option<String>> {
         self.take(name).map(into_text).transpose()
+    }
+
+    /// The option of an entry, such as `call(0, "week")`.
+    fn option(&mut self) -> Read<Option<OptionPick>> {
+        let line = self.line;
+        let wrong = || {
+            let expiries = Expiry::ALL.map(|expiry| format!("{:?}", expiry.code()));
+            problem(
+                line,
+                format!(
+                    "option is call(strikes, expiry) or put(strikes, expiry), such as call(0, \"week\"); the expiry is {}",
+                    expiries.join(", ")
+                ),
+            )
+        };
+        let Some(given) = self.expr("option")? else {
+            return Ok(None);
+        };
+        let Expr::Call { name, mut inputs } = given else {
+            return Err(wrong());
+        };
+        let right = [Right::Call, Right::Put];
+        let right = right.into_iter().find(|right| right.code() == name);
+        let expiry = match inputs.pop() {
+            Some(Expr::Text(code)) => Expiry::from_code(&code),
+            _ => None,
+        };
+        match (right, inputs.pop(), expiry) {
+            (Some(right), Some(strikes), Some(expiry)) if inputs.is_empty() => {
+                Ok(Some(OptionPick {
+                    right,
+                    strikes,
+                    expiry,
+                }))
+            }
+            _ => Err(wrong()),
+        }
     }
 
     /// A word read with `read`, or what it should have been.
@@ -659,7 +696,7 @@ impl Reader {
                 of,
             });
         } else {
-            let (larger, value) = if self.is_word("larger") {
+            let (larger, value) = if self.is_word("larger") || self.is_word("other") {
                 let (larger, value) = self.larger()?;
                 (Some(larger), value)
             } else {
@@ -682,22 +719,31 @@ impl Reader {
 
     /// A calculation on larger candles.
     fn larger(&mut self) -> Read<(Larger, Expr)> {
+        let is_other = self.is_word("other");
         let mut inputs = self.call()?;
         let line = inputs.line;
-        let mut given = inputs.unnamed(2)?.into_iter();
+        let mut given = inputs.unnamed(if is_other { 3 } else { 2 })?.into_iter();
+        let of = if is_other { given.next() } else { None };
         let (Some(size), Some(value)) = (given.next(), given.next()) else {
             return Err(problem(
                 line,
-                "larger needs a candle size and a value, such as larger(\"1d\", close)",
+                if is_other {
+                    "other needs a symbol, a candle size and a value, such as other(\"NSE:TCS\", \"1d\", close)"
+                } else {
+                    "larger needs a candle size and a value, such as larger(\"1d\", close)"
+                },
             ));
         };
+        let of = of
+            .map(|of| SymbolRef::from_code(&into_text(of)?).map_err(|why| problem(line, &why)))
+            .transpose()?;
         let candle = into_text(size)
             .ok()
             .and_then(|code| CandleSize::from_code(&code))
             .ok_or_else(|| {
                 problem(
                     line,
-                    "larger starts with a candle such as \"60m\" or \"1d\"",
+                    "the size is a candle such as \"60m\", \"1d\" or \"1mo\"",
                 )
             })?;
         let value = value.value.into_expr(value.line)?;
@@ -707,7 +753,12 @@ impl Reader {
             Some(_) => return Err(problem(line, "previous must be True or False")),
         };
         inputs.done()?;
-        Ok((Larger { candle, previous }, value))
+        let larger = Larger {
+            candle,
+            of,
+            previous,
+        };
+        Ok((larger, value))
     }
 
     fn setting(&mut self) -> Read<(SettingKind, Option<String>)> {
@@ -1076,6 +1127,7 @@ impl Reader {
             trigger: inputs.expr("trigger")?,
             id: inputs.text("id")?,
             group: inputs.text("group")?,
+            option: inputs.option()?,
             protection: inputs.protection()?,
         };
         inputs.done()?;
@@ -1317,7 +1369,9 @@ impl Reader {
                     self.next();
                     Ok(Expr::Missing)
                 }
-                _ if name == "larger" => self.error("give larger(...) a name of its own"),
+                _ if name == "larger" || name == "other" => {
+                    self.error(format!("give {name}(...) a name of its own"))
+                }
                 _ if matches!(
                     self.tokens.get(self.at + 1).map(|token| &token.kind),
                     Some(Kind::Mark("("))
@@ -1342,6 +1396,18 @@ impl Reader {
         let mut inputs = self.call()?;
         let name = inputs.of.clone();
         let Some(word) = words::find_call(&name) else {
+            // An entry's option is written as a calculation. Anywhere else
+            // the check refuses it.
+            if [Right::Call, Right::Put].map(Right::code).contains(&&*name) {
+                let given = inputs.unnamed(2)?.into_iter();
+                let given = given.map(|given| given.value.into_expr(given.line));
+                let values = given.collect::<Read<_>>()?;
+                inputs.done()?;
+                return Ok(Expr::Call {
+                    name,
+                    inputs: values,
+                });
+            }
             return Err(problem(
                 inputs.line,
                 format!("there is no calculation called {name}"),

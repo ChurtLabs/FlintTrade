@@ -30,6 +30,7 @@ fn account() -> Account {
         waiting: Vec::new(),
         equity: None,
         lot_size: Decimal::ONE,
+        legs: Vec::new(),
     }
 }
 
@@ -175,6 +176,117 @@ fn a_week_ends_on_friday_or_when_the_next_one_begins() {
 }
 
 #[test]
+fn a_month_ends_on_its_last_weekday_or_when_the_next_one_begins() {
+    // 1, 29 and 30 January (a Friday, the month's last trading day), 2 and 27
+    // February, 2 March, and 1 April: no candle came on 31 March.
+    let candles = [
+        at(0, 0, "1"),
+        at(28, 24, "2"),
+        at(29, 24, "3"),
+        at(32, 0, "4"),
+        at(57, 24, "5"),
+        at(60, 0, "6"),
+        at(90, 0, "7"),
+    ];
+    assert_eq!(
+        values("x = larger(\"1mo\", close)", &candles),
+        ["", "", "3", "3", "5", "5", "6"]
+    );
+    // Quarters and years follow the calendar.
+    assert_eq!(
+        values("x = larger(\"3mo\", close)", &candles),
+        ["", "", "", "", "", "", "6"]
+    );
+    let file = code::read("strategy(\"T\", candle=\"1d\", holding=\"overnight\")\nx = larger(\"12mo\", close)\ndef on_candle():\n    pass\n").unwrap();
+    assert!(code::write(&file).contains("larger(\"12mo\", close)"));
+}
+
+/// The values of `x` when `other` has candles of its own.
+fn values_with(before: &str, candles: &[Candle], other: &[Candle]) -> Vec<String> {
+    let mut runner = Runner::new(&asks(before, "x"), instrument()).unwrap();
+    let wanted: Vec<_> = runner.others().iter().map(ToString::to_string).collect();
+    assert_eq!(wanted, ["NSE:NIFTY"]);
+    for candle in other {
+        runner.give(0, candle);
+    }
+    candles
+        .iter()
+        .map(|candle| {
+            let decision = runner.on_candle(candle, &account(), &[]).unwrap();
+            match decision.requests.first().map(|request| &request.ask) {
+                Some(Ask::Enter {
+                    quantity: Quantity::Units(units),
+                    ..
+                }) => units.normalize().to_string(),
+                _ => String::new(),
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn another_instruments_value_is_the_last_one_known_at_that_moment() {
+    let own: Vec<_> = (0..4).map(|index| at(0, index, "1")).collect();
+    // It has no second candle, and one after the last of the strategy's own.
+    let other = [
+        at(0, 0, "10"),
+        at(0, 2, "30"),
+        at(0, 3, "40"),
+        at(0, 4, "50"),
+    ];
+    assert_eq!(
+        values_with("x = other(\"NSE:NIFTY\", \"15m\", close)", &own, &other),
+        ["10", "10", "30", "40"]
+    );
+    assert_eq!(
+        values_with("x = other(\"NSE:NIFTY\", \"60m\", close)", &own, &other),
+        ["", "", "", "40"]
+    );
+    assert_eq!(
+        values_with(
+            "n = other(\"NSE:NIFTY\", \"15m\", sma(close, 2))\nx = n + close",
+            &own,
+            &other
+        ),
+        ["", "", "21", "36"]
+    );
+}
+
+#[test]
+fn a_run_with_another_instrument_carries_on_where_it_stopped() {
+    let before = "x = other(\"NSE:NIFTY\", \"15m\", ema(close, 3))";
+    let own: Vec<_> = (0..20).map(|index| at(0, index, "1")).collect();
+    let other: Vec<_> = (0..20)
+        .map(|index| at(0, index, &(100 + index * index).to_string()))
+        .collect();
+    let whole = values_with(before, &own, &other);
+    let mut runner = Runner::new(&asks(before, "x"), instrument()).unwrap();
+    for (candle, its) in own.iter().zip(&other).take(12) {
+        runner.give(0, its);
+        runner.on_candle(candle, &account(), &[]).unwrap();
+    }
+    let saved = runner.save();
+    let mut runner = Runner::restore_with(
+        &saved,
+        instrument(),
+        &own[..12],
+        std::slice::from_ref(&other),
+    )
+    .unwrap();
+    for (candle, expected) in own[12..].iter().zip(&whole[12..]) {
+        let decision = runner.on_candle(candle, &account(), &[]).unwrap();
+        let Ask::Enter {
+            quantity: Quantity::Units(units),
+            ..
+        } = &decision.requests[0].ask
+        else {
+            panic!("no entry");
+        };
+        assert_eq!(&units.normalize().to_string(), expected);
+    }
+}
+
+#[test]
 fn a_market_whose_close_is_not_certain_ends_its_day_with_the_next_one() {
     let mcx = InstrumentId::new(Exchange::Mcx, "1").unwrap();
     // 09:00 is a quarter of an hour before OPEN; 23:15 may or may not be the
@@ -270,6 +382,23 @@ fn mistakes_with_larger_candles_are_named() {
             "larger needs a candle size and a value",
         ),
         ("x = larger(1, close)", "a candle such as"),
+        ("x = larger(\"5mo\", close)", "a candle such as"),
+        (
+            "x = other(\"NIFTY\", \"15m\", close)",
+            "an exchange and a symbol",
+        ),
+        (
+            "x = other(\"NSE:NIFTY\", \"5m\", close)",
+            "at least as large as the strategy's own",
+        ),
+        (
+            "y = other(\"NSE:NIFTY\", \"15m\", close)\nx = larger(\"1d\", y)",
+            "y is not worked out on 1d candles",
+        ),
+        (
+            "y = other(\"NSE:NIFTY\", \"15m\", close)\nx = other(\"NSE:TCS\", \"15m\", y)",
+            "y is not worked out on 15m candles of NSE:TCS",
+        ),
         (
             "x = 1 + larger(\"1d\", close)",
             "give larger(...) a name of its own",

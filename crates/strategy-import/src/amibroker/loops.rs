@@ -18,7 +18,7 @@ use crate::python::value::{ago, all, any, kind, not, now, plain, reads};
 /// Why a value a loop counts with can't be read once it has ended.
 pub const AFTER: &str = "after its loop, where AmiBroker has its value on the very last candle, known to no earlier one";
 const OTHER_CANDLE: &str = "it reads a candle that can't be told from the loop's own";
-const WHOLE: &str = "inside a loop it uses all candles of a value at once, without [i]";
+pub const WHOLE: &str = "inside a loop it uses all candles of a value at once, without [i]";
 const LATER: &str = "it looks at candles that have not come yet";
 
 /// A loop over the candles while it is read.

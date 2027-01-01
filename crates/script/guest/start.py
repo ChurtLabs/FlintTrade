@@ -2,6 +2,8 @@
 """Runs a script made for OpenAlgo inside FlintTrade's sealed box.
 
 FlintTrade starts this file; the script itself comes as the first answer.
+`tasks.py`, which follows a script with threads or live prices, is its first
+argument.
 Here are a clock that shows the time of the test, and a stand-in for the
 `openalgo` package. Every price and order goes through `ask`, to
 crates/script/src/market.rs, which has the candles and keeps the account.
@@ -11,6 +13,7 @@ test and gives the reason. It must not raise, because scripts often catch
 every error and carry on.
 """
 
+import ast
 import collections
 import datetime as real
 import functools
@@ -25,6 +28,7 @@ import _host
 IST = real.timezone(real.timedelta(hours=5, minutes=30), "IST")
 EPOCH = real.datetime(1970, 1, 1, tzinfo=real.UTC)
 DAY = 86_400_000
+LIBRARY = "/usr/local/lib"
 
 
 def leave(code):
@@ -56,19 +60,15 @@ def note(what):
 
 # --- The candles and the clock ---------------------------------------------
 
-start = ask("start")
-SYMBOL, EXCHANGE, MINUTES = start["symbol"], start["exchange"], start["minutes"]
-SIZE = MINUTES * 60_000
-
-
 class Seen:
     """What the script may know at this moment."""
 
-    finished = []  # [opening time, open, high, low, close, volume]
     opened = 0  # when the current candle opened
-    price = 0.0  # its opening price
     clock = 0.0  # milliseconds since 1970
-    asked = set()  # what was asked for since the candle opened or an order
+    then = 0  # when the next price comes
+    prices = 0  # how many it has been given
+    orders = 0  # how many calls about orders it has made
+    asked = set()  # what was asked for since the last price or order
     is_repeating = False
     waits = collections.Counter()  # where, knowing what, it waited for news
 
@@ -76,15 +76,11 @@ class Seen:
 def take(answer):
     if answer.get("over"):
         leave(0)
-    Seen.finished.extend([row[0], *map(float, row[1:])] for row in answer["past"])
-    Seen.opened, price = answer["now"]
-    Seen.price = float(price)
-    Seen.clock = max(Seen.clock, Seen.opened)
+    Seen.opened, Seen.then = answer["opened"], answer["then"]
+    Seen.clock = max(Seen.clock, answer["at"])
+    Seen.prices += 1
     Seen.asked = set()
     Seen.is_repeating = False
-
-
-take(start)
 
 
 def looked(*what):
@@ -94,6 +90,7 @@ def looked(*what):
 
 
 def acted():
+    Seen.orders += 1
     Seen.asked = set()
     Seen.is_repeating = False
 
@@ -222,8 +219,8 @@ subprocess.Popen.__init__ = not_possible("The script starts another program. Imp
 class Built:
     """Finished candles put together into larger ones, as they come."""
 
-    def __init__(self, minutes):
-        self.minutes = minutes
+    def __init__(self, series, minutes):
+        self.series, self.minutes = series, minutes
         self.rows = []
         self.day = None
         self.first = 0  # when the current day's first candle opened
@@ -252,29 +249,66 @@ class Built:
 
     def all(self):
         """Every candle, with the current one as far as it is known."""
-        for row in Seen.finished[self.used :]:
+        finished, now = self.series.finished, self.series.now
+        for row in finished[self.used :]:
             self.add(self.rows, *row)
-        self.used = len(Seen.finished)
-        price = Seen.price
+        self.used = len(finished)
         rows = [*self.rows[:-1], *(list(row) for row in self.rows[-1:])]
-        self.add(rows, Seen.opened, price, price, price, price, 0.0)
+        if now is not None:
+            self.add(rows, *now, 0.0)
         return rows
 
 
-built = {}
 WORDS = {f"{m}m": m for m in (1, 2, 3, 5, 10, 15, 20, 30)}
 WORDS |= {f"{h}h": h * 60 for h in (1, 2, 3, 4)} | {"D": 1440}
 
 
-def candles(interval):
+class Series:
+    """The prices of one symbol, as far as they are known."""
+
+    all = {}
+
+    def __init__(self, symbol, exchange):
+        self.name = {"symbol": symbol, "exchange": exchange}
+        self.finished = []  # [opening time, open, high, low, close, volume]
+        self.now = None  # the same of the candle that is open, up to its last price
+        self.seen = None  # at which price
+        self.built = {}
+
+    @classmethod
+    def of(cls, symbol, exchange):
+        name = str(symbol), str(exchange)
+        if name not in cls.all:
+            cls.all[name] = cls(*name)
+        self = cls.all[name]
+        if self.seen != Seen.prices:
+            answer = ask("look", have=len(self.finished), **self.name)
+            self.finished.extend([row[0], *map(float, row[1:])] for row in answer["past"])
+            now = answer["now"]
+            self.now = now and [now[0], *map(float, now[1:])]
+            self.seen = Seen.prices
+        return self
+
+    @property
+    def price(self):
+        if self.now is not None:
+            return self.now[4]
+        return self.finished[-1][4] if self.finished else 0.0
+
+    def candles(self, interval):
+        minutes = minutes_of(interval)
+        if minutes not in self.built:
+            self.built[minutes] = Built(self, minutes)
+        return self.built[minutes].all()
+
+
+def minutes_of(interval):
     minutes = WORDS.get(interval)
     if minutes is None:
         stop(f"The script asks for candles of the size {interval}, which a test can't give.")
     if minutes < MINUTES or (minutes % MINUTES and minutes != 1440):
         stop(f"The script asks for {interval} candles. Test it on candles of that size or smaller.")
-    if minutes not in built:
-        built[minutes] = Built(minutes)
-    return built[minutes].all()
+    return minutes
 
 
 def millis(day):
@@ -318,7 +352,12 @@ class Api:
         auto_reconnect=True,
     ):
         self.api_key, self.host, self.version = api_key, host, version
-        self._product = "MIS"
+        self.connected = self.authenticated = False
+        self._streams = {"ltp": {}, "quote": {}}
+        self._calls = {}
+        self._kept = {"ltp": {}, "quote": {}}
+        self._statuses = None
+        self._updates = []
 
     def __getattr__(self, name):
         if name.startswith("__"):
@@ -332,23 +371,19 @@ class Api:
         return False
 
     def close(self):
-        pass
-
-    def _check(self, symbol, exchange):
-        if (symbol, exchange) != (SYMBOL, EXCHANGE):
-            stop(f"The script asks for {symbol} on {exchange}. This test has the candles of {SYMBOL} on {EXCHANGE}.")
+        self.disconnect()
 
     # Prices
 
     def history(self, *, symbol, exchange, interval, start_date, end_date, source="api", **_):
-        self._check(symbol, exchange)
+        series = Series.of(symbol, exchange)
         try:
             first, last = millis(start_date), millis(end_date) + DAY
         except ValueError:
             return refusal("The dates must look like 2026-12-31")
-        looked("history", interval, first, last)
-        rows = candles(interval)
-        if rows[0][0] >= first + 7 * DAY:
+        looked("history", series, interval, first, last)
+        rows = series.candles(interval)
+        if rows and rows[0][0] >= first + 7 * DAY:
             note(
                 f"The script asked for prices from {str(start_date)[:10]}."
                 " The test's candles start later, so its first signals may differ."
@@ -378,23 +413,33 @@ class Api:
         )
 
     def quotes(self, *, symbol, exchange, **_):
-        self._check(symbol, exchange)
-        looked("quotes")
-        days = candles("D")
+        series = Series.of(symbol, exchange)
+        looked("quotes", series)
+        return {"status": "success", "data": self._quote(series)}
+
+    def multiquotes(self, *, symbols, **_):
+        results = []
+        for one in symbols:
+            name = {"symbol": one["symbol"], "exchange": one["exchange"]}
+            results.append({**name, "data": self.quotes(**name)["data"]})
+        return {"status": "success", "results": results}
+
+    @staticmethod
+    def _quote(series):
+        days, price = series.candles("D"), series.price
+        if not days:
+            return dict.fromkeys(("ask", "bid", "high", "low", "ltp", "oi", "open", "prev_close", "volume"), 0)
         today = days[-1]
         return {
-            "status": "success",
-            "data": {
-                "ask": Seen.price,
-                "bid": Seen.price,
-                "high": today[2],
-                "low": today[3],
-                "ltp": Seen.price,
-                "oi": 0,
-                "open": today[1],
-                "prev_close": days[-2][4] if len(days) > 1 else 0,
-                "volume": int(today[5]),
-            },
+            "ask": price,
+            "bid": price,
+            "high": today[2],
+            "low": today[3],
+            "ltp": price,
+            "oi": 0,
+            "open": today[1],
+            "prev_close": days[-2][4] if len(days) > 1 else 0,
+            "volume": int(today[5]),
         }
 
     def intervals(self, **_):
@@ -411,10 +456,144 @@ class Api:
             },
         }
 
+    # Live prices
+
+    def connect(self):
+        self.connected = self.authenticated = True
+        return True
+
+    def disconnect(self):
+        self.connected = self.authenticated = False
+        for stream in self._streams.values():
+            stream.clear()
+        self._statuses = None
+        if self in streaming:
+            streaming.remove(self)
+
+    def _subscribe(self, kind, instruments, on_data_received):
+        if not is_live:
+            stop("The script follows live prices in a way that was not seen beforehand.")
+        if on_data_received:
+            self._calls[kind] = on_data_received
+        new = [Series.of(one["symbol"], one["exchange"]) for one in instruments]
+        for series in new if self.connected else []:
+            self._streams[kind][tuple(series.name.values())] = series
+            self._send(kind, series)
+        self._follow()
+        return self.connected and bool(new)
+
+    def _unsubscribe(self, kind, instruments):
+        for one in instruments:
+            name = one["symbol"], one["exchange"]
+            self._streams[kind].pop(name, None)
+            self._kept[kind].pop(name, None)
+        return self.connected and bool(instruments)
+
+    def _follow(self):
+        if self.connected and self not in streaming:
+            streaming.append(self)
+
+    def subscribe_ltp(self, instruments, on_data_received=None):
+        return self._subscribe("ltp", instruments, on_data_received)
+
+    def subscribe_quote(self, instruments, on_data_received=None):
+        return self._subscribe("quote", instruments, on_data_received)
+
+    def unsubscribe_ltp(self, instruments):
+        return self._unsubscribe("ltp", instruments)
+
+    def unsubscribe_quote(self, instruments):
+        return self._unsubscribe("quote", instruments)
+
+    def subscribe_orders(self, on_order_update=None):
+        if not is_live:
+            stop("The script follows its orders in a way that was not seen beforehand.")
+        if on_order_update:
+            self._calls["orders"] = on_order_update
+        if self.connected:
+            self._statuses = self._seen_statuses()
+        self._follow()
+        return self.connected
+
+    def unsubscribe_orders(self):
+        self._statuses = None
+        return self.connected
+
+    def _send(self, kind, series):
+        """Gives the script a price, as the package does."""
+        at = int(Seen.clock)
+        if kind == "ltp":
+            data = {"ltp": series.price, "timestamp": at, "ltt": at}
+        else:
+            quote = self._quote(series)
+            data = {name: quote.get(name, 0) for name in ("open", "high", "low")}
+            data |= {"close": quote["prev_close"], "ltp": quote["ltp"], "volume": quote["volume"]}
+            names = ("last_trade_quantity", "avg_trade_price", "change", "change_percent", "ltt")
+            data |= dict.fromkeys((*names, "total_buy_quantity", "total_sell_quantity", "oi"), 0)
+            if quote["prev_close"]:
+                data["change"] = round(quote["ltp"] - quote["prev_close"], 2)
+                data["change_percent"] = round(data["change"] / quote["prev_close"] * 100, 2)
+            data |= {"ltt": at, "timestamp": at}
+        self._kept[kind][tuple(series.name.values())] = data
+        if kind in self._calls:
+            what = {"type": "market_data", **series.name, "mode": 1 if kind == "ltp" else 2, "data": dict(data)}
+            tasks.tasks.tell(self._calls[kind], what)
+
+    def _seen_statuses(self):
+        return {order["order"]: order["status"] for order in ask("orders")["orders"]}
+
+    def _tell_orders(self):
+        if self._statuses is None:
+            return
+        for order in ask("orders")["orders"]:
+            if self._statuses.get(order["order"]) == order["status"]:
+                continue
+            self._statuses[order["order"]] = order["status"]
+            shown, is_filled = self._shown(order), order["status"] == "complete"
+            what = {
+                "type": "order_update",
+                **{name: shown[name] for name in ("orderid", "symbol", "exchange", "action", "quantity", "pricetype")},
+                **{name: shown[name] for name in ("product", "order_status", "average_price")},
+                "filled_quantity": order["units"] if is_filled else "0",
+                "pending_quantity": "0" if is_filled else order["units"],
+                "rejection_reason": "",
+                "broker": "test",
+            }
+            self._updates.insert(0, what)
+            if "orders" in self._calls:
+                tasks.tasks.tell(self._calls["orders"], dict(what))
+
+    def _latest(self, kind, exchange, symbol, fields):
+        found = {}
+        for (name, on), data in self._kept[kind].items():
+            if (exchange or on) == on and (symbol or name) == name:
+                found.setdefault(on, {})[name] = {field: data[field] for field in fields or data}
+        looked("latest", self, kind, exchange, symbol)
+        return {kind: found}
+
+    def get_ltp(self, exchange=None, symbol=None):
+        return self._latest("ltp", exchange, symbol, ("timestamp", "ltp"))
+
+    def get_quotes(self, exchange=None, symbol=None):
+        return self._latest("quote", exchange, symbol, None)
+
+    def get_orders(self):
+        return {"orders": [dict(what) for what in self._updates]}
+
+    def get_subscriptions(self):
+        found = {
+            kind: [dict(series.name) for series in stream.values()] for kind, stream in self._streams.items()
+        }
+        return {**found, "depth": [], "orders": self._statuses is not None}
+
+    def _hook(self, call):
+        return call
+
+    on_connect = on_disconnect = on_reconnect = on_error = _hook
+
     # Orders
 
     def _order(self, symbol, exchange, action, kind, product, quantity, extra, change=None):
-        self._check(symbol, exchange)
         for name in ("target", "stoploss", "trailing_sl"):
             if text(extra.get(name)).strip("0.") != "":
                 stop(f"The script sends an order with a {name}, which a test can't follow yet.")
@@ -429,14 +608,20 @@ class Api:
         if change is not None:
             answer = ask("change", order=change, **details)
         else:
-            answer = ask("place", product=str(product).upper(), **details)
+            name = {"symbol": str(symbol), "exchange": str(exchange)}
+            answer = ask("place", product=str(product).upper(), **name, **details)
         if "refused" in answer:
             return refusal(answer["refused"])
-        self._product = str(product).upper()
+        for one in streaming:
+            one._tell_orders()
         return {"orderid": str(answer["order"]), "status": "success"}
 
-    def _units(self):
-        return int(ask("position")["units"])
+    @staticmethod
+    def _units(symbol, exchange, product=None):
+        for held in ask("positions")["positions"]:
+            if (held["symbol"], held["exchange"]) == (symbol, exchange):
+                return int(held["units"]) if product in (None, held["product"]) else 0
+        return 0
 
     def placeorder(
         self,
@@ -465,12 +650,11 @@ class Api:
         position_size,
         **extra,
     ):
-        self._check(symbol, exchange)
         try:
             wanted = int(float(position_size))
         except ValueError:
             return refusal("The position size is not a number")
-        held = self._units()
+        held = self._units(symbol, exchange)
         if wanted == held and (wanted != 0 or text(quantity) == "0"):
             acted()
             return {
@@ -486,8 +670,9 @@ class Api:
         results = []
         for order in orders:
             order = dict(order)
+            symbol = order.pop("symbol")
             answer = self._order(
-                order.pop("symbol"),
+                symbol,
                 order.pop("exchange"),
                 order.pop("action"),
                 order.pop("pricetype", order.pop("price_type", "MARKET")),
@@ -495,7 +680,7 @@ class Api:
                 order.pop("quantity"),
                 order,
             )
-            results.append({**answer, "symbol": SYMBOL})
+            results.append({**answer, "symbol": symbol})
         return {"results": results, "status": "success"}
 
     def splitorder(
@@ -571,10 +756,10 @@ class Api:
         }
 
     def closeposition(self, *, strategy="Python", **_):
-        held = self._units()
-        if held:
-            side = "SELL" if held > 0 else "BUY"
-            self._order(SYMBOL, EXCHANGE, side, "MARKET", self._product, abs(held), {})
+        for held in ask("positions")["positions"]:
+            units = int(held["units"])
+            side = "SELL" if units > 0 else "BUY"
+            self._order(held["symbol"], held["exchange"], side, "MARKET", held["product"], abs(units), {})
         return {"message": "All Open Positions Squared Off", "status": "success"}
 
     # The account
@@ -583,14 +768,14 @@ class Api:
         return {
             "action": order["action"],
             "average_price": float(order["average"]),
-            "exchange": EXCHANGE,
+            "exchange": order["exchange"],
             "order_status": order["status"],
             "orderid": str(order["order"]),
             "price": float(order["price"]),
             "pricetype": order["kind"],
-            "product": self._product,
+            "product": order["product"],
             "quantity": order["units"],
-            "symbol": SYMBOL,
+            "symbol": order["symbol"],
             "timestamp": when(order["time"]),
             "trigger_price": float(order["trigger"]),
         }
@@ -630,24 +815,21 @@ class Api:
         return {"data": trades, "status": "success"}
 
     def openposition(self, *, strategy="Python", symbol, exchange, product, **_):
-        self._check(symbol, exchange)
-        held = self._units() if str(product).upper() == self._product else 0
+        held = self._units(symbol, exchange, str(product).upper())
         return {"quantity": str(held), "status": "success"}
 
     def positionbook(self, **_):
-        position = ask("position")
-        held = []
-        if position["units"] != "0":
-            held.append(
-                {
-                    "average_price": position["average"],
-                    "exchange": EXCHANGE,
-                    "ltp": Seen.price,
-                    "product": self._product,
-                    "quantity": position["units"],
-                    "symbol": SYMBOL,
-                }
-            )
+        held = [
+            {
+                "average_price": position["average"],
+                "exchange": position["exchange"],
+                "ltp": Series.of(position["symbol"], position["exchange"]).price,
+                "product": position["product"],
+                "quantity": position["units"],
+                "symbol": position["symbol"],
+            }
+            for position in ask("positions")["positions"]
+        ]
         return {"data": held, "status": "success"}
 
     def analyzerstatus(self, **_):
@@ -686,17 +868,42 @@ for name, call in list(vars(Api).items()):
 openalgo = types.ModuleType("openalgo")
 openalgo.api = Api
 openalgo.__version__ = "2.4.1"
-openalgo.__path__ = []
+# Its indicators are the package's own, in Python.
+openalgo.__path__ = [
+    f"{folder}/openalgo" for folder in (*sys.path, LIBRARY) if os.path.isdir(f"{folder}/openalgo/indicators")
+][:1]
 
 
 def missing(name):
-    if name.startswith("__"):
+    # The indicators do without their compiled core.
+    if name.startswith("__") or name == "_oaindicators":
         raise AttributeError(name)
-    stop(f"The script uses OpenAlgo's {name}, which a test can't give yet.")
+    if openalgo.__path__ and name in ("ta", "indicators"):
+        from importlib import import_module
+
+        indicators = import_module("openalgo.indicators")
+        return indicators.ta if name == "ta" else indicators
+    if openalgo.__path__ and name in ("nbjit", "prange"):
+        from openalgo import numba_shim
+
+        return getattr(numba_shim, {"nbjit": "jit"}.get(name, name))
+    return stop(f"The script uses OpenAlgo's {name}, which a test can't give yet.")
 
 
 openalgo.__getattr__ = missing
 sys.modules["openalgo"] = openalgo
+
+
+class Rest:
+    """Any other part of the package, which a script must not go without."""
+
+    @staticmethod
+    def find_spec(name, *_):
+        if name.startswith("openalgo.") and name != "openalgo._oaindicators":
+            stop(f"The script uses {name}, which a test can't give yet.")
+
+
+sys.meta_path.append(Rest)
 
 dotenv = types.ModuleType("dotenv")
 dotenv.load_dotenv = lambda *_, **__: False
@@ -709,19 +916,66 @@ os.environ["HOST_SERVER"] = "http://127.0.0.1:5000"
 # --- The script ------------------------------------------------------------
 
 
+class World:
+    """The clock and the prices, for `tasks.py`."""
+
+    time = time
+    stop = staticmethod(stop)
+    leave = staticmethod(leave)
+    now = staticmethod(lambda: Seen.clock)
+    then = staticmethod(lambda: Seen.then)
+    news = staticmethod(lambda: (Seen.prices, Seen.orders))
+
+    @staticmethod
+    def go_to(moment):
+        Seen.clock = max(Seen.clock, moment)
+
+    @staticmethod
+    def next_price():
+        take(ask("price"))
+        for one in streaming:
+            one._tell_orders()
+            for kind, stream in one._streams.items():
+                for name in list(stream):
+                    before = stream[name].price
+                    opened = stream[name].now and stream[name].now[0]
+                    series = Series.of(*name)
+                    # A quiet moment sends nothing.
+                    if series.now and (series.price, series.now[0]) != (before, opened):
+                        one._send(kind, series)
+
+    @staticmethod
+    def missing(error):
+        if str(error.name).partition(".")[0] == "openalgo":
+            stop(f"The script uses {error.name}, which a test can't give yet.")
+        stop(f"The script needs the Python library {error.name}, which is not here.")
+
+
+streaming = []
+tasks = types.ModuleType("tasks")
+exec(compile(sys.argv[1], "tasks.py", "exec"), tasks.__dict__)
+
+
+def is_busy(script):
+    try:
+        return tasks.is_busy(ast.parse(script))
+    except SyntaxError:
+        return False
+
+
 def run(script):
     module = types.ModuleType("__main__")
     module.__file__ = "strategy.py"
     sys.modules["__main__"] = module
     sys.argv = ["strategy.py"]
     try:
+        if is_live:
+            tasks.begin(World, script, module)
         exec(compile(script, "strategy.py", "exec"), module.__dict__)
     except SystemExit as end:
         leave(0 if end.code in (None, 0) else 1)
     except ModuleNotFoundError as error:
-        if str(error.name).partition(".")[0] == "openalgo":
-            stop(f"The script uses {error.name}, which a test can't give yet.")
-        stop(f"The script needs the Python library {error.name}, which is not here.")
+        World.missing(error)
     except BaseException as error:
         import traceback
 
@@ -730,4 +984,10 @@ def run(script):
     leave(0)
 
 
-run(start["script"])
+script = ask("script")["script"]
+is_live = is_busy(script)
+start = ask("start", live=is_live)
+MINUTES = start["minutes"]
+SIZE = MINUTES * 60_000
+take(start)
+run(script)

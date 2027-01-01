@@ -359,6 +359,15 @@ impl Listed {
         self.underlyings.get(&symbol.trim().to_uppercase())
     }
 
+    /// What has options on the index or share `spot`, with its symbol.
+    #[must_use]
+    pub fn options_on(&self, spot: &InstrumentId) -> Option<(&str, &Underlying)> {
+        self.underlyings
+            .iter()
+            .find(|(_, on)| on.spot == *spot && !on.options.is_empty())
+            .map(|(symbol, on)| (symbol.as_str(), on))
+    }
+
     /// The step in rupees that prices of `instrument`, a share, a future or
     /// an option, move in; `None` when the file does not say.
     #[must_use]
