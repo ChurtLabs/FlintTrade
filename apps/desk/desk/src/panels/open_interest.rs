@@ -27,12 +27,20 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use flinttrade_core::Decimal;
+use flinttrade_core::options::chain::analytics::OiSignal;
 use flinttrade_screens::tracking::{
     Action, Chart, Choice, Choices, Dial, Figure, Group, Key, Screen, Stepper, Swatch, Tone,
-    open_interest::{OiBody, OpenInterest, Tracker as TrackerScreen, TrackerRow, TrackerSection},
+    open_interest::{
+        OiBody, OpenInterest, Signal, SignalRow, Signals, Tracker as TrackerScreen, TrackerRow,
+        TrackerSection,
+    },
     plot::{Badge, BarSet, Ink, Mark, Series},
 };
-use flinttrade_view::{en_in, theme::LinkColour, words::desk};
+use flinttrade_view::{
+    en_in,
+    theme::LinkColour,
+    words::{desk, glossary},
+};
 use gpui_kit::component::{
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
     menu::PopupMenu,
@@ -48,6 +56,7 @@ use crate::{
     look::Appearance,
     market::Market,
     oi_book::STEP_SECONDS,
+    oi_readings::{self, Reading},
     oi_view::{self, DEFAULT_EACH_SIDE, Inputs, MAX_EACH_SIDE, MIN_EACH_SIDE, OiView},
     plot_screen::PlotSpec,
     screen_host::{self, Mount, ScreenPanel},
@@ -84,16 +93,19 @@ pub enum Tab {
     Density,
     /// Change by strike through the day.
     Tracker,
+    /// What the changes mean.
+    Signals,
 }
 
 impl Tab {
     /// Every view, in the widget's order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Oi,
         Self::Change,
         Self::Gex,
         Self::Density,
         Self::Tracker,
+        Self::Signals,
     ];
 
     /// The view's name on its button.
@@ -105,6 +117,7 @@ impl Tab {
             Self::Gex => desk::GEX,
             Self::Density => desk::GAMMA_DENSITY,
             Self::Tracker => desk::OI_TRACKER,
+            Self::Signals => desk::OI_SIGNALS,
         }
     }
 }
@@ -561,7 +574,7 @@ pub fn chart(v: &OiView, tab: Tab) -> Chart {
             };
             PlotSpec::lines(n, vec![line], &left)
         }
-        Tab::Tracker => return unavailable(None),
+        Tab::Tracker | Tab::Signals => return unavailable(None),
     };
     Chart::Plot(Box::new(
         spec.live(spot.into_iter().collect())
@@ -602,6 +615,48 @@ pub fn tracker(v: &OiView) -> TrackerScreen {
             desk::TRACKER_DETAIL
         }
         .to_owned(),
+    }
+}
+
+/// What each strike's changes mean.
+#[must_use]
+pub fn signals(v: &OiView) -> Signals {
+    let side = |r: Option<&Reading>| {
+        r.map_or_else(
+            || Signal {
+                words: desk::NO_VALUE.to_owned(),
+                ..Signal::default()
+            },
+            |r| Signal {
+                words: r.words.to_owned(),
+                tone: reading_tone(r),
+                figures: r.figures.clone(),
+                mark: r.unusual.then(|| desk::OI_UNUSUAL.to_owned()),
+            },
+        )
+    };
+    Signals {
+        headings: [desk::CALLS, glossary::STRIKE, desk::PUTS].map(str::to_owned),
+        rows: v
+            .readings
+            .rows
+            .iter()
+            .map(|r| SignalRow {
+                strike: oi_view::strike_text(r.strike),
+                nearest: (r.strike - v.atm).abs() < 1e-6,
+                call: side(r.call.as_ref()),
+                put: side(r.put.as_ref()),
+            })
+            .collect(),
+    }
+}
+
+/// The colour of a reading: which way the contract's own price went with it.
+const fn reading_tone(r: &Reading) -> Tone {
+    match r.signal {
+        OiSignal::LongBuildup | OiSignal::ShortCovering => Tone::Up,
+        OiSignal::ShortBuildup | OiSignal::LongUnwinding => Tone::Down,
+        _ => Tone::Muted,
     }
 }
 
@@ -683,6 +738,15 @@ pub fn screen(v: &OiView, settings: Settings) -> OpenInterest {
             Figure::new(desk::CALL_OI_CHANGE, v.call_change.clone()),
             Figure::new(desk::PCR, v.pcr.clone()),
         ],
+        Tab::Signals => {
+            let future = v.readings.future.as_ref();
+            let words = future.map(|f| format!("{} ({})", f.words, f.figures));
+            vec![
+                Figure::new(desk::OI_SIGNAL_FUTURE, known(words.as_ref()))
+                    .toned(future.map_or(Tone::Plain, reading_tone)),
+                Figure::new(desk::PCR_TODAY, known(v.readings.pcr.as_ref())),
+            ]
+        }
         Tab::Gex => vec![
             Figure::new(desk::NET_GEX, known(gex.map(|g| &g.total))),
             Figure::new(desk::GAMMA_FLIP, known(gex.map(|g| &g.flip_text))).toned(
@@ -721,10 +785,10 @@ pub fn screen(v: &OiView, settings: Settings) -> OpenInterest {
         strikes: strikes(settings),
         figures,
         key,
-        body: if settings.tab == Tab::Tracker {
-            OiBody::Tracker(tracker(v))
-        } else {
-            OiBody::Chart(chart(v, settings.tab))
+        body: match settings.tab {
+            Tab::Tracker => OiBody::Tracker(tracker(v)),
+            Tab::Signals => OiBody::Signals(signals(v)),
+            tab => OiBody::Chart(chart(v, tab)),
         },
         notes: notes(v, settings.tab),
     }
@@ -738,6 +802,8 @@ pub fn notes(view: &OiView, tab: Tab) -> Vec<String> {
     let mut notes: Vec<String> = view.counted_from.iter().cloned().collect();
     if tab == Tab::Gex && view.gex.is_some() {
         notes.push(desk::GEX_DETAIL.to_owned());
+    } else if tab == Tab::Signals {
+        notes.push(desk::OI_SIGNALS_DETAIL.to_owned());
     } else if !view.unit_known {
         notes.push(desk::OI_UNIT_UNKNOWN.to_owned());
     }
@@ -924,6 +990,7 @@ mod tests {
                 strikes: Vec::new(),
                 rows: Vec::new(),
             },
+            readings: oi_readings::Readings::default(),
         }
     }
 
@@ -973,6 +1040,15 @@ mod tests {
                     assert_eq!(t.sections.len(), 2);
                     assert_eq!(t.strikes.len(), v.tracker.strikes.len());
                 }
+                (Tab::Signals, OiBody::Signals(s)) => {
+                    assert_eq!(s.rows.len(), v.bars.len());
+                    assert_eq!(s.rows.iter().filter(|r| r.nearest).count(), 1);
+                    // The day's first figures and yesterday's prices are
+                    // both there, so every option has a reading.
+                    assert!(s.rows.iter().all(|r| !r.call.figures.is_empty()));
+                    assert_eq!(shown.figures.len(), 2);
+                    assert_ne!(shown.figures[1].value, desk::NOT_AVAILABLE);
+                }
                 (Tab::Oi | Tab::Change, OiBody::Chart(Chart::Plot(p))) => {
                     assert_eq!(p.bars.len(), 2);
                     assert_eq!(p.slots, v.bars.len());
@@ -1009,7 +1085,8 @@ mod tests {
                 "OI change",
                 "GEX",
                 "Gamma density",
-                "OI tracker"
+                "OI tracker",
+                "Signals"
             ]
         );
     }

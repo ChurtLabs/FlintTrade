@@ -44,6 +44,7 @@ use crate::instrument::Instrument;
 use crate::live::baseline::OiBaseline;
 use crate::live::prices::LivePrices;
 use crate::oi_book::{Snapshot, StrikeOi};
+use crate::oi_readings::{self, FutureMove, Moves, Readings};
 use crate::underlying::{Strike, Underlying};
 
 /// Strikes each side of the money shown by default.
@@ -83,6 +84,10 @@ pub struct Inputs {
     pub live: bool,
     /// When the change counts from, when that is after the open.
     pub counted_from: Option<CountedFrom>,
+    /// The options' price changes today.
+    pub moves: Vec<Moves>,
+    /// The future's price and open interest changes today.
+    pub future: Option<FutureMove>,
 }
 
 /// When the change in open interest counts from, when the desk first saw
@@ -114,6 +119,17 @@ impl Inputs {
             lot: u64::from(LOT),
             live: false,
             counted_from: None,
+            moves: feed
+                .oi
+                .now()
+                .iter()
+                .map(|s| {
+                    moves(Underlying::NIFTY, s.strike, |one| {
+                        Some(crate::quotes::quote(feed, one))
+                    })
+                })
+                .collect(),
+            future: None,
         }
     }
 
@@ -158,6 +174,7 @@ impl Inputs {
         let mut opening = Vec::new();
         let mut quotes = Vec::new();
         let mut taken = Vec::new();
+        let mut went = Vec::new();
         for strike in strikes {
             let call = Instrument::option(underlying, OptionKind::Call, strike);
             let put = Instrument::option(underlying, OptionKind::Put, strike);
@@ -172,6 +189,7 @@ impl Inputs {
                 put_volume: volume_of(put),
             });
             quotes.push((f64::from(strike), price_of(call), price_of(put)));
+            went.push(moves(underlying, strike, |one| live.quote(one)));
             if let (Some(c), Some(p)) = (live.oi_baseline(call), live.oi_baseline(put)) {
                 opening.push(StrikeOi {
                     strike,
@@ -213,6 +231,8 @@ impl Inputs {
             lot: u64::from(lot),
             live: true,
             counted_from,
+            moves: went,
+            future: future_move(live, Instrument::future(underlying)),
         })
     }
 
@@ -264,6 +284,31 @@ impl Inputs {
         }
         rows
     }
+}
+
+/// The price changes of `underlying`'s two options at `strike`.
+fn moves(
+    underlying: Underlying,
+    strike: Strike,
+    quote: impl Fn(Instrument) -> Option<crate::quotes::Quote>,
+) -> Moves {
+    let side = |kind| quote(Instrument::option(underlying, kind, strike))?.change_pct();
+    Moves {
+        strike: f64::from(strike),
+        call: side(OptionKind::Call),
+        put: side(OptionKind::Put),
+    }
+}
+
+/// How `future`'s price and open interest changed today, when both are
+/// known.
+fn future_move(live: &LivePrices, future: Instrument) -> Option<FutureMove> {
+    let now = live.detail(future)?.open_interest?;
+    let first = live.oi_baseline(future)?.open_interest;
+    Some(FutureMove {
+        price: live.quote(future)?.change_pct()?,
+        oi: i64::try_from(i128::from(now) - i128::from(first)).ok()?,
+    })
 }
 
 /// One strike's bars.
@@ -370,6 +415,8 @@ pub struct OiView {
     pub density: Option<Density>,
     /// The tracker.
     pub tracker: Tracker,
+    /// What the changes mean.
+    pub readings: Readings,
 }
 
 /// Open interest in lakh or crore: `1.25 Cr`.
@@ -407,7 +454,7 @@ pub fn rupees_text(value: f64) -> String {
     }
 }
 
-fn ratio_text(value: Option<f64>) -> String {
+pub(crate) fn ratio_text(value: Option<f64>) -> String {
     value.map_or_else(
         || desk::NOT_AVAILABLE.to_owned(),
         |v| en_in::number(Decimal::try_from(v).unwrap_or_default(), 2),
@@ -479,6 +526,14 @@ pub fn build(inputs: &Inputs, each_side: usize) -> OiView {
         .map(|s| inputs.rows(&priced, &s.strikes));
     let profile = oi_profile(&rows, opening.as_deref()).ok();
     let shown = window(&rows, |r| r.strike, atm, each_side);
+    let strikes: Vec<f64> = shown.iter().map(|r| r.strike).collect();
+    let readings = oi_readings::readings(
+        &rows,
+        opening.as_deref().unwrap_or_default(),
+        &inputs.moves,
+        inputs.future,
+        &strikes,
+    );
     let bars = shown
         .iter()
         .map(|r| {
@@ -632,6 +687,7 @@ pub fn build(inputs: &Inputs, each_side: usize) -> OiView {
         gex,
         density,
         tracker,
+        readings,
     }
 }
 
@@ -944,6 +1000,43 @@ mod tests {
                     at,
                 );
             }
+        }
+
+        #[::core::prelude::v1::test]
+        fn the_future_and_the_options_are_read_against_the_first_figures() {
+            let mut live = LivePrices::default();
+            live.set_book(book(50_000, day(22)));
+            let before = |mut q: PriceQuote, close: &str| {
+                q.previous_close = Some(close.parse().expect("decimal"));
+                q
+            };
+            let future = |oi| {
+                let q = quote("NFO:49229".to_owned(), Some("26010.00"), Some(oi));
+                before(q, "26100.00")
+            };
+            let call = |oi| {
+                let q = quote(id(50_000, 26_000, false), Some("95.00"), Some(oi));
+                before(q, "90.00")
+            };
+            let open = at(18, 9, 15);
+            quote_all(&mut live, 50_000, OPEN_LOTS, open);
+            live.apply(&future(units(1_000)), open);
+            live.apply(&call(units(5_000)), open);
+            let now = at(18, 10, 0);
+            live.apply(&future(units(1_100)), now);
+            live.apply(&call(units(4_000)), now);
+            let inputs = Inputs::from_live(&live, Underlying::NIFTY, 2, now).expect("inputs");
+            let read = build(&inputs, 2).readings;
+            let future = read.future.expect("the future's");
+            assert_eq!(future.words, "Short build-up");
+            assert_eq!(future.figures, "-0.34%, OI +6,500");
+            let row = &read.rows[2];
+            assert!((row.strike - 26_000.0).abs() < 1e-6);
+            let call = row.call.as_ref().expect("the call's");
+            assert_eq!(call.words, "Short covering");
+            assert_eq!(call.figures, "+5.56%, OI -65,000");
+            // The put's close was never sent.
+            assert_eq!(row.put, None);
         }
 
         #[::core::prelude::v1::test]

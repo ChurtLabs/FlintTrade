@@ -79,8 +79,14 @@ impl Held {
         format!("{}:{}:{}", self.exchange, self.symbol, self.product.code())
     }
 
+    /// How much is held, in units: positive long, negative short.
+    #[must_use]
+    pub const fn units(&self) -> i64 {
+        self.units
+    }
+
     /// The instrument its symbol names: a future whatever its expiry.
-    fn named(&self) -> Option<Instrument> {
+    pub(crate) fn named(&self) -> Option<Instrument> {
         if let Some(on) = Listed::from_code(&self.exchange) {
             return Share::new(on, &self.symbol).map(Instrument::Share);
         }

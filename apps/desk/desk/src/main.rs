@@ -86,10 +86,10 @@ mod workspace;
 // The UI-free modules live in the desk's core; they keep their paths here.
 use flinttrade_desk_core::{
     analytics, calc_pad, chain_view, covered_call, depth_view, feed, heatmap_view, live_sheet,
-    logbook, market, oi_book, oi_view, orders_view, overnight_gap, payoff_view, pin, pnl_words,
-    pomodoro, practice_order, practice_sheet, results_moves, risk_limits, safety_view, scan_view,
-    share, share_find, sound, straddle_view, strategy_view, surface_view, ticket_view, tray,
-    underlying, voice, watch_view,
+    logbook, market, oi_book, oi_readings, oi_view, orders_view, overnight_gap, payoff_view, pin,
+    pnl_words, pomodoro, practice_order, practice_sheet, results_moves, risk_limits, safety_view,
+    scan_view, share, share_find, sound, straddle_view, strategy_view, surface_view, ticket_view,
+    tray, underlying, voice, watch_view,
 };
 use gpui_kit::*;
 

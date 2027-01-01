@@ -11,6 +11,7 @@
 //! for tooltips and settings, never in place of the code on an order.
 
 use flinttrade_core::codes::{Exchange, Mode, OptionKind, OrderType, Product, Side};
+use flinttrade_core::options::chain::analytics::{Direction, OiSignal};
 use flinttrade_core::options::chain::positioning::PcrSentiment;
 use flinttrade_core::options::forward::ForwardSource;
 use flinttrade_core::options::implied::NoIv;
@@ -857,6 +858,41 @@ pub mod desk {
     pub const OI_CHANGE: &str = "OI change";
     /// The open interest widget's change by strike through the day.
     pub const OI_TRACKER: &str = "OI tracker";
+    /// The net Greeks of every position on `name`.
+    #[must_use]
+    pub fn net_greeks(name: &str, delta: &str, gamma: &str, theta: &str, vega: &str) -> String {
+        format!(
+            "{name} delta {delta}, gamma {gamma}, theta {theta} a day, vega {vega} for 1% in IV."
+        )
+    }
+
+    /// The open interest widget's view of what the changes mean.
+    pub const OI_SIGNALS: &str = "Signals";
+    /// The future's own reading, over the signals.
+    pub const OI_SIGNAL_FUTURE: &str = "Future";
+    /// The put-call ratio since the day's first figure.
+    pub const PCR_TODAY: &str = "PCR today";
+    /// A change in open interest far larger than at the other strikes.
+    pub const OI_UNUSUAL: &str = "Unusual";
+    /// How the signals are read.
+    pub const OI_SIGNALS_DETAIL: &str = "Long build-up: price and open interest both up, so \
+        buyers are adding. Short build-up: price down, open interest up, so sellers are adding. \
+        Short covering: price up, open interest down. Long unwinding: both down. The price \
+        change is from yesterday's close. Unusual marks a change far larger than at the other \
+        strikes.";
+
+    /// Where the put-call ratio went since the day's first figure:
+    /// `0.92 to 1.05, rising`.
+    #[must_use]
+    pub fn pcr_went(first: &str, now: &str, trend: super::Direction) -> String {
+        let way = match trend {
+            super::Direction::Up => "rising",
+            super::Direction::Down => "falling",
+            super::Direction::Flat => "no change",
+        };
+        format!("{first} to {now}, {way}")
+    }
+
     /// Gamma exposure.
     pub const GEX: &str = "GEX";
     /// Total call open interest.
@@ -4394,6 +4430,22 @@ pub const fn no_iv(value: NoIv) -> &'static str {
         NoIv::InvalidPrice => "not a valid price",
         NoIv::Expired => "expired",
         NoIv::NoConvergence => "the solver did not settle",
+    }
+}
+
+/// What a contract's price and open interest changing together mean.
+#[must_use]
+pub const fn oi_signal(value: OiSignal) -> &'static str {
+    match value {
+        OiSignal::LongBuildup => "Long build-up",
+        OiSignal::ShortCovering => "Short covering",
+        OiSignal::ShortBuildup => "Short build-up",
+        OiSignal::LongUnwinding => "Long unwinding",
+        OiSignal::OiAddition => "Positions added",
+        OiSignal::OiReduction => "Positions closed",
+        OiSignal::PriceUpFlatOi => "Price up",
+        OiSignal::PriceDownFlatOi => "Price down",
+        OiSignal::Neutral => "No change",
     }
 }
 
@@ -14938,6 +14990,10 @@ mod tests {
             desk::OI_BY_STRIKE,
             desk::OI_CHANGE,
             desk::OI_TRACKER,
+            desk::OI_SIGNALS,
+            desk::OI_SIGNAL_FUTURE,
+            desk::PCR_TODAY,
+            desk::OI_UNUSUAL,
             desk::GEX,
             desk::CALL_OI,
             desk::PUT_OI,
@@ -15013,6 +15069,7 @@ mod tests {
             desk::LINK_TO_CHART,
             desk::OI_LIVE_DETAIL,
             desk::OI_TRACKER_LIVE_DETAIL,
+            desk::OI_SIGNALS_DETAIL,
         ];
         let reasons: Vec<&str> = NoIv::ALL.iter().map(|&r| no_iv(r)).collect();
         let moods: Vec<&str> = PcrSentiment::ALL
