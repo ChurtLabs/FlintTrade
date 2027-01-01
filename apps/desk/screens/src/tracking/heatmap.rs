@@ -597,6 +597,10 @@ fn tile_view(
         .w(move || px(spot.get().w))
         .h(move || px(spot.get().h))
         .p(px(GAP / 2.0))
+        // The smallest have no room for their own words.
+        .tooltip(text(move || {
+            tile.with(|t| format!("{}  {}  {}", t.code, t.ltp, t.change_pct))
+        }))
         .on_press(move || {
             post(
                 &key,
@@ -627,9 +631,16 @@ fn tile_view(
                 .child(dynamic(move || {
                     shows.get().0.then(|| {
                         let letters = tile.with_untracked(|t| t.code.chars().count());
-                        let small = small.get() || letters > 8 && narrow.get();
+                        let points = if small.get() {
+                            10.0
+                        } else if letters > 8 && narrow.get() {
+                            11.0
+                        } else {
+                            13.0
+                        };
                         text(move || tile.with(|t| t.code.clone()))
-                            .text_size(px(if small { 10.0 } else { 14.0 }))
+                            .text_size(px(points))
+                            .max_w_full()
                             .number_of_lines(1)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(move || step_colour(step.get(), true))
