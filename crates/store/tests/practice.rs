@@ -639,6 +639,19 @@ fn the_journal_reads_ist_days_and_adds_up_to_the_account() {
     assert!((results - realised).abs() < 1e-9, "{results} {realised}");
     let tomorrow = day.next_day().expect("day");
     assert!(read(tomorrow, tomorrow, None).is_empty());
+    // Charges that could not be worked out are told apart from none.
+    assert!(fills.iter().all(|fill| fill.fees_known));
+    db.execute(
+        "UPDATE trades SET charges = 0, charges_json = '{\"unavailable\": \"no_rates\"}'
+         WHERE order_id = ?1",
+        [&fills[0].orderid],
+    )
+    .expect("unknown");
+    let known: Vec<bool> = read(day, day, Some("momentum"))
+        .iter()
+        .map(|fill| fill.fees_known)
+        .collect();
+    assert_eq!(known, [false, true, true, true]);
     let none = account.path.with_file_name("none.sqlite");
     assert!(
         journal_fills(&none, day, day, None)

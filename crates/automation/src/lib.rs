@@ -10,18 +10,20 @@
 //! - [`scan_alert`]: scan alerts, saved scans that run during market hours
 //!   and notify on new matches: their definition and its checks, when one
 //!   is due, which matches are new after the cooldown, and the
-//!   notification's text.
+//!   notification's text;
+//! - [`strategy_schedule`]: a saved strategy that starts and stops on the
+//!   Practice account at set times.
 //!
 //! When each job fires is `flinttrade_core::schedule` (the cron maths and the
 //! market calendar); this crate does not duplicate it. The scheduler's timer
 //! loop, its threads, the clock, the broker calls and the stores stay with the
 //! caller (today the Python cron manager; later the Rust engine).
 //!
-//! Automation only notifies and logs: nothing here places, changes or
-//! cancels an order.
+//! Nothing here places, changes or cancels an order.
 
 pub mod jobs;
 pub mod message;
 pub mod report;
 pub mod scan_alert;
+pub mod strategy_schedule;
 pub mod trade_row;

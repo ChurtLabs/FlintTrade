@@ -14,11 +14,10 @@ flinttrade-view = { workspace = true }
 rust_decimal = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+time = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
-# Dates and times for the scan alerts' text tests.
-time = { workspace = true }
 
 [lints]
 workspace = true

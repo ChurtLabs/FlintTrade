@@ -64,23 +64,38 @@ const RANGE_RETRY: time::Duration = time::Duration::HOUR;
 
 /// One share's day.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Day {
+pub(crate) struct Day {
     /// When it last traded.
-    traded: Date,
-    last: Decimal,
+    pub traded: Date,
+    pub last: Decimal,
     close: Option<Decimal>,
-    open: Option<Decimal>,
-    high: Option<Decimal>,
-    low: Option<Decimal>,
-    volume: Option<u64>,
+    pub open: Option<Decimal>,
+    pub high: Option<Decimal>,
+    pub low: Option<Decimal>,
+    pub volume: Option<u64>,
     /// The day's lowest and highest price allowed.
     limits: Option<(Decimal, Decimal)>,
 }
 
 impl Day {
+    /// A day so far that was not read from a quote: its opening, high and
+    /// low, its last price and the shares traded.
+    pub fn so_far(on: Date, [open, high, low, last]: [Decimal; 4], volume: Option<u64>) -> Self {
+        Self {
+            traded: on,
+            last,
+            close: None,
+            open: Some(open),
+            high: Some(high),
+            low: Some(low),
+            volume,
+            limits: None,
+        }
+    }
+
     /// One share in Upstox's answer; `None` when it never traded or its last
     /// trade does not read.
-    fn read(quote: &Value) -> Option<Self> {
+    pub fn read(quote: &Value) -> Option<Self> {
         let traded = traded(quote)?;
         let ohlc = |name| price(quote.get("ohlc")?.get(name));
         let limits =

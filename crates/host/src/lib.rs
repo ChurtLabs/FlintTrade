@@ -25,6 +25,7 @@
 pub mod address;
 pub mod agent_runs;
 pub mod arbitrage;
+pub mod automation;
 pub mod backups;
 pub mod brief;
 pub mod brokers;
@@ -76,6 +77,7 @@ use tokio::sync::watch;
 use crate::address::AddressRoutes;
 use crate::agent_runs::AgentRuns;
 use crate::arbitrage::ArbitrageRoutes;
+use crate::automation::Automation;
 use crate::backups::BackupRoutes;
 use crate::brief::BriefRoutes;
 use crate::brokers::BrokerRoutes;
@@ -133,6 +135,7 @@ pub struct Host {
     strategy_tests: Option<StrategyTests>,
     strategy_runs: Option<StrategyRuns>,
     agent_runs: Option<AgentRuns>,
+    automation: Option<Automation>,
     overnight: Option<Overnight>,
     status: Option<Arc<StatusRoutes>>,
     journal: Option<Arc<JournalRoutes>>,
@@ -178,6 +181,7 @@ impl Host {
             strategy_tests: None,
             strategy_runs: None,
             agent_runs: None,
+            automation: None,
             overnight: None,
             status: None,
             journal: None,
@@ -366,6 +370,14 @@ impl Host {
         self
     }
 
+    /// Runs schedules, scan alerts and the day's report, which the backend
+    /// would run otherwise.
+    #[must_use]
+    pub fn with_automation(mut self, routes: Automation) -> Self {
+        self.automation = Some(routes);
+        self
+    }
+
     /// Starts and stops strategies on the Practice account.
     #[must_use]
     pub fn with_strategy_runs(mut self, routes: StrategyRuns) -> Self {
@@ -524,6 +536,11 @@ impl Host {
             && AgentRuns::serves(request.uri().path())
         {
             return agent.handle(request, peer).await;
+        }
+        if let Some(automation) = &self.automation
+            && Automation::serves(request.uri().path())
+        {
+            return automation.handle(request, peer).await;
         }
         if let Some(runs) = &self.strategy_runs
             && StrategyRuns::serves(request.uri().path())

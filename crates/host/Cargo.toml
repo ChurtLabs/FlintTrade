@@ -19,6 +19,7 @@ clap = { version = "4.6.10", features = ["derive", "env"] }
 flate2 = "=1.1.11"
 # The overnight run's tests of strategies and models.
 flinttrade-agent = { path = "../agent" }
+flinttrade-automation = { workspace = true }
 flinttrade-backtest = { workspace = true }
 flinttrade-brokers = { workspace = true }
 flinttrade-core = { workspace = true }

@@ -11,8 +11,10 @@
 //! ([`flinttrade_engine::InProcess::PracticeStrategy`]).
 //!
 //! It ends when the user stops it, when the kill switch is pressed, or with
-//! the host: none is started again by itself. What it holds then stays in
-//! the Practice account, unless the user has it closed.
+//! the host: none is started again by itself. A schedule
+//! ([`crate::automation`]) starts and stops one the same way as the user.
+//! What it holds then stays in the Practice account, unless the user has it
+//! closed.
 
 pub(crate) mod desk;
 mod work;
@@ -24,6 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration as Wait;
 
+use flinttrade_automation::strategy_schedule::Spec;
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Product;
 use flinttrade_core::ist::IstDateTime;
@@ -215,6 +218,43 @@ struct Stop {
     close: bool,
 }
 
+/// Why a strategy did not start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NotStarted {
+    /// The code, such as `kill_switch_active`.
+    pub code: String,
+    /// What is wrong, in words, where the route says so.
+    pub message: Option<String>,
+    /// The codes of the warnings nobody accepted.
+    pub warnings: Vec<String>,
+}
+
+impl NotStarted {
+    fn of(body: &Value) -> Self {
+        let text = |name: &str| body[name].as_str().map(str::to_owned);
+        let code = text("error").unwrap_or_default();
+        let warnings = body["warnings"].as_array();
+        let codes = warnings.into_iter().flatten().filter_map(|warning| {
+            let code = warning["code"].as_str()?;
+            Some(code.to_owned())
+        });
+        Self {
+            warnings: codes.collect(),
+            message: text("message").filter(|words| *words != code),
+            code,
+        }
+    }
+}
+
+/// How a run ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Ended {
+    /// The user stopped it, or a schedule did.
+    ByUser,
+    /// By the kill switch or a fault: the code or the words.
+    Itself(String),
+}
+
 /// The newest last.
 #[derive(Default)]
 struct Runs {
@@ -337,6 +377,75 @@ impl StrategyRuns {
             "" | "stop" => refuse(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed"),
             _ => refuse(StatusCode::NOT_FOUND, "Not found"),
         }
+    }
+
+    /// Starts the strategy of a schedule, as a request with the same body
+    /// does. Answers its number here.
+    pub(crate) fn start_for(
+        &self,
+        spec: &Spec,
+        runtime: &tokio::runtime::Handle,
+    ) -> Result<u64, NotStarted> {
+        let body = json!({
+            "id": spec.strategy, "exchange": spec.exchange, "symbol": spec.symbol,
+            "product": spec.product, "settings": spec.settings, "money": spec.money,
+            "understood": spec.understood,
+        });
+        let answer = self
+            .start(body.to_string().as_bytes(), self.0.clock.now(), runtime)
+            .map_err(|refused| NotStarted::of(&refused.body))?;
+        answer.body["data"]["id"]
+            .as_u64()
+            .ok_or_else(|| NotStarted::of(&answer.body))
+    }
+
+    /// Stops the run `id` as the user does, and says what it then is.
+    pub(crate) fn stop_for(&self, id: u64, close: bool) -> Option<Value> {
+        let run = self.find(id)?;
+        let now = self.0.clock.now();
+        if !run.is_over() {
+            run.stop(close, now);
+        }
+        Some(run.shown(false, now))
+    }
+
+    /// How the run `id` ended: `None` while it is at work.
+    pub(crate) fn ended(&self, id: u64) -> Option<Ended> {
+        let Some(run) = self.find(id) else {
+            return Some(Ended::ByUser);
+        };
+        match &*lock(&run.state) {
+            State::Preparing | State::Running => None,
+            State::Over(End::Stopped("user")) => Some(Ended::ByUser),
+            State::Over(End::Stopped(code)) => Some(Ended::Itself((*code).to_owned())),
+            State::Over(End::Failed(_, why)) => Some(Ended::Itself(why.clone())),
+        }
+    }
+
+    /// Whether the strategy of `spec` was started on its contract on `day` and
+    /// then ended by itself: by the kill switch, or because it could not go on.
+    pub(crate) fn ended_itself(&self, spec: &Spec, day: Date) -> bool {
+        let day = day.to_string();
+        let runs = lock(&self.0.runs);
+        let of_day = runs.kept.iter().filter(|run| {
+            run.about["strategy"] == spec.strategy
+                && run.about["exchange"] == spec.exchange
+                && run.about["symbol"] == spec.symbol
+                && run.about["started"]
+                    .as_str()
+                    .is_some_and(|at| at.starts_with(&day))
+        });
+        of_day.into_iter().any(|run| {
+            let state = lock(&run.state);
+            matches!(&*state, State::Over(end) if *end != End::Stopped("user"))
+        })
+    }
+
+    /// The name of the saved strategy `id`, if it is there and reads.
+    pub(crate) fn name_of(&self, id: i64) -> Option<String> {
+        saved(&self.0.workspace, id, None)
+            .ok()
+            .map(|file| file.name.clone())
     }
 
     fn find(&self, id: u64) -> Option<Arc<Run>> {

@@ -406,7 +406,13 @@ A scan alert is a saved scan that `scan_alert_job` runs while its exchange is
 open, and that sends a desktop notification when a symbol starts to match. It
 reads live data only, so nothing runs without a connected broker. A scan alert
 never places, changes or cancels an order. The React terminal has no screen for
-these routes; the native desk's Automation window lists the alerts, read only.
+these routes; the native desk's Automation window makes and changes them.
+Without Python the host answers the same routes (`crates/host/src/automation`).
+It tells through `automation/notices` in place of the desktop, reads daily bars
+without a broker, and adds to each alert what its last run since the host
+started came to: `checked`, `matched` and `problem` (null when nothing went
+wrong). Bars shorter than a day take at most 50 symbols. A changed alert runs at
+the next look, and a run ends when Upstox asks for patience for too long.
 
 | Endpoint | Purpose |
 |---|---|
@@ -752,6 +758,36 @@ The operations blueprint mounts at `/api/v1`, so the Vite/dev-proxy form is
 | `cron/jobs` (**GET**) | List registered cron jobs with status (`name`, `description`, `trigger_type`, `status`, `last_run`, `run_count`, `error_count`). |
 | `cron/jobs/<name>/pause` (**POST**) | Pause a job by name. Sample-data writes (JWT `mode` claim or `X-FlintTrade-Mode: explore`) return HTTP 403 with `code: "mode_blocked"`. Operators see example data, not a Mode in the menu. Practice and Live are not blocked by this gate. CronManager missing → 503 (`CronManager not available`). Unknown name → 404 (`Job '<name>' not found`). |
 | `cron/jobs/<name>/resume` (**POST**) | Resume a paused job by name. Same sample-data `mode_blocked` gate, 503, and 404 as pause. |
+
+Without Python the host answers these three itself, with four jobs of its own
+(`scan_alert_job`, `post_market_analysis`, `square_off_warning_job`,
+`health_check_job`). Each row also has `problem`, what went wrong with the last
+run or null, and a pause outlives a restart.
+
+### Automation without Python (`/api/v1/automation`)
+
+Source: `crates/host/src/automation`. Served by the host alone, for a signed-in
+session; with Python behind it these paths are Flask's, which has none of them.
+A schedule starts a saved strategy on the Practice account, through the same
+checks as [`strategy-runs`](#strategy-runs-apiv1strategy-runs), and never on a
+broker's.
+
+| Endpoint | Purpose |
+|---|---|
+| `automation/schedules` (**GET**) | `schedules`: what each was asked for (below), with `id`, `enabled`, `name` (the strategy's, null once it is deleted), `since` (when it was made, changed or switched on), `last` (`day`, `at`, `started`, `reason`, `over`), `run` (the number of the run it started) and `waits_for` (why a start still being tried was not made yet). |
+| `automation/schedules` (**POST**) | A new one, on at once: `{ "strategy": 3, "exchange": "NSE", "symbol": "ITC", "start": "09:20", "stop": "15:15" }`, and optionally `product`, `settings`, `money`, `days` (`mon` to `sun`, every day when left out), `close` (close what it holds as it stops) and `understood` (the codes of the start warnings accepted beforehand). `201` with the `schedule`; `400` with a `message` when something is wrong. |
+| `automation/schedules/<id>` (**PUT**, **DELETE**) | Change it or delete it. `409` while its strategy runs, or is being started. |
+| `automation/schedules/<id>/enable`, `…/disable` (**POST**) | Switch it on or off. Off, it starts no more; what it started still stops at its time. |
+| `automation/report?day=2026-12-31` (**GET**) | How a day went: `sides`, one for Practice and one for each broker that filled an order, each with `fills`, `trades`, `won`, `lost`, `gross_pnl`, `charges` and `net_pnl` (both null when a charge is not known), `unclear` (the fills that closed something, or may have, with a result that can't be worked out, as with commodities at a broker; `gross_pnl` and `net_pnl` are null then), `best`, `worst` and `parts` by strategy. Fills restored from a backup are left out. |
+| `automation/notices` (**GET**) | The last 100 things told, the newest first: `id`, `at`, `about`, `warning`, `title`, `body`. |
+
+A schedule starts at most once a day, on days its exchange trades. A start 10
+minutes late or more is left out and told, as is one the kill switch stands in
+the way of, on that day; prices that are not there yet are waited for within
+those 10 minutes. The kill switch stands in the way while it is on, and for the
+rest of a day on which it was pressed. One that was left out may start that day after it is changed
+to a later time. After a restart nothing starts again by itself: a strategy
+that was running is told as ended.
 
 ### Telegram (`/api/v1/telegram`)
 

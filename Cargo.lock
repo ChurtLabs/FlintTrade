@@ -1835,6 +1835,7 @@ dependencies = [
  "clap",
  "flate2",
  "flinttrade-agent",
+ "flinttrade-automation",
  "flinttrade-backtest",
  "flinttrade-brokers",
  "flinttrade-core",
