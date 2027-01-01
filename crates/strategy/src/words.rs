@@ -296,6 +296,7 @@ const ALMA: &[Input] = &[
     fixed_or("offset", 0.85),
     fixed_or("sigma", 6.0),
 ];
+const SWING: &[Input] = &[period("left"), period("right")];
 const SAR: &[Input] = &[fixed_or("step", 0.02), fixed_or("max", 0.2)];
 
 use Kind::{Number as N, Truth as T, Unknown as U};
@@ -380,6 +381,18 @@ pub const CALL_WORDS: &[CallWord] = &[
     call("stochastic_d", STOCHASTIC, N, "stochastic %D"),
     call("sar", SAR, N, "parabolic SAR"),
     call("sar_up", SAR, T, "whether the parabolic SAR points up"),
+    call(
+        "swing_high",
+        SWING,
+        N,
+        "the last high above the candles on both sides of it, known once those on its right have closed",
+    ),
+    call(
+        "swing_low",
+        SWING,
+        N,
+        "the last low below the candles on both sides of it, known once those on its right have closed",
+    ),
     call("obv", &[], N, "on-balance volume"),
     call(
         "vwap",

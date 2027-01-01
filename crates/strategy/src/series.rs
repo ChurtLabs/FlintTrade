@@ -2,9 +2,10 @@
 
 use std::collections::VecDeque;
 
+use flinttrade_core::indicators::swing::Turn;
 use flinttrade_core::indicators::{
     Atr, BollingerBands, Dmi, Ema, EmaSeed, IndicatorError, IndicatorResult, Macd, Obv,
-    ParabolicSar, Rma, Rsi, Sma, Stochastic, Supertrend, Vwap, Wma,
+    ParabolicSar, Rma, Rsi, Sma, Stochastic, Supertrend, Turns, Vwap, Wma,
 };
 
 use crate::file::EmaStart;
@@ -49,6 +50,8 @@ pub enum Engine {
     Supertrend(Supertrend),
     Stochastic(Stochastic),
     Sar(ParabolicSar),
+    SwingHigh(Turns),
+    SwingLow(Turns),
     Obv(Obv),
     Vwap(Vwap),
     CandlesSince(Option<f64>),
@@ -203,6 +206,7 @@ pub fn engine(
     let supertrend = || Supertrend::new(period(0), number(1)).map(Engine::Supertrend);
     let stochastic = || Stochastic::new(period(0), period(1)).map(Engine::Stochastic);
     let sar = || Ok(Engine::Sar(ParabolicSar::new(number(0), number(1))));
+    let turns = |turn| Turns::new(turn, period(0), period(1));
     Some(match name {
         "sma" => ("sma", 0, Sma::new(period(0)).map(Engine::Sma)),
         "ema" => {
@@ -265,6 +269,8 @@ pub fn engine(
         "stochastic_d" => ("stochastic", 1, stochastic()),
         "sar" => ("sar", 0, sar()),
         "sar_up" => ("sar", 1, sar()),
+        "swing_high" => ("swing_high", 0, turns(Turn::High).map(Engine::SwingHigh)),
+        "swing_low" => ("swing_low", 0, turns(Turn::Low).map(Engine::SwingLow)),
         "obv" => ("obv", 0, Ok(Engine::Obv(Obv::new()))),
         "vwap" => ("vwap", 0, Ok(Engine::Vwap(Vwap::new()))),
         "candles_since" => ("candles_since", 0, Ok(Engine::CandlesSince(None))),
@@ -356,6 +362,8 @@ impl Engine {
                     out[1] = Value::Truth(sar.uptrend);
                 }
             }
+            Self::SwingHigh(e) => out[0] = some(e.push(bar.high)),
+            Self::SwingLow(e) => out[0] = some(e.push(bar.low)),
             Self::Obv(e) => out[0] = some(Some(e.update(bar.close, bar.volume))),
             Self::Vwap(e) => {
                 out[0] = some(e.update(bar.high, bar.low, bar.close, bar.volume, bar.new_day));
