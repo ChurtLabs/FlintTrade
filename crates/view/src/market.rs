@@ -108,10 +108,10 @@ impl MarketNow {
 /// [`Answer`](crate::engine::Answer). Amounts are in crore rupees.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Funds {
-    /// What the funds did with shares by day, the newest first; `None` when
-    /// it could not be had.
+    /// What the funds did with shares by day, the newest first, the saved days
+    /// included; `None` when there is none and none could be had.
     pub days: Option<Vec<FundDay>>,
-    /// Why not: `sign_in`, `busy` or `unavailable`.
+    /// Why there are no newer ones than the saved: `sign_in`, `busy` or `unavailable`.
     #[serde(default)]
     pub why_no_days: Option<String>,
     /// Who holds the open futures and options; `None` while NSE's file is

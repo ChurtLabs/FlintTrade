@@ -58,6 +58,7 @@ pub mod erase;
 #[cfg(feature = "duckdb")]
 pub mod events;
 pub mod files;
+pub mod fund_days;
 pub mod journal;
 pub mod lease;
 pub mod live_attempts;

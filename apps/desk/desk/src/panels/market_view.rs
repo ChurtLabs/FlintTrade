@@ -40,7 +40,7 @@ use crate::{
 pub const NAME: &str = "Market";
 
 /// The most days of the funds shown.
-const DAYS: usize = 20;
+const DAYS: usize = 30;
 
 mod press {
     pub const TODAY: &str = "today";
@@ -339,6 +339,31 @@ fn market(b: &mut Builder, now: &MarketNow) {
     }
 }
 
+/// A month's net of foreign and of Indian funds, each with its days.
+type MonthNet = [Option<(Decimal, usize)>; 2];
+
+/// The days added up by month, the newest first as the days are.
+fn by_month(days: &[FundDay]) -> Vec<(String, MonthNet)> {
+    let mut months: Vec<(String, MonthNet)> = Vec::new();
+    for of in days {
+        let Some(on) = day(&of.day) else { continue };
+        let name = format!("{} {}", en_in::month(on.month()), on.year());
+        if months.last().is_none_or(|(last, _)| *last != name) {
+            months.push((name, [None; 2]));
+        }
+        let Some((_, sums)) = months.last_mut() else {
+            continue;
+        };
+        for (sum, traded) in sums.iter_mut().zip([&of.foreign, &of.indian]) {
+            if let Some(traded) = traded {
+                let (net, count) = sum.unwrap_or_default();
+                *sum = Some((net + traded.net, count + 1));
+            }
+        }
+    }
+    months
+}
+
 fn funds(b: &mut Builder, read: &Funds) {
     let Some(days) = &read.days else {
         match read.why_no_days.as_deref() {
@@ -351,9 +376,17 @@ fn funds(b: &mut Builder, read: &Funds) {
         why(b, (w::NO_FUND_DAYS, w::NO_FUND_DAYS_DETAIL), false);
         return;
     };
-    let signed = |traded: &Traded| {
-        let text = crore(Some(traded.net.abs()));
-        match sign(traded.net) {
+    if let Some(reason) = read.why_no_days.as_deref() {
+        let newest = day(&last.day).map_or_else(|| last.day.clone(), en_in::date);
+        b.quiet("saved", w::saved_until(&newest, reason == "sign_in"));
+        b.controls(
+            "retry",
+            vec![button(press::AGAIN, w::AGAIN, Look::Outline, false)],
+        );
+    }
+    let signed = |net: Decimal| {
+        let text = crore(Some(net.abs()));
+        match sign(net) {
             Tone::Up => format!("+{text}"),
             Tone::Down => format!("-{text}"),
             _ => text,
@@ -361,7 +394,7 @@ fn funds(b: &mut Builder, read: &Funds) {
     };
     let of = |label: &str, traded: Option<&Traded>| {
         let on = day(&last.day).map(w::net_on);
-        traded.map(|traded| tile(label, signed(traded), sign(traded.net), on))
+        traded.map(|traded| tile(label, signed(traded.net), sign(traded.net), on))
     };
     let tiles: Vec<Tile> = [
         of(w::FOREIGN, last.foreign.as_ref()),
@@ -379,7 +412,7 @@ fn funds(b: &mut Builder, read: &Funds) {
             || Cell::toned(desk::NO_VALUE, Tone::Muted),
             |traded| {
                 let both = w::both_sides(&crore(Some(traded.bought)), &crore(Some(traded.sold)));
-                noted(signed(traded), Some(both), sign(traded.net))
+                noted(signed(traded.net), Some(both), sign(traded.net))
             },
         )
     };
@@ -400,6 +433,29 @@ fn funds(b: &mut Builder, read: &Funds) {
                 column(w::INDIAN, 150.0, true),
             ],
             rows: days.iter().take(DAYS).map(row).collect(),
+        },
+    );
+    b.heading("months", w::FUND_MONTHS, None);
+    let total = |sum: Option<(Decimal, usize)>| {
+        sum.map_or_else(
+            || Cell::toned(desk::NO_VALUE, Tone::Muted),
+            |(net, days)| noted(signed(net), Some(w::over_days(days)), sign(net)),
+        )
+    };
+    b.table(
+        "months-list",
+        Table {
+            columns: vec![
+                column(w::MONTH, 84.0, false),
+                column(w::FOREIGN, 150.0, true),
+                column(w::INDIAN, 150.0, true),
+            ],
+            rows: by_month(days)
+                .into_iter()
+                .map(|(month, [foreign, indian])| {
+                    vec![Cell::plain(month), total(foreign), total(indian)]
+                })
+                .collect(),
         },
     );
     b.quiet("note", w::FUNDS_NOTE);
@@ -661,6 +717,51 @@ mod tests {
             Some("bought 10,000, sold 12,000")
         );
         assert_eq!(days[0][2].text, desk::NO_VALUE);
+        // Saved days show with no account, and say they are not the newest.
+        let text = words(&shown(&read, Tab::Funds));
+        assert!(
+            text.contains("The newest saved day is 29 Dec 2026"),
+            "{text}"
+        );
+        read.why_no_days = None;
+        let text = words(&shown(&read, Tab::Funds));
+        assert!(!text.contains("newest saved day"), "{text}");
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_funds_are_added_up_by_month() {
+        let traded = |net: i64| Traded {
+            bought: (net + 100).into(),
+            sold: 100.into(),
+            net: net.into(),
+        };
+        let on = |day: &str, foreign: i64, indian: Option<i64>| FundDay {
+            day: day.into(),
+            foreign: Some(traded(foreign)),
+            indian: indian.map(traded),
+        };
+        let funds = Funds {
+            days: Some(vec![
+                on("2027-01-01", 40, Some(5)),
+                on("2026-12-31", -30, None),
+                on("2026-12-30", -20, Some(7)),
+            ]),
+            why_no_days: None,
+            open: None,
+        };
+        let known = Known {
+            market: None,
+            funds: Some(CompanyRead::Read(funds)),
+        };
+        let months = rows(&page(Some(&known), Tab::Funds), "months-list");
+        assert_eq!(months.len(), 2);
+        assert_eq!(months[0][0].text, "Jan 2027");
+        assert_eq!(months[0][1].text, "+40.00");
+        assert_eq!(months[1][1].text, "-50.00");
+        // A day not had is left out, and the count says so.
+        assert_eq!(months[1][1].note.as_deref(), Some("over 2 days"));
+        assert_eq!(months[1][2].text, "+7.00");
+        assert_eq!(months[1][2].note.as_deref(), Some("over 1 day"));
     }
 
     #[::core::prelude::v1::test]

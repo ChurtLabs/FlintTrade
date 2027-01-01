@@ -361,13 +361,15 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         Arc::new(SystemClock),
         workspace.root(),
     )?;
-    host = host.with_market(MarketRoutes::new(
+    let market = MarketRoutes::new(
         UPSTOX_API,
         (scan.clone(), daily.clone()),
         (Arc::clone(&listed), Arc::clone(&prices)),
         Arc::new(SystemClock),
         workspace.root(),
-    )?);
+    )?;
+    tokio::spawn(market.clone().keep_funds());
+    host = host.with_market(market);
     host = host.with_scan(scan);
     host = host.with_arbitrage(ArbitrageRoutes::new(
         UPSTOX_API,
