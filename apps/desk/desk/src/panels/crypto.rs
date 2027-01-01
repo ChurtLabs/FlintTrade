@@ -393,13 +393,17 @@ pub fn page(known: Option<&Known>, view: &View<'_>, now: IstDateTime) -> Page {
         return b.finish();
     };
     if let Some(options) = &view.options {
-        b.place(format!("options {:?}", options.on));
+        b.place(format!(
+            "options {:?} {}",
+            options.on,
+            options.surface.is_some()
+        ));
         if options.on.is_none() {
             options::sides(&mut b, true);
         }
         match options.known {
             Some(CompanyRead::Read(table)) => {
-                options::shown(&mut b, table, options.on, view, now);
+                options::shown(&mut b, table, options, view, now);
             }
             other => unread(&mut b, other.as_ref()),
         }
@@ -716,6 +720,8 @@ fn one(
                 ends(contract, w::ENDS_LONG, plan.ends_long),
                 ends(contract, w::ENDS_SHORT, plan.ends_short),
                 line(w::FEES, sized(plan.fees), Some(w::FEES_DETAIL.to_owned())),
+                even(w::EVEN_LONG, plan.even_long),
+                even(w::EVEN_SHORT, plan.even_short),
                 line(
                     w::FUNDING,
                     plan.funding.map_or_else(missing, funding),
@@ -747,6 +753,12 @@ fn one(
     if view.place == Place::Practice {
         b.quiet("away", w::AWAY_NOTE);
     }
+}
+
+/// The price from which an order makes money.
+fn even(name: &'static str, price: Option<Decimal>) -> Line {
+    let price = price.map_or_else(|| w::NOT_GIVEN.to_owned(), dollars);
+    line(name, price, Some(w::EVEN_DETAIL.to_owned()))
 }
 
 /// Market, limit or stop.

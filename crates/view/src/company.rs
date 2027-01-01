@@ -35,6 +35,29 @@ impl Every {
     }
 }
 
+/// How large each company on NSE is and its sector.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Companies {
+    /// The day the sizes are of, `2026-12-28`.
+    #[serde(default)]
+    pub as_of: Option<String>,
+    /// Every company either is known of, by its code.
+    pub companies: Vec<Placed>,
+}
+
+/// One company of [`Companies`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placed {
+    /// Its code.
+    pub symbol: String,
+    /// What NSE says it does, such as Financial Services.
+    #[serde(default)]
+    pub sector: Option<String>,
+    /// What all its shares are worth, in rupees.
+    #[serde(default)]
+    pub size: Option<Decimal>,
+}
+
 /// A share's price band for one day, from NSE's list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PriceBand {

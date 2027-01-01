@@ -1221,6 +1221,26 @@ pub mod desk {
     /// What the heatmap shows.
     pub const HEATMAP_DETAIL: &str = "Each tile is one symbol, coloured by its change from \
         the previous close. Click a tile to show it on the widget's link colour.";
+    /// The largest companies on NSE, a heatmap's source.
+    pub const LARGEST_COMPANIES: &str = "100 largest companies";
+    /// Every tile of the heatmap the same size.
+    pub const TILES_EQUAL: &str = "Equal";
+    /// Each tile as large as its company.
+    pub const TILES_BY_SIZE: &str = "By size";
+    /// The tiles of a sector together.
+    pub const TILES_BY_SECTOR: &str = "By sector";
+    /// The tiles whose sector or size NSE's lists do not have.
+    pub const TILES_NOT_PLACED: &str = "Not in NSE's lists";
+    /// Said with the tiles by size.
+    pub const TILES_BY_SIZE_DETAIL: &str = "A tile is as large as all the company's shares \
+        are worth. The smallest are drawn a little larger, so that they can be seen.";
+    /// Said with the tiles by sector or size, before the day.
+    pub const SIZES_OF: &str = "Sizes are NSE's of";
+    /// The companies are being read.
+    pub const COMPANIES_LATER: &str = "Reading NSE's sizes and sectors.";
+    /// They could not be.
+    pub const COMPANIES_NONE: &str = "NSE's sizes and sectors could not be read. They are \
+        asked for again every minute.";
     /// Nothing to put on the heatmap.
     pub const EMPTY_HEATMAP: &str = "Nothing to show. Pick every symbol or a watchlist \
         with symbols in it.";
@@ -4606,6 +4626,34 @@ pub mod portfolio {
             _ => "Broker didn't answer",
         }
     }
+    /// The shares that can be bought with the broker's money.
+    pub const FUNDABLE: &str = "MTF list";
+    /// How many there are.
+    pub const FUNDABLE_COUNT: &str = "Shares your broker lends on";
+    /// The column of exchanges.
+    pub const EXCHANGE: &str = "Exchange";
+    /// The column of shares held.
+    pub const YOU_HOLD: &str = "You hold";
+    /// The field that looks one up.
+    pub const FUNDABLE_FIND: &str = "Find a share";
+    /// The note under the list.
+    pub const FUNDABLE_NOTE: &str = "Your broker lends part of the price of these (MTF) and takes \
+        interest on it by the day. It changes the list, so an order can still be refused.";
+    /// The list is not in yet.
+    pub const FUNDABLE_LATER: &str = "The list is not in yet";
+    /// Under [`FUNDABLE_LATER`].
+    pub const FUNDABLE_LATER_DETAIL: &str = "FlintTrade reads it once the account is signed in, \
+        and asks again by itself.";
+    /// None is found.
+    pub const FUNDABLE_NONE: &str = "Not on the list";
+    /// Under [`FUNDABLE_NONE`].
+    pub const FUNDABLE_NONE_DETAIL: &str = "Your broker doesn't lend on a share whose code holds \
+        these letters.";
+    /// The day the list is from.
+    #[must_use]
+    pub fn list_of(day: &str) -> String {
+        format!("List of {day}")
+    }
     /// No margin-funded shares.
     pub const NO_FUNDED: &str = "No margin-funded shares";
     /// Under [`NO_FUNDED`].
@@ -7410,6 +7458,17 @@ pub mod crypto_options {
     /// Why.
     pub const GONE_DETAIL: &str = "It may have expired. One you hold is settled as soon as Delta \
         Exchange says what it paid.";
+    /// The page of one day's prices.
+    pub const ONE_DAY: &str = "One day";
+    /// Where a coin's surface comes from.
+    pub const SURFACE_NOTE: &str = "Worked out from Delta Exchange's mark prices. Each expiry \
+        lists its own strikes, so a round one is read between the two beside it. One that is \
+        beyond them, or whose option costs next to nothing, is left empty.";
+    /// No day has two prices.
+    pub const NO_SURFACE: &str = "Too few prices for a surface";
+    /// Why.
+    pub const NO_SURFACE_DETAIL: &str = "It needs an expiry with prices at two strikes or more \
+        near the coin's price.";
     /// The column of calls.
     pub const CALL: &str = "Call";
     /// The column of strikes.
@@ -7467,6 +7526,10 @@ pub mod crypto_options {
     pub const EVEN_DETAIL: &str = "the coin's price";
     /// The fee.
     pub const FEE: &str = "Fee to open";
+    /// The option's price at which closing it gives the fees back.
+    pub const EVEN_CLOSED: &str = "Even if closed at";
+    /// What that counts.
+    pub const EVEN_CLOSED_DETAIL: &str = "the option's price, once both fees are paid";
     /// What ends a sale.
     pub const ENDS_AT: &str = "Liquidated at";
     /// The option's price, that is.
@@ -7589,6 +7652,12 @@ pub mod crypto {
     pub const FEES: &str = "Fees, in and out";
     /// What the fees hold.
     pub const FEES_DETAIL: &str = "with GST";
+    /// From which price a purchase makes money.
+    pub const EVEN_LONG: &str = "Bought: even at";
+    /// From which a sale does.
+    pub const EVEN_SHORT: &str = "Sold: even at";
+    /// What that counts.
+    pub const EVEN_DETAIL: &str = "once both fees are paid";
     /// The next funding.
     pub const FUNDING: &str = "Next funding";
     /// The funding of a day.
@@ -15134,6 +15203,12 @@ mod tests {
             desk::SCAN_MACD_UP,
             desk::SCAN_VOLUME,
             desk::HEATMAP_SOURCE,
+            desk::LARGEST_COMPANIES,
+            desk::TILES_EQUAL,
+            desk::TILES_BY_SIZE,
+            desk::TILES_BY_SECTOR,
+            desk::TILES_NOT_PLACED,
+            desk::SIZES_OF,
             desk::ALL_SYMBOLS,
             desk::ABOVE,
             desk::BELOW,
@@ -15164,6 +15239,9 @@ mod tests {
             desk::NO_MATCHES,
             desk::SCAN_DETAIL,
             desk::HEATMAP_DETAIL,
+            desk::TILES_BY_SIZE_DETAIL,
+            desk::COMPANIES_LATER,
+            desk::COMPANIES_NONE,
             desk::EMPTY_HEATMAP,
             desk::NO_NEWS_DETAIL,
             desk::NO_NEWS_MATCH_DETAIL,
