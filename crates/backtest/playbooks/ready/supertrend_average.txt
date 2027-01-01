@@ -1,0 +1,16 @@
+# How it works: Supertrend, but only while the long average of prices is
+# rising too.
+# When it loses: The first weeks of a recovery, which it sits out, and
+# sideways prices above a rising average.
+strategy("Supertrend with an average", candle="1d", holding="overnight")
+
+days = setting(50, min=5, max=300, step=5, label="Days in the average")
+
+up = supertrend_up(10, 3)
+trend = ema(close, days)
+
+def on_candle():
+    if position == 0 and up and trend > trend[1]:
+        buy(equity_percent=95)
+    elif position > 0 and not up:
+        close_position()

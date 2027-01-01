@@ -4,6 +4,10 @@
 //! it may enter, how much, and when a position closes. A stop, a target, the
 //! day's loss, the end of the session, a stop by the person and the kill
 //! switch close it, whatever the model says.
+//!
+//! On an index it buys one lot of a call when the model expects a rise and of a
+//! put when it expects a fall ([`super::options`]); everything above holds for
+//! the option's own price.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
@@ -21,9 +25,10 @@ use serde_json::{Value, json};
 use time::{Date, Duration};
 
 use super::lock;
-use super::plan::Plan;
+use super::options::Pair;
+use super::plan::{Plan, Trades};
 use super::question::{Act, Choice};
-use crate::strategy_runs::desk::{Contract, PracticeAccount};
+use crate::strategy_runs::desk::{Contract, Fills, PracticeAccount};
 
 /// How long an exit that was not done waits before it is tried again.
 const TRY_AGAIN: Duration = Duration::seconds(5);
@@ -82,6 +87,8 @@ impl Why {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
     pub long: bool,
+    /// It gains when the share or the index rises: so a bought share or call.
+    pub rises: bool,
     pub units: i64,
     pub entry: Decimal,
     pub stop: Decimal,
@@ -89,7 +96,7 @@ pub struct Held {
 }
 
 impl Held {
-    pub fn new(long: bool, units: i64, entry: Decimal, plan: &Plan) -> Self {
+    pub fn new((long, rises): (bool, bool), units: i64, entry: Decimal, plan: &Plan) -> Self {
         let away = |percent: Decimal, up: bool| {
             let part = percent / Decimal::ONE_HUNDRED;
             let factor = if up {
@@ -101,6 +108,7 @@ impl Held {
         };
         Self {
             long,
+            rises,
             units,
             entry,
             stop: away(plan.stop_loss_pct, !long),
@@ -129,12 +137,37 @@ impl Held {
     }
 }
 
-/// One share it may trade.
+/// One share it may trade, or one index whose options it may buy.
 pub struct Share {
+    /// For what it trades. On an index that is the option it holds, or else the
+    /// last one it looked at.
     account: PracticeAccount,
+    /// The options it may buy now; only on an index.
+    pair: Option<Pair>,
     held: Option<Held>,
     entries: u64,
     wait_until: Option<IstDateTime>,
+}
+
+/// A share or an index as it stands before a look.
+pub struct Look {
+    pub name: String,
+    /// What it trades there now.
+    pub contract: Contract,
+    /// The live price of that.
+    pub price: Option<Decimal>,
+    pub held: Option<Held>,
+    pub entries_left: u64,
+}
+
+/// Why an order is sent.
+struct Said<'a> {
+    /// The order's note.
+    note: String,
+    /// The model's reason, or a rule's code.
+    why: &'a str,
+    /// The direction the model chose; `None` for a rule.
+    act: Option<Act>,
 }
 
 /// The run's record.
@@ -179,11 +212,11 @@ impl Work {
         engine: &Arc<Engine>,
         plan: Plan,
         ledger: Ledger,
-        contracts: Vec<Contract>,
+        contracts: Vec<(String, Contract)>,
         stop: &Arc<std::sync::atomic::AtomicBool>,
         now: IstDateTime,
     ) -> Self {
-        let shares = contracts.into_iter().map(|contract| {
+        let shares = contracts.into_iter().map(|(name, contract)| {
             let account = PracticeAccount {
                 engine: Arc::clone(engine),
                 name: "Agent".to_owned(),
@@ -192,15 +225,17 @@ impl Work {
                 closing: false,
                 refusal: None,
                 unclear: false,
+                fills: Fills::default(),
                 contract,
             };
             let share = Share {
+                pair: None,
                 held: None,
                 entries: 0,
                 wait_until: None,
                 account,
             };
-            (share.account.contract.symbol.clone(), share)
+            (name, share)
         });
         Self {
             engine: Arc::clone(engine),
@@ -219,16 +254,19 @@ impl Work {
         }
     }
 
-    fn price(&self, symbol: &str, now: IstDateTime) -> Option<Decimal> {
+    fn price_of(&self, contract: &Contract, now: IstDateTime) -> Option<Decimal> {
+        let Contract {
+            exchange, symbol, ..
+        } = contract;
         self.engine.with_state(|state| {
             let ticks = &state.practice.ticks;
-            ticks.fresh(
-                &self.plan.exchange,
-                symbol,
-                now,
-                MARKET_TICK_MAX_AGE_SECONDS,
-            )
+            ticks.fresh(exchange, symbol, now, MARKET_TICK_MAX_AGE_SECONDS)
         })
+    }
+
+    /// The live price of what it trades in `symbol`.
+    fn price(&self, symbol: &str, now: IstDateTime) -> Option<Decimal> {
+        self.price_of(&self.shares.get(symbol)?.account.contract, now)
     }
 
     pub fn holds_any(&self) -> bool {
@@ -241,26 +279,38 @@ impl Work {
 
     /// Whether the market is open and it may look at it.
     pub fn trades_now(&self, now: IstDateTime) -> bool {
-        let exchange = &self.plan.exchange;
-        !self.squared_off
-            && self
+        let open = |share: &Share| {
+            let Contract {
+                exchange, symbol, ..
+            } = &share.account.contract;
+            self.engine.session_open(exchange, symbol, now)
+        };
+        !self.squared_off && self.shares.values().any(open)
+    }
+
+    /// Whether each of its shares has a live price. An index's options are
+    /// chosen in the look itself.
+    pub fn has_prices(&self, now: IstDateTime) -> bool {
+        self.plan.trades == Trades::IndexOptions
+            || self
                 .shares
                 .keys()
-                .any(|symbol| self.engine.session_open(exchange, symbol, now))
+                .all(|symbol| self.price(symbol, now).is_some())
     }
 
-    /// Whether each of its shares has a live price.
-    pub fn has_prices(&self, now: IstDateTime) -> bool {
-        let mut symbols = self.shares.keys();
-        symbols.all(|symbol| self.price(symbol, now).is_some())
+    /// The options it may buy on the index `name` from now on.
+    pub fn offer(&mut self, name: &str, pair: Pair) {
+        if let Some(share) = self.shares.get_mut(name) {
+            if share.held.is_none() {
+                // Its session is the one of an option still to expire.
+                share.account.contract = pair.call.clone();
+            }
+            share.pair = Some(pair);
+        }
     }
 
-    /// The shares worth a question now, with their price, their position and
-    /// the entries left.
-    pub fn to_look_at(
-        &self,
-        now: IstDateTime,
-    ) -> Vec<(Contract, Option<Decimal>, Option<Held>, u64)> {
+    /// The shares worth a question now.
+    pub fn to_look_at(&self, now: IstDateTime) -> Vec<Look> {
         if self.day_loss_hit || self.squared_off {
             return Vec::new();
         }
@@ -271,9 +321,12 @@ impl Work {
                     .plan
                     .max_trades_per_symbol
                     .saturating_sub(share.entries);
-                (left > 0 || share.held.is_some()).then(|| {
-                    let contract = share.account.contract.clone();
-                    (contract, self.price(symbol, now), share.held.clone(), left)
+                (left > 0 || share.held.is_some()).then(|| Look {
+                    name: symbol.clone(),
+                    contract: share.account.contract.clone(),
+                    price: self.price(symbol, now),
+                    held: share.held.clone(),
+                    entries_left: left,
                 })
             })
             .collect()
@@ -323,10 +376,9 @@ impl Work {
         }
         let ends = self.engine.with_state(|state| {
             let config = &state.practice.book.config;
-            config.square_off_due(
-                &self.plan.exchange,
-                IstDateTime::from_offset(now.as_offset() + BEFORE_SQUARE_OFF),
-            )
+            let then = IstDateTime::from_offset(now.as_offset() + BEFORE_SQUARE_OFF);
+            let mut symbols = self.shares.keys();
+            symbols.any(|symbol| config.square_off_due(self.plan.venue(symbol), then))
         });
         if ends && !self.squared_off {
             self.squared_off = true;
@@ -356,14 +408,7 @@ impl Work {
                 self.close(symbol, why, now)?;
             }
         }
-        let open: Decimal = self
-            .shares
-            .iter()
-            .filter_map(|(symbol, share)| {
-                let held = share.held.as_ref()?;
-                Some(held.profit(self.price(symbol, now)?, held.units))
-            })
-            .sum();
+        let open = self.open_profit(now);
         if !self.day_loss_hit && self.closed_today + open <= -self.plan.day_loss() {
             self.day_loss_hit = true;
             self.ledger.record(
@@ -382,14 +427,15 @@ impl Work {
     pub fn act(&mut self, choices: &BTreeMap<String, Choice>, now: IstDateTime) -> Result<(), End> {
         let mut actions = serde_json::Map::new();
         for (symbol, choice) in choices {
-            self.signals.insert(symbol.clone(), choice.act.code());
+            let signal = choice.act.code(self.plan.trades);
+            self.signals.insert(symbol.clone(), signal);
             let order = match choice.act {
                 Act::Hold => Value::Null,
                 Act::Buy | Act::Sell => self.choose(symbol, choice, now)?,
             };
             actions.insert(
                 symbol.clone(),
-                json!({"signal": choice.act.code(), "reason": choice.reason, "order": order}),
+                json!({"signal": signal, "reason": choice.reason, "order": order}),
             );
         }
         self.looks += 1;
@@ -402,27 +448,28 @@ impl Work {
 
     fn choose(&mut self, symbol: &str, choice: &Choice, now: IstDateTime) -> Result<Value, End> {
         let blocked = |reason: String| Ok(json!({"status": "blocked", "reason": reason}));
-        let long = choice.act == Act::Buy;
+        let rises = choice.act == Act::Buy;
         let most = self.plan.max_trades_per_symbol;
         let Some(share) = self.shares.get(symbol) else {
             return Ok(Value::Null);
         };
+        let said = |note| Said {
+            note,
+            why: &choice.reason,
+            act: Some(choice.act),
+        };
         if let Some(held) = &share.held {
-            if held.long == long {
+            if held.rises == rises {
                 return blocked(format!("Already in position for {symbol}"));
             }
             let note = format!(
-                "The AI model chose to close the {} position in {symbol}: {}",
+                "The AI model chose to close the {} position in {}: {}",
                 if held.long { "bought" } else { "sold" },
+                share.account.contract.symbol,
                 choice.reason
             );
-            let units = held.units;
-            return self.send(
-                symbol,
-                (long, units, FillReason::Close),
-                (note, &choice.reason, "model"),
-                now,
-            );
+            let (buy, units) = (!held.long, held.units);
+            return self.send(symbol, (buy, units, FillReason::Close), said(note), now);
         }
         if share
             .account
@@ -440,23 +487,71 @@ impl Work {
         if share.entries >= most {
             return blocked(format!("Max trades ({most}) reached for {symbol}"));
         }
-        if share.account.net() != 0 {
+        let (buy, units, note) = match self.plan.trades {
+            Trades::Shares => {
+                let units = i64::try_from(self.plan.max_position_size).unwrap_or(i64::MAX);
+                let does = if rises { "buy" } else { "sell" };
+                let note = format!("The AI model chose to {does} {symbol}: {}", choice.reason);
+                (rises, units, note)
+            }
+            Trades::IndexOptions => {
+                let Some(pair) = &share.pair else {
+                    return blocked("Today's options on it are not known.".to_owned());
+                };
+                let option = if rises { &pair.call } else { &pair.put }.clone();
+                let lot = pair.lot;
+                if let Some(why) = self.beyond_the_day(&option, lot, now) {
+                    return blocked(why);
+                }
+                let note = format!(
+                    "The AI model expects {symbol} to {}, so the agent buys one lot of {}: {}",
+                    if rises { "rise" } else { "fall" },
+                    option.symbol,
+                    choice.reason
+                );
+                if let Some(share) = self.shares.get_mut(symbol) {
+                    share.account.contract = option;
+                }
+                (true, lot, note)
+            }
+        };
+        let account = self.shares.get(symbol).map(|share| &share.account);
+        if let Some(account) = account.filter(|account| account.net() != 0) {
             return blocked(format!(
-                "Your Practice account holds {symbol} already, from outside this run."
+                "Your Practice account holds {} already, from outside this run.",
+                account.contract.symbol
             ));
         }
-        let note = format!(
-            "The AI model chose to {} {symbol}: {}",
-            if long { "buy" } else { "sell" },
-            choice.reason
-        );
-        let units = i64::try_from(self.plan.max_position_size).unwrap_or(i64::MAX);
-        self.send(
-            symbol,
-            (long, units, FillReason::Entry),
-            (note, &choice.reason, "model"),
-            now,
-        )
+        self.send(symbol, (buy, units, FillReason::Entry), said(note), now)
+    }
+
+    /// Why one lot of `option` is too large for what is left of the day's
+    /// loss: its own stop-loss would pass it. `None` when it fits, and when it
+    /// has no price, as no order goes out without one.
+    fn beyond_the_day(&self, option: &Contract, lot: i64, now: IstDateTime) -> Option<String> {
+        let price = self.price_of(option, now)?;
+        let part = self.plan.stop_loss_pct / Decimal::ONE_HUNDRED;
+        let risk = (price * part * Decimal::from(lot)).round_dp(2);
+        let left = self.plan.day_loss() + self.closed_today + self.open_profit(now);
+        (risk > left).then(|| {
+            format!(
+                "At its stop-loss one lot of {} would lose ₹{}, more than the ₹{} left of your loss for the day.",
+                option.symbol,
+                risk.normalize(),
+                left.max(Decimal::ZERO).round_dp(2).normalize()
+            )
+        })
+    }
+
+    /// What its open positions made so far, before charges.
+    fn open_profit(&self, now: IstDateTime) -> Decimal {
+        self.shares
+            .iter()
+            .filter_map(|(symbol, share)| {
+                let held = share.held.as_ref()?;
+                Some(held.profit(self.price(symbol, now)?, held.units))
+            })
+            .sum()
     }
 
     /// Sends one order and records how it ended.
@@ -464,16 +559,26 @@ impl Work {
         &mut self,
         symbol: &str,
         (buy, units, reason): (bool, i64, FillReason),
-        (note, why, by): (String, &str, &str),
+        Said { note, why, act }: Said<'_>,
         now: IstDateTime,
     ) -> Result<Value, End> {
         let action = if buy { "BUY" } else { "SELL" };
-        let order = json!({"symbol": symbol, "action": action, "quantity": units});
         let price = self.price(symbol, now);
         let is_entry = reason == FillReason::Entry;
-        let told = |response: Value| json!({"order": order, "response": response, "by": by, "reason": why, "entry": is_entry});
+        let trades = self.plan.trades;
         let Some(share) = self.shares.get_mut(symbol) else {
             return Ok(Value::Null);
+        };
+        let traded = &share.account.contract.symbol;
+        let order = json!({"symbol": traded, "action": action, "quantity": units});
+        let told = |response: Value| {
+            let by = if act.is_some() { "model" } else { "rule" };
+            let mut told = json!({"order": order, "response": response, "by": by, "reason": why, "entry": is_entry});
+            if let Some(act) = act.filter(|_| trades == Trades::IndexOptions) {
+                told["index"] = json!(symbol);
+                told["view"] = json!(act.code(trades));
+            }
+            told
         };
         let Some(price) = price else {
             share.wait_until = Some(later(now, TRY_AGAIN));
@@ -501,7 +606,8 @@ impl Work {
             Ok(fill) => {
                 if is_entry {
                     share.entries += 1;
-                    share.held = Some(Held::new(buy, units, fill, &self.plan));
+                    let rises = act.map_or(buy, |act| act == Act::Buy);
+                    share.held = Some(Held::new((buy, rises), units, fill, &self.plan));
                 } else if let Some(held) = share.held.take() {
                     self.closed_today += held.profit(fill, units);
                 }
@@ -544,13 +650,13 @@ impl Work {
             Why::Target => FillReason::Target,
             _ => FillReason::Close,
         };
-        let note = format!("The agent closes {symbol}: {}.", why.words());
-        self.send(
-            symbol,
-            (buy, units, reason),
-            (note, why.code(), "rule"),
-            now,
-        )?;
+        let traded = &share.account.contract.symbol;
+        let said = Said {
+            note: format!("The agent closes {traded}: {}.", why.words()),
+            why: why.code(),
+            act: None,
+        };
+        self.send(symbol, (buy, units, reason), said, now)?;
         Ok(())
     }
 
@@ -566,7 +672,7 @@ impl Work {
     /// own square-off closed it.
     fn let_go(&mut self, now: IstDateTime) -> Result<(), End> {
         let mut gone = HashMap::new();
-        for (symbol, share) in &mut self.shares {
+        for share in self.shares.values_mut() {
             let Some(held) = &mut share.held else {
                 continue;
             };
@@ -577,15 +683,17 @@ impl Work {
             }
             let units = held.units - there;
             // What it got is on the account; the last price stands in here.
-            let last = self
-                .engine
-                .with_state(|state| state.practice.ticks.last(&self.plan.exchange, symbol));
+            let traded = &share.account.contract;
+            let last = self.engine.with_state(|state| {
+                let ticks = &state.practice.ticks;
+                ticks.last(&traded.exchange, &traded.symbol)
+            });
             self.closed_today += held.profit(last.unwrap_or(held.entry), units);
             held.units = there;
             if there == 0 {
                 share.held = None;
             }
-            gone.insert(symbol.clone(), units);
+            gone.insert(traded.symbol.clone(), units);
         }
         for (symbol, units) in gone {
             self.ledger.record(
@@ -625,9 +733,9 @@ impl Work {
         }
         let left: Vec<_> = self
             .shares
-            .iter()
-            .filter(|(_, share)| share.held.is_some())
-            .map(|(symbol, _)| symbol.as_str())
+            .values()
+            .filter(|share| share.held.is_some())
+            .map(|share| share.account.contract.symbol.as_str())
             .collect();
         if left.is_empty() {
             if held {
@@ -653,8 +761,8 @@ impl Work {
     pub fn shown(&self) -> Value {
         let positions: serde_json::Map<_, _> = self
             .shares
-            .iter()
-            .filter_map(|(symbol, share)| {
+            .values()
+            .filter_map(|share| {
                 let held = share.held.as_ref()?;
                 let row = json!({
                     "action": if held.long { "BUY" } else { "SELL" },
@@ -663,7 +771,7 @@ impl Work {
                     "stop_loss": held.stop.normalize().to_string(),
                     "take_profit": held.target.normalize().to_string(),
                 });
-                Some((symbol.clone(), row))
+                Some((share.account.contract.symbol.clone(), row))
             })
             .collect();
         let counts: BTreeMap<_, _> = self

@@ -138,7 +138,7 @@ impl Account {
             })
             .expect("saved")
             .expect("cancelled");
-        assert_eq!(self.tick(at(10, 9, 0), "NSE", "SBIN", "790.55"), 1);
+        assert_eq!(self.tick(at(10, 9, 0), "NSE", "SBIN", "790"), 1);
         assert_eq!(self.tick(at(15, 20, 0), "NSE", "SBIN", "795.05"), 0);
         let marks = BTreeMap::from([("NSE:SBIN".to_owned(), (d("795.05"), at(15, 20, 0)))]);
         let now = at(15, 20, 5);

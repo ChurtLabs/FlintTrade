@@ -1,0 +1,18 @@
+# How it works: how far the close is below the highest price of some days. It
+# buys as the price leaves the bottom fifth of its range and sells when it
+# reaches the top fifth.
+# When it loses: Real falls: a price that is far below its average can go much
+# further down, and each trade is a bet that it will not.
+strategy("Williams %R return", candle="1d", holding="overnight")
+
+days = setting(14, min=3, max=60, step=1, label="Days measured")
+
+top = highest(high, days)
+bottom = lowest(low, days)
+place = (top - close) / (top - bottom) * -100
+
+def on_candle():
+    if position == 0 and crosses_above(place, -80):
+        buy(equity_percent=95)
+    elif position > 0 and place > -20 or candles_in_trade >= 20:
+        close_position()

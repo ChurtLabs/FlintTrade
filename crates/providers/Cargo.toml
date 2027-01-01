@@ -1,0 +1,18 @@
+[package]
+name = "flinttrade-providers"
+description = "How FlintTrade asks each AI provider one question: the addresses, the requests and the answers of OpenAI, Claude, Gemini, Grok, OpenRouter and servers that answer as OpenAI's chat does, with no input or output of its own"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The providers and the question's own type.
+flinttrade-models = { workspace = true }
+flinttrade-studio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

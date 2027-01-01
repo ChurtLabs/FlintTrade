@@ -1,0 +1,16 @@
+# How it works: a day's move of more than an average range. It buys a close
+# that far above the day before and follows it with a stop that trails.
+# When it loses: Moves caused by one piece of news, which often stop or turn
+# the next day.
+strategy("ATR breakout", candle="1d", holding="overnight")
+
+size = setting(1.0, min=0.25, max=3, step=0.25, label="Move, in ranges")
+
+usual = atr(14)
+average = sma(close, 20)
+
+def on_candle():
+    if position == 0 and close > close[1] + size * usual[1]:
+        buy(equity_percent=95, trail=2.5 * usual)
+    elif position > 0 and close < average:
+        close_position()

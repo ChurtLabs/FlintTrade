@@ -1,0 +1,17 @@
+# How it works: a close Supertrend and a wide one. It buys only when both
+# point up and sells when either points down.
+# When it loses: Trends that start with a jump: by the time the wide line
+# agrees, much of the move is over.
+strategy("Double Supertrend", candle="1d", holding="overnight")
+
+close_width = setting(3.0, min=0.5, max=10, step=0.5, label="Close line, in ranges")
+wide_width = setting(5.0, min=1, max=20, step=0.5, label="Wide line, in ranges")
+
+close_up = supertrend_up(7, close_width)
+wide_up = supertrend_up(14, wide_width)
+
+def on_candle():
+    if position == 0 and close_up and wide_up:
+        buy(equity_percent=95)
+    elif position > 0 and not close_up or not wide_up:
+        close_position()

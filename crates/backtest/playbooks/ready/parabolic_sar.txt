@@ -1,0 +1,15 @@
+# How it works: a dot that trails the price and speeds up as the trend goes
+# on. It buys when the dot is below the price and sells when it jumps above.
+# When it loses: Prices that move sideways: it buys after each small rise and
+# sells after each small fall, and pays charges every time.
+strategy("Parabolic SAR", candle="1d", holding="overnight")
+
+step = setting(0.02, min=0.005, max=0.1, step=0.005, label="Speed")
+
+up = sar_up(step, 0.2)
+
+def on_candle():
+    if position == 0 and up:
+        buy(equity_percent=95)
+    elif position > 0 and not up:
+        close_position()

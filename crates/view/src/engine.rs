@@ -334,6 +334,45 @@ pub mod route {
     pub const REPORTS: &str = "/v1/reports";
     /// This computer's internet address, and the ones registered with brokers.
     pub const ADDRESS: &str = "/v1/address";
+    /// The AI providers, the AI of each job and this computer
+    /// ([`crate::ai_models::AiModels`]). Changes are posted below it, and
+    /// each answers as this does. Only on the computer itself.
+    pub const AI_MODELS: &str = "/v1/ai/models";
+    /// Connects a provider: `provider`, and its `key` or `address`.
+    pub const AI_CONNECT: &str = "/v1/ai/models/connect";
+    /// Forgets a provider's key and address: `provider`.
+    pub const AI_DISCONNECT: &str = "/v1/ai/models/disconnect";
+    /// The models of a `provider` ([`crate::ai_models::AiModelList`]).
+    pub const AI_LIST: &str = "/v1/ai/models/list";
+    /// Gives a `job` (`chooser`, `reader` or `helper`) to a `provider`'s `model`, once
+    /// it gave one good answer; without a provider, to Unsloth Studio again.
+    pub const AI_SEAT: &str = "/v1/ai/models/job";
+    /// Accepts the warning shown for the chooser: `provider`, `code` and
+    /// `read_on`.
+    pub const AI_ACCEPT: &str = "/v1/ai/models/accept";
+    /// Asks the reader: `rules`, `question`, `schema` and `max_tokens`
+    /// ([`crate::ai_models::AiAnswer`]).
+    pub const AI_READ: &str = "/v1/ai/models/read";
+    /// Asks the helper, as [`AI_READ`], with who it goes `to`
+    /// ([`crate::helper::AiTo`]) as the person was told.
+    pub const AI_HELP: &str = "/v1/ai/models/help";
+    /// What the AIs remember ([`crate::helper::AiMemory`]). Each change
+    /// below answers as this does.
+    pub const AI_MEMORY: &str = "/v1/ai/memory";
+    /// Adds a note: `text`, and `from_ai` when its words were an AI's.
+    pub const AI_MEMORY_ADD: &str = "/v1/ai/memory/add";
+    /// Forgets a note: `id`.
+    pub const AI_MEMORY_FORGET: &str = "/v1/ai/memory/forget";
+    /// The user's documents ([`crate::helper::AiDocuments`]). Each change
+    /// below answers as this does.
+    pub const AI_DOCUMENTS: &str = "/v1/ai/documents";
+    /// Keeps a copy of a document: `name` and `text`.
+    pub const AI_DOCUMENTS_ADD: &str = "/v1/ai/documents/add";
+    /// Removes the copy: `id`.
+    pub const AI_DOCUMENTS_REMOVE: &str = "/v1/ai/documents/remove";
+    /// The passages of the documents and the lessons that fit a `question`
+    /// (a list of [`crate::helper::AiPassage`]). Asks no AI.
+    pub const AI_DOCUMENTS_SEARCH: &str = "/v1/ai/documents/search";
     /// What orders cost before they are sent. Posted
     /// a [`crate::charges::ChargeQuestion`]; asks no broker and holds nothing back.
     pub const CHARGES_ESTIMATE: &str = "/v1/charges/estimate";
@@ -382,6 +421,12 @@ pub mod route {
     /// Places a share and its own future, one bought and one sold, both or
     /// neither. Practice only: no broker takes two orders as one.
     pub const ORDER_PAIR: &str = "/api/v1/orders/pair";
+    /// Closes a future or option and opens the same one at a later expiry,
+    /// both or neither. Practice only, as [`ORDER_PAIR`].
+    pub const ORDER_ROLL: &str = "/api/v1/orders/roll";
+    /// The later expiries of a contract ([`crate::position_exits::LaterExpiries`]):
+    /// a read, and no order.
+    pub const ROLL_EXPIRIES: &str = "/api/v1/orders/roll-expiries";
     /// Cancels one order that has not filled, in Practice or at the broker,
     /// by the session's mode as [`ORDER_PLACE`] does. Needs a session.
     pub const ORDER_CANCEL: &str = "/api/v1/orders/cancel";
@@ -399,6 +444,8 @@ pub mod route {
     /// (`{"pin": ..., "limits": {...}}`), answered by the Rust order routes.
     /// Needs a session. An engine without those routes has no such path.
     pub const ORDER_LIMITS: &str = "/api/v1/safety/limits";
+    /// Pauses new orders on one Live account, or lets them in again.
+    pub const ACCOUNT_PAUSES: &str = "/api/v1/safety/account-pauses";
     /// The kill switch, one for Practice and Live: whether it is on (GET),
     /// pressed with POST (`{"action": "stop"}` or `"close"`) and turned off
     /// with DELETE (`{"pin": ...}`). The Rust order routes answer the read;
@@ -1046,7 +1093,7 @@ impl FeedContract {
 }
 
 /// `2026-12-22` both ways, for the feed instruments' expiries.
-mod iso_day {
+pub(crate) mod iso_day {
     use serde::{Deserialize, Deserializer, Serializer, de::Error as _};
 
     const FORMAT: &[time::format_description::BorrowedFormatItem<'_>] =
@@ -1327,6 +1374,10 @@ pub struct PriceInstruments {
     pub index: PriceInstrument,
     /// The nearest future on or after today.
     pub future: PriceFuture,
+    /// The futures that end after it, nearest first. Empty from an engine
+    /// that names only the nearest.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub later_futures: Vec<PriceFuture>,
     /// The nearest option expiry on or after today, and its contracts.
     pub options: PriceOptions,
 }
@@ -1338,7 +1389,7 @@ pub struct PriceInstrument {
     pub instrument: String,
 }
 
-/// The nearest future.
+/// A future.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PriceFuture {
     /// `NFO:49229`.
@@ -4485,6 +4536,9 @@ pub struct OrderLimitsPage {
     pub ranges: BTreeMap<String, LimitRange>,
     /// The Practice account's day against the two loss steps.
     pub practice_day: LossDay,
+    /// The Live accounts the person paused, as `broker:account`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paused_accounts: Vec<String>,
 }
 
 /// One limit's value, read exactly.

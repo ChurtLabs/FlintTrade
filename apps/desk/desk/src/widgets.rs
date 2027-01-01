@@ -79,6 +79,8 @@ pub enum WidgetKind {
     Pairs,
     /// Which sectors lead the market.
     Rotation,
+    /// A past day played again and traded.
+    Replay,
     /// Charts of coins and of contracts that have expired.
     PastPrices,
     /// Calls to sell against held shares.
@@ -174,6 +176,7 @@ impl WidgetGroup {
                 WidgetKind::Volatility,
                 WidgetKind::Pairs,
                 WidgetKind::Rotation,
+                WidgetKind::Replay,
                 WidgetKind::PastPrices,
             ],
         ),
@@ -261,6 +264,7 @@ impl WidgetKind {
             Self::Volatility => desk::WIDGET_VOLATILITY,
             Self::Pairs => desk::WIDGET_PAIRS,
             Self::Rotation => desk::WIDGET_ROTATION,
+            Self::Replay => desk::WIDGET_REPLAY,
             Self::PastPrices => desk::WIDGET_PAST,
             Self::CoveredCalls => desk::WIDGET_COVERED,
             Self::Rebalance => desk::WIDGET_REBALANCE,
@@ -325,6 +329,7 @@ impl WidgetKind {
                 | Self::Volatility
                 | Self::Pairs
                 | Self::Rotation
+                | Self::Replay
                 | Self::PastPrices
                 | Self::CoveredCalls
                 | Self::Rebalance
@@ -403,6 +408,7 @@ impl WidgetKind {
             Self::Volatility => crate::panels::study::VOLATILITY,
             Self::Pairs => crate::panels::study::PAIRS,
             Self::Rotation => crate::panels::study::ROTATION,
+            Self::Replay => crate::panels::replay::NAME,
             Self::PastPrices => crate::panels::past::NAME,
             Self::CoveredCalls => crate::panels::covered_calls::NAME,
             Self::Rebalance => crate::panels::rebalance::NAME,
@@ -436,7 +442,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn every_widget_is_in_exactly_one_group() {
         let listed = all();
-        assert_eq!(listed.len(), 45);
+        assert_eq!(listed.len(), 46);
         assert!(
             listed
                 .iter()
@@ -464,7 +470,7 @@ mod tests {
         );
         assert_eq!(WidgetGroup::ALL[0].1.len(), 10);
         assert_eq!(WidgetGroup::ALL[1].1.len(), 16);
-        assert_eq!(WidgetGroup::ALL[2].1.len(), 5);
+        assert_eq!(WidgetGroup::ALL[2].1.len(), 6);
         assert_eq!(WidgetGroup::ALL[3].1.len(), 4);
         assert_eq!(WidgetGroup::ALL[4].1.len(), 4);
         assert_eq!(WidgetGroup::ALL[5].1.len(), 6);

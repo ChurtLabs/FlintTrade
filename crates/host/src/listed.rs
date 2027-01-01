@@ -115,7 +115,7 @@ impl ListedBook {
     }
 
     /// The list, when it is new enough for its contracts.
-    fn contracts_list(&self, exchange: Exchange, today: Date) -> Option<Arc<Listed>> {
+    pub(crate) fn contracts_list(&self, exchange: Exchange, today: Date) -> Option<Arc<Listed>> {
         self.held(exchange)
             .filter(|(day, _)| today - *day <= CONTRACTS_AGE)
             .map(|(_, listed)| listed)
@@ -327,6 +327,24 @@ fn text(step: Option<Decimal>) -> Option<String> {
     step.map(|step| step.to_string())
 }
 
+fn priced(future: &Future) -> PriceFuture {
+    PriceFuture {
+        instrument: future.instrument.to_string(),
+        expiry: future.expiry,
+        lot_size: future.lot_size,
+        price_step: text(future.price_step),
+    }
+}
+
+/// The futures that end after `future`, nearest first.
+fn after(underlying: &Underlying, future: &Future) -> Vec<PriceFuture> {
+    let later = underlying.futures.iter();
+    later
+        .filter(|one| one.expiry > future.expiry)
+        .map(priced)
+        .collect()
+}
+
 fn instruments(
     symbol: &str,
     underlying: &Underlying,
@@ -341,9 +359,13 @@ fn instruments(
     });
     if commodity(symbol).is_some() && underlying.expiries(today).next().is_none() {
         // Many commodities have futures only.
-        return expiry
-            .is_none()
-            .then(|| futures_only(symbol, front.or_else(|| underlying.future(today))?))?;
+        return expiry.is_none().then(|| {
+            futures_only(
+                symbol,
+                underlying,
+                front.or_else(|| underlying.future(today))?,
+            )
+        })?;
     }
     let (nearest, expiry, options) = underlying.contracts(today, expiry)?;
     let spot = if commodity(symbol).is_some() {
@@ -358,12 +380,8 @@ fn instruments(
         index: PriceInstrument {
             instrument: spot.to_string(),
         },
-        future: PriceFuture {
-            instrument: future.instrument.to_string(),
-            expiry: future.expiry,
-            lot_size: future.lot_size,
-            price_step: text(future.price_step),
-        },
+        future: priced(future),
+        later_futures: after(underlying, future),
         options: PriceOptions {
             expiry,
             lot_size: options.lot_size,
@@ -383,19 +401,18 @@ fn instruments(
 }
 
 /// The nearest future of a commodity with no options.
-fn futures_only(symbol: &str, future: &Future) -> Option<PriceInstruments> {
-    let instrument = future.instrument.to_string();
+fn futures_only(
+    symbol: &str,
+    underlying: &Underlying,
+    future: &Future,
+) -> Option<PriceInstruments> {
     Some(PriceInstruments {
         underlying: symbol.to_owned(),
         index: PriceInstrument {
-            instrument: instrument.clone(),
+            instrument: future.instrument.to_string(),
         },
-        future: PriceFuture {
-            instrument,
-            expiry: future.expiry,
-            lot_size: future.lot_size,
-            price_step: text(future.price_step),
-        },
+        future: priced(future),
+        later_futures: after(underlying, future),
         options: PriceOptions {
             expiry: future.expiry,
             lot_size: 0,

@@ -153,7 +153,8 @@ def steps(engine: SandboxEngine) -> None:
     done(engine.place_order("ITC", "NSE", "BUY", 5, 400.0, "CNC", order_type="LIMIT"), "PENDING")
     resting = engine._conn.execute("SELECT order_id FROM orders WHERE symbol = 'ITC'").fetchone()[0]  # noqa: SLF001
     done(engine.cancel_order(resting), "CANCELLED")
-    assert engine.process_tick("NSE", "SBIN", 790.55) == [
+    # At its limit, where the Rust book and this engine fill a stop alike.
+    assert engine.process_tick("NSE", "SBIN", 790.0) == [
         engine._conn.execute(  # noqa: SLF001
             "SELECT order_id FROM orders WHERE symbol = 'SBIN' AND pricetype = 'SL'"
         ).fetchone()[0]

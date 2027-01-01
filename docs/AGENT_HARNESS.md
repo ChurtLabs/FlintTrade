@@ -206,13 +206,25 @@ An install without Python has its own agent, in Rust
 `practice_agent_runs.sqlite` and is shown by the same **Agent** widget. With
 Python running, the Python agent above answers instead. What differs:
 
-- **It asks your model itself.** Once a minute it sends one question to a chat
-  model loaded in the Unsloth Studio you connected for AI orders: the last
+- **It asks the AI you chose.** Settings, AI models has the choice: a model of
+  OpenAI, Claude, Gemini, Grok, OpenRouter or another cloud provider, with your
+  own key, or one on your own computer (Ollama, LM Studio, llama.cpp). Until
+  you choose, it asks a chat model loaded in the Unsloth Studio you connected
+  for AI orders. Once a minute it sends one question: the last
   price, the day's range, VWAP, RSI, averages, MACD and Supertrend of each
-  share, what it holds, and your plan. The model answers buy, sell or hold for
-  each share with a reason. A question goes to that Studio and nowhere else.
-  `model` in the start body picks one of the loaded models; without it, the
-  first one that is not the decision model is asked.
+  share, what it holds, your plan, and the notes you let your AIs remember
+  (Settings, AI models), which change no limit. The model answers buy, sell or hold for
+  each share with a reason. A question goes to that AI and nowhere else. It
+  holds no name, broker, account or key. With Unsloth Studio, `model` in the
+  start body picks one of the loaded models; without it, the first one that is
+  not the decision model is asked.
+- **No answer, no new trade.** An AI that can't be reached, refuses, or answers
+  as another model than the one you tested costs a new trade and nothing else.
+  The **Agent** widget says why. Changing the choice during a run ends its new
+  trades until you start it again. No agent and no API key can change it.
+- **A cloud AI needs your yes first.** The page shows what the provider's own
+  rules say about an AI that trades, with a link, and the agent asks that AI
+  only after you accepted them.
 - **The model picks a side and nothing more.** The size, the stop-loss, the
   target, the entries a day and the day's loss are yours. A chosen order goes
   through the engine's ordinary Practice route, with the decision model and
@@ -225,10 +237,27 @@ Python running, the Python agent above answers instead. What differs:
   starts it but a person, and it never starts again by itself: a run cut off
   when the app closed ends as `failed`, and its position stays in the Practice
   account without the agent's stop-loss.
-- **It needs** a Practice session, live prices, the decision model ready and a
-  chat model loaded in the same Studio. Other Practice positions may stay
+- **It needs** a Practice session, live prices, the decision model ready in
+  Unsloth Studio, which checks each chosen order, and an AI to ask. Other Practice positions may stay
   open, but not in a share the agent is to trade.
-- **NSE and BSE shares within the day only.** No options, no Live.
+- **Shares on NSE or BSE, or options on NIFTY and SENSEX, within the day
+  only.** No Live.
+
+With `trades` set to `index_options` it reads the index's own one-minute
+candles and asks the AI for a direction: `RISE`, `FALL` or `HOLD`.
+
+- **It only buys.** A rise buys one lot of a call, a fall one lot of a put. It
+  never sells an option it does not hold, so a position can lose no more than
+  it cost.
+- **Which option:** the strike nearest to the index at that look, of the first
+  expiry after today. It never buys an option on its last day.
+- **The stop-loss and target follow the option's price,** not the index. The
+  opposite answer sells the option, and the next look may buy the other side.
+- **A lot that is too large is not bought:** where its stop-loss would lose
+  more than what is left of your loss for the day, the record says so. A price
+  can jump past a stop-loss, so a loss can still be larger.
+- **An index whose last finished minute is over three minutes old** is not
+  asked about.
 
 A run that could not close a position on being stopped, for want of a live
 price, ends as `failed` and names it in `stop_failure`.

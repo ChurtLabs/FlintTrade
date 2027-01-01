@@ -24,6 +24,7 @@ flinttrade-automation = { path = "crates/automation" }
 flinttrade-brokers = { path = "crates/brokers" }
 flinttrade-engine = { path = "crates/engine" }
 flinttrade-studio = { path = "crates/studio" }
+flinttrade-providers = { path = "crates/providers" }
 flinttrade-strategy = { path = "crates/strategy" }
 # Without the ONNX scorer: these crates use only its Perpetual models.
 flinttrade-models = { path = "crates/models", default-features = false }

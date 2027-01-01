@@ -474,7 +474,7 @@ impl PastPanel {
         };
         let of = |part: &Candles| part.read().cloned().unwrap_or_default();
         self.chart
-            .show_past(past, of(&self.minutes), of(&self.days));
+            .show_ended(past, of(&self.minutes), of(&self.days));
     }
 
     fn save(&self, cx: &mut Context<'_, Self>) {

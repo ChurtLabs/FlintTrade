@@ -1,0 +1,18 @@
+# How it works: the highest and lowest prices of recent weeks. It buys a close
+# above the highest and sells a close below a shorter low. Traders know it as
+# the turtle rule.
+# When it loses: False breakouts: most of them fail, and it needs a few long
+# trends to pay for the rest.
+strategy("Channel breakout", candle="1d", holding="overnight")
+
+days_in = setting(20, min=5, max=250, step=5, label="Days to break out of")
+days_out = setting(10, min=3, max=125, step=1, label="Days for the way out")
+
+top = highest(high, days_in)
+bottom = lowest(low, days_out)
+
+def on_candle():
+    if position == 0 and close > top[1]:
+        buy(equity_percent=95)
+    elif position > 0 and close < bottom[1]:
+        close_position()

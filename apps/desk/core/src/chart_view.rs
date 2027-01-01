@@ -105,19 +105,67 @@ pub enum Study {
     Sma50,
     /// The 20-candle average with a band two deviations either side.
     Bollinger,
+    /// The volume-weighted average price with a band one and two deviations
+    /// either side.
+    VwapBands,
+    /// The day before's pivot levels, the classic way.
+    Pivots,
+    /// The same by Fibonacci's ratios.
+    PivotsFibonacci,
+    /// The same by Woodie's rule.
+    PivotsWoodie,
+    /// The same by Camarilla's.
+    PivotsCamarilla,
+    /// The same by DeMark's.
+    PivotsDemark,
+    /// The shapes candles make, marked and named.
+    Patterns,
+    /// The days that opened away from the close before.
+    Gaps,
+    /// Which way several candle lengths point.
+    Frames,
 }
 
 impl Study {
     /// Every indicator, in the order the chart offers them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 14] = [
         Self::Vwap,
         Self::Ema9,
         Self::Ema21,
         Self::Sma50,
         Self::Bollinger,
+        Self::VwapBands,
+        Self::Pivots,
+        Self::PivotsFibonacci,
+        Self::PivotsWoodie,
+        Self::PivotsCamarilla,
+        Self::PivotsDemark,
+        Self::Patterns,
+        Self::Gaps,
+        Self::Frames,
     ];
 
-    /// Its place in [`Self::ALL`], which is also its colour's.
+    /// How its pivot levels are worked out, for those that draw them.
+    #[must_use]
+    pub const fn pivots(self) -> Option<indicators::PivotMethod> {
+        use indicators::PivotMethod as M;
+        match self {
+            Self::Pivots => Some(M::Standard),
+            Self::PivotsFibonacci => Some(M::Fibonacci),
+            Self::PivotsWoodie => Some(M::Woodie),
+            Self::PivotsCamarilla => Some(M::Camarilla),
+            Self::PivotsDemark => Some(M::Demark),
+            _ => None,
+        }
+    }
+
+    /// Its colour's step.
+    #[must_use]
+    pub fn colour(self) -> usize {
+        self.index() % COLOURS
+    }
+
+    /// Its place in [`Self::ALL`], which is also its name's.
     #[must_use]
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
@@ -130,6 +178,17 @@ impl Study {
     pub fn lines(self, candles: &[Candle]) -> Vec<Vec<f64>> {
         let close: Vec<f64> = candles.iter().map(|c| c.close).collect();
         let one = |line: Result<Vec<f64>, _>| line.map(|l| vec![l]).unwrap_or_default();
+        let session = || {
+            let high: Vec<f64> = candles.iter().map(|c| c.high).collect();
+            let low: Vec<f64> = candles.iter().map(|c| c.low).collect();
+            let volume: Vec<f64> = candles.iter().map(|c| c.volume as f64).collect();
+            let days: Vec<bool> = candles
+                .iter()
+                .enumerate()
+                .map(|(k, c)| k == 0 || candles[k - 1].time.date() != c.time.date())
+                .collect();
+            (high, low, volume, days)
+        };
         match self {
             Self::Ema9 => one(indicators::ema(&close, 9)),
             Self::Ema21 => one(indicators::ema(&close, 21)),
@@ -138,21 +197,32 @@ impl Study {
                 .map(|(over, middle, under)| vec![middle, over, under])
                 .unwrap_or_default(),
             Self::Vwap => {
-                let high: Vec<f64> = candles.iter().map(|c| c.high).collect();
-                let low: Vec<f64> = candles.iter().map(|c| c.low).collect();
-                let volume: Vec<f64> = candles.iter().map(|c| c.volume as f64).collect();
-                let days: Vec<bool> = candles
-                    .iter()
-                    .enumerate()
-                    .map(|(k, c)| k == 0 || candles[k - 1].time.date() != c.time.date())
-                    .collect();
+                let (high, low, volume, days) = session();
                 one(indicators::vwap_anchored(
                     &high, &low, &close, &volume, &days,
                 ))
             }
+            Self::VwapBands => {
+                let (high, low, volume, days) = session();
+                let Ok((vwap, sigma)) = indicators::vwap_bands(&high, &low, &close, &volume, &days)
+                else {
+                    return Vec::new();
+                };
+                let band = |times: f64| {
+                    let values = vwap.iter().zip(&sigma);
+                    values.map(|(v, s)| v + times * s).collect()
+                };
+                let bands = [1.0, -1.0, 2.0, -2.0].map(band);
+                std::iter::once(vwap.clone()).chain(bands).collect()
+            }
+            // Drawn from more than the candles in a line.
+            _ => Vec::new(),
         }
     }
 }
+
+/// How many colours the indicators' lines share.
+const COLOURS: usize = 5;
 
 /// A daily candle's length in minutes.
 pub const DAY: u32 = 24 * 60;
@@ -405,6 +475,9 @@ pub struct ChartState {
     hover: Option<(f32, f32)>,
     /// What the pointer is on in a chart linked with this one.
     linked: Option<Pointed>,
+    /// The close of a second instrument beside each candle, when one is
+    /// compared with.
+    beside: Vec<f64>,
     /// The pan when a drag began.
     drag: Option<f32>,
     area: (f32, f32),
@@ -451,6 +524,7 @@ impl ChartState {
             pending: None,
             hover: None,
             linked: None,
+            beside: Vec::new(),
             drag: None,
             area: FIRST_AREA,
             scale: 1.0,
@@ -664,6 +738,10 @@ impl ChartState {
             .fold((f64::MAX, f64::MIN), |(l, h), c| {
                 (l.min(c.low), h.max(c.high))
             });
+        // A second instrument's line is kept in view too.
+        for (_, price) in self.compared(series, (from, to)) {
+            (lo, hi) = (lo.min(price), hi.max(price));
+        }
         if lo > hi {
             // No candle in view: a fifth of a percent about the last price.
             let about = (series.last.abs() * 0.002).max(least(series) * 10.0);
@@ -684,6 +762,43 @@ impl ChartState {
             from,
             to,
         }
+    }
+
+    /// Sets a second instrument's close beside each candle of the series
+    /// shown; none to compare with nothing.
+    pub fn set_beside(&mut self, closes: Vec<f64>) {
+        self.beside = closes;
+    }
+
+    /// The first of `candles[from..to]` the second instrument has a price
+    /// beside, by its place: what both are measured from.
+    #[must_use]
+    pub fn compared_from(&self, (from, to): (usize, usize)) -> Option<usize> {
+        (from..to).find(|&k| {
+            self.beside
+                .get(k)
+                .is_some_and(|v| v.is_finite() && *v > 0.0)
+        })
+    }
+
+    /// The second instrument's close beside candle `k`.
+    #[must_use]
+    pub fn beside(&self, k: usize) -> Option<f64> {
+        self.beside.get(k).copied().filter(|v| v.is_finite())
+    }
+
+    /// The second instrument's line over `candles[from..to]`, each a place
+    /// and a price on this chart's axis: both start from the same point, and
+    /// move by the same share of it.
+    #[must_use]
+    pub fn compared(&self, series: &Series, (from, to): (usize, usize)) -> Vec<(usize, f64)> {
+        let Some(start) = self.compared_from((from, to)) else {
+            return Vec::new();
+        };
+        let factor = series.candles[start].close / self.beside[start];
+        (start..to)
+            .filter_map(|k| Some((k, self.beside(k)? * factor)))
+            .collect()
     }
 
     /// A wheel turned by `(dx, dy)` points, as the web gives it (positive

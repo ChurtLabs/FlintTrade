@@ -211,6 +211,7 @@ mod tests {
                 paused: false,
                 closed: false,
             },
+            paused_accounts: Vec::new(),
         }
     }
 

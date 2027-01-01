@@ -1,0 +1,18 @@
+# How it works: a price far from the day's average price. It trades back
+# towards that average, with a stop as far away on the other side.
+# When it loses: Trend days, when the price leaves its average in the morning
+# and never comes back.
+strategy("VWAP return", candle="5m", holding="intraday")
+
+percent = setting(1.0, min=0.2, max=5, step=0.1, label="Distance, in percent")
+
+line = vwap()
+
+exits(square_off="15:15", last_entry="14:00", entries_per_day=1)
+
+def on_candle():
+    if position == 0 and time >= "10:00":
+        if close < line * (1 - percent / 100):
+            buy(equity_percent=95, stop=line - close, target_price=line)
+        elif close > line * (1 + percent / 100):
+            sell(equity_percent=95, stop=close - line, target_price=line)

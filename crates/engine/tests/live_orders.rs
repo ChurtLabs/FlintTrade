@@ -470,6 +470,134 @@ fn a_wrong_clock_holds_what_opens_a_position_and_nothing_that_closes_one() {
     }
 }
 
+fn put(engine: &Engine, path: &str, body: &Value) -> Response {
+    let owner = live_token();
+    engine.handle(&request(Method::PUT, path, Some(&owner), &[], body))
+}
+
+const LIMITS: &str = "/api/v1/safety/limits";
+const PAUSES: &str = "/api/v1/safety/account-pauses";
+
+#[test]
+fn a_days_loss_over_every_account_holds_new_live_orders_until_the_next_day() {
+    let (engine, world) = engine_sending();
+    world.with(|w| {
+        w.positions = vec![position("RELIANCE", "10")];
+        w.together = Some(d("-90000"));
+    });
+    // It is off until the person sets it.
+    let answer = ask(&engine, &world, PLACE, &on("TCS"));
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+
+    let set = json!({"pin": PIN, "limits": {"loss_all_rupees": "40000"}});
+    assert_eq!(put(&engine, LIMITS, &set).status, StatusCode::OK);
+    world.with(|w| w.together = Some(d("-39999.99")));
+    let answer = ask(&engine, &world, PLACE, &on("INFY"));
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+
+    world.with(|w| w.together = Some(d("-40000")));
+    let refused = ask(&engine, &world, PLACE, &on("SBIN"));
+    assert_eq!(refused.code(), "loss_all_accounts");
+    assert_eq!(
+        refused.body["message"],
+        "Your Live accounts together have lost the amount you set for a day, so new Live orders \
+         are on hold until tomorrow. You can still close positions."
+    );
+    let closed = ask(&engine, &world, PLACE, &sell(10));
+    assert_eq!(closed.status, StatusCode::OK, "{:?}", closed.body);
+    // Winning some back, or not being able to tell, does not end it today.
+    for together in [Some(d("-100")), None] {
+        world.with(|w| w.together = together);
+        let refused = ask(&engine, &world, PLACE, &on("SBIN"));
+        assert_eq!(refused.code(), "loss_all_accounts");
+    }
+    let practice = engine.handle(&post(PLACE, Some(&practice_token()), &limit_buy(1)));
+    assert_eq!(practice.status, StatusCode::OK, "{:?}", practice.body);
+}
+
+#[test]
+fn a_paused_account_takes_no_new_live_order_and_still_closes() {
+    let (engine, world) = engine_sending();
+    world.with(|w| w.positions = vec![position("RELIANCE", "10")]);
+    let pause = json!({"account": "upstox:A1", "paused": true});
+    let paused = put(&engine, PAUSES, &pause);
+    assert_eq!(paused.status, StatusCode::OK, "{:?}", paused.body);
+    assert_eq!(paused.body["data"]["paused_accounts"], json!(["upstox:A1"]));
+
+    let refused = ask(&engine, &world, PLACE, &on("TCS"));
+    assert_eq!(refused.code(), "account_paused");
+    let closed = ask(&engine, &world, PLACE, &sell(10));
+    assert_eq!(closed.status, StatusCode::OK, "{:?}", closed.body);
+    // Another account goes on.
+    let mut other = on("TCS");
+    other["account_id"] = json!("B2");
+    let other = ask(&engine, &world, PLACE, &other);
+    assert_ne!(other.code(), "account_paused", "{:?}", other.body);
+
+    // Pausing needs no PIN; letting orders in again does.
+    let resume = |pin: &str| json!({"account": "upstox:A1", "paused": false, "pin": pin});
+    assert_eq!(put(&engine, PAUSES, &resume("0000")).code(), "pin_wrong");
+    let refused = ask(&engine, &world, PLACE, &on("INFY"));
+    assert_eq!(refused.code(), "account_paused");
+    let resumed = put(&engine, PAUSES, &resume(PIN));
+    assert_eq!(resumed.body["data"]["paused_accounts"], json!([]));
+    let answer = ask(&engine, &world, PLACE, &on("INFY"));
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+}
+
+#[test]
+fn an_account_is_paused_only_from_a_screen() {
+    let (engine, _) = engine_sending();
+    let owner = live_token();
+    let body = json!({"account": "upstox:A1", "paused": true});
+    let ask = |bearer: Option<&str>, headers: &[(&'static str, &str)], body: &Value| {
+        engine.handle(&request(Method::PUT, PAUSES, bearer, headers, body))
+    };
+    let key = ask(Some(&owner), &[("X-API-Key", "k")], &body);
+    assert_eq!(key.code(), "limits_screen_only");
+    assert_eq!(ask(None, &[], &body).status, StatusCode::UNAUTHORIZED);
+    for wrong in [
+        json!({"paused": true}),
+        json!({"account": "upstox", "paused": true}),
+        json!({"account": "upstox:A1"}),
+    ] {
+        let refused = ask(Some(&owner), &[], &wrong);
+        assert_eq!(refused.code(), "account_pause_invalid", "{wrong}");
+    }
+}
+
+#[test]
+fn a_makers_hold_stops_what_opens_a_position_at_that_broker_and_nothing_that_closes_one() {
+    let (engine, world) = engine_sending();
+    world.with(|w| {
+        w.positions = vec![position("RELIANCE", "10")];
+        w.held_at = Some(("upstox", "On hold at Upstox."));
+    });
+    let refused = ask(&engine, &world, PLACE, &limit_buy(1));
+    assert_eq!(refused.code(), "held_by_safety_notice");
+    assert_eq!(refused.body["message"], "On hold at Upstox.");
+    world.with(|w| w.open_order = Some(resting(10, "2500")));
+    let more = ask(&engine, &world, MODIFY, &named(&json!({"quantity": 12})));
+    assert_eq!(more.code(), "held_by_safety_notice", "{:?}", more.body);
+    assert_eq!(world.with(|w| w.sent.len()), 0);
+
+    let fewer = ask(&engine, &world, MODIFY, &named(&json!({"quantity": 5})));
+    assert_eq!(fewer.status, StatusCode::OK, "{:?}", fewer.body);
+    for (path, body) in [(CANCEL, named(&json!({}))), (PLACE, sell(10))] {
+        let answer = ask(&engine, &world, path, &body);
+        assert_eq!(answer.status, StatusCode::OK, "{path} {:?}", answer.body);
+    }
+    // Another broker's orders go, and so do all of them once it is lifted.
+    for (held_at, symbol) in [(Some(("zerodha", "On hold.")), "TCS"), (None, "INFY")] {
+        world.with(|w| w.held_at = held_at);
+        let answer = ask(&engine, &world, PLACE, &on(symbol));
+        assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    }
+    world.with(|w| w.held_at = Some(("upstox", "On hold at Upstox.")));
+    let practice = engine.handle(&post(PLACE, Some(&practice_token()), &limit_buy(1)));
+    assert_eq!(practice.status, StatusCode::OK, "{:?}", practice.body);
+}
+
 #[test]
 fn a_wrong_clock_holds_no_practice_order() {
     let (engine, world) = engine_sending();

@@ -29,6 +29,7 @@
 //! [`broker_trades`] is the seventh: what was traded at the brokers, for the
 //! journal.
 //! [`calendars`] keeps the exchanges' holiday lists as they were published.
+//! [`ai_keys`] keeps the user's keys at AI providers, encrypted.
 //! `candles` keeps downloaded price history with when each candle was known.
 //!
 //! Everything here works on the same files and locks as the Python backend,
@@ -36,6 +37,7 @@
 
 pub mod account;
 pub mod agent_runs;
+pub mod ai_keys;
 pub mod audit_chain;
 pub mod auth_state;
 #[cfg(feature = "backup")]
@@ -71,6 +73,7 @@ pub mod settlement;
 pub mod snapshot;
 pub mod sqlite;
 pub mod strategies;
+pub mod strategy_record;
 mod swap;
 pub mod tries;
 pub mod vault;

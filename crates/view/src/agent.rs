@@ -18,9 +18,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
+    ai_models::{provider_name, reason},
     en_in,
     system::{Tone, engine_time},
-    words::agent as w,
+    words::{agent as w, ai_models as ai},
 };
 
 /// The agent's state, as `GET /api/v1/ai/agent/status` answers it in a
@@ -78,6 +79,9 @@ pub struct AgentState {
 /// with; it cannot change them.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AgentPlan {
+    /// What kind of thing it trades; empty or `shares` for shares.
+    #[serde(default)]
+    pub trades: String,
     /// The symbols it may trade.
     #[serde(default)]
     pub symbols: Vec<String>,
@@ -108,6 +112,9 @@ pub struct AgentPlan {
     /// The AI model it asks.
     #[serde(default)]
     pub model: String,
+    /// Whose it is, by code; empty for the one loaded in Unsloth Studio.
+    #[serde(default)]
+    pub provider: String,
 }
 
 /// One position the agent opened.
@@ -280,12 +287,24 @@ impl AgentPlan {
     /// What it may do, as label and value.
     #[must_use]
     pub fn rows(&self) -> Vec<(&'static str, String)> {
+        let options = self.trades == Trades::IndexOptions.code();
         let mut rows = Vec::new();
         if !self.symbols.is_empty() {
-            rows.push((w::MAY_TRADE, self.symbols.join(", ")));
+            let symbols = self.symbols.join(", ");
+            let traded = if options {
+                w::options_on(&symbols)
+            } else {
+                symbols
+            };
+            rows.push((w::MAY_TRADE, traded));
         }
         if let Some(units) = self.max_position_size {
-            rows.push((w::LARGEST, w::units(units)));
+            let largest = if options {
+                w::ONE_LOT.to_owned()
+            } else {
+                w::units(units)
+            };
+            rows.push((w::LARGEST, largest));
         }
         if let Some(stop) = self.stop_loss_pct {
             rows.push((w::STOP, percent(stop)));
@@ -300,7 +319,12 @@ impl AgentPlan {
             rows.push((w::DAY_LOSS, en_in::rupees(loss.abs(), 0)));
         }
         if !self.model.is_empty() {
-            rows.push((w::MODEL, self.model.clone()));
+            let model = if self.provider.is_empty() {
+                self.model.clone()
+            } else {
+                ai::model_at(&self.model, provider_name(&self.provider))
+            };
+            rows.push((w::MODEL, model));
         }
         rows
     }
@@ -375,7 +399,7 @@ pub fn deeds(events: &[AgentEvent]) -> Vec<Deed> {
     for event in events {
         match event.kind.as_str() {
             "data_unavailable" => lacked = Some(w::FAULT_PRICE),
-            "model_unavailable" => lacked = Some(w::FAULT_MODEL),
+            "model_unavailable" => lacked = Some(why_silent(&event.data).unwrap_or(w::FAULT_MODEL)),
             _ => {}
         }
         for (what, mut why, tone) in event_deeds(event, &chosen) {
@@ -405,6 +429,13 @@ pub fn deeds(events: &[AgentEvent]) -> Vec<Deed> {
     told
 }
 
+/// Why the AI gave no answer, where the engine knows.
+fn why_silent(data: &Value) -> Option<&'static str> {
+    Some(text(data, "reason"))
+        .filter(|code| !code.is_empty())
+        .map(reason)
+}
+
 type Told = (String, String, Tone);
 
 fn event_deeds(event: &AgentEvent, chosen: &BTreeMap<String, String>) -> Vec<Told> {
@@ -428,6 +459,10 @@ fn event_deeds(event: &AgentEvent, chosen: &BTreeMap<String, String>) -> Vec<Tol
         }
         "data_unavailable" => {
             let symbol = text(data, "symbol");
+            if text(data, "lacks") == "options" {
+                let what = w::no_options(symbol);
+                return vec![(what, w::NO_OPTIONS_WHY.to_owned(), Tone::Warn)];
+            }
             if text(data, "lacks") == "candles" {
                 let what = w::no_candles(symbol);
                 return vec![(what, w::NO_CANDLES_WHY.to_owned(), Tone::Warn)];
@@ -447,7 +482,10 @@ fn event_deeds(event: &AgentEvent, chosen: &BTreeMap<String, String>) -> Vec<Tol
                 Tone::Plain,
             )]
         }
-        "model_unavailable" => one(w::NO_MODEL, w::NO_MODEL_WHY, Tone::Warn),
+        "model_unavailable" => {
+            let why = why_silent(data).unwrap_or(w::NO_MODEL_WHY);
+            one(w::NO_MODEL, why, Tone::Warn)
+        }
         "model_limit_exhausted" => one(w::NO_CALLS, w::NO_CALLS_WHY, Tone::Warn),
         "safety_brake" => one(w::BRAKE, w::BRAKE_WHY, Tone::Bad),
         "status_changed" => match Stage::of(text(data, "status")) {
@@ -489,7 +527,10 @@ fn order_deed(data: &Value, chosen: &BTreeMap<String, String>) -> Told {
     let price = amount(response, "fill_price").map(|p| en_in::rupees(p, 2));
     let reason = text(data, "reason");
     let why = match text(data, "by") {
-        "model" => w::model_said(buy, reason),
+        "model" => match direction(text(data, "view")) {
+            Some(rises) => w::model_expected(rises, text(data, "index"), reason),
+            None => w::model_said(buy, reason),
+        },
         "rule" => by_rule(reason).to_owned(),
         _ if chosen.contains_key(text(response, "orderid")) => w::model_chose(buy).to_owned(),
         _ => w::BY_RULE.to_owned(),
@@ -499,6 +540,16 @@ fn order_deed(data: &Value, chosen: &BTreeMap<String, String>) -> Told {
         why,
         Tone::Good,
     )
+}
+
+/// Whether the model expected an index to rise; `None` where it chose a side
+/// of a share.
+fn direction(signal: &str) -> Option<bool> {
+    match signal {
+        "RISE" => Some(true),
+        "FALL" => Some(false),
+        _ => None,
+    }
 }
 
 /// The rule that closed a position, in words.
@@ -536,10 +587,13 @@ fn looks(data: &Value) -> Vec<Told> {
         let order = &action["order"];
         match (signal, text(order, "status")) {
             ("HOLD", _) => held.push(symbol),
-            ("BUY" | "SELL", "blocked") => {
+            ("BUY" | "SELL" | "RISE" | "FALL", "blocked") => {
                 let reason = text(order, "reason");
                 told.push((
-                    w::skipped(signal == "BUY", symbol),
+                    match direction(signal) {
+                        Some(rises) => w::skipped_index(rises, symbol),
+                        None => w::skipped(signal == "BUY", symbol),
+                    },
                     blocked(reason).map_or_else(|| reason.to_owned(), str::to_owned),
                     Tone::Plain,
                 ));
@@ -618,6 +672,8 @@ pub fn refusal(message: Option<&str>) -> String {
 pub struct AgentStart {
     /// `practice`, the only mode this starts in.
     pub mode: &'static str,
+    /// What it trades, by code.
+    pub trades: &'static str,
     /// The symbols it may trade.
     pub symbols: Vec<String>,
     /// Their exchange.
@@ -637,6 +693,42 @@ pub struct AgentStart {
     /// The person's own plan.
     pub entry_rationale: String,
 }
+
+/// What the agent is started to trade.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Trades {
+    /// Shares, bought and sold short.
+    #[default]
+    Shares,
+    /// One lot of a bought call or put on an index.
+    IndexOptions,
+}
+
+impl Trades {
+    /// Both, in order.
+    pub const ALL: [Self; 2] = [Self::Shares, Self::IndexOptions];
+
+    /// The engine's code.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Shares => "shares",
+            Self::IndexOptions => "index_options",
+        }
+    }
+
+    /// Its name.
+    #[must_use]
+    pub const fn words(self) -> &'static str {
+        match self {
+            Self::Shares => w::TRADE_SHARES,
+            Self::IndexOptions => w::TRADE_OPTIONS,
+        }
+    }
+}
+
+/// The indices it can trade options on.
+pub const INDICES: [&str; 2] = ["NIFTY", "SENSEX"];
 
 /// One box of the start form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -711,6 +803,9 @@ impl StartBox {
 /// The start form's boxes, as typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartForm {
+    trades: Trades,
+    /// Which of [`INDICES`] are picked.
+    picked: [bool; 2],
     symbols: String,
     units: String,
     stop: String,
@@ -725,6 +820,8 @@ impl Default for StartForm {
     /// 4%, ₹10,000 and five entries.
     fn default() -> Self {
         Self {
+            trades: Trades::Shares,
+            picked: [true; 2],
             symbols: String::new(),
             units: "1".to_owned(),
             stop: "2".to_owned(),
@@ -747,6 +844,53 @@ const MOST_UNITS: u64 = 1_000_000;
 const MOST_ENTRIES: u64 = 1000;
 
 impl StartForm {
+    /// What it is to trade.
+    #[must_use]
+    pub const fn trades(&self) -> Trades {
+        self.trades
+    }
+
+    /// Trades `trades` instead. An option moves much faster than a share, so
+    /// a stop-loss or target nobody typed changes with it.
+    pub fn trade(&mut self, trades: Trades) {
+        let usual = |trades| match trades {
+            Trades::Shares => ("2", "4"),
+            Trades::IndexOptions => ("20", "40"),
+        };
+        let (before, now) = (usual(self.trades), usual(trades));
+        if self.stop == before.0 && self.target == before.1 {
+            self.stop = now.0.to_owned();
+            self.target = now.1.to_owned();
+        }
+        self.trades = trades;
+    }
+
+    /// Whether `index` is picked.
+    #[must_use]
+    pub fn is_picked(&self, index: &str) -> bool {
+        let mut both = INDICES.iter().zip(self.picked);
+        both.any(|(name, picked)| *name == index && picked)
+    }
+
+    /// Picks `index`, or leaves it out.
+    pub fn pick(&mut self, index: &str) {
+        if let Some(at) = INDICES.iter().position(|name| *name == index) {
+            self.picked[at] = !self.picked[at];
+        }
+    }
+
+    /// The boxes the form shows.
+    #[must_use]
+    pub const fn asks(&self, one: StartBox) -> bool {
+        matches!(self.trades, Trades::Shares) || !matches!(one, StartBox::Symbols | StartBox::Units)
+    }
+
+    /// Options are chosen and no index is.
+    #[must_use]
+    pub fn needs_index(&self) -> bool {
+        self.trades == Trades::IndexOptions && self.picked == [false; 2]
+    }
+
     /// What stands in `one`.
     #[must_use]
     pub fn text(&self, one: StartBox) -> &str {
@@ -798,15 +942,24 @@ impl StartForm {
     /// What to start it with, once no box has a fault.
     #[must_use]
     pub fn start(&self) -> Option<AgentStart> {
-        if StartBox::ALL.iter().any(|&one| self.fault(one).is_some()) {
+        let wrong = |&one: &StartBox| self.asks(one) && self.fault(one).is_some();
+        if self.needs_index() || StartBox::ALL.iter().any(wrong) {
             return None;
         }
+        let (symbols, units) = match self.trades {
+            Trades::Shares => (symbols(&self.symbols)?, whole(&self.units, MOST_UNITS)?),
+            Trades::IndexOptions => {
+                let picked = INDICES.iter().filter(|index| self.is_picked(index));
+                (picked.map(|&index| index.to_owned()).collect(), 1)
+            }
+        };
         Some(AgentStart {
             mode: "practice",
-            symbols: symbols(&self.symbols)?,
+            trades: self.trades.code(),
+            symbols,
             exchange: "NSE",
             product: "MIS",
-            max_position_size: whole(&self.units, MOST_UNITS)?,
+            max_position_size: units,
             stop_loss_pct: above_zero(&self.stop)?,
             take_profit_pct: above_zero(&self.target)?,
             daily_stop_loss: -above_zero(&self.day_loss)?,

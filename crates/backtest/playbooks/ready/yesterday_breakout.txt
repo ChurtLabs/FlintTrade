@@ -1,0 +1,20 @@
+# How it works: yesterday's highest and lowest prices. It follows the first
+# close outside them until the square-off.
+# When it loses: Most days: the moves are small, and the charges of a trade
+# each way are paid every day.
+strategy("Yesterday's high and low", candle="15m", holding="intraday")
+
+stop_ranges = setting(4.0, min=1, max=20, step=1, label="Stop, in candle ranges")
+
+day_high = larger("1d", high, previous=True)
+day_low = larger("1d", low, previous=True)
+usual = atr(14)
+
+exits(square_off="15:15", last_entry="13:00", entries_per_day=1)
+
+def on_candle():
+    if position == 0 and time >= "09:20":
+        if close > day_high:
+            buy(equity_percent=95, stop=stop_ranges * usual)
+        elif close < day_low:
+            sell(equity_percent=95, stop=stop_ranges * usual)

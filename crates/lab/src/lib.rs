@@ -46,7 +46,7 @@ use thiserror::Error;
 use time::macros::time;
 use time::{Date, Time};
 
-pub use options::{LevelFrom, Pick, PickedOption};
+pub use options::{IndexChain, IndexOptions, LevelFrom, Pick, PickedOption};
 
 /// Where the host downloads price history from.
 const SOURCE: &str = "upstox";

@@ -630,7 +630,7 @@ impl PracticeDesk {
                 StatusCode::SERVICE_UNAVAILABLE,
                 "practice_prices_unavailable",
                 &format!(
-                    "Not placed. Practice has no live prices for {}, so the order could not fill. Check that Upstox is signed in, then try again.",
+                    "Not placed. Practice has no live prices for {}, so the order could not fill. Check that your broker is signed in, then try again.",
                     order.symbol
                 ),
             );
@@ -710,6 +710,29 @@ impl PracticeDesk {
             }
             Ok(Err((leg, None))) => Err((leg, position_changed())),
             Err(_) => Err((0, unavailable())),
+        }
+    }
+
+    /// The book as `ready` would leave it, filled now; this one is unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Why it would be refused.
+    pub(crate) fn after(
+        &self,
+        ready: &Ready,
+        trader: Trader,
+        market: &dyn Market,
+        now: IstDateTime,
+    ) -> Result<PracticeBook, Response> {
+        let request = self.request(ready, trader, market, now)?;
+        let mut book = self.book.clone();
+        match book.place(&request, now) {
+            Ok(_) => Ok(book),
+            Err(refusal) => Err(entry_refusal(
+                EntryRefusal::Book(refusal),
+                &ready.order.symbol,
+            )),
         }
     }
 

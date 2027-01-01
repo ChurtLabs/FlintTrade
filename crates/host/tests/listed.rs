@@ -94,6 +94,7 @@ fn mcx_file() -> Vec<u8> {
     packed(&json!([
         row("FUT", 81, "GOLD", date!(2026 - 12 - 24), 0.0),
         row("FUT", 82, "GOLD", date!(2027 - 02 - 05), 0.0),
+        row("FUT", 85, "GOLD", date!(2027 - 04 - 05), 0.0),
         row("CE", 83, "GOLD", date!(2027 - 01 - 28), 140_000.0),
         row("FUT", 84, "ZINC", date!(2026 - 12 - 31), 0.0),
     ]))
@@ -319,6 +320,8 @@ async fn gives_the_contracts_of_any_index_or_share() {
     assert_eq!(nifty["index"]["instrument"], "NSE_INDEX:Nifty 50");
     let (status, answer) = host.get(&format!("{INSTRUMENTS}?underlying=M%26M")).await;
     assert_eq!((status, &answer["error"]), (404, &json!("no_contracts")));
+    // Its one future is the nearest, so none is later.
+    assert_eq!(nifty.get("later_futures"), None);
     // One expiry by its day.
     let ask = |day: &str| format!("{INSTRUMENTS}?underlying=ITC&expiry={day}");
     let same = host.loaded(&ask("2026-12-24")).await;
@@ -475,6 +478,7 @@ async fn lists_commodities_with_what_a_lot_holds_and_the_last_day_in_them() {
             "futures": [
                 {"instrument": "MCX:81", "expiry": "2026-12-24", "last_day": "2026-12-17"},
                 {"instrument": "MCX:82", "expiry": "2027-02-05", "last_day": "2027-01-29"},
+                {"instrument": "MCX:85", "expiry": "2027-04-05", "last_day": "2027-03-29"},
             ],
         })
     );
@@ -486,6 +490,10 @@ async fn lists_commodities_with_what_a_lot_holds_and_the_last_day_in_them() {
     assert_eq!(gold["index"]["instrument"], "MCX:82");
     assert_eq!(gold["future"]["instrument"], "MCX:82");
     assert_eq!(gold["future"]["lot_size"], 100);
+    assert_eq!(
+        gold["later_futures"],
+        json!([{"instrument": "MCX:85", "expiry": "2027-04-05", "lot_size": 100, "price_step": "1"}])
+    );
     assert_eq!(gold["options"]["contracts"][0]["instrument"], "MCX:83");
     let zinc = host.loaded(&format!("{INSTRUMENTS}?underlying=ZINC")).await;
     assert_eq!(zinc["index"]["instrument"], "MCX:84");

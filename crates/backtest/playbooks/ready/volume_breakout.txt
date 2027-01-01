@@ -1,0 +1,17 @@
+# How it works: a close above the highest price of some weeks on much more
+# trading than usual. It sells at a close below the lowest price of ten days.
+# When it loses: Breakouts on news that is soon forgotten.
+strategy("Volume breakout", candle="1d", holding="overnight")
+
+days = setting(20, min=5, max=120, step=5, label="Days to break out of")
+busy = setting(1.5, min=1, max=5, step=0.5, label="Volume, in usual days")
+
+top = highest(high, days)
+bottom = lowest(low, 10)
+usual = sma(volume, 20)
+
+def on_candle():
+    if position == 0 and close > top[1] and volume > busy * usual[1]:
+        buy(equity_percent=95)
+    elif position > 0 and close < bottom[1]:
+        close_position()

@@ -95,7 +95,7 @@ four groups:
 | Risk | Position lot and order-rate references | Cut | Not rebuilt; the desk gate's own limits are shown instead | Position sizing: cut |
 | Leverage | Broker margin tiles | Cut | Not rebuilt | Leverage routes: cut |
 | Practice | Virtual capital, reset, export and import, exit price feed | Keep | Practice, read only (waiting on the host) | Practice sandbox: kept |
-| AI and LLM | Providers, keys, sign-in, managed Ollama, models, skills | Merge | The Studio, not Settings | AI Centre, LLM providers, managed Ollama: Merge, Studio |
+| AI and LLM | Providers, keys, sign-in, managed Ollama, models, skills | Merge | AI models: providers, keys and the AI of each job. Loading and training models stay in the Studio | AI Centre, LLM providers, managed Ollama: Merge, Studio |
 | Telegram | Bot token, chat ID, test message | Cut | Not rebuilt; alerts come through the desk's notices | Telegram and webhooks: cut |
 | Data paths | Fast and archive storage folders | Keep | Data: still in the terminal for now (see [Desk Data](desk-data.md)); the engine's stores and disk are read from the engine | History downloads and store: Engine, with a small Data panel in Settings |
 | Data paths | Datasets and leases | Keep | Data, read from the engine: the recorded datasets and their coverage; leases stay in the terminal for now | History downloads and store: Engine |
