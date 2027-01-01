@@ -72,6 +72,8 @@ pub struct Toolbar {
     pub style: Menu,
     /// The indicators, any number of them on.
     pub studies: Menu,
+    /// The instruments to compare with, on a chart that offers them.
+    pub compare: Option<Menu>,
     /// The tool in use.
     pub tool: Tool,
     /// The drawing tools, top to bottom, each with its name.
@@ -254,6 +256,40 @@ pub struct CandleChart {
     /// switch is on.
     #[serde(default)]
     pub signals: Vec<SignalMark>,
+    /// Stretches of time between two prices, such as a gap, under the
+    /// candles.
+    #[serde(default)]
+    pub zones: Vec<Zone>,
+    /// The closed candles in view that make a pattern.
+    #[serde(default)]
+    pub patterns: Vec<PatternMark>,
+}
+
+/// A stretch of time between two prices, tinted as a rise or a fall.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Zone {
+    /// Its first candle's index.
+    pub from: f64,
+    /// Its last one's.
+    pub to: f64,
+    /// Its lower price.
+    pub low: f64,
+    /// Its upper price.
+    pub high: f64,
+    /// Whether it is a rise.
+    pub up: bool,
+}
+
+/// The mark on a candle that makes a pattern: a diamond under its low for
+/// one read as a rise, over its high for one read as a fall or as neither.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PatternMark {
+    /// The candle's index.
+    pub at: f64,
+    /// Whether it is read as a rise, a fall or neither.
+    pub up: Option<bool>,
+    /// The price the mark is drawn against.
+    pub anchor: f64,
 }
 
 /// The adopted signal model's call on a candle.
@@ -498,6 +534,11 @@ pub enum ChartInput {
     },
     /// Turn an indicator on or off: the row of the menu.
     Study {
+        /// Which row.
+        index: usize,
+    },
+    /// Compare with another instrument: the row of the menu.
+    Compare {
         /// Which row.
         index: usize,
     },
@@ -900,6 +941,16 @@ fn top_strip(key: &str, t: Toolbar) -> AnyElement {
             &[],
             |index| ChartInput::Study { index },
         ))
+        .children(t.compare.map(|menu| {
+            strip_menu(
+                key,
+                "chart-compare",
+                menu,
+                icon_in(Glyph::Compare, 20.0, || strip_ink(false, true)),
+                &[],
+                |index| ChartInput::Compare { index },
+            )
+        }))
         .children(t.signals.map(|s| signal_switch(key, s)))
         .child(rule(true))
         .child(strip_glyph(
@@ -1248,6 +1299,8 @@ struct Still {
     boxes: Vec<[(f64, f64); 2]>,
     studies: Vec<StudyLine>,
     signals: Vec<SignalMark>,
+    zones: Vec<Zone>,
+    patterns: Vec<PatternMark>,
 }
 
 impl Still {
@@ -1272,6 +1325,8 @@ impl Still {
             levels: c.levels.iter().map(|t| t.at).collect(),
             lines: c.lines.clone(),
             signals: c.signals.clone(),
+            zones: c.zones.clone(),
+            patterns: c.patterns.clone(),
         }
     }
 }
@@ -1489,6 +1544,17 @@ fn still_drawing(s: &Still, (width, height): (f32, f32)) -> Painter {
         .begin_path()
         .rect(bounds(point(px(0.0), px(0.0)), size(px(f.w), px(f.h))))
         .clip();
+    for z in &s.zones {
+        let (x0, x1) = (f.x(z.from), f.x(z.to) + f.bar_w / 2.0);
+        let (y0, y1) = (f.y(z.high), f.y(z.low));
+        let ink = tone_ink(Some(z.up));
+        d = d
+            .fill_color(ink.opacity(0.14))
+            .fill_rect(x0, y0, x1 - x0, y1 - y0)
+            .fill_color(ink.opacity(0.5))
+            .fill_rect(x0, y0, x1 - x0, 1.0)
+            .fill_rect(x0, y1, x1 - x0, 1.0);
+    }
     for bar in &s.bars {
         d = volume(d, &f, bar, s.volume_top);
     }
@@ -1517,6 +1583,9 @@ fn still_drawing(s: &Still, (width, height): (f32, f32)) -> Painter {
     }
     for mark in &s.signals {
         d = call_mark(d, &f, mark);
+    }
+    for mark in &s.patterns {
+        d = pattern_mark(d, &f, mark);
     }
     let ink = chart_ink(CHART_TOKENS.ink, t.foreground);
     let drawn = hsla(t.primary);
@@ -1675,6 +1744,36 @@ fn call_mark(d: Painter, f: &Frame, mark: &SignalMark) -> Painter {
                 .fill_rect(x - dot / 2.0, y + gap, dot, dot)
         }
     }
+}
+
+/// The colour of a rise, a fall or neither.
+fn tone_ink(up: Option<bool>) -> Hsla {
+    let t = theme();
+    match up {
+        Some(true) => chart_ink(UP_TOKEN, t.primary),
+        Some(false) => chart_ink(DOWN_TOKEN, t.destructive),
+        None => chart_ink(CHART_TOKENS.cross, t.muted_foreground),
+    }
+}
+
+/// A pattern's diamond: under the candle for a rise, over it otherwise, and
+/// clear of a model's call on the same candle.
+fn pattern_mark(d: Painter, f: &Frame, mark: &PatternMark) -> Painter {
+    let half = (f.bar_w * 0.45).clamp(2.5, 5.0);
+    let away = 12.0 + half;
+    let x = f.x(mark.at);
+    let y = match mark.up {
+        Some(true) => f.y(mark.anchor) + away,
+        _ => f.y(mark.anchor) - away,
+    };
+    d.fill_color(tone_ink(mark.up))
+        .begin_path()
+        .move_to(x, y - half)
+        .line_to(x + half, y)
+        .line_to(x, y + half)
+        .line_to(x - half, y)
+        .close_path()
+        .fill()
 }
 
 /// Dashes across from `x` to `to` at `y`, `on` points drawn and `off` left.

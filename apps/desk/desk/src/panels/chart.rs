@@ -20,9 +20,12 @@
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Side as TradeSide;
-use flinttrade_desk_core::{basket::NewLeg, candles::Series, chain_view, chart_view::Pointed};
+use flinttrade_desk_core::{
+    basket::NewLeg, candles::Series, chain_view, chart_view::Pointed, underlying::INDICES,
+};
 use flinttrade_screens::tracking::{
-    Action, CandleWidget, ChartInput, Choice, Choices, Group, Screen, candles::Quotes,
+    Action, CandleWidget, ChartInput, Choice, Choices, Group, Screen,
+    candles::{Menu, Quotes},
 };
 use flinttrade_view::{
     en_in,
@@ -142,6 +145,7 @@ impl ChartPanel {
     ) -> Self {
         let mut live = LiveChart::new(saved, appearance.read(cx).text_scale());
         live.offer_signals(saved_signals(saved));
+        live.compare_with(saved_compared(saved));
         let on_tick = cx.observe(&market, |this, _, cx| this.refresh(cx));
         let on_model = cx.observe(&signals, |this, _, cx| this.refresh(cx));
         let on_links = cx.observe(&links, |this, _, cx| this.refresh(cx));
@@ -164,7 +168,10 @@ impl ChartPanel {
         let id = cx.entity_id().as_u64();
         let bus = links.downgrade();
         cx.on_release(move |_, cx| {
-            let _ = bus.update(cx, |l, cx| l.chart_shows(id, None, cx));
+            let _ = bus.update(cx, |l, cx| {
+                l.chart_shows(id, None, cx);
+                l.past_shows(id, None, cx);
+            });
         })
         .detach();
         let mut this = Self {
@@ -211,6 +218,9 @@ impl ChartPanel {
         let id = cx.entity_id().as_u64();
         self.links
             .update(cx, |l, cx| l.chart_shows(id, Some(shown), cx));
+        let compared = self.live.compared().map(|other| [other].into());
+        self.links
+            .update(cx, |l, cx| l.past_shows(id, compared, cx));
         self.live.show(self.market.read(cx), shown);
         let adopted = self.signals.read(cx).adopted().clone();
         self.live
@@ -235,6 +245,15 @@ impl ChartPanel {
         };
         let added = self.basket.update(cx, |b, cx| b.add(leg, cx));
         window.push_notification(super::basket::added_notice(added), cx);
+    }
+
+    /// What the chart can be compared with.
+    fn comparable(&self, cx: &App) -> Vec<Instrument> {
+        comparable(
+            self.shown(cx),
+            self.live.compared(),
+            &self.links.read(cx).links.all(),
+        )
     }
 
     /// Tells the linked charts where the pointer is, or that it left.
@@ -263,6 +282,35 @@ impl ChartPanel {
         self.save.update(cx, |_, cx| cx.notify());
         cx.notify();
     }
+}
+
+/// The instrument a chart saved to compare with.
+#[must_use]
+pub fn saved_compared(saved: Option<&Value>) -> Option<Instrument> {
+    serde_json::from_value(saved?.get("compare")?.clone()).ok()
+}
+
+/// What a chart showing `shown` offers to compare with: what it is compared
+/// with now, what the link colours follow, and the indices' futures.
+fn comparable(
+    shown: Instrument,
+    now: Option<Instrument>,
+    followed: &[Instrument],
+) -> Vec<Instrument> {
+    let indices = INDICES.into_iter().map(Instrument::future);
+    let mut out: Vec<Instrument> = Vec::new();
+    for one in now
+        .into_iter()
+        .chain(followed.iter().copied())
+        .chain(indices)
+    {
+        if one != shown && !out.contains(&one) {
+            out.push(one);
+        }
+    }
+    // In one order, so a row stays put once it is chosen.
+    out.sort_unstable();
+    out
 }
 
 /// One lot of `shown` for the basket, bought or sold as `trade` says: an
@@ -333,6 +381,20 @@ impl ScreenPanel for ChartPanel {
                 })
                 .collect(),
         });
+        let compared = self.live.compared();
+        let none = Choice {
+            label: words_desk::COMPARE_NONE.to_owned(),
+            chosen: compared.is_none(),
+        };
+        bar.compare = Some(Menu {
+            label: words_desk::COMPARE.to_owned(),
+            rows: std::iter::once(none)
+                .chain(self.comparable(cx).into_iter().map(|one| Choice {
+                    label: one.symbol(),
+                    chosen: compared == Some(one),
+                }))
+                .collect(),
+        });
         Screen::Candles(Box::new(CandleWidget {
             bar,
             chart: self.live.screen(0, quotes(market, shown, true)),
@@ -361,6 +423,17 @@ impl ScreenPanel for ChartPanel {
                     TradeSide::Buy
                 };
                 self.add_leg(trade, window, cx);
+            }
+            Action::Chart {
+                chart: 0,
+                input: ChartInput::Compare { index },
+            } => {
+                let other = index
+                    .checked_sub(1)
+                    .and_then(|k| self.comparable(cx).get(k).copied());
+                self.live.compare_with(other);
+                self.refresh(cx);
+                self.save.update(cx, |_, cx| cx.notify());
             }
             Action::Chart { chart: 0, input } => {
                 let switched = matches!(input, ChartInput::Signals | ChartInput::Interval { .. });
@@ -402,6 +475,9 @@ impl BasePanel for ChartPanel {
                 "signals".to_owned(),
                 serde_json::json!(self.live.signals_on()),
             );
+            if let Some(other) = self.live.compared() {
+                map.insert("compare".to_owned(), serde_json::json!(other));
+            }
         }
         state.info = PanelInfo::panel(saved);
         state
@@ -537,5 +613,21 @@ mod tests {
         for other in [Instrument::NIFTY_FUT, Instrument::test_share(0)] {
             assert!(basket_leg(&market, other, TradeSide::Buy).is_none());
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_chart_offers_every_other_instrument_once_to_compare_with() {
+        let share = Instrument::test_share(0);
+        let followed = [Instrument::NIFTY_FUT, share, share];
+        let offered = comparable(Instrument::NIFTY_FUT, None, &followed);
+        assert!(!offered.contains(&Instrument::NIFTY_FUT));
+        assert_eq!(offered.iter().filter(|i| **i == share).count(), 1);
+        assert_eq!(offered.len(), INDICES.len());
+        // Choosing one moves no row.
+        let chosen = comparable(Instrument::NIFTY_FUT, Some(offered[1]), &followed);
+        assert_eq!(chosen, offered);
+        let saved = json!({ "compare": share });
+        assert_eq!(saved_compared(Some(&saved)), Some(share));
+        assert_eq!(saved_compared(Some(&json!({}))), None);
     }
 }

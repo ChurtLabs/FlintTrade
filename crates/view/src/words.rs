@@ -354,7 +354,100 @@ pub mod desk {
     /// The chart styles, in the order they are offered.
     pub const CHART_STYLES: [&str; 4] = ["Candles", "Hollow candles", "Line", "Area"];
     /// The indicators, in the order they are offered.
-    pub const STUDIES: [&str; 5] = ["VWAP", "EMA 9", "EMA 21", "SMA 50", "Bollinger 20, 2"];
+    pub const STUDIES: [&str; 14] = [
+        "VWAP",
+        "EMA 9",
+        "EMA 21",
+        "SMA 50",
+        "Bollinger 20, 2",
+        "VWAP bands 1, 2",
+        "Pivots, classic",
+        "Pivots, Fibonacci",
+        "Pivots, Woodie",
+        "Pivots, Camarilla",
+        "Pivots, DeMark",
+        "Candle patterns",
+        "Opening gaps",
+        "Several time frames",
+    ];
+    /// The menu of instruments a chart is compared with.
+    pub const COMPARE: &str = "Compare with";
+    /// Compares with none.
+    pub const COMPARE_NONE: &str = "Nothing";
+    /// A compared instrument whose prices have not come.
+    pub const COMPARE_WAITING: &str = "no prices yet";
+    /// Said of a chart with no candles far enough back for its pivots.
+    pub const NO_PIVOTS: &str = "no candles before this to work them out from";
+    /// Said when no pattern is on the candles read.
+    pub const NO_PATTERN: &str = "none yet";
+    /// Said of a candle that makes no pattern.
+    pub const NO_PATTERN_HERE: &str = "none on this candle";
+    /// A day that opened within the smallest gap shown.
+    pub const NO_GAP: &str = "none on this day";
+
+    /// A day's gap: `up 0.45%, closed at 10:42`.
+    #[must_use]
+    pub fn gap(up: bool, size: &str, filled: Option<&str>) -> String {
+        let way = if up { "up" } else { "down" };
+        match filled {
+            Some(when) => format!("{way} {size}, closed {when}"),
+            None => format!("{way} {size}, still open"),
+        }
+    }
+
+    /// How many gaps closed on their own day: `7 of the 10 before closed the
+    /// same day`.
+    #[must_use]
+    pub fn gaps_closed(closed: &str, all: &str) -> String {
+        format!("{closed} of the {all} before closed the same day")
+    }
+
+    /// What traders call a pattern.
+    #[must_use]
+    pub const fn pattern(kind: flinttrade_core::indicators::PatternKind) -> &'static str {
+        use flinttrade_core::indicators::PatternKind as P;
+        match kind {
+            P::Doji => "Doji",
+            P::Hammer => "Hammer",
+            P::ShootingStar => "Shooting star",
+            P::BullishEngulfing => "Bullish engulfing",
+            P::BearishEngulfing => "Bearish engulfing",
+            P::MorningStar => "Morning star",
+            P::EveningStar => "Evening star",
+            P::ThreeWhiteSoldiers => "Three white soldiers",
+            P::ThreeBlackCrows => "Three black crows",
+        }
+    }
+
+    /// A candle length with too few candles to read.
+    pub const FRAME_TOO_FEW: &str = "not enough candles";
+    /// A candle length whose 20-candle average is over its 50-candle one.
+    pub const FRAME_RISING: &str = "rising";
+    /// One whose is under it.
+    pub const FRAME_FALLING: &str = "falling";
+    /// One whose are equal.
+    pub const FRAME_FLAT: &str = "flat";
+    /// A length with no 50-candle average yet.
+    pub const FRAME_NO_TREND: &str = "no trend yet";
+    /// The RSI, before its value.
+    pub const RSI: &str = "RSI";
+    /// The MACD's histogram above nothing.
+    pub const MACD_UP: &str = "MACD up";
+    /// And below.
+    pub const MACD_DOWN: &str = "MACD down";
+    /// The close at or over the 20-candle average.
+    pub const OVER_AVERAGE: &str = "over EMA 20";
+    /// And under it.
+    pub const UNDER_AVERAGE: &str = "under EMA 20";
+
+    /// How far the lengths agree: `3 of 4 rising`.
+    #[must_use]
+    pub fn frames_agree(count: usize, all: usize, way: &str) -> String {
+        format!("{count} of {all} {way}")
+    }
+
+    /// The lengths point both ways alike.
+    pub const FRAMES_SPLIT: &str = "no agreement";
     /// Every candle there is.
     pub const EVERY_CANDLE: &str = "All";
     /// The letters before a candle's open, high, low and close.

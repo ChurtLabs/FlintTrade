@@ -32,7 +32,9 @@
 //! formula takes a logarithm or ratio, and a parameter out of range.
 
 pub mod average;
+pub mod candle_patterns;
 pub mod catalogue;
+pub mod frames;
 pub mod momentum;
 pub(crate) mod numeric;
 pub mod pivots;
@@ -44,6 +46,8 @@ pub use average::{
     Ema, EmaSeed, Hull, Rma, Sma, Vwma, Wma, alma, dema, ema, ema_seeded, hull, kama,
     mcginley_dynamic, moving_average_envelopes, rma, sma, t3, tema, trima, vwma, wma,
 };
+pub use candle_patterns::{FoundPattern, Ohlc, PatternKind, candle_patterns};
+pub use frames::{Direction, FrameReading, agreement, read_frame};
 pub use momentum::{
     Cci, LaguerreRsi, Linreg, Macd, Roc, Rsi, Stochastic, awesome_oscillator, cci, chop,
     coppock_curve, fisher_transform, kst, laguerre_rsi, linreg, macd, mom, roc, rsi,

@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use flinttrade_screens::tracking::{
     ACT_POST, Act, Action, Choice, Choices, Group, SCREEN_EVENT, Screen, Shown,
     candles::{
-        Bar, Call, CandleChart, CandleWidget, ChartInput, Frame, Legend, Menu, Press, Quotes,
-        Readout, SignalMark, SignalSwitch, Switch, Tag, Tool, Toolbar,
+        Bar, Call, CandleChart, CandleWidget, ChartInput, Frame, Legend, Menu, PatternMark, Press,
+        Quotes, Readout, SignalMark, SignalSwitch, Switch, Tag, Tool, Toolbar, Zone,
     },
     scalper::{Card, Leg, Scalper, ScalperChart, Side},
 };
@@ -194,6 +194,7 @@ fn bar_of(signals: Option<SignalSwitch>) -> Toolbar {
         interval: menu("Candle length", &["1m", "5m"]),
         style: menu("Chart style", &["Candles", "Line"]),
         studies: menu("Indicators", &["VWAP", "EMA 9"]),
+        compare: Some(menu("Compare with", &["Nothing", "BANKNIFTY FUT"])),
         tool: Tool::Pan,
         tools: vec![
             (Tool::Pan, "Crosshair".into()),
@@ -403,6 +404,44 @@ fn the_model_signals_switch_asks_the_host_and_its_calls_redraw_the_still_canvas(
     app.idle(Duration::from_millis(200)).expect("settle");
     assert!(drawn.lock().expect("drawn").contains(&still));
     assert_eq!(app.screen().id("id:chart-still").unwrap(), still);
+}
+
+#[test]
+fn a_second_instrument_is_asked_for_and_gaps_and_patterns_redraw_the_still_canvas() {
+    let (mut app, host, acts, drawn) = start(widget(Some(chart(0, 24_006.0))));
+    app.wait_for("label:Compare with").expect("the menu");
+    app.press("id:chart-compare").expect("the menu");
+    app.press("id:chart-compare-1").expect("another instrument");
+    let wanted = ChartInput::Compare { index: 1 };
+    let seen = acts_until(&mut app, &acts, |a| inputs(a, 0).contains(&wanted));
+    assert!(inputs(&seen, 0).contains(&wanted), "{seen:?}");
+
+    app.idle(Duration::from_millis(100)).expect("settle");
+    let still = app.screen().id("id:chart-still").expect("the still canvas");
+    drawn.lock().expect("drawn").clear();
+    let mut marked = chart(0, 24_006.0);
+    marked.zones = vec![Zone {
+        from: 0.5,
+        to: 3.0,
+        low: 24_000.0,
+        high: 24_004.0,
+        up: true,
+    }];
+    marked.patterns = vec![
+        PatternMark {
+            at: 1.0,
+            up: Some(true),
+            anchor: 23_996.0,
+        },
+        PatternMark {
+            at: 2.0,
+            up: None,
+            anchor: 24_012.0,
+        },
+    ];
+    show(&host, widget(Some(marked)));
+    app.idle(Duration::from_millis(200)).expect("settle");
+    assert!(drawn.lock().expect("drawn").contains(&still));
 }
 
 #[test]

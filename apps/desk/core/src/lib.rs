@@ -50,6 +50,7 @@ pub mod candles;
 pub mod chain_rows;
 pub mod chain_view;
 pub mod charges;
+pub mod chart_tools;
 pub mod chart_view;
 pub mod clock;
 pub mod close_position;
