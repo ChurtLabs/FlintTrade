@@ -41,7 +41,7 @@ const DAILY_PART: i64 = 365;
 
 /// What a contract is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Kind {
+pub(super) enum Kind {
     Future,
     Option { strike: Decimal, put: bool },
 }
@@ -62,8 +62,8 @@ impl Kind {
 /// What a future or option is on, as `NFO:NIFTY`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Underlying {
-    venue: &'static str,
-    symbol: String,
+    pub(super) venue: &'static str,
+    pub(super) symbol: String,
 }
 
 impl Underlying {
@@ -114,14 +114,14 @@ impl std::fmt::Display for Underlying {
 /// An expired contract, by what it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Contract {
-    on: Underlying,
-    expiry: Date,
-    kind: Kind,
+    pub(super) on: Underlying,
+    pub(super) expiry: Date,
+    pub(super) kind: Kind,
 }
 
 impl Contract {
     /// Reads the name [`ListedBook::lasting_name`] gives one.
-    fn read(text: &str) -> Option<Self> {
+    pub(super) fn read(text: &str) -> Option<Self> {
         let mut parts = text.split(':');
         let on = Underlying::read(parts.next()?, parts.next()?)?;
         let expiry = Date::parse(parts.next()?, &Iso8601::DATE).ok()?;
@@ -167,11 +167,11 @@ impl std::fmt::Display for Contract {
 
 /// One contract as Upstox lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Known {
-    kind: Kind,
+pub(super) struct Known {
+    pub(super) kind: Kind,
     /// Upstox's key, ready for a path.
     key: String,
-    lot_size: u32,
+    pub(super) lot_size: u32,
 }
 
 impl Known {
@@ -389,7 +389,7 @@ impl History {
     }
 
     /// Downloads what is missing of `days` of `contract`.
-    async fn fill_expired(
+    pub(super) async fn fill_expired(
         &self,
         contract: &Contract,
         length: Length,

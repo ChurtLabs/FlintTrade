@@ -6,6 +6,7 @@ use flinttrade_core::ist::IstDateTime;
 use serde::{Deserialize, Serialize};
 
 pub use crate::file::Side;
+use crate::file::{Expiry, Right};
 
 /// A finished candle.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +39,56 @@ pub struct Account {
     pub equity: Option<Decimal>,
     /// Units in one lot today; 1 for shares.
     pub lot_size: Decimal,
+    /// The options it holds, one for each entry that is open, when the
+    /// strategy chooses options. `position` then counts all of them together
+    /// as if bought.
+    pub legs: Vec<Leg>,
+}
+
+/// An option a strategy holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leg {
+    /// The name of the entry that opened it.
+    pub id: String,
+    /// Bought or sold.
+    pub side: Side,
+    /// Units held, above zero.
+    pub units: Decimal,
+    /// The average entry price.
+    pub average_price: Decimal,
+    /// Its last price.
+    pub price: Decimal,
+}
+
+/// The option an entry asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct OptionAsk {
+    /// A call or a put.
+    pub right: Right,
+    /// Strikes out of the money, below zero for in the money.
+    pub strikes: i32,
+    /// Which expiry.
+    pub expiry: Expiry,
+    /// The price its strikes are counted from.
+    pub price: Decimal,
+}
+
+impl OptionAsk {
+    /// The strike it means, out of all of one expiry in any order. Two as
+    /// near to the price as each other give the lower one.
+    #[must_use]
+    pub fn strike(&self, strikes: &[Decimal]) -> Option<Decimal> {
+        let mut strikes = strikes.to_vec();
+        strikes.sort_unstable();
+        strikes.dedup();
+        let nearest = (0..strikes.len()).min_by_key(|&at| (strikes[at] - self.price).abs())?;
+        let up = match self.right {
+            Right::Call => self.strikes,
+            Right::Put => self.strikes.checked_neg()?,
+        };
+        let at = nearest.checked_add_signed(isize::try_from(up).ok()?)?;
+        strikes.get(at).copied()
+    }
 }
 
 /// An open position.
@@ -74,6 +125,9 @@ pub struct OrderRequest {
     /// The instrument.
     #[serde(serialize_with = "instrument_code")]
     pub instrument: InstrumentId,
+    /// The option an entry is for; the instrument itself when `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub option: Option<OptionAsk>,
     /// The close time of the candle that asked.
     pub asked_at: IstDateTime,
     /// What it asks for.
@@ -327,6 +381,8 @@ pub enum FillReason {
     Close,
     /// An entry the other way closed it.
     Reverse,
+    /// The option expired.
+    Expired,
     /// Its stop.
     Stop,
     /// Its target.

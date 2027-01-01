@@ -11,7 +11,7 @@ use super::value::{
 };
 use super::{Block, Bound, Read, Reader, larger, names, words};
 
-const ANOTHER: &str = "it reads another instrument, which FlintTrade's strategies can't do yet";
+const ANOTHER: &str = "it reads another instrument's Heikin Ashi candles, which isn't read yet";
 
 /// How deeply functions may call each other.
 const MOST_CALLS: u32 = 20;
@@ -421,7 +421,7 @@ impl Reader<'_> {
         }
     }
 
-    /// Prices of the chart's own candles and larger ones can be read, never of
+    /// Prices of the chart's own candles and larger ones can be read, and of
     /// another instrument.
     fn security(&mut self, args: &[CallArg]) -> Read<Val> {
         let inputs = [
@@ -444,9 +444,12 @@ impl Reader<'_> {
         let own = |text: &str| Val::Expr(Expr::Text(text.to_owned()));
         let symbol = self.value(symbol)?;
         let on_heikin_ashi = symbol == Val::HeikinAshi;
-        if !on_heikin_ashi && symbol != Val::ChartInstrument && symbol != own("") {
-            return Err(ANOTHER.to_owned());
-        }
+        let of = match &symbol {
+            Val::HeikinAshi | Val::ChartInstrument => None,
+            _ if symbol == own("") => None,
+            Val::Expr(Expr::Text(name)) => Some(crate::symbols::named(name)?),
+            _ => return Err("which instrument it reads changes".to_owned()),
+        };
         let frame = self.value(frame)?;
         let code = match &frame {
             Val::ChartCandle => String::new(),
@@ -466,7 +469,8 @@ impl Reader<'_> {
             }
             _ => return Err("its candle size changes".to_owned()),
         };
-        if code.is_empty() || self.is_chart_candle(&code) {
+        let is_own = code.is_empty() || self.is_chart_candle(&code);
+        if is_own && of.is_none() {
             let value = self.value(expression)?;
             return if on_heikin_ashi {
                 self.on_heikin_ashi(value)
@@ -474,7 +478,11 @@ impl Reader<'_> {
                 Ok(value)
             };
         }
-        let candle = larger::candle(&code, self.options.candle)?;
+        let candle = if is_own {
+            self.options.candle
+        } else {
+            larger::candle(&code, self.options.candle)?
+        };
         let gaps = input("gaps").map(is_on);
         if gaps.unwrap_or(Some(false)) != Some(false) {
             return Err("it leaves gaps between larger candles (gaps)".to_owned());
@@ -484,11 +492,13 @@ impl Reader<'_> {
             Some(ahead) => is_on(ahead).ok_or("whether it looks ahead changes")?,
             None => self.version < 3,
         };
+        // A candle of the chart's own size ends with the chart's.
+        let ahead = ahead && !is_own;
         let mut value = self.value(expression)?;
         if on_heikin_ashi {
             value = self.on_heikin_ashi(value)?;
         }
-        self.on_larger(value, candle, ahead)
+        self.on_larger(value, candle, of.as_ref(), ahead)
     }
 
     fn math_call(&mut self, word: &str, function: &str, args: &[CallArg]) -> Read<Expr> {

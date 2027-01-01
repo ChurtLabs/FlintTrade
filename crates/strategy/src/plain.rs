@@ -274,6 +274,35 @@ impl<D: Desk> PlainFiller<D> {
         std::mem::take(&mut self.updates)
     }
 
+    /// The last price it was given.
+    pub const fn last_price(&self) -> Decimal {
+        self.close
+    }
+
+    /// Cancels everything that waits.
+    pub fn cancel_all(&mut self) -> Vec<OrderUpdate> {
+        self.cancel(None);
+        std::mem::take(&mut self.updates)
+    }
+
+    /// Whether nothing is open and nothing waits.
+    pub const fn is_idle(&self) -> bool {
+        self.open.is_empty() && self.waiting.is_empty() && self.closing.is_empty()
+    }
+
+    /// Ends everything at `price`, what the contract paid when it expired.
+    pub fn expire(&mut self, price: Decimal, time: IstDateTime) -> Vec<OrderUpdate> {
+        self.cancel(None);
+        self.closing.clear();
+        self.close = price;
+        while let Some(units) = self.open.first().map(|open| open.units) {
+            if !self.exit(0, units, None, price, time, FillReason::Expired) {
+                break;
+            }
+        }
+        std::mem::take(&mut self.updates)
+    }
+
     /// Cancels what waits and closes everything at market.
     pub fn close_all(&mut self, price: Decimal, time: IstDateTime) -> Vec<OrderUpdate> {
         self.cancel(None);
@@ -761,6 +790,7 @@ impl<D: Desk> Filler for PlainFiller<D> {
                 })
             }),
             lot_size: self.rules.lot_size,
+            legs: Vec::new(),
         }
     }
 

@@ -586,13 +586,20 @@ impl<'a> Reader<'a> {
     /// Names a value on larger candles, which always needs one.
     fn larger_helper(&mut self, larger: Larger, value: Expr) -> Expr {
         let mut known = self.file.calculations.iter();
-        if let Some(same) = known.find(|c| c.larger == Some(larger) && c.value == value) {
+        if let Some(same) = known.find(|c| c.larger.as_ref() == Some(&larger) && c.value == value) {
             return value::name(&same.name);
         }
         let wanted = match larger.candle {
             CandleSize::Day => "daily".to_owned(),
             CandleSize::Week => "weekly".to_owned(),
+            CandleSize::Months(1) => "monthly".to_owned(),
+            CandleSize::Months(months) => format!("on_{months}_months"),
             CandleSize::Minutes(minutes) => format!("on_{minutes}m"),
+        };
+        let wanted = match &larger.of {
+            None => wanted,
+            Some(of) if larger.candle == self.options.candle => crate::symbols::short(of),
+            Some(of) => format!("{}_{wanted}", crate::symbols::short(of)),
         };
         let name = self.calculation(&wanted, value, None);
         if let Some(made) = self.file.calculations.last_mut() {
@@ -617,9 +624,13 @@ impl<'a> Reader<'a> {
         if read {
             return None;
         }
-        let name = self.fresh(wanted);
+        let name = if names::plain(wanted) == from {
+            from.to_owned()
+        } else {
+            self.fresh(wanted)
+        };
         let at = self.file.calculations.iter().position(|c| c.name == from)?;
-        self.file.calculations[at].larger?;
+        self.file.calculations[at].larger.as_ref()?;
         self.file.calculations[at].name.clone_from(&name);
         self.file.calculations[at].comment = comment;
         self.helpers.remove(from);

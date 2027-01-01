@@ -15,7 +15,7 @@ use std::{
 use flinttrade_strategy::orders::Candle;
 use serde::{Deserialize, Serialize};
 
-use crate::{Python, Setup, Tested};
+use crate::{Other, Python, Setup, Tested};
 
 /// How long a test may take.
 #[derive(Debug, Clone, Copy)]
@@ -59,6 +59,7 @@ pub(crate) struct Job {
     pub(crate) minutes: u16,
     pub(crate) candles: Vec<Candle>,
     pub(crate) from: usize,
+    pub(crate) others: Vec<Other>,
     pub(crate) candle_ms: u64,
     pub(crate) whole_ms: u64,
 }
@@ -92,6 +93,7 @@ pub fn test_apart(
         minutes: setup.minutes,
         candles: setup.candles.to_vec(),
         from: setup.from,
+        others: setup.others.to_vec(),
         candle_ms: millis(times.candle),
         whole_ms: millis(times.whole),
     };

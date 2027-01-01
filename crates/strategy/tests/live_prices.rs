@@ -88,6 +88,7 @@ impl Rig {
         let request = OrderRequest {
             number: self.asked,
             instrument: InstrumentId::new(Exchange::Nse, "X").expect("id"),
+            option: None,
             asked_at: at(1),
             ask,
         };

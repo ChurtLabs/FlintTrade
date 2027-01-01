@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 pub use apart::{ApartError, Times, test_apart};
 pub use install::{Download, InstallError, Python};
-pub use market::{Market, Order, OrderKind, OrderStatus, Product, Setup};
+pub use market::{Market, Order, OrderKind, OrderStatus, Other, Setup};
 #[cfg(feature = "box")]
 pub use serve::serve;
 
@@ -34,6 +34,9 @@ use flinttrade_strategy::orders::OrderUpdate;
 /// What starts the script in the box and stands in for its platform.
 #[cfg(feature = "box")]
 const GUEST: &str = include_str!("../guest/start.py");
+/// Follows a script with threads or live prices.
+#[cfg(feature = "box")]
+const TASKS: &str = include_str!("../guest/tasks.py");
 
 /// How a test ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +62,9 @@ pub struct Tested {
     pub orders: Vec<Order>,
     /// What became of them, for `flinttrade_strategy::plain::trades`.
     pub updates: Vec<OrderUpdate>,
+    /// A symbol and its exchange that the script asked for and that the test
+    /// had no candles of, which ended it.
+    pub needed: Option<(String, String)>,
     /// What the result depends on.
     pub notes: Vec<String>,
     /// What the script printed.
@@ -79,7 +85,7 @@ pub fn test(
     told: &mut dyn FnMut(usize),
 ) -> Tested {
     let mut market = Market::new(script, setup);
-    let args = ["/usr/local/bin/python.wasm", "-I", "-c", GUEST];
+    let args = ["/usr/local/bin/python.wasm", "-I", "-c", GUEST, TASKS];
     let mut percent = 0;
     let outcome = python.converse(&args, b"", limits, |question| {
         let answer = market.answer(question);
@@ -97,12 +103,15 @@ pub fn test(
         (None, Ended::TooMuchOutput) => How::Stopped("it wrote too much".to_owned()),
         (None, Ended::Broke(why)) => How::Stopped(why),
     };
+    let needed = market.needed();
+    let needed = needed.map(|(symbol, exchange)| (symbol.to_owned(), exchange.to_owned()));
     let notes = market.notes();
     let (orders, updates) = market.finish();
     Tested {
         how,
         orders,
         updates,
+        needed,
         notes,
         said: String::from_utf8_lossy(&outcome.output).into_owned(),
         errors: String::from_utf8_lossy(&outcome.errors).into_owned(),

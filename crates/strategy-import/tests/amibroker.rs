@@ -434,7 +434,7 @@ fn a_loop_that_cannot_be_followed_is_refused() {
         ("x[i] = C[10];", "can't be told from the loop's own"),
         ("x[i] = C[BarCount - 1];", "have not come yet"),
         ("while (x[i] < 3) x[i] = x[i] + 1;", "while"),
-        ("x[i] = Foreign(\"A\", \"C\");", "another instrument"),
+        ("x[i] = Foreign(\"A\", \"C\");", "without [i]"),
     ] {
         let formula = format!(
             "x = 0; for (i = 1; i < BarCount; i++) {{ {body} }}\nBuy = x > 0; Sell = C < O;"
@@ -482,6 +482,52 @@ fn a_loop_that_cannot_be_followed_is_refused() {
             "{formula}: {reasons:#?}"
         );
     }
+}
+
+/// Another instrument's prices, one at a time or all of them for a while.
+#[test]
+fn another_instruments_prices_can_be_read() {
+    let import = amibroker::convert(
+        "nifty = Foreign(\"NIFTY\", \"C\");\n\
+         SetForeign(\"BANKNIFTY-NSE_INDEX\");\n\
+         up = C > MA(C, 20);\n\
+         TimeFrameSet(inMonthly);\n\
+         month = MA(C, 3);\n\
+         TimeFrameRestore();\n\
+         slow = TimeFrameExpand(month, inMonthly);\n\
+         RestorePriceArrays();\n\
+         Buy = up AND C > slow AND nifty > Ref(nifty, -1) AND C > MA(C, 5);\n\
+         Sell = C < MA(C, 5);",
+        &common::options(),
+    );
+    assert!(import.report.can_start(), "{:#?}", import.report);
+    let text = code::write(import.strategy.as_ref().unwrap());
+    for line in [
+        "nifty = other(\"NSE_INDEX:NIFTY\", \"15m\", close)\n",
+        "up = other(\"NSE_INDEX:BANKNIFTY\", \"15m\", close > sma(close, 20))\n",
+        "slow = other(\"NSE_INDEX:BANKNIFTY\", \"1mo\", sma(close, 3))\n",
+        "close > sma(close, 5)",
+    ] {
+        assert!(text.contains(line), "{line}{text}");
+    }
+    let refused = |formula: &str, why: &str| {
+        let report = amibroker::convert(formula, &common::options()).report;
+        let mut reasons = report.lines.iter().flat_map(|l| &l.reasons);
+        assert!(!report.can_start(), "{formula}");
+        assert!(reasons.any(|r| r.contains(why)), "{formula}: {report:#?}");
+    };
+    refused(
+        "Buy = C > Foreign(\"CL#F\", \"I\"); Sell = 0;",
+        "no open interest",
+    );
+    refused(
+        "x = Foreign(\"NASDAQ:AAPL\", \"C\"); Buy = C > x; Sell = 0;",
+        "no prices of NASDAQ",
+    );
+    refused(
+        "SetForeign(\"NASDAQ:AAPL\"); x = C; RestorePriceArrays(); Buy = C > x; Sell = 0;",
+        "no prices of NASDAQ",
+    );
 }
 
 /// Averages and extremes of what a loop makes, and the rules for the rest.

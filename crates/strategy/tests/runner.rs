@@ -512,6 +512,7 @@ fn a_fall_from_the_best_ends_a_strategy_for_good() {
         waiting: Vec::new(),
         equity: Some(dec(equity)),
         lot_size: dec("1"),
+        legs: Vec::new(),
     };
     runner.on_candle(&prices[0], &account("1000"), &[]).unwrap();
     let saved = serde_json::to_string(&runner.save()).unwrap();

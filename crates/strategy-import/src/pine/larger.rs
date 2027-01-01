@@ -1,6 +1,6 @@
 //! Values a script reads from larger candles than the chart's.
 
-use flinttrade_strategy::file::{CandleSize, Expr, Larger};
+use flinttrade_strategy::file::{CandleSize, Expr, Larger, SymbolRef};
 use flinttrade_strategy::words::{self, Takes};
 
 use super::value::{self, Val};
@@ -11,6 +11,15 @@ const MOST_PARTS: usize = 2000;
 
 const AHEAD: &str =
     "it reads larger candles before they finish, so its test knew prices no live strategy can";
+
+/// The months of a candle Pine calls `code`: `M`, `1M` or `3M`.
+pub fn months(code: &str) -> Option<u8> {
+    let count = match code.strip_suffix('M')? {
+        "" => 1,
+        count => count.parse().ok()?,
+    };
+    [1, 2, 3, 4, 6, 12].contains(&count).then_some(count)
+}
 
 /// The larger candle Pine calls `code`.
 pub fn candle(code: &str, own: CandleSize) -> Read<CandleSize> {
@@ -25,6 +34,7 @@ pub fn candle(code: &str, own: CandleSize) -> Read<CandleSize> {
     let size = match code {
         "D" | "1D" => CandleSize::Day,
         "W" | "1W" => CandleSize::Week,
+        _ if months(code).is_some() => CandleSize::Months(months(code).unwrap_or(1)),
         _ => match minutes(code) {
             Some(count) if count > 0 => CandleSize::Minutes(count),
             _ => return Err(format!("FlintTrade has no candle for {code:?}")),
@@ -33,8 +43,11 @@ pub fn candle(code: &str, own: CandleSize) -> Read<CandleSize> {
     let is_larger = match (own, size) {
         (CandleSize::Minutes(own), CandleSize::Minutes(size)) => own < size,
         (CandleSize::Minutes(_), _) => true,
-        (CandleSize::Day, size) => size == CandleSize::Week,
-        (CandleSize::Week, _) => false,
+        (CandleSize::Day, size) => matches!(size, CandleSize::Week | CandleSize::Months(_)),
+        (CandleSize::Months(own), CandleSize::Months(size)) => {
+            own < size && size.is_multiple_of(own)
+        }
+        (CandleSize::Week | CandleSize::Months(_), _) => false,
     };
     if is_larger {
         Ok(size)
@@ -53,17 +66,23 @@ fn says_its_prices(name: &str) -> bool {
 }
 
 impl Reader<'_> {
-    /// Reads a value on larger candles.
+    /// Reads a value on larger candles, or on those of another instrument.
     ///
     /// `ahead` is Pine's `lookahead_on`: every candle inside a larger one
     /// already sees its end. With every price taken from the larger candle
     /// before, that is no look ahead but yesterday's price all day long.
-    pub fn on_larger(&mut self, value: Val, candle: CandleSize, ahead: bool) -> Read<Val> {
+    pub fn on_larger(
+        &mut self,
+        value: Val,
+        candle: CandleSize,
+        of: Option<&SymbolRef>,
+        ahead: bool,
+    ) -> Read<Val> {
         if let Val::Tuple(values) = value {
             let values = values.into_iter();
             return Ok(Val::Tuple(
                 values
-                    .map(|value| self.on_larger(value, candle, ahead))
+                    .map(|value| self.on_larger(value, candle, of, ahead))
                     .collect::<Read<_>>()?,
             ));
         }
@@ -76,7 +95,7 @@ impl Reader<'_> {
             return Err("it reads on larger candles what the rules change".to_owned());
         }
         if ahead {
-            if value == value::name("open") && candle == CandleSize::Day {
+            if value == value::name("open") && candle == CandleSize::Day && of.is_none() {
                 // The day's first price is known from its first candle on.
                 let inputs = [value::name("new_day"), value];
                 return Ok(self
@@ -87,6 +106,7 @@ impl Reader<'_> {
         }
         let larger = Larger {
             candle,
+            of: of.cloned(),
             previous: ahead,
         };
         Ok(self.larger_helper(larger, value).into())

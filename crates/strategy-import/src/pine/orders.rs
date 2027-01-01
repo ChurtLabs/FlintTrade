@@ -633,6 +633,7 @@ impl Reader<'_> {
             };
             let enter = |size| {
                 let entry = Entry {
+                    option: None,
                     side,
                     size: Size::Units(size),
                     limit: None,
@@ -710,6 +711,7 @@ impl Reader<'_> {
         let waits = limit.is_some() || trigger.is_some();
         let enter = |side| {
             Action::Enter(Box::new(Entry {
+                option: None,
                 side,
                 size: size.clone(),
                 limit: limit.clone(),

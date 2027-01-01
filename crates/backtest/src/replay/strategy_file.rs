@@ -56,6 +56,16 @@ impl StrategyReplay {
                 "the product must be MIS for an intraday strategy and only for one",
             ));
         }
+        if !runner.others().is_empty() {
+            return Err(PlayError::Setting(
+                "the strategy reads another instrument, and this has only its own candles",
+            ));
+        }
+        if file.picks_options() {
+            return Err(PlayError::Setting(
+                "the strategy chooses options, and this has only its instrument's own candles",
+            ));
+        }
         check_size(file.prices.candle, candles)?;
         let mut desk = Orders {
             runner,
@@ -85,6 +95,7 @@ fn check_size(size: CandleSize, candles: &[Candle]) -> Result<(), PlayError> {
         CandleSize::Minutes(minutes) => Duration::minutes(i64::from(minutes)),
         CandleSize::Day => Duration::DAY,
         CandleSize::Week => Duration::WEEK,
+        CandleSize::Months(months) => Duration::days(31 * i64::from(months)),
     };
     let period = |candle: &Candle| {
         let date = candle.open_at.date();
@@ -94,6 +105,10 @@ fn check_size(size: CandleSize, candles: &[Candle]) -> Result<(), PlayError> {
             CandleSize::Week => {
                 let (year, week, _) = date.to_iso_week_date();
                 Some((year, u16::from(week)))
+            }
+            CandleSize::Months(months) => {
+                let month = u8::from(date.month()) - 1;
+                Some((date.year(), u16::from(month / months.max(1))))
             }
         }
     };
@@ -403,6 +418,7 @@ impl Orders {
             waiting,
             equity: Some(equity),
             lot_size: Decimal::from(lot(market, day)),
+            legs: Vec::new(),
         })
     }
 
@@ -858,7 +874,9 @@ impl Orders {
             FillReason::Stop => Cause::Stop,
             FillReason::Target => Cause::Target,
             FillReason::Trail => Cause::Trail,
-            FillReason::Entry | FillReason::Close | FillReason::Reverse => Cause::Order,
+            FillReason::Entry | FillReason::Close | FillReason::Reverse | FillReason::Expired => {
+                Cause::Order
+            }
         };
         let named = number.or_else(|| parts.first().map(|(entry, _)| *entry));
         let fill = Fill {

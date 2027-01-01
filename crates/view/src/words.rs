@@ -7229,6 +7229,9 @@ pub mod strategy_run {
     /// Under the box.
     pub const CONTRACT_DETAIL: &str = "For a future or an option, open it in a chart or the \
         order ticket first.";
+    /// Under the indices.
+    pub const INDEX_DETAIL: &str = "An index can't be bought or sold itself. Pick one for a \
+        strategy that picks its own options.";
     /// The money's box.
     pub const MONEY: &str = "Money it works with, in rupees";
     /// Under it.
@@ -7357,6 +7360,21 @@ pub mod strategy_run {
             TestSide::Sell => format!("{units} sold"),
         }
     }
+    /// So many options it picked.
+    #[must_use]
+    pub fn options(n: usize) -> String {
+        if n == 1 {
+            "1 option".to_owned()
+        } else {
+            format!("{n} options")
+        }
+    }
+    /// Over them.
+    pub const LEGS: &str = "Options it holds";
+    /// A column.
+    pub const COL_OPTION: &str = "Option";
+    /// A column.
+    pub const COL_ENTERED: &str = "Entered";
     /// At what price it was entered.
     #[must_use]
     pub fn at(price: &str) -> String {
@@ -7435,10 +7453,14 @@ pub mod strategy_run {
             "strategy_mistakes" => "The strategy has mistakes. Correct them in the editor first.",
             "contract_unknown" => "This can't be traded today.",
             "already_running" => "A strategy already trades this. Stop that one first.",
+            "no_options" => {
+                "No options are listed on this. Pick an index or a share that has them."
+            }
             "too_many_running" => "Ten strategies are running, which is the most. Stop one first.",
             "prices_unavailable" => {
                 "There are no live prices for this. Sign in to your broker first."
             }
+            "no_other_prices" => "There are no prices of another instrument the strategy reads.",
             "kill_switch_active" => "The kill switch is on. Turn it off first.",
             "run_not_found" => "It is no longer there. The engine was restarted.",
             _ => "It was not done.",
@@ -7488,6 +7510,7 @@ pub mod strategy_run {
             "no_size" | "part_lot" | "part_too_small" => "Its size came to less than one lot.",
             "too_large" => "Its size was too large.",
             "no_price" => "A price it needs was missing.",
+            "no_strike" | "no_such_option" => "No option like the one it wants is listed.",
             "no_equity" => "Its size needs the money it works with.",
             "too_many_open" | "too_many_entries" => "As many were open as the strategy allows.",
             "too_many_today" => "The day's entries or orders were used up.",
@@ -11296,6 +11319,7 @@ pub mod strategy_test {
             "history_unavailable" => "Upstox did not answer. Try again in a while.",
             "history_not_kept" => "The prices could not be saved. Is the disk full?",
             "no_history" => "There are no prices for those days.",
+            "no_other_prices" => "There are no prices of another instrument the strategy reads.",
             "strategy_not_found" => "The strategy is no longer there.",
             "strategy_mistakes" => "The strategy has mistakes. Correct them in the editor first.",
             "strategy_stopped" => "The strategy was stopped by one of its own rules.",
@@ -11304,6 +11328,14 @@ pub mod strategy_test {
             "bad_days" => "Those days can't be tested.",
             "bad_list" => "The list of trades could not be read.",
             "lot_size_needed" => "Only shares and indices can be tested here for now.",
+            "no_options" => {
+                "No options are listed on this. Pick an index or a share that has them."
+            }
+            "options_too_old" => "Upstox keeps past options for about six months.",
+            "history_plan_needed" => {
+                "Prices of expired options come only with Upstox's Plus plan. Your account there \
+                 does not have it."
+            }
             "python_not_installed" => "The download for scripts is not there yet.",
             "script_program_missing" => "This copy of FlintTrade can't test scripts.",
             _ => "Something went wrong in the test.",
@@ -11500,6 +11532,7 @@ pub mod strategy_test {
             "stop" => "Stop",
             "target" => "Target",
             "trail" => "Trailing stop",
+            "expired" => "The option expired",
             _ => "Strategy",
         }
     }
@@ -11763,7 +11796,13 @@ pub mod strategy_editor {
     /// Larger candles.
     pub const ON_CANDLE: &str = "On a larger candle";
     /// What to write there.
-    pub const ON_CANDLE_NOTE: &str = "Such as 60m or 1d. Empty for the strategy's own";
+    pub const ON_CANDLE_NOTE: &str = "Such as 60m, 1d or 1mo. Empty for the strategy's own";
+    /// Another instrument's prices.
+    pub const OF_OTHER: &str = "Of another instrument";
+    /// What to write there.
+    pub const OF_OTHER_NOTE: &str = "Such as NSE_INDEX:NIFTY. Empty for the strategy's own";
+    /// It is not an instrument.
+    pub const BAD_OTHER: &str = "Give an exchange and a name such as NSE:RELIANCE";
     /// What it starts as.
     pub const START: &str = "Starts as";
     /// How much.
@@ -11786,6 +11825,46 @@ pub mod strategy_editor {
     pub const LIMIT: &str = "Limit price";
     /// The price that sets it off.
     pub const TRIGGER: &str = "Trigger price";
+    /// Which option an entry trades.
+    pub const OPTION: &str = "Option";
+    /// Under it.
+    pub const OPTION_NOTE: &str = "In a strategy, every entry picks an option or none does";
+    /// It trades what the strategy is on.
+    pub const NO_OPTION: &str = "None";
+    /// A call.
+    pub const CALL: &str = "Call";
+    /// A put.
+    pub const PUT: &str = "Put";
+    /// How far its strike is from the price.
+    pub const STRIKES: &str = "Strikes away";
+    /// Under it.
+    pub const STRIKES_NOTE: &str = "0 is at the price, 2 is two out of the money, -2 two in";
+    /// When it expires.
+    pub const EXPIRY: &str = "Expires";
+    /// The nearest expiry.
+    pub const THIS_WEEK: &str = "This week";
+    /// The one after.
+    pub const NEXT_WEEK: &str = "Next week";
+    /// The nearest monthly one.
+    pub const THIS_MONTH: &str = "This month";
+    /// The monthly one after.
+    pub const NEXT_MONTH: &str = "Next month";
+    /// The option an entry picks: `call 2 strikes out, this week`.
+    #[must_use]
+    pub fn option(is_call: bool, strikes: &str, expiry: &str) -> String {
+        let right = if is_call { "call" } else { "put" };
+        let (within, count) = strikes
+            .strip_prefix('-')
+            .map_or((false, strikes), |count| (true, count));
+        let strike = match (count, within) {
+            ("0", _) => "at the price".to_owned(),
+            ("1", false) => "1 strike out".to_owned(),
+            ("1", true) => "1 strike in".to_owned(),
+            (count, false) => format!("{count} strikes out"),
+            (count, true) => format!("{count} strikes in"),
+        };
+        format!("{right} {strike}, {expiry}")
+    }
     /// Both may be empty.
     pub const LIMIT_NOTE: &str = "Empty for a market order";
     /// Empty is nothing.
@@ -12007,7 +12086,7 @@ pub mod strategy_editor {
     /// It is not a time.
     pub const BAD_TIME: &str = "Give a time such as 15:15";
     /// It is not a candle.
-    pub const BAD_CANDLE: &str = "Give a candle such as 5m, 1d or 1w";
+    pub const BAD_CANDLE: &str = "Give a candle such as 5m, 1d, 1w or 1mo";
     /// It can't be empty.
     pub const EMPTY: &str = "This can't be empty";
     /// The code has a mistake, so the blocks wait.
