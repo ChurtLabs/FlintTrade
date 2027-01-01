@@ -13,7 +13,7 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::options::OptionKind;
 use flinttrade_core::options::black76::Black76;
 use flinttrade_core::options::rate::RiskFreeRate;
-use flinttrade_core::orders::brokerage::{Liquidity, delta_fee};
+use flinttrade_core::orders::delta::{DeltaOrder, delta_cost};
 use flinttrade_core::practice::crypto::rupees;
 use flinttrade_core::practice::crypto_options::{CoinOption, OptionName};
 use rust_decimal::prelude::ToPrimitive;
@@ -106,6 +106,9 @@ pub struct Plan {
     pub ends_at: Option<Decimal>,
     /// The exchange's fee to open it, GST included.
     pub fee: Decimal,
+    /// The option's own price, in dollars, at which closing it gives back
+    /// both fees while the coin stays where it is; `None` when none does.
+    pub even_closed: Option<Decimal>,
 }
 
 impl OptionTable {
@@ -248,7 +251,13 @@ impl OptionRow {
         let each = rupees(price, self.coins)?;
         let blocked = of.margin(side, each, leverage)?;
         let premium = each.checked_mul(count)?;
-        let coins = of.coins_worth()?.checked_mul(count)?;
+        let cost = delta_cost(&DeltaOrder {
+            side,
+            contracts: contracts.into(),
+            price: each,
+            coins_worth: Some(of.coins_worth()?),
+        })
+        .ok()?;
         let ends = match side {
             Side::Buy => None,
             Side::Sell => Some(self.dollars(of.liquidated_at(each, blocked)?)?),
@@ -262,7 +271,8 @@ impl OptionRow {
                 self.strike - price
             },
             ends_at: ends,
-            fee: delta_fee(Some(premium), Liquidity::Taker, coins).ok()?,
+            fee: cost.total,
+            even_closed: cost.break_even.and_then(|price| self.dollars(price)),
         })
     }
 }
@@ -355,6 +365,9 @@ mod tests {
         assert_eq!((buy.premium, buy.blocks), (d("4590"), d("4590")));
         assert_eq!((buy.even, buy.ends_at), (d("95400"), None));
         assert_eq!(buy.fee, d("27.08"));
+        // ₹2.71 a contract each way, $31.86 a coin.
+        let closed = buy.even_closed.expect("price");
+        assert!((closed - d("5463.72")).abs() < d("0.02"), "{closed}");
         let sell = row.plan(Side::Sell, 10, 10, d("5400"), d("90000"));
         let sell = sell.expect("plan");
         assert_eq!((sell.premium, sell.blocks), (d("4590"), d("7650")));

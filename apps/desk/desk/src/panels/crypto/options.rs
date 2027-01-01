@@ -637,7 +637,10 @@ fn order(
 }
 
 /// The lines both sides end with.
-fn ending(plan: &Plan) -> [Line; 2] {
+fn ending(plan: &Plan) -> [Line; 3] {
+    let closed = plan
+        .even_closed
+        .map_or_else(|| w::NOT_GIVEN.to_owned(), dollars);
     [
         line(
             o::EVEN,
@@ -645,6 +648,11 @@ fn ending(plan: &Plan) -> [Line; 2] {
             Some(o::EVEN_DETAIL.to_owned()),
         ),
         line(o::FEE, sized(plan.fee), Some(w::FEES_DETAIL.to_owned())),
+        line(
+            o::EVEN_CLOSED,
+            closed,
+            Some(o::EVEN_CLOSED_DETAIL.to_owned()),
+        ),
     ]
 }
 

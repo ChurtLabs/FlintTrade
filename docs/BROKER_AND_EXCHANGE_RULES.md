@@ -167,7 +167,11 @@ before it is sent. It asks no broker and holds no order back:
 - `POST /v1/charges/estimate` takes an `account` (`practice` or
   `upstox:main`) and up to 50 `legs`. Practice takes no brokerage, as its fills
   do not. What is not known is named in `left_out`, and the total of several
-  orders is empty when one of them can't be estimated.
+  orders is empty when one of them can't be estimated. An order on `CRYPTO`
+  takes Delta Exchange's fee and the GST on it, in Practice and at a Delta
+  account alike, as an order that fills at once; its price is in rupees a
+  contract, and an option also needs `coins_worth`, what the coins in one
+  contract are worth in rupees.
 - `GET /v1/charges/account/upstox:main` gives the brokerage in use for each kind
   of trade: the broker's published one or the user's own.
 - `POST /v1/charges/rate` sets the user's own, and `POST /v1/charges/rate/back`

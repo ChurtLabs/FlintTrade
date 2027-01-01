@@ -10,6 +10,7 @@ use flinttrade_core::Decimal;
 use flinttrade_core::codes::Side;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::brokerage::{Liquidity, delta_fee};
+use flinttrade_core::orders::delta::{DeltaOrder, delta_cost};
 use flinttrade_core::orders::tick::{TickRounding, round_to_tick};
 use flinttrade_core::practice::crypto::{
     Perpetual, RUPEES_PER_DOLLAR, liquidation_price, rupees, unit_margin,
@@ -83,6 +84,11 @@ pub struct Plan {
     pub ends_short: Option<Decimal>,
     /// The exchange's fees to open and to close, GST included.
     pub fees: Decimal,
+    /// The price from which it makes money when bought, both fees paid, in
+    /// dollars.
+    pub even_long: Option<Decimal>,
+    /// The same when sold.
+    pub even_short: Option<Decimal>,
     /// What it pays at one funding time when bought, below zero when it is
     /// paid; sold is the other way round.
     pub funding: Option<Decimal>,
@@ -163,12 +169,23 @@ impl Contract {
         let funding = self
             .funding_pct
             .and_then(|rate| worth.checked_mul(rate)?.checked_div(Decimal::ONE_HUNDRED));
+        let even = |side| {
+            let order = DeltaOrder {
+                side,
+                contracts: contracts.into(),
+                price: each,
+                coins_worth: None,
+            };
+            a_coin(delta_cost(&order).ok()?.break_even?, self.coins)
+        };
         Some(Plan {
             worth,
             margin: blocked.checked_mul(count)?,
             ends_long: self.ends_at(Side::Buy, each, blocked),
             ends_short: self.ends_at(Side::Sell, each, blocked),
             fees: fee + fee,
+            even_long: even(Side::Buy),
+            even_short: even(Side::Sell),
             funding,
         })
     }
@@ -298,6 +315,12 @@ mod tests {
         assert_eq!(plan.ends_short, Some(d("109500")));
         // 0.05% each way, and GST of 18% on it.
         assert_eq!(plan.fees, d("200.6"));
+        // 0.118% either way, a little more on the dearer closing order.
+        let mark = bitcoin().mark;
+        let part = |price: Option<Decimal>| (price.expect("even") - mark) / mark;
+        let (long, short) = (part(plan.even_long), part(plan.even_short));
+        assert!(long > d("0.00118") && long < d("0.0012"), "{long}");
+        assert!(short < d("-0.00117") && short > d("-0.0012"), "{short}");
         assert_eq!(plan.funding, Some(d("17")));
         assert_eq!(bitcoin().fundings_a_day(), d("3"));
         assert_eq!(bitcoin().away(d("90500")), Some(d("9.5")));
