@@ -22,7 +22,7 @@ use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::options::{self, Chart, Choices, Figure, Key, Stepper};
-use super::{Action, Tone, ink, numbers, post};
+use super::{Action, Tone, explained, ink, numbers, post};
 use crate::chrome::token;
 use crate::look::LOOK_TOKENS;
 
@@ -749,9 +749,21 @@ fn table(key: String, t: Memo<ChainTable>) -> AnyElement {
                                     .py_1()
                                     .border_b_1()
                                     .border_color(move || theme().border)
-                                    .children(columns.iter().rev().map(|c| head(c.clone(), COL_W)))
-                                    .child(head(strike, STRIKE_W).text_center())
-                                    .children(columns.iter().map(|c| head(c.clone(), COL_W))),
+                                    .children(
+                                        columns
+                                            .iter()
+                                            .rev()
+                                            .map(|c| explained(c, head(c.clone(), COL_W))),
+                                    )
+                                    .child(explained(
+                                        &strike.clone(),
+                                        head(strike, STRIKE_W).text_center(),
+                                    ))
+                                    .children(
+                                        columns
+                                            .iter()
+                                            .map(|c| explained(c, head(c.clone(), COL_W))),
+                                    ),
                             )
                             .into_element()
                     }))
@@ -951,7 +963,11 @@ fn heatmap(h: Memo<HeatGrid>) -> AnyElement {
                                     .text_xs()
                                     .text_color(move || theme().muted_foreground),
                             )
-                            .children(columns.into_iter().map(|c| head(c, COL_W)))
+                            .children(
+                                columns
+                                    .into_iter()
+                                    .map(|c| explained(&c.clone(), head(c, COL_W))),
+                            )
                             .into_element()
                     }))
                     .child(each(

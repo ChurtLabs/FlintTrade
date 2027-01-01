@@ -58,6 +58,10 @@ pub mod press {
     pub const AFTER: &str = "after";
     /// Back to every sector.
     pub const SECTORS: &str = "sectors";
+    /// One pair, rather than a list.
+    pub const TWO: &str = "two";
+    /// A watchlist beside itself, by its id.
+    pub const LIST: &str = "list-";
     /// A sector, by its code.
     pub const SECTOR: &str = "sector-";
 }
@@ -399,7 +403,7 @@ pub fn surface(b: &mut Builder, of: Option<&Surface>) {
     let axis = |v: f64| en_in::percent(decimal(v), 0);
     #[expect(clippy::cast_precision_loss, reason = "at most thirteen")]
     let place = |i: usize| i as f64;
-    if let Some(far) = far {
+    if far.is_some() {
         b.heading("term-heading", w::SURFACE_TERM, None);
         let last = of.slices.len() - 1;
         let plot = PlotSpec::lines(
@@ -423,6 +427,8 @@ pub fn surface(b: &mut Builder, of: Option<&Surface>) {
         )
         .finish();
         b.add("term", plot_part(plot));
+    }
+    if of.strikes.len() > 1 {
         b.heading("strikes-heading", w::SURFACE_STRIKES, None);
         let line = |slice: &Slice, ink| Series {
             values: of.strikes.iter().map(|strike| slice.at(*strike)).collect(),
@@ -431,7 +437,10 @@ pub fn surface(b: &mut Builder, of: Option<&Surface>) {
         };
         let plot = PlotSpec::lines(
             of.strikes.len(),
-            vec![line(far, Ink::Dim), line(near, Ink::Accent)],
+            far.map(|far| line(far, Ink::Dim))
+                .into_iter()
+                .chain([line(near, Ink::Accent)])
+                .collect(),
             &axis,
         )
         .min_span(WIDE * 2.0)
@@ -445,7 +454,9 @@ pub fn surface(b: &mut Builder, of: Option<&Surface>) {
         )
         .finish();
         b.add("strikes", plot_part(plot));
-        b.quiet("strikes-read", w::two_lines(&day(near), &day(far)));
+        if let Some(far) = far {
+            b.quiet("strikes-read", w::two_lines(&day(near), &day(far)));
+        }
     }
 }
 
@@ -586,6 +597,92 @@ pub fn pair(b: &mut Builder, one: &str, other: &str, of: &Pair) {
     }
     b.quiet("days", w::both_traded(&counted(of.gaps.len())));
     b.quiet("widen", w::CAN_WIDEN);
+}
+
+/// The shares of a list beside each other.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Together {
+    /// Their codes.
+    pub codes: Vec<String>,
+    /// How closely each agrees with each, in the order of the codes; `None`
+    /// on the diagonal and where too few days say.
+    pub agree: Vec<Vec<Option<f64>>>,
+    /// The codes with no figure at all.
+    pub without: Vec<String>,
+}
+
+/// One pair, or one of the `lists`, `chosen` being a list's id.
+pub fn pair_tabs(b: &mut Builder, lists: &[(u32, String)], chosen: Option<u32>) {
+    let mut tabs = vec![tab(press::TWO, w::TWO, chosen.is_none())];
+    tabs.extend(
+        lists
+            .iter()
+            .map(|(id, name)| tab(&format!("{}{id}", press::LIST), name, chosen == Some(*id))),
+    );
+    b.controls("ways", tabs);
+}
+
+/// How closely the shares of a list move together, `of` being how many the
+/// whole list has.
+pub fn together(b: &mut Builder, all: &Together, of: usize) {
+    let codes = &all.codes;
+    let most = (0..codes.len())
+        .flat_map(|i| (i + 1..codes.len()).map(move |j| (i, j)))
+        .filter_map(|(i, j)| Some((all.agree[i][j]?, i, j)))
+        .max_by(|a, b| a.0.total_cmp(&b.0));
+    if let Some((_, i, j)) = most.filter(|(agree, ..)| *agree >= LOOSE) {
+        b.text("read", w::most_alike(&codes[i], &codes[j]), Tone::Plain);
+    }
+    b.heading("together-heading", w::TOGETHER, None);
+    b.add(
+        "together",
+        Part::Shades {
+            // Numbers, as codes cut short would look alike.
+            heads: (1..=codes.len())
+                .map(|number| ShadeHead {
+                    text: counted(number),
+                    over: 1,
+                })
+                .collect(),
+            rows: codes
+                .iter()
+                .zip(&all.agree)
+                .zip(1_usize..)
+                .map(|((code, agree), number)| ShadeRow {
+                    label: format!("{number} {code}"),
+                    cells: agree.iter().map(|agree| agreeing(*agree)).collect(),
+                    ..ShadeRow::default()
+                })
+                .collect(),
+        },
+    );
+    b.quiet("together-read", w::TOGETHER_READ);
+    let shown = codes.len() + all.without.len();
+    if of > shown {
+        b.quiet("first", w::first_of(&counted(shown), &counted(of)));
+    }
+    if !all.without.is_empty() {
+        b.quiet("without", w::without_prices(&all.without.join(", ")));
+    }
+    b.quiet("past", w::PAST_ONLY);
+}
+
+/// A figure from -1 to 1, the further from nothing the stronger.
+fn agreeing(agree: Option<f64>) -> ShadeCell {
+    let strength = match agree.map_or(0.0, f64::abs) {
+        far if far >= 0.75 => 3,
+        far if far >= 0.5 => 2,
+        far if far >= 0.25 => 1,
+        _ => 0,
+    };
+    ShadeCell {
+        parts: vec![Shade {
+            text: agree.map(|agree| number(agree, 2)).unwrap_or_default(),
+            tone: agree.map_or(Tone::Plain, way),
+            strength,
+        }],
+        ringed: false,
+    }
 }
 
 /// One sector's weeks, oldest first.
@@ -839,6 +936,7 @@ mod tests {
         let one = made(|b| surface(b, Some(&of(&[&near]))));
         assert!(part(&one, "read").is_none() && part(&one, "term").is_none());
         assert!(part(&one, "grid").is_some());
+        assert!(matches!(part(&one, "strikes"), Some(Part::Plot { .. })));
         assert!(matches!(
             part(&made(|b| surface(b, None)), "why"),
             Some(Part::Empty { .. })
@@ -928,5 +1026,42 @@ mod tests {
         assert!(part(&it, "weeks").is_some() && part(&it, "back").is_some());
         // One that could not be read shows them all.
         assert!(part(&made(|b| rotation(b, &all, Some("NIFTYAUTO"))), "means").is_some());
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_list_names_the_two_most_alike_and_shades_both_ways() {
+        let all = Together {
+            codes: ["TCS", "INFY", "GOLDBEES"].map(str::to_owned).to_vec(),
+            agree: vec![
+                vec![None, Some(0.81), Some(-0.3)],
+                vec![Some(0.81), None, Some(0.1)],
+                vec![Some(-0.3), Some(0.1), None],
+            ],
+            without: vec!["NEWCO".to_owned()],
+        };
+        let page = made(|b| together(b, &all, 12));
+        assert_eq!(text(&page, "read"), w::most_alike("TCS", "INFY"));
+        let Some(Part::Shades { heads, rows }) = part(&page, "together") else {
+            panic!("no table");
+        };
+        assert_eq!((heads.len(), rows.len()), (3, 3));
+        assert_eq!(
+            (heads[2].text.as_str(), rows[2].label.as_str()),
+            ("3", "3 GOLDBEES")
+        );
+        let cell = |row: usize, at: usize| rows[row].cells[at].parts[0].clone();
+        assert_eq!((cell(0, 1).tone, cell(0, 1).strength), (Tone::Up, 3));
+        assert_eq!((cell(0, 2).tone, cell(0, 2).strength), (Tone::Down, 1));
+        assert_eq!((cell(0, 0).text.as_str(), cell(0, 0).strength), ("", 0));
+        assert_eq!(cell(1, 2).strength, 0);
+        assert!(part(&page, "first").is_some() && part(&page, "without").is_some());
+        // All of a short list is shown, and loose ones are not called alike.
+        let loose = Together {
+            agree: vec![vec![None, Some(0.2)], vec![Some(0.2), None]],
+            codes: ["TCS", "ITC"].map(str::to_owned).to_vec(),
+            without: Vec::new(),
+        };
+        let page = made(|b| together(b, &loose, 2));
+        assert!(part(&page, "read").is_none() && part(&page, "first").is_none());
     }
 }

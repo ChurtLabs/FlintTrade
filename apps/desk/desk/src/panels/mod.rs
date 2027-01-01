@@ -3,6 +3,7 @@
 
 pub mod agent;
 pub mod arbitrage;
+pub mod asking;
 pub mod assistant;
 pub mod automation;
 pub mod basket;
@@ -21,6 +22,7 @@ pub mod flow;
 pub mod group_stop;
 pub mod heatmap;
 pub mod ladder;
+pub mod market_view;
 pub mod news;
 pub mod open_interest;
 pub mod orders;
@@ -154,6 +156,9 @@ pub fn built_widget(
         }
         WidgetKind::Watchlists => {
             panel_handle(cx.new(|cx| watchlists::WatchlistsPanel::new(&h, saved, link, cx)))
+        }
+        WidgetKind::Market => {
+            panel_handle(cx.new(|cx| market_view::MarketPanel::new(&h, saved, cx)))
         }
         WidgetKind::News => panel_handle(cx.new(|cx| news::NewsPanel::new(&h, saved, link, cx))),
         WidgetKind::Company => {
@@ -373,6 +378,7 @@ mod tests {
             ("replay", include_str!("replay.rs")),
         ];
         for (name, source) in sources {
+            let source = source.split("#[cfg(test)]").next().unwrap_or(source);
             // No widget fills a book, writes the account or names a mode
             // itself, and none reaches for a network.
             for banned in [

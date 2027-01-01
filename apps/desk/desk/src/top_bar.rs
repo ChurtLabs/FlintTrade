@@ -47,6 +47,7 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 
 use crate::{
     app::Desk,
+    hidden_amounts,
     live::prices::LivePrices,
     live_sheet,
     look::Appearance,
@@ -59,7 +60,7 @@ use crate::{
     settings_window::avatar,
     shortcuts::{
         LockDesk, OpenAutomation, OpenEvaluation, OpenJournal, OpenLearn, OpenSettings,
-        OpenStrategies, OpenStudio, QuitDesk, StopNewOrders, ToggleNotices,
+        OpenStrategies, OpenStudio, QuitDesk, StopNewOrders, ToggleAmounts, ToggleNotices,
     },
     sign_in_window::can_sign_in,
     widgets::WidgetKind,
@@ -664,6 +665,11 @@ impl TopBarView {
             Some(day) => (format!("+{}", en_in::rupees(day, 2)), palette.up),
             None => (desk::NO_VALUE.to_owned(), palette.ink_2),
         };
+        let words = if look.look.hide_amounts && day.is_some() {
+            hidden_amounts::DOTS.to_owned()
+        } else {
+            words
+        };
         bar_pill("day-pnl", look, cx)
             .accessibility_label(format!("{} {words}", desk::TOTAL_PNL))
             .tooltip(WidgetKind::Positions.name())
@@ -712,6 +718,13 @@ impl TopBarView {
                             });
                         })
                 };
+                let amounts = {
+                    let app = app.clone();
+                    PopupMenuItem::new(desk::HIDE_AMOUNTS)
+                        .action(Box::new(ToggleAmounts))
+                        .checked(app.read(cx).appearance.read(cx).look.hide_amounts)
+                        .on_click(move |_, _, cx| app.update(cx, Desk::toggle_amounts))
+                };
                 let missing = app.read(cx).engine.read(cx).missing();
                 menu.item(row(
                     journal::TITLE,
@@ -749,6 +762,7 @@ impl TopBarView {
                 )
                 .separator()
                 .item(ticker)
+                .item(amounts)
                 .item(row(
                     desk::SETTINGS,
                     Box::new(OpenSettings),

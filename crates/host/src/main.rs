@@ -46,8 +46,10 @@ use flinttrade_host::flow::FlowRoutes;
 use flinttrade_host::history::{History, HistoryRoutes, UPSTOX_API};
 use flinttrade_host::holidays::Holidays;
 use flinttrade_host::journal::JournalRoutes;
+use flinttrade_host::keychain::SystemKeychain;
 use flinttrade_host::link::{EngineLink, FlaskLink, LinkSecret, NoFlask};
 use flinttrade_host::listed::{ListedBook, ListedRoutes};
+use flinttrade_host::market::MarketRoutes;
 use flinttrade_host::nse_days::{BSE_FILES, DailyRoutes};
 use flinttrade_host::nse_lists::{NSE_ARCHIVES, NseLists};
 use flinttrade_host::overnight::Overnight;
@@ -100,6 +102,17 @@ struct Args {
     /// Off by default. Both sides share the account's files.
     #[arg(long, env = "FLINTTRADE_RUST_SIGN_IN", default_value_t = false)]
     rust_sign_in: bool,
+    /// Keep the broker vault's password in the system keychain, where there is
+    /// one, when Setup makes a new vault. Used only with no Python backend,
+    /// which cannot read it there. A password already in the workspace stays.
+    #[arg(
+        long,
+        env = "FLINTTRADE_SYSTEM_KEYCHAIN",
+        action = clap::ArgAction::Set,
+        value_parser = clap::builder::BoolishValueParser::new(),
+        default_value_t = true,
+    )]
+    system_keychain: bool,
     /// Seconds the backend gets to stop before it is ended.
     #[arg(long, default_value_t = 30)]
     stop_grace: u64,
@@ -200,6 +213,9 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     let daily_backup = DailyBackup::of(&workspace);
     daily_backup.before_start().await;
     let alone = args.command.is_empty();
+    if alone && args.system_keychain {
+        flinttrade_store::account::use_keychain(Box::new(SystemKeychain::default()));
+    }
     let rust_order_routes = args.rust_order_routes();
     let rust_sign_in = args.rust_sign_in || alone;
     if rust_sign_in {
@@ -339,12 +355,20 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     host = host.with_overnight(overnight.clone());
     tokio::spawn(overnight.keep());
     host = host.with_history(HistoryRoutes::new(Arc::clone(&history), workspace.root()));
-    host = host.with_scan(ScanRoutes::new(
+    let scan = ScanRoutes::new(
         (UPSTOX_API, NSE_ARCHIVES),
         (Arc::clone(&listed), Arc::clone(&prices), daily.clone()),
         Arc::new(SystemClock),
         workspace.root(),
+    )?;
+    host = host.with_market(MarketRoutes::new(
+        UPSTOX_API,
+        (scan.clone(), daily.clone()),
+        (Arc::clone(&listed), Arc::clone(&prices)),
+        Arc::new(SystemClock),
+        workspace.root(),
     )?);
+    host = host.with_scan(scan);
     host = host.with_arbitrage(ArbitrageRoutes::new(
         UPSTOX_API,
         (Arc::clone(&listed), Arc::clone(&prices)),

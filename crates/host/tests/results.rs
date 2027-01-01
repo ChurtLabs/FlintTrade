@@ -63,8 +63,12 @@ struct Running {
 
 impl Running {
     async fn get(&self, query: &str) -> (u16, Value) {
+        self.at("results", query).await
+    }
+
+    async fn at(&self, what: &str, query: &str) -> (u16, Value) {
         let bearer = format!("Bearer {}", session("practice", false, "desk"));
-        let path = format!("/api/v1/prices/results?{query}");
+        let path = format!("/api/v1/prices/{what}?{query}");
         send(
             self.addr,
             "GET",
@@ -231,4 +235,33 @@ async fn says_why_there_are_no_figures() {
     }
     let path = format!("/api/v1/prices/results?{itc}");
     assert_eq!(send(host.addr, "GET", &path, &[], &json!({})).await.0, 401);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn gives_who_owns_a_company_by_quarter() {
+    let host = host().await;
+    assert_eq!(host.at("holders", "share=NSE:ITC").await.0, 409);
+    host.sign_in().await;
+    let of = |category: &str, values: [f64; 2]| {
+        json!({"category": category, "history": [
+            {"period": "Sep 2026", "value": values[0]}, {"period": "Jun 2026", "value": values[1]}]})
+    };
+    host.set(
+        200,
+        &json!({"status": "success", "data": [
+            of("promoters", [50.0, 50.01]), of("fii", [18.67, 19.09]), of("something_new", [1.0, 1.0]),
+        ]}),
+    );
+    let (status, answer) = host.at("holders", "share=NSE:ITC").await;
+    assert_eq!(status, 200, "{answer}");
+    let quarters = &answer["data"]["quarters"];
+    assert_eq!(quarters[1]["ended"], "2026-09");
+    assert_eq!(quarters[1]["promoters"], "50");
+    assert_eq!(quarters[0]["foreign_funds"], "19.09");
+    assert_eq!(quarters[0]["public"], Value::Null);
+    let asked = host.upstox.asked.lock().expect("asked").join("");
+    assert!(asked.contains("GET /v2/fundamentals/INE154A01025/share-holdings "));
+    host.set(200, &json!({"status": "success", "data": []}));
+    assert_eq!(host.at("holders", "share=NSE:ITC").await.0, 404);
+    assert_eq!(host.at("holders", "share=ITC").await.0, 400);
 }

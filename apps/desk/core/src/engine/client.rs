@@ -19,7 +19,9 @@ use flinttrade_view::broker_charges::BrokerCharges;
 use flinttrade_view::broker_held::{AccountChanges, ApprovalPage};
 use flinttrade_view::broker_sign_in::Problem;
 use flinttrade_view::brokers::masked_id;
-use flinttrade_view::company::{Companies, CompanyEvents, CompanyResults, DeliveryDays, Every};
+use flinttrade_view::company::{
+    Companies, CompanyEvents, CompanyResults, DeliveryDays, Every, Owners,
+};
 use flinttrade_view::crypto::CryptoTable;
 use flinttrade_view::crypto_options::OptionTable;
 use flinttrade_view::dates::{Calendar, Ipo, IpoList, Stage};
@@ -41,6 +43,7 @@ use flinttrade_view::evaluation;
 use flinttrade_view::flow::{self, FlowRead};
 use flinttrade_view::group_stops::GroupStops;
 use flinttrade_view::live_orders::{Brackets, KeptExits, UnclearOrders};
+use flinttrade_view::market::{Funds, MarketNow, News};
 use flinttrade_view::option_test::OptionResult;
 use flinttrade_view::past::{ExpiredContracts, ExpiredDays};
 use flinttrade_view::position_exits::PositionExits;
@@ -2634,6 +2637,39 @@ impl Client {
     ) -> Result<CompanyRead<CompanyResults>, LinkError> {
         let answer = self.broker_get(&route::price_results(share, every), session)?;
         company_read_of(&answer, "price results")
+    }
+
+    /// Who owns the company of `share` (`NSE:RELIANCE`), by quarter.
+    pub fn price_holders(
+        &self,
+        session: &Session,
+        share: &str,
+    ) -> Result<CompanyRead<Owners>, LinkError> {
+        let answer = self.broker_get(&route::price_holders(share), session)?;
+        company_read_of(&answer, "owners")
+    }
+
+    /// How the whole market stands. The first ask of a day can take some
+    /// seconds.
+    pub fn price_market(&self, session: &Session) -> Result<CompanyRead<MarketNow>, LinkError> {
+        let answer = self.files_get(route::PRICE_MARKET, session)?;
+        company_read_of(&answer, "market")
+    }
+
+    /// What the funds did, and who holds the open futures and options.
+    pub fn price_funds(&self, session: &Session) -> Result<CompanyRead<Funds>, LinkError> {
+        let answer = self.files_get(route::PRICE_FUNDS, session)?;
+        company_read_of(&answer, "funds")
+    }
+
+    /// News of NSE's `symbols`, at most [`route::NEWS_SHARES`].
+    pub fn price_news(
+        &self,
+        session: &Session,
+        symbols: &[String],
+    ) -> Result<CompanyRead<News>, LinkError> {
+        let answer = self.broker_get(&route::price_news(symbols), session)?;
+        company_read_of(&answer, "news")
     }
 
     /// What NSE told of the company of its `symbol`, both days included. A

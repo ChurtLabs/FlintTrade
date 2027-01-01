@@ -766,6 +766,10 @@ fn cells(row: &Row, plan: &Plan) -> Vec<Cell> {
 }
 
 impl ScreenPanel for RebalancePanel {
+    fn shows_amounts(&self) -> bool {
+        true
+    }
+
     fn on_show(&mut self) -> Option<&mut OnShow> {
         Some(&mut self.on_show)
     }

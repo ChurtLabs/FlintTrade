@@ -92,6 +92,8 @@ pub mod group_stops;
 pub mod helper;
 pub mod journal;
 pub mod live_orders;
+pub mod market;
+pub mod meanings;
 pub mod media;
 pub mod model;
 pub mod models;
