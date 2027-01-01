@@ -34,8 +34,6 @@ use super::WidgetHandles;
 use crate::{
     app::Desk,
     instrument::Instrument,
-    market::Market,
-    order_gate::Account,
     practice::PracticeDesk,
     screen_host::{self, Mount, ScreenPanel},
 };
@@ -194,24 +192,7 @@ pub fn held_key(p: &PracticePosition) -> String {
 
 /// What decides a row's Close button now.
 fn closer<'a>(h: &WidgetHandles, cx: &'a App) -> Closer<'a> {
-    closer_of(h.practice.read(cx), h.market.read(cx), h.account.read(cx))
-}
-
-/// The same, of the desk's own parts.
-pub fn closer_of<'a>(
-    practice: &'a PracticeDesk,
-    market: &'a Market,
-    account: &'a Account,
-) -> Closer<'a> {
-    Closer {
-        book: market.live.book(),
-        account,
-        read_at: if practice.in_live() {
-            practice.live_book().map(|book| book.read_at)
-        } else {
-            practice.book().map(|book| book.read_at)
-        },
-    }
+    crate::practice::closer_of(h.practice.read(cx), h.market.read(cx), h.account.read(cx))
 }
 
 /// What a row's Manage button posts, before the position's own key.

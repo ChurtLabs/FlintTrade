@@ -34,7 +34,8 @@ use crate::{
     app::Desk,
     instrument::Instrument,
     page::{Builder, button},
-    panels::positions::{closer_of, held_key},
+    panels::positions::held_key,
+    practice::closer_of,
     screen_host::{self, Mount, ScreenPanel},
     shortcuts::{CloseLiveOrders, LIVE_ORDERS_CONTEXT},
 };
@@ -327,6 +328,9 @@ fn when(
     b.pair(&format!("prices:{at}"), vec![stop, target]);
     let mut time = text_box(time, w::TIME, w::NONE, &typed.time, form);
     time.field.numeric = false;
+    time.field.error = clock(&typed.time)
+        .is_none()
+        .then(|| w::NOT_A_TIME.to_owned());
     b.pair(
         &format!("time:{at}"),
         std::iter::once(time).chain(quantity).collect(),
@@ -590,7 +594,11 @@ impl ScreenPanel for PositionView {
             Action::Press { id } if !self.form.busy || id == press::CLOSE => {
                 self.pressed(&id, window, cx);
             }
-            Action::Field { id, text } if self.form.typed(&id, text) => cx.notify(),
+            Action::Field { id, text } => {
+                if self.form.typed(&id, text) {
+                    cx.notify();
+                }
+            }
             _ => {}
         }
     }

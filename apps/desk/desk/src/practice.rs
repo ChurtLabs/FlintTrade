@@ -954,6 +954,24 @@ impl PracticeDesk {
     }
 }
 
+/// What decides whether a position can be closed from its row or its window
+/// now.
+pub fn closer_of<'a>(
+    practice: &'a PracticeDesk,
+    market: &'a crate::market::Market,
+    account: &'a crate::order_gate::Account,
+) -> flinttrade_desk_core::close_position::Closer<'a> {
+    flinttrade_desk_core::close_position::Closer {
+        book: market.live.book(),
+        account,
+        read_at: if practice.in_live() {
+            practice.live_book().map(|book| book.read_at)
+        } else {
+            practice.book().map(|book| book.read_at)
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// Every Rust source of the desk and of its core, by its path under
