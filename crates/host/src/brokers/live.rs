@@ -30,7 +30,10 @@ use flinttrade_engine::contracts::ContractListings as _;
 use flinttrade_engine::live::{
     LiveAccounts, LiveInputs, LivePosition, OpenOrder, OrderBody, Unread, reduces,
 };
+use flinttrade_engine::margins::Opening as NewPosition;
 use flinttrade_engine::market::LoadedMarket;
+use flinttrade_feed::model::InstrumentId;
+use flinttrade_feed::subscribe::key_for;
 use flinttrade_store::broker_trades::{AccountDay as TradedDay, BrokerFill, Opening};
 use time::format_description::well_known::Rfc3339;
 use time::macros::{format_description, offset};
@@ -339,6 +342,32 @@ impl LiveReads {
             at,
             names,
         })
+    }
+
+    /// The rupees a broker signed in to here blocks for `opening` on its own;
+    /// `None` when none of them says. It blocks.
+    #[must_use]
+    pub fn margin_anywhere(&self, opening: &NewPosition) -> Option<Decimal> {
+        let at = self.clock.now();
+        let asked: InstrumentId = opening.instrument.parse().ok()?;
+        let exchange = asked.exchange().code();
+        let symbol = (self.names.upstox).symbol(exchange, &key_for(&asked).ok()?, at)?;
+        self.runtime.block_on(self.accounts.wake());
+        self.accounts
+            .signed_in()
+            .into_iter()
+            .find_map(|(place, _)| {
+                let desk = self.desk(&format!("{}:{}", place.adapter, place.account))?;
+                let order = MarginFor {
+                    instrument: desk.names.key(exchange, &symbol, at)?,
+                    side: opening.side,
+                    product: opening.product,
+                    units: i64::try_from(opening.units).ok()?,
+                    price: opening.price,
+                };
+                let margin = self.wait(desk.broker.margin(&desk.session, &order))?;
+                self.heard(&desk, margin)
+            })
     }
 
     /// Every account FlintTrade holds, by selector, and whether it is at a

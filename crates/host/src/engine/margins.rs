@@ -1,9 +1,10 @@
-//! What Upstox would block for a contract sold first or a future, from its
-//! own margin calculator, for Practice.
+//! What a broker would block for a contract sold first or a future, from its
+//! own margin calculator, for Practice: Upstox's where an account there feeds
+//! prices, and otherwise that of a broker signed in to ([`AnyMargins`]).
 //!
 //! It is a read: it places nothing and changes nothing. The host asks with
 //! the access token a price feed already holds in memory
-//! ([`crate::prices::hub::Hub::usable_token`]), so no token is read from
+//! ([`crate::prices::PriceService::token_at`]), so no token is read from
 //! disk for it. With no account signed in, no answer in [`CALL_LIMIT`], or
 //! an answer that does not read, the margin is not known and the engine
 //! opens no short.
@@ -19,8 +20,9 @@ use flinttrade_feed::subscribe::key_for;
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
+use crate::brokers::live::LiveReads;
 use crate::link::AccessToken;
-use crate::prices::PriceService;
+use crate::prices::{PriceService, upstox};
 
 /// Upstox's margin calculator.
 pub const UPSTOX_MARGIN: &str = "https://api.upstox.com/v2/charges/margin";
@@ -135,12 +137,29 @@ impl UpstoxMargins {
 impl BrokerMargins for UpstoxMargins {
     fn required(&self, opening: &Opening) -> Option<Decimal> {
         let question = question(opening)?;
-        let token = self
-            .prices
-            .hubs()
-            .into_iter()
-            .find_map(|(_, hub)| hub.usable_token())?;
+        let token = self.prices.token_at(upstox::ADAPTER)?;
         self.runtime.block_on(self.ask(&token, &question))
+    }
+}
+
+/// Upstox's figure, or that of another broker that is signed in to.
+#[derive(Debug)]
+pub struct AnyMargins {
+    upstox: UpstoxMargins,
+    others: Option<Arc<LiveReads>>,
+}
+
+impl AnyMargins {
+    /// `upstox`, and after it the accounts `others` reads.
+    #[must_use]
+    pub const fn new(upstox: UpstoxMargins, others: Option<Arc<LiveReads>>) -> Self {
+        Self { upstox, others }
+    }
+}
+
+impl BrokerMargins for AnyMargins {
+    fn required(&self, opening: &Opening) -> Option<Decimal> {
+        (self.upstox.required(opening)).or_else(|| self.others.as_ref()?.margin_anywhere(opening))
     }
 }
 
@@ -154,7 +173,7 @@ mod tests {
     use crate::link::{FlaskLink, LinkSecret};
     use crate::prices::ServiceConfig;
     use crate::prices::hub::SystemClock;
-    use crate::prices::source::UpstoxConnector;
+    use crate::prices::upstox::{UpstoxConnector, UpstoxFeed};
 
     fn sale(instrument: &str, product: Product, price: Option<&str>) -> Opening {
         Opening {
@@ -221,7 +240,7 @@ mod tests {
                 "127.0.0.1:9".parse().expect("addr"),
                 LinkSecret::generate().expect("secret"),
             )),
-            Arc::new(UpstoxConnector::default()),
+            UpstoxFeed::only(Arc::new(UpstoxConnector::default())),
             Arc::new(SystemClock),
             ServiceConfig::default(),
         );

@@ -24,7 +24,8 @@ use flinttrade_host::link::{
 use flinttrade_host::nse_lists::NseLists;
 use flinttrade_host::price_alerts::PriceAlerts;
 use flinttrade_host::prices::hub::SystemClock;
-use flinttrade_host::prices::source::{EventSink, FeedConnection, FeedConnector, UpstoxConnector};
+use flinttrade_host::prices::source::EventSink;
+use flinttrade_host::prices::upstox::{KeyConnector, KeySocket, UpstoxConnector, UpstoxFeed};
 use flinttrade_host::prices::{PriceService, ServiceConfig};
 use flinttrade_host::proxy::full;
 use flinttrade_host::{Host, bind_loopback};
@@ -69,6 +70,7 @@ impl EngineLink for SignedIn {
         Box::pin(async {
             Ok(FeedCredential {
                 token: AccessToken::new("synthetic-upstox-token"),
+                user: String::new(),
                 expires_at: 4_102_444_800,
             })
         })
@@ -112,6 +114,7 @@ impl EngineLink for Kept {
                 AccountRef::parse("upstox/main").expect("account"),
                 FeedCredential {
                     token: AccessToken::new("synthetic-upstox-token"),
+                    user: String::new(),
                     expires_at: 4_102_444_800,
                 },
             )])
@@ -122,13 +125,13 @@ impl EngineLink for Kept {
 /// A price feed that never connects.
 struct NoFeed;
 
-impl FeedConnector for NoFeed {
-    fn open(&self, _token: &AccessToken, _sink: EventSink) -> Box<dyn FeedConnection> {
+impl KeyConnector for NoFeed {
+    fn open(&self, _token: &AccessToken, _sink: EventSink) -> Box<dyn KeySocket> {
         Box::new(Self)
     }
 }
 
-impl FeedConnection for NoFeed {
+impl KeySocket for NoFeed {
     fn held(&self) -> BTreeMap<String, Mode> {
         BTreeMap::new()
     }
@@ -161,10 +164,10 @@ async fn host_with(rust_routes: bool, link: Option<Arc<dyn EngineLink>>) -> Runn
         .await
         .expect("listen");
     let addr = listener.local_addr().expect("addr");
-    let connector: Arc<dyn FeedConnector> = if link.is_some() {
-        Arc::new(NoFeed)
+    let feeds = if link.is_some() {
+        UpstoxFeed::only(Arc::new(NoFeed))
     } else {
-        Arc::new(UpstoxConnector::default())
+        UpstoxFeed::only(Arc::new(UpstoxConnector::default()))
     };
     let link = link.unwrap_or_else(|| {
         Arc::new(FlaskLink::new(
@@ -172,12 +175,7 @@ async fn host_with(rust_routes: bool, link: Option<Arc<dyn EngineLink>>) -> Runn
             LinkSecret::generate().expect("secret"),
         ))
     });
-    let prices = PriceService::new(
-        link,
-        connector,
-        Arc::new(SystemClock),
-        ServiceConfig::default(),
-    );
+    let prices = PriceService::new(link, feeds, Arc::new(SystemClock), ServiceConfig::default());
     let mut host = Host::new(None, flask_addr).with_prices(Arc::clone(&prices));
     if rust_routes {
         let wiring = Wiring {
@@ -545,26 +543,11 @@ async fn settled(running: &Running, bearer: &str) -> Vec<Value> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_expired_practice_option_settles_by_itself_once_upstox_is_signed_in() {
+async fn an_expired_practice_option_settles_by_itself_with_no_prices_open() {
+    // No screen has asked for prices, so no account's sign-in is here: the
+    // closes are public.
     let running = host_with(true, Some(Arc::new(SignedIn))).await;
     let practice = format!("Bearer {}", session("practice", false, "j1"));
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(
-        expired_sales(&running, &practice).await,
-        Vec::<Value>::new(),
-        "no account is signed in"
-    );
-
-    // The desk opens its prices, which brings the account's sign-in here.
-    let mut stream = tokio::net::TcpStream::connect(running.addr)
-        .await
-        .expect("connect");
-    let ask = format!(
-        "GET /api/v1/prices/stream?account=upstox/main&instruments=NSE_INDEX:Nifty%2050 HTTP/1.1\r\nHost: 127.0.0.1:5100\r\nAuthorization: {practice}\r\n\r\n"
-    );
-    tokio::io::AsyncWriteExt::write_all(&mut stream, ask.as_bytes())
-        .await
-        .expect("ask");
     let last = settled(&running, &practice).await;
     assert_eq!(last.len(), 1, "{last:?}");
     assert_eq!(last[0]["price"], json!(150.25), "{last:?}");

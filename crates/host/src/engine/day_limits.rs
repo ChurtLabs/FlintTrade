@@ -21,7 +21,7 @@ use tokio::runtime::Handle;
 use super::margins::{ANSWER_LIMIT, rupees};
 use crate::link::AccessToken;
 use crate::nse_lists::NseLists;
-use crate::prices::PriceService;
+use crate::prices::{PriceService, upstox};
 
 /// Upstox's full quote.
 pub const UPSTOX_QUOTES: &str = "https://api.upstox.com/v2/market-quote/quotes";
@@ -135,11 +135,7 @@ impl DayLimits for HostDayLimits {
         if let Some(range) = self.kept(key, Instant::now()) {
             return Some(range);
         }
-        let token = self
-            .prices
-            .hubs()
-            .into_iter()
-            .find_map(|(_, hub)| hub.usable_token())?;
+        let token = self.prices.token_at(upstox::ADAPTER)?;
         let range = self.runtime.block_on(self.ask(&token, key))?;
         self.keep(key, range, Instant::now());
         Some(range)
@@ -159,7 +155,7 @@ mod tests {
     use crate::link::{FlaskLink, LinkSecret};
     use crate::prices::ServiceConfig;
     use crate::prices::hub::SystemClock;
-    use crate::prices::source::UpstoxConnector;
+    use crate::prices::upstox::{UpstoxConnector, UpstoxFeed};
 
     const KEY: &str = "NSE_EQ|INE848E01016";
     const GOOD: &str = r#"{"status":"success","data":{"NSE_EQ:NHPC":{
@@ -193,7 +189,7 @@ mod tests {
                 "127.0.0.1:9".parse().expect("addr"),
                 LinkSecret::generate().expect("secret"),
             )),
-            Arc::new(UpstoxConnector::default()),
+            UpstoxFeed::only(Arc::new(UpstoxConnector::default())),
             Arc::new(SystemClock),
             ServiceConfig::default(),
         );

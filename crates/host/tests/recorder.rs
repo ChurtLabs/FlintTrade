@@ -676,6 +676,7 @@ fn signed_in(account: &str, token: &str) -> (AccountRef, FeedCredential) {
     };
     let credential = FeedCredential {
         token: AccessToken::new(token),
+        user: String::new(),
         expires_at: 4_102_444_800,
     };
     (account, credential)

@@ -39,6 +39,7 @@ fn unavailable() -> LinkRefusal {
 fn credential(session: &BrokerSession) -> FeedCredential {
     FeedCredential {
         token: AccessToken::new(session.token.expose_secret()),
+        user: session.user_id.clone(),
         expires_at: session.expires_at.unix_timestamp(),
     }
 }
