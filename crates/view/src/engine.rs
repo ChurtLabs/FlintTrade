@@ -3287,6 +3287,14 @@ pub struct OvernightSettings {
     pub broker: Option<String>,
     /// Rupees for each share.
     pub money: Decimal,
+    /// How much of a share's price is the user's own, in percent, when it is
+    /// kept overnight; the broker lends the rest.
+    #[serde(default = "in_full")]
+    pub own_percent: u8,
+}
+
+const fn in_full() -> u8 {
+    100
 }
 
 /// What [`route::OVERNIGHT_REPORTS`] is read as.

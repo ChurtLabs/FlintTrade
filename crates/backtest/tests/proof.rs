@@ -112,6 +112,7 @@ fn case(candles: Vec<Candle>) -> Case {
             late_candles: 0,
             trade_from: None,
             rules_on: None,
+            perpetual: None,
             facts: BTreeMap::new(),
         },
         candles,
