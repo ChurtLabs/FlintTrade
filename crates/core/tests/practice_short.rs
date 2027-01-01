@@ -490,3 +490,36 @@ fn a_pair_is_placed_whole_or_not_at_all() {
     let net: Vec<i64> = book.positions.iter().map(|held| held.net_qty).collect();
     assert_eq!(net, [500, -500]);
 }
+
+#[test]
+fn a_stop_that_is_set_off_fills_at_the_market_not_at_its_far_limit() {
+    let stop = |side, trigger: &str, price: &str| PlaceRequest {
+        order_type: OrderType::StopLimit,
+        trigger_price: d(trigger),
+        ..limit(side, 65, price)
+    };
+    let fill = |book: &PracticeBook, id| book.order(id).expect("order").fill_price;
+
+    // A sell whose limit lies well below its trigger.
+    let mut book = book();
+    place(&mut book, &buy(65, "120"));
+    let out = place(&mut book, &stop(Side::Sell, "100", "80"));
+    book.process_tick("NFO", CALL, d("99"), now());
+    assert_eq!(fill(&book, out.order_id), Some(d("99")));
+
+    // Never past the limit: a jump over it leaves the order resting, and it
+    // then fills at the limit.
+    place(&mut book, &buy(65, "120"));
+    let out = place(&mut book, &stop(Side::Sell, "100", "95"));
+    book.process_tick("NFO", CALL, d("90"), now());
+    assert_eq!(fill(&book, out.order_id), None);
+    book.process_tick("NFO", CALL, d("96"), now());
+    assert_eq!(fill(&book, out.order_id), Some(d("95")));
+
+    // The fill loses the slippage, as a market order does.
+    let mut book = self::book();
+    book.slippage = d("0.01");
+    let into = place(&mut book, &stop(Side::Buy, "100", "120"));
+    book.process_tick("NFO", CALL, d("100"), now());
+    assert_eq!(fill(&book, into.order_id), Some(d("101")));
+}

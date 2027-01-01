@@ -248,7 +248,7 @@ pub fn sent_event(ticket: &Ticket) -> Event {
             words::side(ticket.side),
             en_in::quantity(i64::try_from(ticket.quantity()).unwrap_or(i64::MAX)),
             ticket.symbol,
-            price_words(ticket.price),
+            price_words(ticket.trigger.unwrap_or(ticket.price)),
             detail
         ),
     )
@@ -407,6 +407,7 @@ pub fn send(
         Source::Basket => "basket",
         Source::Pair => "pair",
         Source::Ladder => "ladder",
+        Source::Chart => "chart",
         Source::Parts => "part",
     };
     let mode_word = mode.map_or(words::top_bar::NO_MODE, words::mode);

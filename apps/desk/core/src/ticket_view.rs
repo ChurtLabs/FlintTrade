@@ -48,8 +48,8 @@ use flinttrade_view::{
     engine::PracticePositions,
     practice::Blocked,
     words::{
-        self, crypto as crypto_words, desk, go_live, live_order as live_words,
-        practice as practice_words, ticket as w, top_bar,
+        self, chart_orders as chart_words, crypto as crypto_words, desk, go_live,
+        live_order as live_words, practice as practice_words, ticket as w, top_bar,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -575,6 +575,7 @@ const fn order_type_of(pricing: Pricing) -> OrderType {
     match pricing {
         Pricing::Market => OrderType::Market,
         Pricing::Limit => OrderType::Limit,
+        Pricing::Stop => OrderType::StopLimit,
     }
 }
 
@@ -811,6 +812,7 @@ pub const fn ready_words(refusal: Refusal) -> &'static str {
     match refusal {
         Refusal::NoMode => w::NOT_READY_NO_MODE,
         Refusal::NoAccount => live_words::NO_ACCOUNT,
+        Refusal::ChartInLive => chart_words::PRACTICE_ONLY,
         Refusal::PairInLive => live_words::NO_PAIR,
         Refusal::CryptoInLive => crypto_words::REFUSED_LIVE,
         Refusal::CryptoCount => crypto_words::REFUSED_COUNT,
