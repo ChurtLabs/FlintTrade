@@ -11,13 +11,14 @@
 //! for tooltips and settings, never in place of the code on an order.
 
 use flinttrade_core::codes::{Exchange, Mode, OptionKind, OrderType, Product, Side};
+use flinttrade_core::options::chain::analytics::{Direction, OiSignal};
 use flinttrade_core::options::chain::positioning::PcrSentiment;
 use flinttrade_core::options::forward::ForwardSource;
 use flinttrade_core::options::implied::NoIv;
 use flinttrade_core::orders::status::OrderStatus;
 use flinttrade_core::scan::condition::{Indicator, Operator};
 
-use crate::theme::{InterfaceFace, LinkColour, NumbersFace, TextSize, ThemeId};
+use crate::theme::{InterfaceFace, LinkColour, MoveColours, NumbersFace, TextSize, ThemeId};
 
 pub mod ai_models;
 pub mod helper;
@@ -174,6 +175,15 @@ pub const fn link_colour(value: LinkColour) -> &'static str {
         LinkColour::Green => "Green",
         LinkColour::Yellow => "Yellow",
         LinkColour::Unlinked => "Not linked",
+    }
+}
+
+/// The colours of a rise and a fall, as the Appearance settings name them.
+#[must_use]
+pub const fn move_colours(value: MoveColours) -> &'static str {
+    match value {
+        MoveColours::GreenRed => "Green and red",
+        MoveColours::BlueOrange => "Blue and orange",
     }
 }
 
@@ -569,6 +579,40 @@ pub mod desk {
     pub const PIN_LOCK: &str = "PIN lock";
     /// The link colour setting's label.
     pub const LINK_COLOUR: &str = "Link colour";
+    /// The heading over the colours of a rise and a fall.
+    pub const MOVE_COLOURS: &str = "Profit and loss colours";
+    /// Who the other colours are for.
+    pub const MOVE_COLOURS_DETAIL: &str = "Blue and orange are easier to tell apart if green \
+        and red look alike to you. They colour prices, profit, loss, buy and sell everywhere.";
+    /// The heading over the switch that hides amounts, and its menu item.
+    pub const HIDE_AMOUNTS: &str = "Hide amounts";
+    /// What the switch hides.
+    pub const HIDE_AMOUNTS_DETAIL: &str = "Shows dots in place of rupee amounts and quantities \
+        in your positions, holdings, orders, profit and loss and journal, so you can share your \
+        screen. Percentages stay. The order windows always show the real figures.";
+    /// The button that changes a shortcut's keys.
+    pub const CHANGE_KEYS: &str = "Change";
+    /// What the button says while it waits for the keys.
+    pub const PRESS_KEYS: &str = "Press the new keys";
+    /// The button that puts every shortcut back.
+    pub const USUAL_KEYS: &str = "Use the usual keys";
+    /// How a shortcut is changed.
+    pub const CHANGE_KEYS_DETAIL: &str = "Press Change, then the keys you want. Hold Ctrl, Alt \
+        or Cmd with them, or use F1 to F12 alone. Esc leaves them as they are. Keys without \
+        a Change button are fixed.";
+    /// Why the keys pressed were not taken: nothing held.
+    pub const KEYS_NEED_HELD: &str = "Hold Ctrl, Alt or Cmd with that key, or use F1 to F12.";
+    /// Why the keys pressed were not taken: typing uses them.
+    pub const KEYS_FOR_TYPING: &str = "Those keys copy, paste or undo while you type.";
+
+    /// Why the keys pressed were not taken: `other` has them.
+    #[must_use]
+    pub fn keys_taken(other: &str) -> String {
+        format!("Those keys are in use: {other}.")
+    }
+
+    /// The keys that hide amounts or show them again.
+    pub const SHORTCUT_HIDE_AMOUNTS: &str = "Hide or show amounts";
     /// Under the link colour picker.
     pub const LINK_COLOUR_DETAIL: &str = "New widgets start on this colour. \
         Widgets on the same colour follow the same instrument: pick a chart's instrument \
@@ -588,8 +632,6 @@ pub mod desk {
     pub const KEYS: &str = "Keys";
     /// The shortcut list's second column.
     pub const ACTION: &str = "Action";
-    /// Under the shortcut list.
-    pub const SHORTCUTS_DETAIL: &str = "Shortcuts cannot be changed yet.";
     /// Shortcut: opens Settings.
     pub const SHORTCUT_SETTINGS: &str = "Open Settings";
     /// The shortcut list's line for opening the Journal.
@@ -811,6 +853,8 @@ pub mod desk {
     pub const WIDGET_CRYPTO: &str = "Crypto";
     /// Price alerts.
     pub const WIDGET_PRICE_ALERTS: &str = "Price alerts";
+    /// The widget on how the whole market stands.
+    pub const WIDGET_MARKET: &str = "Market";
     /// The dates widget.
     pub const WIDGET_DATES: &str = "Dates";
     /// The overnight risk widget.
@@ -966,6 +1010,41 @@ pub mod desk {
     pub const OI_CHANGE: &str = "OI change";
     /// The open interest widget's change by strike through the day.
     pub const OI_TRACKER: &str = "OI tracker";
+    /// The net Greeks of every position on `name`.
+    #[must_use]
+    pub fn net_greeks(name: &str, delta: &str, gamma: &str, theta: &str, vega: &str) -> String {
+        format!(
+            "{name} delta {delta}, gamma {gamma}, theta {theta} a day, vega {vega} for 1% in IV."
+        )
+    }
+
+    /// The open interest widget's view of what the changes mean.
+    pub const OI_SIGNALS: &str = "Signals";
+    /// The future's own reading, over the signals.
+    pub const OI_SIGNAL_FUTURE: &str = "Future";
+    /// The put-call ratio since the day's first figure.
+    pub const PCR_TODAY: &str = "PCR today";
+    /// A change in open interest far larger than at the other strikes.
+    pub const OI_UNUSUAL: &str = "Unusual";
+    /// How the signals are read.
+    pub const OI_SIGNALS_DETAIL: &str = "Long build-up: price and open interest both up, so \
+        buyers are adding. Short build-up: price down, open interest up, so sellers are adding. \
+        Short covering: price up, open interest down. Long unwinding: both down. The price \
+        change is from yesterday's close. Unusual marks a change far larger than at the other \
+        strikes.";
+
+    /// Where the put-call ratio went since the day's first figure:
+    /// `0.92 to 1.05, rising`.
+    #[must_use]
+    pub fn pcr_went(first: &str, now: &str, trend: super::Direction) -> String {
+        let way = match trend {
+            super::Direction::Up => "rising",
+            super::Direction::Down => "falling",
+            super::Direction::Flat => "no change",
+        };
+        format!("{first} to {now}, {way}")
+    }
+
     /// Gamma exposure.
     pub const GEX: &str = "GEX";
     /// Total call open interest.
@@ -1350,26 +1429,6 @@ pub mod desk {
     pub const BELOW: &str = "below";
     /// The heatmap legend's heading.
     pub const LEGEND: &str = "Change from previous close";
-    /// The news widget's filter on what a story is about.
-    pub const NEWS_TOPIC: &str = "Topic";
-    /// News, for the market as a whole.
-    pub const NEWS_MARKETS: &str = "Markets";
-    /// News on commodities.
-    pub const NEWS_COMMODITIES: &str = "Commodities";
-    /// Other news.
-    pub const NEWS_OTHER: &str = "Other";
-    /// Shows only news on the linked instrument.
-    pub const NEWS_LINKED_ONLY: &str = "Linked instrument only";
-    /// The news widget's empty state.
-    pub const NO_NEWS: &str = "No news source";
-    /// Why there is no news.
-    pub const NO_NEWS_DETAIL: &str = "News comes from a news feed in Practice and Live. \
-        The desk has no news feed yet, so this widget shows no headlines.";
-    /// A feed's stories, none of which pass the filters.
-    pub const NO_NEWS_MATCH: &str = "No news for these filters";
-    /// Why no story shows.
-    pub const NO_NEWS_MATCH_DETAIL: &str = "Pick another topic, or show news on every \
-        instrument.";
 
     // The utility widgets: pomodoro, calculator, video and the assistant;
     // and the desk's own safety and automation widgets.
@@ -2002,6 +2061,18 @@ pub mod settings {
     /// Under the tray setting.
     pub const ON_CLOSE_DETAIL: &str = "In the tray the desk keeps running, with its idle \
         lock and sounds. Show desk, Lock, Settings and Quit are in the tray's menu.";
+    /// Whether the computer is kept awake.
+    pub const AWAKE: &str = "While a position is open";
+    /// It is.
+    pub const AWAKE_ON: &str = "Keep this computer awake";
+    /// It is not.
+    pub const AWAKE_OFF: &str = "Let it sleep";
+    /// Under the setting.
+    pub const AWAKE_DETAIL: &str = "A sleeping computer gets no prices, so it watches no stop. \
+        This holds only while the position's market is open. Closing a laptop's lid can still \
+        put it to sleep.";
+    /// What the system is told, which some systems show.
+    pub const AWAKE_REASON: &str = "FlintTrade is watching an open position";
     /// No tray host was found, so closing asks to quit whatever is chosen.
     pub const NO_TRAY: &str = "This desktop shows no tray icon, so closing the window \
         asks to quit whatever is chosen here.";
@@ -4919,6 +4990,22 @@ pub const fn no_iv(value: NoIv) -> &'static str {
         NoIv::InvalidPrice => "not a valid price",
         NoIv::Expired => "expired",
         NoIv::NoConvergence => "the solver did not settle",
+    }
+}
+
+/// What a contract's price and open interest changing together mean.
+#[must_use]
+pub const fn oi_signal(value: OiSignal) -> &'static str {
+    match value {
+        OiSignal::LongBuildup => "Long build-up",
+        OiSignal::ShortCovering => "Short covering",
+        OiSignal::ShortBuildup => "Short build-up",
+        OiSignal::LongUnwinding => "Long unwinding",
+        OiSignal::OiAddition => "Positions added",
+        OiSignal::OiReduction => "Positions closed",
+        OiSignal::PriceUpFlatOi => "Price up",
+        OiSignal::PriceDownFlatOi => "Price down",
+        OiSignal::Neutral => "No change",
     }
 }
 
@@ -8991,6 +9078,287 @@ pub mod arbitrage {
     }
 }
 
+/// The Market widget: how the whole market stands, and what funds do.
+pub mod market {
+    use time::Date;
+
+    use crate::en_in;
+    use crate::market::{Breadth, IndexOf, Who};
+
+    /// The desk is not signed in.
+    pub const NEEDS_ENGINE: &str = "Sign in to see the market";
+    /// Where.
+    pub const NEEDS_ENGINE_DETAIL: &str = "Sign in to the engine in Settings, System.";
+    /// How the shares and the sectors stand.
+    pub const TAB_TODAY: &str = "Market";
+    /// What the funds bought and sold.
+    pub const TAB_FUNDS: &str = "Funds";
+    /// Who holds the open futures and options.
+    pub const TAB_OPEN: &str = "Futures and options held";
+    /// It is being read.
+    pub const READING: &str = "Reading the market";
+    /// How long that takes.
+    pub const READING_DETAIL: &str = "The first time in a day can take some seconds.";
+    /// Not now.
+    pub const LATER: &str = "Can't be read just now";
+    /// What to do.
+    pub const LATER_DETAIL: &str = "Upstox and NSE gave no answer. Try again in a minute.";
+    /// Not by this engine.
+    pub const NEVER: &str = "This engine can't tell";
+    /// What to do.
+    pub const NEVER_DETAIL: &str = "It may be older than this desk. Update FlintTrade, then try \
+        again.";
+    /// Asks again.
+    pub const AGAIN: &str = "Try again";
+
+    /// `Live at 10:32`.
+    #[must_use]
+    pub fn live_at(time: &str) -> String {
+        format!("Live at {time}")
+    }
+    /// Live, and the time is not given.
+    pub const LIVE: &str = "Live";
+    /// `At the close of 29 Dec 2026. Sign in to Upstox for live figures.`
+    #[must_use]
+    pub fn at_close(day: Date, why: Option<&str>) -> String {
+        let why = match why {
+            Some("sign_in") => "Sign in to an Upstox account for live figures.",
+            Some("busy") => "Upstox is busy, so this is not live.",
+            _ => "Upstox gives no live figures now.",
+        };
+        format!("At the close of {}. {why}", en_in::date(day))
+    }
+
+    /// Shares above the close before.
+    pub const UP: &str = "Rising";
+    /// Shares below it.
+    pub const DOWN: &str = "Falling";
+    /// Shares at it.
+    pub const SAME: &str = "Unchanged";
+    /// Shares at the highest of a year.
+    pub const YEAR_HIGHS: &str = "At a year's high";
+    /// Shares at the lowest.
+    pub const YEAR_LOWS: &str = "At a year's low";
+    /// India VIX.
+    pub const VIX: &str = "India VIX";
+    /// Of every share counted.
+    #[must_use]
+    pub fn of_all(breadth: &Breadth) -> String {
+        let all = breadth.up + breadth.down + breadth.same;
+        format!("of {} shares", en_in::quantity(all.into()))
+    }
+    /// What India VIX is.
+    pub const VIX_NOTE: &str = "India VIX is how much NIFTY's options expect it to swing over the \
+        next 30 days, as a yearly percentage.";
+    /// `12 shares are left out: ...`
+    #[must_use]
+    pub fn left_out(count: u32) -> String {
+        let are = if count == 1 {
+            "1 share is"
+        } else {
+            return format!(
+                "{} shares are left out: they did not trade, or were split or the like that day.",
+                en_in::quantity(count.into())
+            );
+        };
+        format!("{are} left out: it did not trade, or was split or the like that day.")
+    }
+    /// The engine's words for what could not be had.
+    #[must_use]
+    pub fn lacks(code: &str) -> Option<&'static str> {
+        match code {
+            "indices" => Some("The indices could not be read just now."),
+            "year_range" => Some("The year's highs and lows could not be read in full."),
+            "corporate_actions" => Some(
+                "NSE's list of splits and bonuses could not be read, so a split share may count \
+                 as falling.",
+            ),
+            _ => None,
+        }
+    }
+    /// The heading over indices of one kind.
+    #[must_use]
+    pub const fn heading(of: IndexOf) -> &'static str {
+        match of {
+            IndexOf::Market => "Indices",
+            IndexOf::Vix => VIX,
+            IndexOf::Sector => "Sectors, the strongest first",
+        }
+    }
+    /// Columns: the index, its level and its change.
+    pub const INDEX: &str = "Index";
+    /// Its level.
+    pub const LEVEL: &str = "Level";
+    /// Its change.
+    pub const CHANGE: &str = "Change";
+
+    /// An index by NSE's `name`, in full words.
+    #[must_use]
+    pub fn index(name: &str) -> &str {
+        match name {
+            "Nifty 50" => "NIFTY 50",
+            "Nifty Next 50" => "NIFTY Next 50",
+            "NIFTY MIDCAP 100" => "Midcap 100",
+            "NIFTY SMLCAP 100" => "Smallcap 100",
+            "Nifty 500" => "NIFTY 500",
+            "Nifty Bank" => "Banks",
+            "Nifty Fin Service" => "Financial services",
+            "Nifty PSU Bank" => "Government banks",
+            "Nifty Pvt Bank" => "Private banks",
+            "Nifty IT" => "IT",
+            "Nifty Auto" => "Cars and vehicles",
+            "Nifty Pharma" => "Medicines",
+            "NIFTY HEALTHCARE" => "Healthcare",
+            "Nifty FMCG" => "Everyday goods",
+            "NIFTY CONSR DURBL" => "Home goods",
+            "Nifty Metal" => "Metals",
+            "NIFTY OIL AND GAS" => "Oil and gas",
+            "Nifty Energy" => "Energy",
+            "Nifty Infra" => "Infrastructure",
+            "Nifty Realty" => "Property",
+            "Nifty Chemicals" => "Chemicals",
+            "Nifty Media" => "Media",
+            other => other,
+        }
+    }
+
+    // The funds.
+    /// Foreign funds.
+    pub const FOREIGN: &str = "Foreign funds";
+    /// Indian funds.
+    pub const INDIAN: &str = "Indian funds";
+    /// A day.
+    pub const DAY: &str = "Day";
+    /// The tile's line: `net on 29 Dec, in ₹ crore`.
+    #[must_use]
+    pub fn net_on(day: Date) -> String {
+        format!("₹ crore net, {}", en_in::day_month(day))
+    }
+    /// `bought 10,000, sold 12,000`.
+    #[must_use]
+    pub fn both_sides(bought: &str, sold: &str) -> String {
+        format!("bought {bought}, sold {sold}")
+    }
+    /// Over the days.
+    pub const FUND_DAYS: &str = "Shares bought less sold, in ₹ crore";
+    /// What they are.
+    pub const FUNDS_NOTE: &str = "Foreign funds are FII and FPI, and Indian funds are DII: mutual \
+        funds, insurers and banks. The figures are each day's first ones, from Upstox.";
+    /// The days need Upstox.
+    pub const FUNDS_SIGN_IN: &str = "What funds bought and sold needs Upstox";
+    /// How to.
+    pub const FUNDS_SIGN_IN_DETAIL: &str = "Sign in to an Upstox account under Settings, Brokers. \
+        Who holds futures and options works without one.";
+    /// Nothing was told.
+    pub const NO_FUND_DAYS: &str = "No days given yet";
+    /// Why.
+    pub const NO_FUND_DAYS_DETAIL: &str = "The figures come in the evening of a trading day.";
+
+    // Who holds what.
+    /// A kind of trader.
+    #[must_use]
+    pub const fn who(who: Who) -> &'static str {
+        match who {
+            Who::Client => "Clients",
+            Who::Indian => INDIAN,
+            Who::Foreign => FOREIGN,
+            Who::Pro => "Brokers themselves",
+        }
+    }
+    /// The kind's column.
+    pub const WHO: &str = "Who";
+    /// On indices.
+    pub const ON_INDICES: &str = "On indices, contracts bought less sold";
+    /// On shares.
+    pub const ON_SHARES: &str = "On shares, contracts bought less sold";
+    /// Futures.
+    pub const FUTURES: &str = "Futures";
+    /// Calls.
+    pub const CALLS: &str = "Calls";
+    /// Puts.
+    pub const PUTS: &str = "Puts";
+    /// The tile: how much of the foreign funds' index futures is bought.
+    pub const FOREIGN_LONG: &str = "Foreign funds' index futures";
+    /// What that figure is.
+    pub const PART_BOUGHT: &str = "of them are bought";
+    /// `+1,200 on the day`.
+    #[must_use]
+    pub fn on_the_day(change: &str) -> String {
+        format!("{change} on the day")
+    }
+    /// `At the end of 29 Dec 2026`.
+    #[must_use]
+    pub fn at_end(day: Date) -> String {
+        format!("At the end of {}", en_in::date(day))
+    }
+    /// How to read it.
+    pub const OPEN_NOTE: &str = "A minus means more contracts are sold than bought. Clients are \
+        people and companies trading through a broker. A fund may hold these against its shares, so \
+        they are not always a view on the market. From NSE's daily file.";
+    /// NSE's file is not in.
+    pub const NO_OPEN: &str = "NSE's file is not in";
+    /// When it comes.
+    pub const NO_OPEN_DETAIL: &str =
+        "NSE makes it in the evening of a trading day. Try again later.";
+}
+
+/// The News widget.
+pub mod news {
+    /// The desk is not signed in.
+    pub const NEEDS_ENGINE: &str = "Sign in to see news";
+    /// Where.
+    pub const NEEDS_ENGINE_DETAIL: &str = "Sign in to the engine in Settings, System.";
+    /// Shares held and watched.
+    pub const MINE: &str = "My shares";
+    /// The share on the link colour.
+    pub const THIS: &str = "This share";
+    /// It is being read.
+    pub const READING: &str = "Reading the news";
+    /// News needs Upstox.
+    pub const SIGN_IN: &str = "News needs Upstox";
+    /// How to.
+    pub const SIGN_IN_DETAIL: &str = "The news comes from Upstox. Sign in to an Upstox account \
+        under Settings, Brokers.";
+    /// Not now.
+    pub const LATER: &str = "Can't be read just now";
+    /// What to do.
+    pub const LATER_DETAIL: &str = "Try again in a minute.";
+    /// Not by this engine.
+    pub const NEVER: &str = "This engine can't tell";
+    /// What to do.
+    pub const NEVER_DETAIL: &str = "It may be older than this desk. Update FlintTrade, then try \
+        again.";
+    /// Asks again.
+    pub const AGAIN: &str = "Try again";
+    /// No share is held or watched.
+    pub const NO_SHARES: &str = "No shares to read news of";
+    /// Where they come from.
+    pub const NO_SHARES_DETAIL: &str = "Shares you hold and NSE shares on your watchlists show \
+        here.";
+    /// The link colour has no share.
+    pub const NO_SHARE: &str = "No NSE share on this colour";
+    /// What to do.
+    pub const NO_SHARE_DETAIL: &str = "Pick a share in a watchlist or a chart of the same colour. \
+        An index has no news here.";
+    /// Upstox has no story.
+    pub const NONE: &str = "No news of these shares";
+    /// Why.
+    pub const NONE_DETAIL: &str = "Upstox gives the stories of the last days only.";
+    /// Whose words they are.
+    #[must_use]
+    pub fn from(source: &str) -> String {
+        format!(
+            "From {source}. FlintTrade does not check the stories. A press opens one in your \
+             browser."
+        )
+    }
+    /// `News of 120 of your 140 shares.`
+    #[must_use]
+    pub fn some_of(read: usize, all: usize) -> String {
+        format!("News of {read} of your {all} shares.")
+    }
+}
+
 /// Words for the Dates widget: ex-days, results days and IPOs.
 pub mod dates {
     use flinttrade_core::Decimal;
@@ -9236,6 +9604,43 @@ pub mod company {
     pub const TAB_DELIVERY: &str = "Delivery";
     /// How far it moves when results come.
     pub const TAB_MOVES: &str = "Moves";
+    /// Who owns it.
+    pub const TAB_OWNERS: &str = "Owners";
+
+    // Who owns it.
+    /// The kinds of owner, as [`crate::company::OwnersQuarter::shares`] is.
+    pub const OWNERS: [&str; 5] = [
+        "Promoters",
+        "Foreign funds",
+        "Mutual funds",
+        "Other Indian funds",
+        "Public",
+    ];
+    /// The newest quarter.
+    #[must_use]
+    pub fn owned_at(period: &str) -> String {
+        format!("At the end of {period}")
+    }
+    /// `+0.4 on the quarter before`, in percentage points.
+    #[must_use]
+    pub fn on_quarter_before(points: Decimal) -> String {
+        format!("{} on the quarter before", en_in::signed(points, 2))
+    }
+    /// Over the quarters.
+    pub const OWNERS_BEFORE: &str = "By quarter, in % of the shares";
+    /// How to read them.
+    pub const OWNERS_NOTE: &str = "Companies report this after each quarter. Promoters are the \
+        people or companies who started or control it. From Upstox.";
+    /// No Upstox account is signed in.
+    pub const OWNERS_SIGN_IN: &str = "Owners need Upstox";
+    /// How to.
+    pub const OWNERS_SIGN_IN_DETAIL: &str = "Who owns a company comes from Upstox. Sign in to an \
+        Upstox account under Settings, Brokers.";
+    /// The source has none.
+    pub const NO_OWNERS: &str = "No owners given for this share";
+    /// Why.
+    pub const NO_OWNERS_DETAIL: &str = "Funds and trusts have none, and Upstox may not have a small \
+        company's.";
 
     // How far it moves when results come.
     /// The day the next results are planned for.
@@ -10449,6 +10854,34 @@ pub mod study {
     /// What to do.
     pub const WITHOUT_OPTIONS_DETAIL: &str = "Choose an index or a share with options to see \
         what each strike and expiry is priced for.";
+
+    // Several together.
+    /// Shows one pair.
+    pub const TWO: &str = "Two shares";
+    /// The list has fewer than two.
+    pub const LIST_SHORT: &str = "This list needs two shares or indices";
+    /// How to.
+    pub const LIST_SHORT_DETAIL: &str = "Add them in the Watchlists widget.";
+    /// Over the table.
+    pub const TOGETHER: &str = "How closely they move together";
+    /// The two that agree most.
+    #[must_use]
+    pub fn most_alike(one: &str, other: &str) -> String {
+        format!("{one} and {other} move most alike")
+    }
+    /// What the figures are.
+    pub const TOGETHER_READ: &str = "1 is always together, 0 is no link and below 0 is opposite \
+        ways. Shares that move together fall together too, so holding both spreads little risk.";
+    /// How many of a longer list are shown.
+    #[must_use]
+    pub fn first_of(shown: &str, of: &str) -> String {
+        format!("The first {shown} of the {of} in this list.")
+    }
+    /// Those with no figures.
+    #[must_use]
+    pub fn without_prices(codes: &str) -> String {
+        format!("Left out, with no past prices or too few: {codes}.")
+    }
 
     // Pairs.
     /// How closely they move.
@@ -12487,6 +12920,19 @@ pub mod live_account {
 /// Words for Practice on the desk: the Mode chip's menu, why Practice
 /// cannot be chosen, and the Practice book.
 pub mod practice {
+    /// The quit question's line when Practice positions are open.
+    #[must_use]
+    pub fn quit_with_open(count: usize) -> String {
+        let (what, whose) = if count == 1 {
+            ("1 Practice position is".to_owned(), "its stop and target")
+        } else {
+            (
+                format!("{count} Practice positions are"),
+                "their stops and targets",
+            )
+        };
+        format!("{what} open. While FlintTrade is closed, nothing watches {whose}.")
+    }
     /// The Mode chip's menu heading.
     pub const MODE_MENU: &str = "Mode";
     /// The Mode chip's tooltip in Practice.
@@ -15483,7 +15929,7 @@ mod tests {
             desk::TYPEFACE_DETAIL,
             desk::KEYS,
             desk::ACTION,
-            desk::SHORTCUTS_DETAIL,
+            desk::CHANGE_KEYS_DETAIL,
             desk::SHORTCUT_SETTINGS,
             desk::SHORTCUT_LOCK,
             desk::SHORTCUT_QUIT,
@@ -15578,7 +16024,7 @@ mod tests {
             desk::LINK_COLOUR_DETAIL,
             desk::APPEARANCE_DETAIL,
             desk::TYPEFACE_DETAIL,
-            desk::SHORTCUTS_DETAIL,
+            desk::CHANGE_KEYS_DETAIL,
             desk::LOG_DETAIL,
             desk::LOG_UNAVAILABLE,
             desk::PATH_COPIED,
@@ -15643,6 +16089,7 @@ mod tests {
             s::LIVE_LOCKED_DETAIL,
             s::SESSION_NO_PIN,
             s::ON_CLOSE_DETAIL,
+            s::AWAKE_DETAIL,
             s::NO_TRAY,
             s::ENGINE_NOTE,
             s::DESK_LIMITS_DETAIL,
@@ -15686,6 +16133,9 @@ mod tests {
             s::ON_CLOSE,
             s::HIDE_TO_TRAY,
             s::ASK_TO_QUIT,
+            s::AWAKE,
+            s::AWAKE_ON,
+            s::AWAKE_OFF,
             s::IN_THE_ENGINE,
             s::ACCOUNT_PASSWORD,
             s::CHANGE_PIN,
@@ -15868,6 +16318,7 @@ mod tests {
             desk::WIDGET_ROTATION,
             desk::WIDGET_REPLAY,
             desk::GROUP_STUDIES,
+            desk::WIDGET_MARKET,
             desk::WIDGET_DATES,
             desk::WIDGET_COMMODITIES,
             desk::WIDGET_CURRENCY,
@@ -16002,6 +16453,10 @@ mod tests {
             desk::OI_BY_STRIKE,
             desk::OI_CHANGE,
             desk::OI_TRACKER,
+            desk::OI_SIGNALS,
+            desk::OI_SIGNAL_FUTURE,
+            desk::PCR_TODAY,
+            desk::OI_UNUSUAL,
             desk::GEX,
             desk::CALL_OI,
             desk::PUT_OI,
@@ -16077,6 +16532,7 @@ mod tests {
             desk::LINK_TO_CHART,
             desk::OI_LIVE_DETAIL,
             desk::OI_TRACKER_LIVE_DETAIL,
+            desk::OI_SIGNALS_DETAIL,
         ];
         let reasons: Vec<&str> = NoIv::ALL.iter().map(|&r| no_iv(r)).collect();
         let moods: Vec<&str> = PcrSentiment::ALL
@@ -16210,13 +16666,6 @@ mod tests {
             desk::BELOW,
             desk::AND,
             desk::LEGEND,
-            desk::NEWS_TOPIC,
-            desk::NEWS_MARKETS,
-            desk::NEWS_COMMODITIES,
-            desk::NEWS_OTHER,
-            desk::NEWS_LINKED_ONLY,
-            desk::NO_NEWS,
-            desk::NO_NEWS_MATCH,
         ];
         let sentences = [
             desk::NO_POSITIONS_DETAIL,
@@ -16239,8 +16688,6 @@ mod tests {
             desk::COMPANIES_LATER,
             desk::COMPANIES_NONE,
             desk::EMPTY_HEATMAP,
-            desk::NO_NEWS_DETAIL,
-            desk::NO_NEWS_MATCH_DETAIL,
         ];
         let indicators: Vec<&str> = Indicator::ALL.iter().map(|&i| scan_indicator(i)).collect();
         let operators: Vec<&str> = Operator::ALL.iter().map(|&o| scan_operator(o)).collect();
@@ -16273,9 +16720,6 @@ mod tests {
                     .all(|(i, a)| !names[i + 1..].contains(a))
             );
         }
-        // The news widget says why it is empty and never reads as Live.
-        assert!(desk::NO_NEWS_DETAIL.contains("Practice and Live"));
-        assert!(desk::NO_NEWS_DETAIL.contains("no headlines"));
         assert!(desk::NO_POSITIONS_DETAIL.contains("connected broker"));
         assert!(desk::ORDERS_DETAIL.contains("Practice account"));
     }

@@ -9,6 +9,9 @@
 //! Upstox gives a period's figures as they stand today and not the day they
 //! were told, so they are never for a test of a past day. The day a company
 //! sent its results in is in `prices/events`.
+//!
+//! `GET /api/v1/prices/holders?share=NSE:RELIANCE` gives who owns the
+//! company at the end of each quarter, in percent, the same way.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -32,6 +35,16 @@ use crate::upstox::{Fault, Upstox, number};
 
 /// The figures' path.
 pub const RESULTS_PATH: &str = "/api/v1/prices/results";
+/// The owners' path.
+pub const HOLDERS_PATH: &str = "/api/v1/prices/holders";
+/// The kinds of owner, by Upstox's codes and FlintTrade's.
+const OWNERS: [(&str, &str); 5] = [
+    ("promoters", "promoters"),
+    ("fii", "foreign_funds"),
+    ("mutual_funds", "mutual_funds"),
+    ("other_dii", "other_indian_funds"),
+    ("retail_and_other", "public"),
+];
 /// The most bytes read of an answer.
 const ANSWER_LIMIT: usize = 1 << 20;
 const MONTHS: [&str; 12] = [
@@ -84,6 +97,35 @@ fn read(answer: &[u8]) -> Option<BTreeMap<(u16, usize), Figures>> {
     Some(periods)
 }
 
+/// What each kind of owner had, by the month a quarter ended in.
+type Owners = BTreeMap<(u16, usize), [Option<Decimal>; OWNERS.len()]>;
+
+/// The owners in Upstox's answer; `None` when any part of it does not read.
+fn owners(answer: &[u8]) -> Option<Owners> {
+    let answer: Value = serde_json::from_slice(answer).ok()?;
+    if answer.get("status")? != "success" {
+        return None;
+    }
+    let mut quarters = Owners::new();
+    for part in answer.get("data")?.as_array()? {
+        let category = part.get("category")?.as_str()?;
+        let Some(at) = OWNERS.iter().position(|(code, _)| *code == category) else {
+            continue;
+        };
+        for item in part.get("history")?.as_array()? {
+            let ended = ended(item.get("period")?.as_str()?)?;
+            let value = item.get("value")?;
+            if !value.is_null() {
+                let share = number(value)?;
+                let whole = Decimal::ZERO..=Decimal::ONE_HUNDRED;
+                quarters.entry(ended).or_default()[at] =
+                    Some(share).filter(|share| whole.contains(share));
+            }
+        }
+    }
+    Some(quarters)
+}
+
 /// The figures' route.
 #[derive(Clone)]
 pub struct ResultsRoutes {
@@ -121,7 +163,7 @@ impl ResultsRoutes {
     /// Whether `method` on `path` is answered here.
     #[must_use]
     pub fn serves(method: &Method, path: &str) -> bool {
-        method == Method::GET && path == RESULTS_PATH
+        method == Method::GET && [RESULTS_PATH, HOLDERS_PATH].contains(&path)
     }
 
     /// Answers the route for a client at `peer`.
@@ -131,6 +173,7 @@ impl ResultsRoutes {
             Ok(request) => request,
             Err(refused) => return *refused,
         };
+        let holders = request.path == HOLDERS_PATH;
         let verifier = Arc::clone(&self.verifier);
         // The session check reads files, so off the runtime.
         let signed_in = tokio::task::spawn_blocking(move || {
@@ -139,11 +182,55 @@ impl ResultsRoutes {
         })
         .await
         .unwrap_or(false);
-        engine::answer(if signed_in {
-            self.answer(query.as_deref()).await
-        } else {
+        engine::answer(if !signed_in {
             refuse(StatusCode::UNAUTHORIZED, "Unauthorized")
+        } else if holders {
+            self.holders(query.as_deref()).await
+        } else {
+            self.answer(query.as_deref()).await
         })
+    }
+
+    async fn holders(&self, text: Option<&str>) -> Answer {
+        let values = query(text);
+        let asked = values.and_then(|values| named(values.get("share")?));
+        let Some([(exchange, symbol)]) = asked.as_deref() else {
+            return refuse(StatusCode::BAD_REQUEST, "holders_invalid");
+        };
+        let Some(listed) = self.book.list(*exchange) else {
+            return refuse(StatusCode::SERVICE_UNAVAILABLE, "price_shares_unavailable");
+        };
+        let Some(share) = listed.share(symbol) else {
+            return refused(Fault::None);
+        };
+        let isin = share.instrument.token();
+        let found = async {
+            let token = self.upstox.token()?;
+            let path = format!("/v2/fundamentals/{isin}/share-holdings");
+            let answer = self.upstox.get(&path, &token, ANSWER_LIMIT).await?;
+            let quarters = owners(&answer).ok_or(Fault::Unavailable)?;
+            (!quarters.is_empty())
+                .then_some(quarters)
+                .ok_or(Fault::None)
+        };
+        match found.await {
+            Ok(quarters) => success(&json!({
+                "exchange": exchange.code(),
+                "symbol": share.symbol,
+                "company": share.company,
+                "quarters": quarters
+                    .iter()
+                    .map(|((year, month), shares)| {
+                        let mut row = json!({ "ended": format!("{year}-{month:02}") });
+                        for ((_, name), share) in OWNERS.iter().zip(shares) {
+                            row[*name] = json!(share.map(|share| share.normalize().to_string()));
+                        }
+                        row
+                    })
+                    .collect::<Vec<_>>(),
+            })),
+            Err(fault) => refused(fault),
+        }
     }
 
     async fn answer(&self, text: Option<&str>) -> Answer {

@@ -74,6 +74,8 @@ mod tests {
             link_colour: LinkColour::Orange,
             interface_face: InterfaceFace::System,
             numbers_face: NumbersFace::SystemMono,
+            move_colours: flinttrade_view::theme::MoveColours::BlueOrange,
+            hide_amounts: true,
         };
         write_json(&look_path(&layout), &look).expect("write look");
         assert_eq!(read_look(&layout), look);

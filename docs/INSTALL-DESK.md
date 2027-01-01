@@ -198,7 +198,9 @@ The workspace, layouts and log stay. To remove them too, use **Settings**,
 **Delete everything** before you uninstall: it lists the folders, takes your
 PIN, then closes FlintTrade and deletes them. Positions and orders at your
 brokers stay open. Folders you chose for backups or prices are named there and
-stay. Or delete the folders yourself.
+stay. The password of your saved broker keys goes from the system keychain too.
+Or delete the folders yourself, and the entry named **FlintTrade vault** in
+your keychain.
 
 ## Build the installers yourself
 

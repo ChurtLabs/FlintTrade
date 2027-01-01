@@ -22,7 +22,7 @@ feature.
 - `pin/`: FlintTrade's PIN lock, read from the workspace.
 - The widgets' view models (`chain_view`, `oi_view`, `straddle_view`,
   `depth_view`, `payoff_view`, `strategy_view`, `heatmap_view`,
-  `watch_view`, `scan_view`, `news_view`, `orders_view`, `safety_view`,
+  `watch_view`, `scan_view`, `orders_view`, `safety_view`,
   `ticket_view`, `practice_sheet`), the calculator's keys (`calc_pad`),
   the pomodoro timer's rules (`pomodoro`) and the market model they read
   (`market`, `quotes`, `analytics`, `oi_book`, `depth`, `pnl_words`).

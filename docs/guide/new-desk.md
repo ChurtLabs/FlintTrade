@@ -20,6 +20,8 @@ This layout is for options scalping. A call, its future and a put sit side by si
 
 A layout is yours to change. Add widgets, drag them where you want them, and keep up to five layouts. There are ready ones for scalping, volatility, watchlists and a plain chart. The colours can be dark or light.
 
+If green and red are hard to tell apart, Settings has blue and orange for rises and falls. You can hide your amounts behind dots when someone is looking, and choose your own keys for the shortcuts. While you have a position in an open market, the app keeps the computer from falling asleep, and it warns you before you quit. Rest the pointer on a word such as "Max pain" or "PCR" to read what it means.
+
 ![The order ladder beside order flow](../screenshots/desk-ladder-flow.png)
 
 The order ladder shows what is bid and offered at each price. Order flow estimates who was in the hurry, buyers or sellers. Your broker sends prices, not every trade, so it is an estimate and the app says so.
@@ -63,6 +65,8 @@ Choose an outlook, and the strategy builder shows option strategies that fit it,
 The volatility table shows how much movement each strike and expiry is priced for. A stronger colour means dearer options. It works for an index or a share that has options.
 
 The app also has a scanner for shares, a calendar of results and dividends, a journal, and a window that turns a script from another platform into a strategy you can test on past prices.
+
+The Market widget shows how many shares rose and fell, every index with India VIX, what foreign funds (FII) and Indian funds (DII) bought and sold, and who holds the open futures and options. The News widget shows news on the shares you hold and watch, and each story opens in your browser. The Company widget has a page on who owns the company.
 
 ## Run by the clock
 

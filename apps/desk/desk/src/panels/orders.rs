@@ -286,6 +286,10 @@ pub fn journal_board(view: &OrdersView) -> Board {
 }
 
 impl ScreenPanel for OrdersPanel {
+    fn shows_amounts(&self) -> bool {
+        true
+    }
+
     fn screen(&self, cx: &App) -> Screen {
         let practice = self.h.practice.read(cx);
         Screen::Board(if practice.in_practice() {

@@ -44,6 +44,43 @@ pub enum OiBody {
     Chart(Chart),
     /// The change by strike through the day.
     Tracker(Tracker),
+    /// What each strike's change means.
+    Signals(Signals),
+}
+
+/// What the changes in price and open interest mean, by strike.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Signals {
+    /// The headings: calls, strike, puts.
+    pub headings: [String; 3],
+    /// One row per strike.
+    pub rows: Vec<SignalRow>,
+}
+
+/// One strike's two readings.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignalRow {
+    /// The strike.
+    pub strike: String,
+    /// Whether it is the one nearest the price.
+    pub nearest: bool,
+    /// The call's.
+    pub call: Signal,
+    /// The put's.
+    pub put: Signal,
+}
+
+/// One option's reading.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Signal {
+    /// What it means, or a dash.
+    pub words: String,
+    /// Its colour.
+    pub tone: Tone,
+    /// The changes behind it.
+    pub figures: String,
+    /// The word for a change far larger than the rest.
+    pub mark: Option<String>,
 }
 
 /// The change by strike through the day, calls then puts.
@@ -80,6 +117,7 @@ pub struct TrackerRow {
 enum Shape {
     Chart,
     Tracker,
+    Signals,
 }
 
 /// The widget `oi` holds, for the widget `key`.
@@ -93,6 +131,7 @@ pub(super) fn draw(key: String, oi: Memo<OpenInterest>) -> AnyElement {
         oi.with(|o| match o.body {
             OiBody::Chart(_) => Shape::Chart,
             OiBody::Tracker(_) => Shape::Tracker,
+            OiBody::Signals(_) => Shape::Signals,
         })
     });
     view()
@@ -130,13 +169,19 @@ pub(super) fn draw(key: String, oi: Memo<OpenInterest>) -> AnyElement {
                         "oi-plot",
                         computed(move || match oi.with(|o| o.body.clone()) {
                             OiBody::Chart(c) => c,
-                            OiBody::Tracker(_) => Chart::default(),
+                            _ => Chart::default(),
                         }),
                     ),
                     Shape::Tracker => {
                         tracker(computed(move || match oi.with(|o| o.body.clone()) {
                             OiBody::Tracker(t) => t,
-                            OiBody::Chart(_) => Tracker::default(),
+                            _ => Tracker::default(),
+                        }))
+                    }
+                    Shape::Signals => {
+                        signals(computed(move || match oi.with(|o| o.body.clone()) {
+                            OiBody::Signals(s) => s,
+                            _ => Signals::default(),
                         }))
                     }
                 })),
@@ -155,6 +200,88 @@ pub(super) fn draw(key: String, oi: Memo<OpenInterest>) -> AnyElement {
         .child(options::notes(computed(move || {
             oi.with(|o| o.notes.clone())
         })))
+        .into_element()
+}
+
+/// One side of a strike: what the change means over the figures.
+fn signal(s: Signal, end: bool) -> View {
+    let side = |line: Text| if end { line.text_right() } else { line };
+    let tone = s.tone;
+    let words = match s.mark {
+        Some(mark) => format!("{} · {mark}", s.words),
+        None => s.words,
+    };
+    view()
+        .flex_1()
+        .min_w(px(96.0))
+        .child(side(
+            text(words)
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || ink(tone)),
+        ))
+        .child(side(
+            text(s.figures)
+                .text_xs()
+                .font_family(numbers)
+                .tabular_nums()
+                .text_color(move || theme().muted_foreground),
+        ))
+}
+
+/// The readings: calls on the left, the strike, puts on the right.
+fn signals(s: Memo<Signals>) -> AnyElement {
+    scroll()
+        .test_id("oi-signals")
+        .flex_1()
+        .child(dynamic(move || {
+            let s = s.get();
+            let [calls, strike, puts] = s.headings;
+            let heading = |words: String| {
+                text(words)
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(move || theme().muted_foreground)
+            };
+            view()
+                .child(
+                    view()
+                        .flex_row()
+                        .gap_2()
+                        .px_2()
+                        .py_1()
+                        .border_b_1()
+                        .border_color(move || theme().border)
+                        .child(heading(calls).flex_1().min_w(px(96.0)))
+                        .child(heading(strike).w(px(64.0)).text_center())
+                        .child(heading(puts).flex_1().min_w(px(96.0)).text_right()),
+                )
+                .children(s.rows.into_iter().map(|r| {
+                    let nearest = r.nearest;
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .px_2()
+                        .py_1()
+                        .child(signal(r.call, false))
+                        .child(
+                            text(r.strike)
+                                .w(px(64.0))
+                                .text_center()
+                                .text_xs()
+                                .font_family(numbers)
+                                .font_weight(if nearest {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .text_color(move || theme().foreground),
+                        )
+                        .child(signal(r.put, true))
+                }))
+                .into_element()
+        }))
         .into_element()
 }
 

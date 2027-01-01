@@ -12,12 +12,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use flinttrade_engine::pin::{PinCheck, WorkspacePin};
 use flinttrade_store::Workspace;
+use flinttrade_store::account::use_keychain;
 use flinttrade_store::erase::{EraseError, Everything, Waits};
 use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 use serde_json::{Value, json};
 
 use crate::engine;
+use crate::keychain::SystemKeychain;
 use crate::local::{SignedIn, refuse};
 use crate::proxy::Body;
 
@@ -39,6 +41,8 @@ pub fn helper_mode() -> Option<ExitCode> {
         .ok_or_else(|| "which workspace?".to_owned())
         .and_then(|root| Workspace::at(PathBuf::from(root)).map_err(|error| error.to_string()))
         .and_then(|workspace| {
+            // Asked only when the workspace names an entry in it.
+            use_keychain(Box::new(SystemKeychain::default()));
             Everything::of(&workspace)
                 .erase(Waits::default())
                 .map_err(|error| error.to_string())
@@ -59,7 +63,8 @@ fn leave_note(why: &str) {
         let text = format!(
             "You asked FlintTrade to delete everything it keeps on this computer.\n\
              It could not: {why}.\n\
-             Close FlintTrade and try again, or delete the folder yourself.\n"
+             If FlintTrade or a folder of it is still there, close it and try again, \
+             or delete the folder yourself.\n"
         );
         let _ = std::fs::write(home.join(NOTE), text);
     }
