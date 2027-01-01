@@ -375,7 +375,7 @@ pub fn stage_notice(before: Option<Stage>, stage: Stage) -> Option<Notice> {
         return None;
     }
     let (tone, detail) = match stage {
-        Stage::OtherBrokerOnly => (Tone::Warning, w::UPSTOX_ONLY),
+        Stage::OtherBrokerOnly => (Tone::Warning, w::NO_PRICES_BROKER),
         Stage::NoBroker => (Tone::Warning, w::NO_BROKER),
         Stage::Retrying if before == Some(Stage::Streaming) => (Tone::Warning, w::RECONNECTING),
         Stage::Closed if before == Some(Stage::Streaming) => (Tone::Info, w::MARKET_CLOSED),

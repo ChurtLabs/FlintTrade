@@ -23,13 +23,13 @@ use super::book::{
     IdBook, Shown,
     testing::{answer_for, crude_answer, engine_answer, later_answer},
 };
-use super::pick_account;
 use super::prices::{CLOSE_GRACE, LivePrices, PriceRefusal, STALE_AFTER, feed_word};
 use super::source::{
     ACCOUNTS_STEP, Account, Accounts, CLOSED_AGAIN, CLOSED_STEP, Control, Ended, EngineFailure,
     EngineSide, Event, Incoming, Pilot, PriceStream, REFUSED_RETRY, STEADY, Stage, Wake,
     closed_wait, next_backoff, reopen_at, run, together,
 };
+use super::{PRICE_BROKERS, pick_account};
 use crate::instrument::Instrument;
 use crate::share::Share;
 use crate::underlying::{Strike, Underlying};
@@ -592,13 +592,14 @@ fn accounts(json: serde_json::Value) -> VaultAccounts {
 }
 
 #[test]
-fn the_primary_upstox_account_with_a_session_is_read() {
+fn the_primary_account_with_a_session_is_read() {
     let now = at(10, 0, 0);
     let later = now.unix_millis() / 1000 + 3_600;
     let earlier = now.unix_millis() / 1000 - 60;
     let read = pick_account(
         &accounts(serde_json::json!({"accounts": [
-            {"adapter_id": "dhan", "account_id": "D1", "has_session": true},
+            {"adapter_id": "deltaexchange", "account_id": "D1", "has_session": true},
+            {"adapter_id": "zerodha", "account_id": "Z1", "has_session": true},
             {"adapter_id": "upstox", "account_id": "U1", "has_session": true, "expires_at": later},
             {"adapter_id": "upstox", "account_id": "U2", "has_session": true, "is_primary": true,
              "expires_at": later},
@@ -607,7 +608,7 @@ fn the_primary_upstox_account_with_a_session_is_read() {
     );
     assert_eq!(
         read,
-        Accounts::Upstox(Account {
+        Accounts::Ready(Account {
             adapter: "upstox".to_owned(),
             account: "U2".to_owned(),
             session: Some(later.to_string()),
@@ -623,13 +624,13 @@ fn the_primary_upstox_account_with_a_session_is_read() {
     ] {
         assert_eq!(
             pick_account(&accounts(serde_json::json!({"accounts": [upstox]})), now),
-            Accounts::UpstoxSignedOut
+            Accounts::SignedOut
         );
     }
     assert_eq!(
         pick_account(
             &accounts(serde_json::json!({"accounts": [
-                {"adapter_id": "dhan", "account_id": "D1", "has_session": true}
+                {"adapter_id": "deltaexchange", "account_id": "D1", "has_session": true}
             ]})),
             now
         ),
@@ -639,6 +640,33 @@ fn the_primary_upstox_account_with_a_session_is_read() {
         pick_account(&accounts(serde_json::json!({"accounts": []})), now),
         Accounts::NoBroker
     );
+}
+
+#[test]
+fn prices_come_from_whichever_broker_is_signed_in() {
+    let picked = |all: serde_json::Value| {
+        let read = accounts(serde_json::json!({ "accounts": all }));
+        match pick_account(&read, at(10, 0, 0)) {
+            Accounts::Ready(account) => account.adapter,
+            other => panic!("an account, not {other:?}"),
+        }
+    };
+    let row = |adapter: &str, session: bool, primary: bool| {
+        serde_json::json!({"adapter_id": adapter, "account_id": "1", "has_session": session,
+                           "is_primary": primary})
+    };
+    for adapter in PRICE_BROKERS {
+        assert_eq!(
+            picked(serde_json::json!([row(adapter, true, false)])),
+            adapter
+        );
+    }
+    // The user's own first account, before the others.
+    let both = serde_json::json!([row("upstox", true, false), row("tradesmart", true, true)]);
+    assert_eq!(picked(both), "tradesmart");
+    // One that is signed out stops nothing while another is signed in.
+    let one = serde_json::json!([row("upstox", false, true), row("zerodha", true, false)]);
+    assert_eq!(picked(one), "zerodha");
 }
 
 #[test]
@@ -710,7 +738,7 @@ struct FakeEngine {
 }
 
 fn upstox(session: &str) -> Accounts {
-    Accounts::Upstox(Account {
+    Accounts::Ready(Account {
         adapter: "upstox".to_owned(),
         account: "U1".to_owned(),
         session: Some(session.to_owned()),
@@ -1379,13 +1407,13 @@ fn an_account_whose_session_ended_by_the_clock_reads_signed_out() {
             now,
         )
     };
-    assert_eq!(read(ended), Accounts::UpstoxSignedOut);
-    assert!(matches!(read(later), Accounts::Upstox(_)));
+    assert_eq!(read(ended), Accounts::SignedOut);
+    assert!(matches!(read(later), Accounts::Ready(_)));
 }
 
 #[test]
-fn a_signed_out_upstox_account_says_so_once_and_opens_nothing() {
-    let (calls, engine) = feed(vec![Ok(Accounts::UpstoxSignedOut)], vec![]);
+fn a_signed_out_account_says_so_once_and_opens_nothing() {
+    let (calls, engine) = feed(vec![Ok(Accounts::SignedOut)], vec![]);
     let mut pilot = FakePilot::new(at(10, 0, 0));
     run(engine, watching(), &mut pilot);
     assert_eq!(pilot.ended(), [Ended::SignInAgain]);

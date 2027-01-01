@@ -12,8 +12,8 @@
 //! - the order (but one in a crypto perpetual) carries no instrument id, or one that does not read or names
 //!   another exchange than the order's;
 //! - no account's feed holds a sign-in it may still use;
-//! - the broker does not serve the instrument, or one connection could not
-//!   hold it beside the rest.
+//! - none of those brokers serves the instrument, or their connections could
+//!   not hold it beside the rest.
 //!
 //! Only a quote with a last price and a last trade time no older than 120
 //! seconds (and not in the future) counts as a tick, so a stale value held
@@ -94,14 +94,15 @@ impl TickFeed for HubTicks {
         if exchange.is_empty() || symbol.is_empty() || instrument.exchange().code() != exchange {
             return false;
         }
-        let Some((_, hub)) = self
+        let hubs: Vec<_> = self
             .prices
             .hubs()
             .into_iter()
-            .find(|(_, hub)| hub.has_credential())
-        else {
+            .filter(|(_, hub)| hub.has_credential())
+            .collect();
+        if hubs.is_empty() {
             return false;
-        };
+        }
         // Known before the hold, so its first quote finds its contract.
         self.watched
             .lock()
@@ -109,7 +110,10 @@ impl TickFeed for HubTicks {
             .entry(instrument.clone())
             .or_default()
             .insert((exchange, symbol));
-        hub.hold(instrument, self.tap.clone()).is_ok()
+        // The first account whose broker serves it: a crypto account gives
+        // no share's price.
+        hubs.iter()
+            .any(|(_, hub)| hub.hold(instrument.clone(), self.tap.clone()).is_ok())
     }
 }
 
@@ -204,7 +208,7 @@ mod subscribe_tests {
     use super::HubTicks;
     use crate::link::{FlaskLink, LinkSecret};
     use crate::prices::hub::SystemClock;
-    use crate::prices::source::UpstoxConnector;
+    use crate::prices::upstox::{UpstoxConnector, UpstoxFeed};
     use crate::prices::{PriceService, ServiceConfig};
 
     #[test]
@@ -214,7 +218,7 @@ mod subscribe_tests {
                 "127.0.0.1:9".parse().expect("addr"),
                 LinkSecret::generate().expect("secret"),
             )),
-            Arc::new(UpstoxConnector::default()),
+            UpstoxFeed::only(Arc::new(UpstoxConnector::default())),
             Arc::new(SystemClock),
             ServiceConfig::default(),
         );

@@ -39,3 +39,23 @@ fn market_timings_compare_the_same_on_a_weekend_and_a_trading_day() {
         rules.normalize("GET", route, &bse)
     );
 }
+
+#[test]
+fn instrument_lots_compare_the_same_after_an_expiry_has_passed() {
+    let route = "/api/v1/instrument-lots";
+    let rows = json!([{"SEM_CUSTOM_SYMBOL": "SENSEX", "SEM_LOT_UNITS": "25"}]);
+    let december = json!({"line": "SENSEX 20 · Dec expiry, 25 · Jan expiry", "rows": rows});
+    let january = json!({"line": "SENSEX 25 (Jan expiry)", "rows": rows});
+    let rules = rules();
+    assert_eq!(
+        rules.normalize("GET", route, &december),
+        rules.normalize("GET", route, &january)
+    );
+    // The sizes themselves are still compared.
+    let mut other = january.clone();
+    other["rows"][0]["SEM_LOT_UNITS"] = json!("20");
+    assert_ne!(
+        rules.normalize("GET", route, &january),
+        rules.normalize("GET", route, &other)
+    );
+}

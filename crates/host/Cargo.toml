@@ -68,6 +68,12 @@ sysinfo = { version = "=0.40.5", default-features = false, features = ["network"
 time = { workspace = true }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "time", "sync", "fs", "io-util", "signal", "process"] }
 upstox-rust = { workspace = true }
+# Zerodha's official SDK: its ticker streams the prices.
+kiteconnect = { workspace = true }
+# The price sockets of the brokers with no SDK that streams safely. Both are
+# already in the lock.
+tokio-tungstenite = { version = "=0.30.0", features = ["rustls-tls-webpki-roots"] }
+futures-util = { version = "=0.3.34", default-features = false, features = ["sink"] }
 # Unpacks NSE's daily futures and options file. Deflate only.
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
 
@@ -76,9 +82,6 @@ rustix = { version = "1.1.6", default-features = false, features = ["std", "proc
 
 [dev-dependencies]
 hmac = "=0.13.0"
-# Stands in for a broker's order news. Already in the lock.
-tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
-futures-util = { version = "=0.3.34", default-features = false, features = ["sink"] }
 rusqlite = { version = "=0.44.0", features = ["bundled"] }
 # Makes a small download for the script tests. Already in the lock.
 zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
