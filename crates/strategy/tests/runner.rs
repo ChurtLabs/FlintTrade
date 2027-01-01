@@ -126,6 +126,20 @@ fn values_read_earlier_candles_and_miss_before_the_first() {
 }
 
 #[test]
+fn a_swing_is_read_only_once_the_candles_after_it_have_finished() {
+    let prices = flat(&["10", "12", "11", "13", "9", "10", "8"]);
+    let check = |expr: &str, expected: &[&str]| {
+        assert_eq!(values("", expr, &prices), some(expected), "{expr}");
+    };
+    // The 12 is a high, known when the 11 after it has closed.
+    check("swing_high(1, 1)", &["", "", "12", "12", "13", "13", "10"]);
+    check("swing_low(1, 1)", &["", "", "", "11", "11", "9", "9"]);
+    // Three candles before the 13 are lower; only one is before the 12.
+    check("swing_high(3, 2)", &["", "", "", "", "", "13", "13"]);
+    check("swing_high(1, 1)[1]", &["", "", "", "12", "12", "13", "13"]);
+}
+
+#[test]
 fn the_account_s_money_and_closed_trades_can_be_read() {
     let file = strategy(
         "exits(open_entries=1)",
