@@ -1,12 +1,11 @@
-//! What the depth widget shows: the five-level book of the linked
-//! instrument and its day's figures, in words with `flinttrade-view`.
+//! What the depth widget shows: the book of the linked instrument and its day's figures, in words with `flinttrade-view`.
 //! Nothing here draws.
 //!
-//! On the live prices ([`build_live`]) the book is the five levels the
-//! stream carries at the `depth` detail (Upstox's `full` mode), prices
-//! exact as sent. Upstox's five levels carry no count of orders and the
+//! On the live prices ([`build_live`]) the book is the levels the stream
+//! carries at the `depth` detail, prices exact as sent: five from most
+//! brokers, twenty from Dhan for NSE. They carry no count of orders and the
 //! stream no whole-book totals, so those read as not available and the bar
-//! splits the five levels shown. The day's open, high and low come from
+//! splits the levels shown. The day's open, high and low come from
 //! the live one-minute candles, the previous close and the change from the
 //! stream's quote. A level with no price on one side (the book is thinner
 //! there) is no rung of that side. In the tests the book is the test market's
@@ -149,7 +148,8 @@ fn ladder(bids: &[Rung], asks: &[Rung]) -> Vec<Row> {
         )
     };
     let quantity = |rung: &Rung| en_in::quantity(i64::try_from(rung.quantity).unwrap_or(i64::MAX));
-    (0..LEVELS)
+    // Five rows at the least, so the panel keeps its height with a thin book.
+    (0..LEVELS.max(bids.len()).max(asks.len()))
         .map(|i| {
             let mut row = Row::default();
             if let Some(b) = bids.get(i) {
@@ -250,7 +250,7 @@ fn from_book(
 }
 
 /// The widget's figures for `instrument` from the live prices at `now`:
-/// the five levels the stream last sent, the last price and the change on
+/// the levels the stream last sent, the last price and the change on
 /// the day from its quote, and the day's open, high and low from its
 /// candles. `None` while the stream has sent neither a price nor a book for
 /// it.
@@ -510,6 +510,28 @@ mod tests {
             assert_eq!(view.open, "245.35");
             assert_eq!(view.high, "246.00");
             assert_eq!(view.prev_close, "230.00");
+        }
+
+        #[::core::prelude::v1::test]
+        fn every_level_sent_is_a_row() {
+            let mut live = LivePrices::default();
+            live.set_book(IdBook::from_engine(&engine_answer()));
+            let mut deep = full("245.35", at(10, 0, 5));
+            deep.depth = (0..20_u64)
+                .map(|i| PriceLevel {
+                    bid_price: Some(d("245.30") - Decimal::new(5, 2) * Decimal::from(i)),
+                    bid_quantity: 65 * (i + 1),
+                    ask_price: (i < 18)
+                        .then(|| d("245.40") + Decimal::new(5, 2) * Decimal::from(i)),
+                    ask_quantity: 65,
+                })
+                .collect();
+            live.apply(&deep, at(10, 0, 5));
+            let view = build_live(&live, CALL, at(10, 0, 6)).expect("view");
+            assert_eq!(view.rows.len(), 20);
+            assert_eq!(view.rows[19].bid, "244.35");
+            assert_eq!(view.rows[17].ask, "246.25");
+            assert!(view.rows[18].ask.is_empty());
         }
 
         #[::core::prelude::v1::test]
