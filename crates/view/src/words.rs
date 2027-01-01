@@ -1925,6 +1925,18 @@ pub mod settings {
     /// Under the tray setting.
     pub const ON_CLOSE_DETAIL: &str = "In the tray the desk keeps running, with its idle \
         lock and sounds. Show desk, Lock, Settings and Quit are in the tray's menu.";
+    /// Whether the computer is kept awake.
+    pub const AWAKE: &str = "While a position is open";
+    /// It is.
+    pub const AWAKE_ON: &str = "Keep this computer awake";
+    /// It is not.
+    pub const AWAKE_OFF: &str = "Let it sleep";
+    /// Under the setting.
+    pub const AWAKE_DETAIL: &str = "A sleeping computer gets no prices, so it watches no stop. \
+        This holds only while the position's market is open. Closing a laptop's lid can still \
+        put it to sleep.";
+    /// What the system is told, which some systems show.
+    pub const AWAKE_REASON: &str = "FlintTrade is watching an open position";
     /// No tray host was found, so closing asks to quit whatever is chosen.
     pub const NO_TRAY: &str = "This desktop shows no tray icon, so closing the window \
         asks to quit whatever is chosen here.";
@@ -11535,6 +11547,19 @@ pub mod live_account {
 /// Words for Practice on the desk: the Mode chip's menu, why Practice
 /// cannot be chosen, and the Practice book.
 pub mod practice {
+    /// The quit question's line when Practice positions are open.
+    #[must_use]
+    pub fn quit_with_open(count: usize) -> String {
+        let (what, whose) = if count == 1 {
+            ("1 Practice position is".to_owned(), "its stop and target")
+        } else {
+            (
+                format!("{count} Practice positions are"),
+                "their stops and targets",
+            )
+        };
+        format!("{what} open. While FlintTrade is closed, nothing watches {whose}.")
+    }
     /// The Mode chip's menu heading.
     pub const MODE_MENU: &str = "Mode";
     /// The Mode chip's tooltip in Practice.
@@ -14682,6 +14707,7 @@ mod tests {
             s::LIVE_LOCKED_DETAIL,
             s::SESSION_NO_PIN,
             s::ON_CLOSE_DETAIL,
+            s::AWAKE_DETAIL,
             s::NO_TRAY,
             s::ENGINE_NOTE,
             s::DESK_LIMITS_DETAIL,
@@ -14721,6 +14747,9 @@ mod tests {
             s::ON_CLOSE,
             s::HIDE_TO_TRAY,
             s::ASK_TO_QUIT,
+            s::AWAKE,
+            s::AWAKE_ON,
+            s::AWAKE_OFF,
             s::IN_THE_ENGINE,
             s::ACCOUNT_PASSWORD,
             s::CHANGE_PIN,

@@ -140,16 +140,23 @@ enum Pref {
     ScalperHotkeys,
     Sounds,
     CloseToTray,
+    KeepAwake,
 }
 
 impl Pref {
-    const ALL: [Self; 3] = [Self::ScalperHotkeys, Self::Sounds, Self::CloseToTray];
+    const ALL: [Self; 4] = [
+        Self::ScalperHotkeys,
+        Self::Sounds,
+        Self::CloseToTray,
+        Self::KeepAwake,
+    ];
 
     const fn get(self, prefs: &Prefs) -> bool {
         match self {
             Self::ScalperHotkeys => prefs.scalper_hotkeys,
             Self::Sounds => prefs.sounds,
             Self::CloseToTray => prefs.close_to_tray,
+            Self::KeepAwake => prefs.keep_awake,
         }
     }
 
@@ -165,6 +172,10 @@ impl Pref {
             },
             Self::CloseToTray => Prefs {
                 close_to_tray: on,
+                ..prefs
+            },
+            Self::KeepAwake => Prefs {
+                keep_awake: on,
                 ..prefs
             },
         }
@@ -975,6 +986,16 @@ impl SettingsView {
         if !tray {
             b.quiet("no-tray", w::NO_TRAY);
         }
+        section_heading(b, "awake", w::AWAKE);
+        b.controls(
+            "keep-awake",
+            pair(
+                Pref::KeepAwake,
+                d.prefs.keep_awake,
+                (w::AWAKE_ON, w::AWAKE_OFF),
+            ),
+        )
+        .quiet("awake-detail", w::AWAKE_DETAIL);
     }
 
     /// The desk's own files, then what the engine keeps, read only.

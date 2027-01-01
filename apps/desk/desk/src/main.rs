@@ -27,6 +27,7 @@ mod app;
 mod ask_model;
 mod automation_view;
 mod automation_window;
+mod awake;
 mod basket;
 mod behind_lock;
 mod charges;

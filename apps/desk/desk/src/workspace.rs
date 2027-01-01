@@ -867,7 +867,9 @@ impl Workspace {
         let theme = cx.theme();
         let note = desk::QUIT_NOTE;
         // Positions nobody watches once the desk has quit.
-        let open = self.desk.read(cx).kept_stops.read(cx).before_quitting(cx);
+        let desk = self.desk.read(cx);
+        let mut open = desk.kept_stops.read(cx).before_quitting(cx);
+        open.extend(desk.awake.read(cx).before_quitting());
         let palette = self.appearance.read(cx).palette();
         let (keep, quit) = (self.desk.clone(), self.desk.clone());
         div()

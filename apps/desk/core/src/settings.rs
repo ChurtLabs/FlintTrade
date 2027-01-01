@@ -117,6 +117,10 @@ pub struct Prefs {
     /// did; settings saved before it read as on.
     #[serde(default = "default_close_to_tray")]
     pub close_to_tray: bool,
+    /// Whether the computer is kept from sleeping while a position is open
+    /// in an open market. On; settings saved before it read as on.
+    #[serde(default = "default_keep_awake")]
+    pub keep_awake: bool,
     /// The engine's address on this computer, which the System section
     /// reads. Only a loopback `http://host:port` is used; anything else, or
     /// settings saved before it, reads as [`DEFAULT_ENGINE_URL`].
@@ -160,6 +164,10 @@ const fn default_close_to_tray() -> bool {
     true
 }
 
+const fn default_keep_awake() -> bool {
+    true
+}
+
 const fn default_idle_minutes() -> u16 {
     IDLE_LOCK_DEFAULT
 }
@@ -175,6 +183,7 @@ impl Default for Prefs {
             ticker: true,
             display_name: String::new(),
             close_to_tray: true,
+            keep_awake: true,
             engine_url: default_engine_url(),
             studio_url: String::new(),
             decision_folder: String::new(),
@@ -531,6 +540,7 @@ mod tests {
                     aloud: crate::voice::Aloud::Off,
                     display_name: String::new(),
                     close_to_tray: true,
+                    keep_awake: true,
                     engine_url: DEFAULT_ENGINE_URL.to_owned(),
                     studio_url: String::new(),
                     decision_folder: String::new(),

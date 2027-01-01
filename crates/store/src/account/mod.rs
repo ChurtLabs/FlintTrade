@@ -28,9 +28,10 @@
 
 mod password;
 mod totp;
+mod vault_password;
 
 use std::fs;
-use std::io::{self, Read as _, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
@@ -39,6 +40,10 @@ use time::OffsetDateTime;
 use time::macros::format_description;
 
 pub use password::{SHORTEST_PASSWORD, is_pin};
+pub use vault_password::{
+    Keychain, VaultPassword, forget_vault_password, keep_vault_password, use_keychain, vault_open,
+    vault_password,
+};
 
 use crate::databases;
 use crate::sqlite::{self, Durability, OpenOptions};
@@ -46,12 +51,6 @@ use crate::vault::{files, identity};
 
 /// The account's file in the workspace.
 pub const ACCOUNT_FILE: &str = "auth.db";
-/// The vault's master password, in the workspace.
-const MASTER_PASSWORD_FILE: &str = "master_password";
-/// The longest master password read, in bytes.
-const LONGEST_MASTER_PASSWORD: u64 = 4096;
-/// The fewest characters a new one has.
-const SHORTEST_MASTER_PASSWORD: usize = 8;
 /// Failed tries within [`LOCKOUT_SECONDS`] that lock the account.
 pub const MOST_FAILURES: i64 = 5;
 /// How long a failed try counts.
@@ -650,104 +649,6 @@ impl AccountStore {
             .filter(|opened| token.as_deref() == Some(&opened.token))
             .map(|opened| opened.secret.clone()))
     }
-}
-
-/// Whether the workspace at `root` holds the credential vault's master
-/// password, as [`vault_password`] reads it. One that cannot be read counts
-/// as none, so Setup still asks for it.
-#[must_use]
-pub fn vault_open(root: &Path) -> bool {
-    vault_password(root).is_some()
-}
-
-/// The credential vault's master password from the workspace at `root`: the
-/// text of a file of the user's own, not a link, without the space around it.
-/// `None` when there is none or it cannot be read.
-#[must_use]
-pub fn vault_password(root: &Path) -> Option<String> {
-    kept_vault_password(root).ok().flatten()
-}
-
-/// As [`vault_password`], but an error for one that is there and cannot be
-/// read, so that nothing is ever written over it.
-fn kept_vault_password(root: &Path) -> io::Result<Option<String>> {
-    let path = root.join(MASTER_PASSWORD_FILE);
-    match files::check_file(&path) {
-        Ok(true) | Err(files::FileProblem::NotHardened) => {}
-        Ok(false) => return Ok(None),
-        Err(files::FileProblem::Unsafe) => return Err(io::ErrorKind::InvalidInput.into()),
-        Err(files::FileProblem::Io(error)) => return Err(error),
-    }
-    let mut text = String::new();
-    let length = fs::File::open(&path)?
-        .take(LONGEST_MASTER_PASSWORD + 1)
-        .read_to_string(&mut text)?;
-    if length as u64 > LONGEST_MASTER_PASSWORD {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    let password = text.trim();
-    Ok((!password.is_empty()).then(|| password.to_owned()))
-}
-
-/// Writes the file whole or not at all.
-fn write_vault_password(root: &Path, password: &str) -> io::Result<()> {
-    let saving = root.join(format!("{MASTER_PASSWORD_FILE}.saving"));
-    match fs::remove_file(&saving) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
-    let write = || {
-        files::create_private(&saving)?;
-        let mut file = fs::OpenOptions::new().write(true).open(&saving)?;
-        file.write_all(password.as_bytes())?;
-        file.sync_all()?;
-        fs::rename(&saving, root.join(MASTER_PASSWORD_FILE))?;
-        #[cfg(unix)]
-        fs::File::open(root)?.sync_all()?;
-        Ok(())
-    };
-    write().inspect_err(|_: &io::Error| {
-        let _ = fs::remove_file(&saving);
-    })
-}
-
-/// What [`keep_vault_password`] did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VaultPassword {
-    /// The workspace had none, and now keeps this one.
-    Kept,
-    /// The workspace already had one, which stays.
-    AlreadyThere,
-    /// The workspace has none, and this one is too short, too long, or has
-    /// space around it.
-    Unfit,
-}
-
-/// Keeps `password` as the credential vault's master password in the
-/// workspace at `root`, in a file of the user's own, unless one is there.
-///
-/// # Errors
-///
-/// When the one that is there cannot be read, which leaves it as it is, or
-/// this one cannot be written.
-pub fn keep_vault_password(root: &Path, password: &str) -> io::Result<VaultPassword> {
-    // Two setups at once must not each write their own.
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-    let _held = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
-    if kept_vault_password(root)?.is_some() {
-        return Ok(VaultPassword::AlreadyThere);
-    }
-    if password != password.trim()
-        || password.chars().count() < SHORTEST_MASTER_PASSWORD
-        || password.len() as u64 > LONGEST_MASTER_PASSWORD
-    {
-        return Ok(VaultPassword::Unfit);
-    }
-    write_vault_password(root, password)?;
-    if kept_vault_password(root)?.as_deref() != Some(password) {
-        return Err(io::Error::other("the vault's password was not kept"));
-    }
-    Ok(VaultPassword::Kept)
 }
 
 fn columns(db: &Connection, table: &str) -> Result<Vec<String>> {

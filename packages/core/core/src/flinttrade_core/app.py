@@ -1667,6 +1667,11 @@ def _get_master_password() -> str:
     try:
         if store_key_file.exists():
             stored = store_key_file.read_text().strip()
+            if stored.startswith("keychain:"):
+                # The Rust engine keeps it in the system keychain; the file
+                # only names the entry, and using that as the password would
+                # encrypt new credentials with it.
+                raise RuntimeError("the vault's password is in the system keychain; only the Rust engine reads it")
             if stored:
                 _MASTER_PASSWORD = stored
                 return _MASTER_PASSWORD

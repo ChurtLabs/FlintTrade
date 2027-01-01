@@ -37,6 +37,7 @@ use crate::{
     account_changes::ChangesRead,
     ai_orders::AiOrders,
     automation_window::AutomationView,
+    awake::Awake,
     basket::BasketStore,
     behind_lock::BehindLock,
     engine::{
@@ -172,6 +173,8 @@ pub struct Desk {
     pub live_orders: Entity<LiveOrders>,
     /// The stops the broker keeps for days, and the positions without one.
     pub kept_stops: Entity<KeptStops>,
+    /// The open positions, which keep the computer awake.
+    pub awake: Entity<Awake>,
     /// The prices the user waits for.
     pub price_alerts: Entity<PriceAlerts>,
     /// What changed at the brokers while FlintTrade was not looking.
@@ -378,6 +381,7 @@ impl Desk {
         let links = cx.new(LinkBus::new);
         let look = settings::read_look(&options.layout);
         let prefs = settings::read_prefs(&options.layout);
+        let keep_awake = prefs.keep_awake;
         let initial = Appearance {
             look,
             day: DayResult::None,
@@ -579,6 +583,7 @@ impl Desk {
                 let engine = practice.read(cx).engine().clone();
                 cx.new(|cx| PriceAlerts::new(engine, cx))
             },
+            awake: { cx.new(|cx| Awake::new(&practice, keep_awake, cx)) },
             kept_stops: {
                 let practice = practice.clone();
                 cx.new(|cx| KeptStops::new(practice, cx))
@@ -764,6 +769,10 @@ impl Desk {
         let url = prefs.engine_url.clone();
         if prefs.shortcuts != self.prefs.shortcuts {
             shortcuts::rebind(&self.prefs.shortcuts, &prefs.shortcuts, cx);
+        }
+        if prefs.keep_awake != self.prefs.keep_awake {
+            let on = prefs.keep_awake;
+            self.awake.update(cx, |awake, cx| awake.turn(on, cx));
         }
         self.prefs = prefs;
         self.engine.update(cx, |link, cx| link.set_url(&url, cx));

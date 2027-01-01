@@ -17,6 +17,8 @@ fn start(home: &Path) -> Child {
             "SystemRoot",
             std::env::var_os("SystemRoot").unwrap_or_default(),
         )
+        // Never this computer's own keychain.
+        .env("FLINTTRADE_SYSTEM_KEYCHAIN", "off")
         .env("FLINTTRADE_WORKSPACE_DIR", home.join("flinttrade"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

@@ -305,7 +305,11 @@ changes how or whether an order is sent.
   reads aloud (off by default), see [Read aloud](#read-aloud).
 - **Window:** when the main window is closed, **Keep running in the tray**
   (the default) or **Ask to quit**. With no tray icon on the system, closing
-  always asks, and the section says so.
+  always asks, and the section says so. **Keep this computer awake** (the
+  default) holds off sleep while you have a position in a market that is open;
+  closing a laptop's lid can still put it to sleep. The quit question says how
+  many Practice positions nobody will watch, beside the Live ones with no stop
+  at the broker.
 
 **Trading**
 
@@ -368,7 +372,8 @@ input open, so it ends with the desk (`core/src/engine/launch.rs`). Its log is
   password and six-digit PIN), how you trade, your broker, the limits that are
   on from the start, and what is ready. How you trade only picks the layouts
   put on the desk. Setup opens the engine's credential vault with a secret made
-  at random, which the engine keeps; the desk forgets it, and wipes the
+  at random, which the engine keeps in the system keychain, or in a file only
+  you can read where there is none; the desk forgets it, and wipes the
   password and PIN once the account is made. Setup stopped half way carries on
   after the account's password.
 - **What it shows.** The engine's health (overall, broker sessions, storage,

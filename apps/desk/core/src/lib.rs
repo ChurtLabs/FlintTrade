@@ -83,6 +83,7 @@ pub mod market;
 pub mod oi_book;
 pub mod oi_readings;
 pub mod oi_view;
+pub mod open_now;
 pub mod order_gate;
 pub mod orders_view;
 pub mod overnight;

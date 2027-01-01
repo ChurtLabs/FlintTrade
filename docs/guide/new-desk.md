@@ -20,7 +20,7 @@ This layout is for options scalping. A call, its future and a put sit side by si
 
 A layout is yours to change. Add widgets, drag them where you want them, and keep up to five layouts. There are ready ones for scalping, volatility, watchlists and a plain chart. The colours can be dark or light.
 
-If green and red are hard to tell apart, Settings has blue and orange for rises and falls. You can hide your amounts behind dots when someone is looking, and choose your own keys for the shortcuts. Rest the pointer on a word such as "Max pain" or "PCR" to read what it means.
+If green and red are hard to tell apart, Settings has blue and orange for rises and falls. You can hide your amounts behind dots when someone is looking, and choose your own keys for the shortcuts. While you have a position in an open market, the app keeps the computer from falling asleep, and it warns you before you quit. Rest the pointer on a word such as "Max pain" or "PCR" to read what it means.
 
 ![The order ladder beside order flow](../screenshots/desk-ladder-flow.png)
 
