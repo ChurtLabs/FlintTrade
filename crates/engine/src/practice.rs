@@ -630,7 +630,7 @@ impl PracticeDesk {
                 StatusCode::SERVICE_UNAVAILABLE,
                 "practice_prices_unavailable",
                 &format!(
-                    "Not placed. Practice has no live prices for {}, so the order could not fill. Check that Upstox is signed in, then try again.",
+                    "Not placed. Practice has no live prices for {}, so the order could not fill. Check that your broker is signed in, then try again.",
                     order.symbol
                 ),
             );

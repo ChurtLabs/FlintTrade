@@ -1360,7 +1360,19 @@ mod tests {
         assert_eq!(client.matches("path: route::RECORDER").count(), 1);
         assert_eq!(client.matches("Method::Put, &path").count(), 1);
         assert_eq!(client.matches("path: route::AI_PERMISSION").count(), 1);
-        assert_eq!(client.matches("path: route::ORDER_LIMITS").count(), 1);
+        // The limits, and pausing one account, which only holds orders back.
+        assert_eq!(
+            client
+                .matches("self.change_limits(session, route::ORDER_LIMITS,")
+                .count(),
+            1
+        );
+        assert_eq!(
+            client
+                .matches("self.change_limits(session, route::ACCOUNT_PAUSES,")
+                .count(),
+            1
+        );
         // One stop for a group, set, changed or taken off: marked Practice,
         // which is all the engine takes it for, and asked for from its
         // widget alone.

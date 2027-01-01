@@ -103,7 +103,7 @@ fn an_order_with_no_prices_to_fill_from_is_refused_before_it_is_placed_or_counte
     assert_eq!(answer.code(), "practice_prices_unavailable");
     assert_eq!(
         answer.message(),
-        "Not placed. Practice has no live prices for RELIANCE, so the order could not fill. Check that Upstox is signed in, then try again."
+        "Not placed. Practice has no live prices for RELIANCE, so the order could not fill. Check that your broker is signed in, then try again."
     );
     assert_eq!(book_orders(&engine), 0);
 

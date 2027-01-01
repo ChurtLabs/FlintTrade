@@ -625,6 +625,34 @@ fn the_order_limits_are_read_and_changed_with_the_pin() {
 }
 
 #[test]
+fn an_account_is_paused_without_the_pin_and_let_in_again_with_it() {
+    let fake = Fake::start(vec![
+        Reply::Sized(200, limits_page(5)),
+        Reply::Sized(200, limits_page(5)),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    for pin in [None, Some(b"4821".as_slice())] {
+        let changed = client.pause_account(&session, "upstox:AB12", pin);
+        assert!(matches!(changed, Ok(LimitsChange::Saved(_))), "{changed:?}");
+    }
+    let (seen, _) = fake.finish();
+    let sent = |n: usize| -> Value {
+        assert!(seen[n].starts_with("PUT /api/v1/safety/account-pauses HTTP/1.1"));
+        let body = seen[n].split("\r\n\r\n").nth(1).expect("body");
+        serde_json::from_str(body).expect("json body")
+    };
+    assert_eq!(
+        sent(0),
+        serde_json::json!({"account": "upstox:AB12", "paused": true})
+    );
+    assert_eq!(
+        sent(1),
+        serde_json::json!({"account": "upstox:AB12", "paused": false, "pin": "4821"})
+    );
+}
+
+#[test]
 fn the_kill_switch_is_read_pressed_and_turned_off() {
     let page = r#"{"status":"success","data":{"is_active":true,"readable":true,"closing":true,
         "reason":"x","pressed_ms":1,"practice":{"positions":1,"orders":2},"reset_needs":"pin"}}"#;

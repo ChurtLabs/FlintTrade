@@ -1338,18 +1338,40 @@ pub fn live_place(
 /// Why no new Live order may go at all just now, for a reason that is not
 /// about the order. Asked only of an order that is not proven to close a
 /// position or to make a resting one smaller: those always go.
-fn new_order_hold(services: &Services) -> Option<Response> {
-    let ahead = services.clock_check.ahead().filter(|a| clock::holds(*a))?;
-    let message = format!(
-        "This computer's clock is {}, so new Live orders are on hold. Turn on automatic time in \
-         the computer's settings, then try again. You can still close positions.",
-        clock::gap(ahead)
-    );
-    Some(Response::coded(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "clock_wrong",
-        &message,
-    ))
+fn new_order_hold(state: &mut State, services: &Services, selector: &str) -> Option<Response> {
+    if let Some(ahead) = services.clock_check.ahead().filter(|a| clock::holds(*a)) {
+        let message = format!(
+            "This computer's clock is {}, so new Live orders are on hold. Turn on automatic time \
+             in the computer's settings, then try again. You can still close positions.",
+            clock::gap(ahead)
+        );
+        return Some(Response::coded(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "clock_wrong",
+            &message,
+        ));
+    }
+    let now = services.clock.now();
+    if let Err(refused) = state.limits_ready(now) {
+        return Some(refused);
+    }
+    if state.remembered.is_paused(selector) {
+        return Some(Response::coded(
+            StatusCode::FORBIDDEN,
+            "account_paused",
+            "You paused this account, so it takes no new Live orders. Let them in again in \
+             Settings, Risk and safety. You can still close positions.",
+        ));
+    }
+    let together = services.live.together();
+    (state.remembered.lost_together(together, now.date())).then(|| {
+        Response::coded(
+            StatusCode::FORBIDDEN,
+            "loss_all_accounts",
+            "Your Live accounts together have lost the amount you set for a day, so new Live \
+             orders are on hold until tomorrow. You can still close positions.",
+        )
+    })
 }
 
 /// The admission one Live leg runs: `Ok` when it passed every check, with
@@ -1393,7 +1415,7 @@ pub fn admit_live<'s>(
             .map_err(unread)?;
         Ok(reduces_live(services, selector, order, replaced))
     })?;
-    if !exit && let Some(refused) = new_order_hold(services) {
+    if !exit && let Some(refused) = new_order_hold(state, services, selector) {
         return Err(refused);
     }
     // A person's exit goes on after a stop, but doesn't wait for its turn while
@@ -2074,7 +2096,7 @@ fn check_modify<'s>(
             })
             .map_err(unread)?;
         inputs.used_margin += (proposed_margin - held_margin).max(Decimal::ZERO);
-        if !exit && let Some(refused) = new_order_hold(services) {
+        if !exit && let Some(refused) = new_order_hold(state, services, selector) {
             return Err(refused);
         }
         last = inputs.ltp;
