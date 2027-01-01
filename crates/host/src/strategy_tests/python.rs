@@ -26,7 +26,7 @@ struct Fetching {
 /// Python for scripts: there, not there, or on its way.
 pub struct PythonBox {
     python: Python,
-    download: Download,
+    downloads: [Download; 2],
     http: reqwest::Client,
     arrived: Arc<AtomicU64>,
     fetching: Arc<Mutex<Fetching>>,
@@ -37,10 +37,10 @@ fn lock(fetching: &Mutex<Fetching>) -> MutexGuard<'_, Fetching> {
 }
 
 impl PythonBox {
-    pub fn new(workspace: &Path, download: Download) -> anyhow::Result<Self> {
+    pub fn new(workspace: &Path, downloads: [Download; 2]) -> anyhow::Result<Self> {
         Ok(Self {
-            python: Python::new(&workspace.join(PYTHON_BOX_DIR), download),
-            download,
+            python: Python::new(&workspace.join(PYTHON_BOX_DIR), downloads),
+            downloads,
             http: reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(SILENCE)
@@ -61,7 +61,7 @@ impl PythonBox {
 
     pub fn shown(&self) -> Value {
         let fetching = lock(&self.fetching);
-        let mut shown = json!({"bytes": self.download.bytes});
+        let mut shown = json!({"bytes": self.downloads.iter().map(|one| one.bytes).sum::<u64>()});
         shown["state"] = json!(if self.is_installed() {
             "installed"
         } else if fetching.task.is_some() {
@@ -84,11 +84,11 @@ impl PythonBox {
         }
         self.arrived.store(0, Ordering::Relaxed);
         fetching.failed = None;
-        let (http, python, download) = (self.http.clone(), self.python.clone(), self.download);
+        let (http, python, downloads) = (self.http.clone(), self.python.clone(), self.downloads);
         let arrived = Arc::clone(&self.arrived);
         let shared = Arc::clone(&self.fetching);
         let task = runtime.spawn(async move {
-            let got = get(&http, &python, download, &arrived).await;
+            let got = get(&http, &python, downloads, &arrived).await;
             let mut fetching = lock(&shared);
             fetching.task = None;
             fetching.failed = got.err();
@@ -111,9 +111,29 @@ impl PythonBox {
 async fn get(
     http: &reqwest::Client,
     python: &Python,
-    download: Download,
+    [program, indicators]: [Download; 2],
     arrived: &AtomicU64,
 ) -> Result<(), &'static str> {
+    // The small one first, so that a fault shows at once.
+    let indicators = get_one(http, indicators, arrived).await?;
+    let program = get_one(http, program, arrived).await?;
+    let python = python.clone();
+    tokio::task::spawn_blocking(move || python.install([program.path(), indicators.path()]))
+        .await
+        .map_err(|_| "python_not_saved")?
+        .map_err(|error| match error {
+            InstallError::Different => "python_different",
+            InstallError::Save(error) => not_saved(error),
+            InstallError::Unpack(_) => "python_not_saved",
+        })
+}
+
+async fn get_one(
+    http: &reqwest::Client,
+    download: Download,
+    arrived: &AtomicU64,
+) -> Result<tempfile::NamedTempFile, &'static str> {
+    let mut left = download.bytes;
     let unavailable = |_| "python_unavailable";
     let mut file = tempfile::NamedTempFile::new().map_err(not_saved)?;
     let mut response = http
@@ -124,20 +144,11 @@ async fn get(
         .map_err(unavailable)?;
     while let Some(part) = response.chunk().await.map_err(unavailable)? {
         let length = u64::try_from(part.len()).unwrap_or(u64::MAX);
-        if arrived.fetch_add(length, Ordering::Relaxed) + length > download.bytes {
-            return Err("python_different");
-        }
+        arrived.fetch_add(length, Ordering::Relaxed);
+        left = left.checked_sub(length).ok_or("python_different")?;
         file.write_all(&part).map_err(not_saved)?;
     }
-    let python = python.clone();
-    tokio::task::spawn_blocking(move || python.install(file.path()))
-        .await
-        .map_err(|_| "python_not_saved")?
-        .map_err(|error| match error {
-            InstallError::Different => "python_different",
-            InstallError::Save(error) => not_saved(error),
-            InstallError::Unpack(_) => "python_not_saved",
-        })
+    Ok(file)
 }
 
 fn not_saved(error: io::Error) -> &'static str {

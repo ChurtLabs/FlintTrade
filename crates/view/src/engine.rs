@@ -2996,6 +2996,9 @@ pub struct TestBreak {
 /// One closed trade. Its times are when its candles opened.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct TestTrade {
+    /// What was traded, when a script traded several.
+    #[serde(default)]
+    pub symbol: Option<String>,
     /// `buy` for long, `sell` for short.
     pub side: TestSide,
     /// Units.

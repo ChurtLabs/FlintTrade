@@ -325,7 +325,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         (Arc::clone(&listed), daily.clone()),
         workspace.root(),
         script_program()?,
-        Python::DOWNLOAD,
+        Python::DOWNLOADS,
     )?);
     let overnight = Overnight::new(
         Arc::clone(&history),

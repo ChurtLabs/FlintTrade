@@ -34,7 +34,8 @@ use flinttrade_engine::Response as Answer;
 use flinttrade_engine::jwt::JwtVerifier;
 use flinttrade_engine::session::{Session, session};
 use flinttrade_feed::history::Length;
-use flinttrade_script::{ApartError, Setup, Times, test_apart};
+use flinttrade_feed::model::InstrumentId;
+use flinttrade_script::{ApartError, Other, Setup, Times, test_apart};
 pub use flinttrade_script::{Download, Python};
 use flinttrade_strategy::candles_of;
 use flinttrade_strategy::file::CandleSize;
@@ -60,6 +61,8 @@ pub const TESTS_PATH: &str = "/api/v1/strategy-tests";
 const SCRIPT_PROGRAM: &str = "flinttrade-script";
 /// Finished tests that can still be read.
 const KEPT_TESTS: usize = 10;
+/// The most symbols a script's test can have prices of.
+const MOST_SYMBOLS: usize = 60;
 /// The days before a script's first that it can ask prices of.
 const SCRIPT_PAST_DAYS: i64 = 60;
 
@@ -181,7 +184,7 @@ impl std::fmt::Debug for StrategyTests {
 impl StrategyTests {
     /// Tests on `history` for the operator of `workspace`. The exchanges'
     /// `files` and `book` say why a share's price fell or jumped. A script is run
-    /// by `program` ([`script_program`]) with the Python of `download`.
+    /// by `program` ([`script_program`]) with the Python of `downloads`.
     ///
     /// # Errors
     ///
@@ -191,7 +194,7 @@ impl StrategyTests {
         (book, files): (Arc<ListedBook>, DailyRoutes),
         workspace: &Path,
         program: PathBuf,
-        download: Download,
+        downloads: [Download; 2],
     ) -> anyhow::Result<Self> {
         Ok(Self(Arc::new(Shared {
             history,
@@ -199,7 +202,7 @@ impl StrategyTests {
             files,
             workspace: workspace.to_path_buf(),
             program,
-            python: PythonBox::new(workspace, download)?,
+            python: PythonBox::new(workspace, downloads)?,
             tests: Mutex::default(),
             verifier: engine::verifier(workspace),
         })))
@@ -346,49 +349,74 @@ fn accepted(data: &Value) -> Answer {
     }
 }
 
-/// A test's result, and what became of its orders.
-type Tested = (Value, Vec<OrderUpdate>);
+/// What became of a test's orders in one instrument.
+struct Traded {
+    instrument: InstrumentId,
+    updates: Vec<OrderUpdate>,
+    /// From its [`Prices`].
+    far: Vec<Date>,
+}
 
 /// Runs one test to its end.
 async fn run(shared: Arc<Shared>, test: Arc<Test>, ask: Ask) -> State {
-    let prices = match candles(&shared.history, &test, &ask).await {
+    let prices = match candles_for(&shared.history, &test, &ask, &ask.instrument).await {
         Ok(prices) => prices,
         Err(code) => return State::Failed(code, None),
     };
-    let Prices {
-        candles,
-        far,
-        quiet,
-        told,
-    } = prices;
-    let first = candles.partition_point(|candle| candle.open_time.date() < ask.from);
-    if first == candles.len() {
+    let first = prices
+        .candles
+        .partition_point(|candle| candle.open_time.date() < ask.from);
+    if first == prices.candles.len() {
         return State::Failed("no_history", None);
     }
-    let instrument = ask.instrument.clone();
+    let told = prices.told.clone();
     let (book, files) = (Arc::clone(&shared.book), shared.files.clone());
-    let work = move || match &ask.what {
-        What::Strategy(file) => {
-            let step = shared.book.price_step(&ask.instrument);
-            strategy(&test, &ask, file, step, &candles)
+    let tested = match &ask.what {
+        What::Strategy(_) => {
+            let work = move || {
+                let What::Strategy(file) = &ask.what else {
+                    return Err(State::Failed("test_failed", None));
+                };
+                let step = shared.book.price_step(&ask.instrument);
+                let (result, updates) =
+                    strategy(&test, &ask, file, step, (&prices.candles, &prices.quiet))?;
+                let traded = Traded {
+                    instrument: ask.instrument.clone(),
+                    updates,
+                    far: prices.far,
+                };
+                Ok((result, vec![traded]))
+            };
+            let work = tokio::task::spawn_blocking(work).await;
+            work.unwrap_or(Err(State::Failed("test_failed", None)))
         }
-        What::Script(script) => {
-            test.stage(State::Running, 100);
-            scripted(&shared, &test, script, &ask, &candles, first)
-        }
+        What::Script(_) => script(shared, test, ask, prices, first).await,
     };
-    let (mut result, updates) = match tokio::task::spawn_blocking(work).await {
-        Ok(Ok(tested)) => tested,
-        Ok(Err(failed)) => return failed,
-        Err(_) => return State::Failed("test_failed", None),
+    let (mut result, traded) = match tested {
+        Ok(tested) => tested,
+        Err(failed) => return failed,
     };
     result["prices"] = told;
-    let unsure = result::mark_without_trading(&mut result, &quiet);
+    let unsure = result::count_without_trading(&result);
     if unsure > 0 {
         result["prices"]["without_trading"] = json!(unsure);
     }
-    let held = falls::held_into(&far, &updates);
-    result["prices"]["breaks"] = falls::causes(&held, instrument.token(), &book, &files).await;
+    let mut breaks = json!({"found": [], "not_checked": []});
+    for traded in traded {
+        let held = falls::held_into(&traded.far, &traded.updates);
+        let found = falls::causes(&held, traded.instrument.token(), &book, &files).await;
+        for part in ["found", "not_checked"] {
+            if let (Some(all), Some(more)) = (breaks[part].as_array_mut(), found[part].as_array()) {
+                all.extend(
+                    more.iter()
+                        .filter(|one| !all.contains(one))
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                );
+            }
+        }
+    }
+    result["prices"]["breaks"] = breaks;
     State::Done(result)
 }
 
@@ -397,8 +425,8 @@ fn strategy(
     ask: &Ask,
     file: &flinttrade_strategy::StrategyFile,
     step: Option<Decimal>,
-    candles: &[Candle],
-) -> Result<Tested, State> {
+    (candles, quiet): (&[Candle], &[IstDateTime]),
+) -> Result<(Value, Vec<OrderUpdate>), State> {
     test.stage(State::Running, candles.len());
     let failed = |why: String| State::Failed("strategy_stopped", Some(why));
     let mut runner = ask
@@ -427,19 +455,133 @@ fn strategy(
     );
     updates.extend(last.map_err(|error| failed(error.to_string()))?);
     let mut result = result::of(&updates, candles, file.test.fill, ask);
+    result::mark_without_trading(&mut result, quiet);
     result["kind"] = json!("strategy");
     result["skipped"] = result::counted(&skipped);
     Ok((result, updates))
 }
 
+/// Tests a script. It is not known beforehand which symbols it uses, so the
+/// test ends at the first it has no prices of, and begins again with them.
+async fn script(
+    shared: Arc<Shared>,
+    test: Arc<Test>,
+    ask: Ask,
+    prices: Prices,
+    first: usize,
+) -> Result<(Value, Vec<Traded>), State> {
+    let ask = Arc::new(ask);
+    let prices = Arc::new(prices);
+    let mut others: Arc<Vec<Other>> = Arc::default();
+    let mut more: Vec<(InstrumentId, Prices)> = Vec::new();
+    loop {
+        test.stage(State::Running, 100);
+        let (shared_, test_, ask_, prices_, others_) = (
+            Arc::clone(&shared),
+            Arc::clone(&test),
+            Arc::clone(&ask),
+            Arc::clone(&prices),
+            Arc::clone(&others),
+        );
+        let work = move || scripted(&shared_, &test_, &ask_, (&prices_.candles, first), &others_);
+        let tested = tokio::task::spawn_blocking(work)
+            .await
+            .unwrap_or(Err(State::Failed("test_failed", None)))?;
+        let wanted = tested
+            .needed
+            .as_ref()
+            .filter(|_| others.len() < MOST_SYMBOLS);
+        let found =
+            wanted.and_then(|(symbol, exchange)| instrument_of(&shared.book, symbol, exchange));
+        if let (Some((symbol, exchange)), Some(instrument)) = (wanted, found) {
+            let mut wanted = candles_for(&shared.history, &test, &ask, &instrument).await;
+            if let Ok(found) = &mut wanted
+                && !found.candles.is_empty()
+            {
+                Arc::make_mut(&mut others).push(Other {
+                    symbol: symbol.clone(),
+                    exchange: exchange.clone(),
+                    candles: std::mem::take(&mut found.candles),
+                });
+                more.extend(wanted.ok().map(|found| (instrument, found)));
+                continue;
+            }
+            if test.is_stopped() {
+                return Err(State::Stopped);
+            }
+        }
+        let of = |symbol: &str, exchange: &str| {
+            let numbers: Vec<u64> = tested
+                .orders
+                .iter()
+                .filter(|order| (&*order.symbol, &*order.exchange) == (symbol, exchange))
+                .map(|order| order.number)
+                .collect();
+            let updates = tested.updates.iter();
+            let updates = updates.filter(|update| numbers.contains(&update.number));
+            updates.cloned().collect::<Vec<_>>()
+        };
+        let What::Script(script) = &ask.what else {
+            return Err(State::Failed("test_failed", None));
+        };
+        let fill = flinttrade_strategy::file::FillTime::NextOpen;
+        let updates = of(&script.symbol, &script.exchange);
+        let mut result = result::of(&updates, &prices.candles[first..], fill, &ask);
+        result::mark_without_trading(&mut result, &prices.quiet);
+        if !others.is_empty() {
+            result::name(&mut result, &script.symbol);
+        }
+        let mut traded = vec![Traded {
+            instrument: ask.instrument.clone(),
+            updates,
+            far: prices.far.clone(),
+        }];
+        for (other, (instrument, prices)) in others.iter().zip(more) {
+            let updates = of(&other.symbol, &other.exchange);
+            let mut its = result::of(&updates, &other.candles, fill, &ask);
+            result::mark_without_trading(&mut its, &prices.quiet);
+            result::name(&mut its, &other.symbol);
+            result::add(&mut result, &its);
+            traded.push(Traded {
+                instrument,
+                updates,
+                far: prices.far,
+            });
+        }
+        result["kind"] = json!("script");
+        result["ended"] = json!(tested.how);
+        result["orders"] = json!(tested.orders.len());
+        result["notes"] = json!(tested.notes);
+        result["printed"] = json!(tested.said);
+        result["errors"] = json!(tested.errors);
+        return Ok((result, traded));
+    }
+}
+
+/// What a script calls `symbol` on `exchange`, where its prices can be read.
+fn instrument_of(book: &ListedBook, symbol: &str, exchange: &str) -> Option<InstrumentId> {
+    use flinttrade_engine::market::Exchange as Listing;
+    match exchange {
+        "NSE" => Some(book.list(Listing::Nse)?.share(symbol)?.instrument.clone()),
+        "BSE" => Some(book.list(Listing::Bse)?.share(symbol)?.instrument.clone()),
+        "NSE_INDEX" | "BSE_INDEX" => {
+            let asked: InstrumentId = format!("{exchange}:{symbol}").parse().ok()?;
+            Some(book.index_by_name(asked))
+        }
+        _ => None,
+    }
+}
+
 fn scripted(
     shared: &Shared,
     test: &Test,
-    script: &ask::Script,
     ask: &Ask,
-    candles: &[Candle],
-    first: usize,
-) -> Result<Tested, State> {
+    (candles, first): (&[Candle], usize),
+    others: &[Other],
+) -> Result<flinttrade_script::Tested, State> {
+    let What::Script(script) = &ask.what else {
+        return Err(State::Failed("test_failed", None));
+    };
     let setup = Setup {
         symbol: &script.symbol,
         exchange: &script.exchange,
@@ -449,8 +591,9 @@ fn scripted(
         },
         candles,
         from: first,
+        others,
     };
-    let tested = test_apart(
+    test_apart(
         Command::new(&shared.program),
         shared.python.python(),
         &script.text,
@@ -466,16 +609,7 @@ fn scripted(
         ApartError::Process(_) | ApartError::NoResult(_) => {
             State::Failed("test_failed", Some(error.to_string()))
         }
-    })?;
-    let fill = flinttrade_strategy::file::FillTime::NextOpen;
-    let mut result = result::of(&tested.updates, &candles[first..], fill, ask);
-    result["kind"] = json!("script");
-    result["ended"] = json!(tested.how);
-    result["orders"] = json!(tested.orders.len());
-    result["notes"] = json!(tested.notes);
-    result["printed"] = json!(tested.said);
-    result["errors"] = json!(tested.errors);
-    Ok((result, tested.updates))
+    })
 }
 
 /// What a test runs on.
@@ -492,7 +626,13 @@ struct Prices {
     told: Value,
 }
 
-async fn candles(history: &History, test: &Test, ask: &Ask) -> Result<Prices, &'static str> {
+/// The prices of `instrument` for this test.
+async fn candles_for(
+    history: &History,
+    test: &Test,
+    ask: &Ask,
+    instrument: &InstrumentId,
+) -> Result<Prices, &'static str> {
     let length = ask.length();
     let from = match ask.what {
         What::Strategy(_) => ask.from,
@@ -504,13 +644,11 @@ async fn candles(history: &History, test: &Test, ask: &Ask) -> Result<Prices, &'
         if test.is_stopped() {
             return Ok(Prices::default());
         }
-        history.fetch(&ask.instrument, length, days).await?;
+        history.fetch(instrument, length, days).await?;
         test.done.fetch_add(1, Ordering::Relaxed);
     }
     let days = (from.max(first_day(length)), ask.to);
-    let (seen, as_of) = history
-        .as_seen(&ask.instrument, length.interval(), days)
-        .await?;
+    let (seen, as_of) = history.as_seen(instrument, length.interval(), days).await?;
     let told = json!({
         "as_of": as_of,
         "rescaled": seen.rescaled,
@@ -518,7 +656,7 @@ async fn candles(history: &History, test: &Test, ask: &Ask) -> Result<Prices, &'
         "stretched": seen.stretched,
     });
     let candles: Vec<Candle> = seen.candles.iter().map(|c| candle(c, length)).collect();
-    let is_share = matches!(ask.instrument.exchange(), Exchange::Nse | Exchange::Bse);
+    let is_share = matches!(instrument.exchange(), Exchange::Nse | Exchange::Bse);
     let far = if is_share {
         falls::far_openings(&seen.candles)
     } else {
@@ -526,10 +664,10 @@ async fn candles(history: &History, test: &Test, ask: &Ask) -> Result<Prices, &'
     };
     let candles = match ask.candle {
         CandleSize::Day => candles,
-        size => candles_of(size, ask.instrument.exchange(), &candles),
+        size => candles_of(size, instrument.exchange(), &candles),
     };
     let is_index = matches!(
-        ask.instrument.exchange(),
+        instrument.exchange(),
         Exchange::NseIndex | Exchange::BseIndex
     );
     // A day of an old share may have no volume at all, which says nothing.

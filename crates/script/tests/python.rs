@@ -9,7 +9,7 @@ use std::{path::PathBuf, sync::LazyLock, time::Duration};
 use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_sandbox::{Limits, Sandbox};
-use flinttrade_script::{How, Setup, Tested};
+use flinttrade_script::{How, Other, Setup, Tested};
 use flinttrade_strategy::orders::{Candle, FillReason, Side};
 use flinttrade_strategy::plain::trades;
 
@@ -65,12 +65,17 @@ fn time(millis: i64) -> IstDateTime {
 }
 
 fn test_from(script: &str, candles: &[Candle], from: usize) -> Tested {
+    test_with(script, candles, from, &[])
+}
+
+fn test_with(script: &str, candles: &[Candle], from: usize, others: &[Other]) -> Tested {
     let setup = Setup {
         symbol: "SBIN",
         exchange: "NSE",
         minutes: 5,
         candles,
         from,
+        others,
     };
     let limits = Limits {
         time: Duration::from_secs(120),
@@ -345,10 +350,9 @@ fn what_a_test_cannot_do_ends_it_even_when_errors_are_caught() {
             "api(api_key='x').placeorder(symbol='SBIN', exchange='NSE', action='BUY', stoploss=5)",
             "stoploss",
         ),
-        ("api(api_key='x').connect()", "connect"),
         (
-            "import threading; threading.Thread(target=print).start()",
-            "threads",
+            "api(api_key='x').depth(symbol='SBIN', exchange='NSE')",
+            "depth",
         ),
         (
             "import urllib.request as r; r.urlopen('http://127.0.0.1:5000')",
@@ -358,7 +362,7 @@ fn what_a_test_cannot_do_ends_it_even_when_errors_are_caught() {
             "import subprocess; subprocess.run(['ls'])",
             "another program",
         ),
-        ("from openalgo import ta", "ta"),
+        ("import openalgo.backtest", "openalgo.backtest"),
         (
             "api(api_key='x').basketorder(orders=[{'symbol': 'SBIN'}])",
             "KeyError('exchange')",
@@ -431,13 +435,16 @@ fn the_same_test_in_a_process_of_its_own_gives_the_same_result() {
         process::Command,
         sync::atomic::{AtomicBool, AtomicUsize},
     };
-    let Some(wheel) = std::env::var_os("FLINTTRADE_SANDBOX_WHEEL") else {
-        eprintln!("skipped: FLINTTRADE_SANDBOX_WHEEL is not set");
+    let wheels = ["FLINTTRADE_SANDBOX_WHEEL", "FLINTTRADE_SANDBOX_INDICATORS"];
+    let [Some(wheel), Some(indicators)] = wheels.map(std::env::var_os) else {
+        eprintln!("skipped: {wheels:?} are not both set");
         return;
     };
     let folder = tempfile::tempdir().expect("a folder");
-    let python = flinttrade_script::Python::new(folder.path(), flinttrade_script::Python::DOWNLOAD);
-    python.install(&PathBuf::from(wheel)).expect("installed");
+    let python =
+        flinttrade_script::Python::new(folder.path(), flinttrade_script::Python::DOWNLOADS);
+    let wheels = [PathBuf::from(wheel), PathBuf::from(indicators)];
+    python.install([&wheels[0], &wheels[1]]).expect("installed");
     let candles = candles(2);
     let setup = Setup {
         symbol: "SBIN",
@@ -445,6 +452,7 @@ fn the_same_test_in_a_process_of_its_own_gives_the_same_result() {
         minutes: 5,
         candles: &candles,
         from: 20,
+        others: &[],
     };
     let done = AtomicUsize::new(0);
     let apart = flinttrade_script::test_apart(
@@ -458,4 +466,282 @@ fn the_same_test_in_a_process_of_its_own_gives_the_same_result() {
     );
     assert_eq!(done.into_inner(), 100);
     assert_eq!(apart.expect("a result"), test(CROSSOVER, &candles));
+}
+
+/// Another symbol at the same times, at twice the prices.
+fn another(candles: &[Candle]) -> Vec<Other> {
+    let twice = |candle: &Candle| Candle {
+        open: candle.open * Decimal::TWO,
+        high: candle.high * Decimal::TWO,
+        low: candle.low * Decimal::TWO,
+        close: candle.close * Decimal::TWO,
+        ..candle.clone()
+    };
+    vec![Other {
+        symbol: "ITC".to_owned(),
+        exchange: "NSE".to_owned(),
+        candles: candles.iter().map(twice).collect(),
+    }]
+}
+
+#[test]
+#[ignore = "needs Python for WebAssembly"]
+fn a_script_can_follow_several_symbols() {
+    let script = r#"
+from openalgo import api
+import time
+client = api(api_key="x")
+names = ["SBIN", "ITC"]
+for name in names:
+    df = client.history(symbol=name, exchange="NSE", interval="5m",
+                        start_date="2026-12-21", end_date="2026-12-21")
+    print(name, len(df), round(df["open"].iloc[-1], 2))
+    client.placeorder(symbol=name, exchange="NSE", action="BUY", quantity=1, product="NRML")
+both = client.multiquotes(symbols=[{"symbol": n, "exchange": "NSE"} for n in names])["results"]
+print([round(one["data"]["ltp"], 2) for one in both])
+print([(p["symbol"], p["quantity"]) for p in client.positionbook()["data"]])
+time.sleep(600)
+client.closeposition()
+print(client.positionbook()["data"], [o["symbol"] for o in client.orderbook()["data"]["orders"]])
+client.quotes(symbol="TCS", exchange="NSE")
+"#;
+    let candles = candles(1);
+    let tested = test_with(script, &candles, 20, &another(&candles));
+    let open = candles[20].open;
+    let expected = format!(
+        "SBIN 21 {0}\nITC 21 {1}\n[{0}, {1}]\n[('SBIN', '1'), ('ITC', '1')]\n[] ['SBIN', 'ITC', 'SBIN', 'ITC']",
+        open.normalize(),
+        (open * Decimal::TWO).normalize(),
+    );
+    assert_eq!(tested.said.trim(), expected, "{}", tested.errors);
+    assert_eq!(tested.needed, Some(("TCS".to_owned(), "NSE".to_owned())));
+}
+
+/// What many OpenAlgo scripts are like: one thread looks for entries, and
+/// another follows live prices and gets out at a stop or a target.
+const STREAM: &str = r#"
+from openalgo import api
+import threading
+import time
+from datetime import datetime
+
+client = api(api_key="x", host="http://127.0.0.1:5000", ws_url="ws://127.0.0.1:8765")
+INSTRUMENTS = [{"symbol": "SBIN", "exchange": "NSE"}]
+
+
+class Bot:
+    def __init__(self):
+        self.position = 0
+        self.price = None
+        self.entry = 0
+        self.leaving = False
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+
+    def order(self, action):
+        return client.placeorder(strategy="Bot", symbol="SBIN", exchange="NSE", action=action,
+                                 price_type="MARKET", product="NRML", quantity=1)
+
+    def on_price(self, data):
+        self.price = float(data["data"]["ltp"])
+        if self.position and not self.leaving:
+            if self.price <= self.entry - 1 or self.price >= self.entry + 1.5:
+                self.leaving = True
+                threading.Thread(target=self.leave, args=("out",)).start()
+
+    def leave(self, why):
+        with self.lock:
+            self.order("SELL")
+            self.position = 0
+            self.leaving = False
+
+    def follow(self):
+        client.connect()
+        client.subscribe_ltp(INSTRUMENTS, on_data_received=self.on_price)
+        while not self.stop.is_set():
+            time.sleep(1)
+        client.disconnect()
+
+    def look(self):
+        while not self.stop.is_set():
+            minute = datetime.now().minute
+            if self.position == 0 and not self.leaving and minute % 15 == 0:
+                with self.lock:
+                    self.order("BUY")
+                    self.entry = client.quotes(symbol="SBIN", exchange="NSE")["data"]["ltp"]
+                    self.position = 1
+            self.stop.wait(timeout=60)
+
+    def run(self):
+        threads = [threading.Thread(target=self.follow, daemon=True), threading.Thread(target=self.look, daemon=True)]
+        for thread in threads:
+            thread.start()
+            time.sleep(2)
+        try:
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            self.stop.set()
+
+
+if __name__ == "__main__":
+    Bot().run()
+"#;
+
+#[test]
+#[ignore = "needs Python for WebAssembly"]
+fn threads_and_live_prices_work_together() {
+    let candles = candles(2);
+    let started = std::time::Instant::now();
+    let tested = test(STREAM, &candles);
+    eprintln!("{} candles took {:?}", candles.len(), started.elapsed());
+    assert_eq!(tested.how, How::Finished, "{}", tested.errors);
+    assert_eq!(tested.errors, "");
+    let found = trades(&tested.updates);
+    assert!(found.len() > 10, "{}", found.len());
+    let (mut lost, mut won) = (0, 0);
+    for trade in &found {
+        let entry = candles
+            .iter()
+            .find(|candle| candle.open_time == trade.entry.time)
+            .expect("a candle");
+        assert!(entry.low <= trade.entry.price && trade.entry.price <= entry.high);
+        let gained = trade.exit.price - trade.entry.price;
+        // The prices come in steps of a half thousandth, and a night can
+        // jump further.
+        if gained < Decimal::ZERO {
+            lost += 1;
+            assert!(gained <= Decimal::NEGATIVE_ONE, "{gained}");
+        } else {
+            won += 1;
+            assert!(gained >= Decimal::new(15, 1), "{gained}");
+        }
+    }
+    assert!(lost > 0 && won > 0, "{lost} {won}");
+    assert!(tested.notes.iter().any(|note| note.contains("hurt")));
+    assert_eq!(test(STREAM, &candles), tested, "each run is the same");
+}
+
+#[test]
+#[ignore = "needs Python for WebAssembly"]
+fn everything_that_waits_goes_on_at_its_time() {
+    let script = r#"
+import queue, threading, time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
+from functools import partial, wraps
+
+at = lambda: datetime.now().strftime("%M:%S")
+jobs = queue.Queue()
+lock = threading.RLock()
+ready = threading.Condition()
+count = 0
+
+def retried(call):
+    @wraps(call)
+    def inner(*args, **options):
+        time.sleep(1)
+        return call(*args, **options)
+    return inner
+
+@retried
+def note(what, *, end=""):
+    print(at(), what + end)
+
+def work(name):
+    global count
+    while True:
+        job = jobs.get()
+        if job is None:
+            break
+        with lock:
+            time.sleep(job)
+            count += 1
+            note(f"{name} did {job}", end="!")
+        jobs.task_done()
+
+class Waiter(threading.Thread):
+    def __init__(self, seconds):
+        super().__init__(name="waiter", daemon=True)
+        self.seconds = seconds
+    def run(self):
+        with ready:
+            told = ready.wait(self.seconds)
+        print(at(), self.name, told, threading.current_thread() is self)
+
+def slow(n):
+    time.sleep(n)
+    if n == 3:
+        raise ValueError(n)
+    return n * n
+
+workers = [threading.Thread(target=partial(work, f"w{i}"), args=()) for i in range(2)]
+for w in workers: w.start()
+for job in (5, 3, None, None): jobs.put(job)
+Waiter(4).start()
+Waiter(40).start()
+threading.Timer(2, print, ["timer"]).start()
+[w.join() for w in workers]
+print(at(), "all done", count)
+with ready: ready.notify_all()
+with ThreadPoolExecutor(max_workers=2) as pool:
+    futures = {pool.submit(slow, n): n for n in (4, 3, 1)}
+    for future in as_completed(futures):
+        try:
+            print(at(), future.result())
+        except ValueError as error:
+            print(at(), "failed", error)
+print(at(), sorted(ThreadPoolExecutor(2).map(slow, [2, 1])), threading.active_count())
+print(lock.acquire(timeout=1), threading.Event().wait(1), at())
+def gen():
+    for n in range(2):
+        time.sleep(1)
+        yield n
+print(list(gen()), sum(slow(1) for _ in range(2)), at())
+def broken(): raise KeyError("oops")
+t = threading.Thread(target=broken); t.start(); t.join()
+"#;
+    let tested = test(script, &candles(1));
+    let expected = "\
+timer
+55:04 waiter False True
+55:06 w0 did 5!
+55:10 w1 did 3!
+55:10 all done 2
+55:10 waiter True True
+55:13 failed 3
+55:14 16
+55:14 1
+55:14 [1, 4] 1
+True False 55:17
+[0, 1] 2 55:21";
+    assert_eq!(tested.said.trim(), expected, "{}", tested.errors);
+    assert_eq!(tested.how, How::Finished);
+    assert!(
+        tested.errors.contains("KeyError: 'oops'"),
+        "{}",
+        tested.errors
+    );
+}
+
+#[test]
+#[ignore = "needs Python for WebAssembly"]
+fn every_indicator_of_openalgo_gives_what_its_compiled_core_gives() {
+    let found = said(include_str!("indicators.py"));
+    let expected = include_str!("indicators.txt");
+    let numbers = |line: &str| -> Vec<f64> {
+        let words = line.split([' ', '|']).skip(1);
+        words.filter_map(|word| word.parse().ok()).collect()
+    };
+    assert_eq!(found.lines().count(), expected.lines().count());
+    for (found, expected) in found.lines().zip(expected.lines()) {
+        let (ours, theirs) = (numbers(found), numbers(expected));
+        let is_near = |(a, b): (&f64, &f64)| {
+            (a.is_nan() && b.is_nan()) || (a - b).abs() <= 1e-4 + b.abs() * 1e-9
+        };
+        assert!(
+            ours.len() == theirs.len() && ours.iter().zip(&theirs).all(is_near),
+            "ours:   {found}\ntheirs: {expected}"
+        );
+    }
 }

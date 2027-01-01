@@ -55,18 +55,47 @@ pub fn of(updates: &[OrderUpdate], candles: &[Candle], fill: FillTime, ask: &Ask
 
 /// Marks the trades of `result` that were opened or closed in one of the
 /// candles that opened at `quiet`, in which nothing was traded: a real order
-/// may not have been filled there. How many there were.
-pub fn mark_without_trading(result: &mut Value, quiet: &[IstDateTime]) -> usize {
+/// may not have been filled there.
+pub fn mark_without_trading(result: &mut Value, quiet: &[IstDateTime]) {
     let quiet: Vec<Value> = quiet.iter().map(|at| json!(at)).collect();
     let trades = result["trades"].as_array_mut().into_iter().flatten();
+    for trade in trades {
+        let times = [&trade["entry_time"], &trade["exit_time"]];
+        if times.iter().any(|&at| quiet.contains(at)) {
+            trade["without_trading"] = json!(true);
+        }
+    }
+}
+
+/// How many trades have such a mark.
+pub fn count_without_trading(result: &Value) -> usize {
+    let trades = result["trades"].as_array().into_iter().flatten();
     trades
-        .filter_map(|trade| {
-            let is_quiet = [&trade["entry_time"], &trade["exit_time"]]
-                .iter()
-                .any(|&at| quiet.contains(at));
-            is_quiet.then(|| trade["without_trading"] = json!(true))
-        })
+        .filter(|trade| trade["without_trading"] == true)
         .count()
+}
+
+/// Says which symbol the trades of `result` were in.
+pub fn name(result: &mut Value, symbol: &str) {
+    for trade in result["trades"].as_array_mut().into_iter().flatten() {
+        trade["symbol"] = json!(symbol);
+    }
+}
+
+/// Adds what a script did in another symbol to `result`.
+pub fn add(result: &mut Value, its: &Value) {
+    let decimal = |value: &Value| serde_json::from_value::<Decimal>(value.clone()).ok();
+    if let (Some(open), Some(more)) = (decimal(&result["open_units"]), decimal(&its["open_units"]))
+    {
+        result["open_units"] = json!(open + more);
+    }
+    let (Some(trades), Some(more)) = (result["trades"].as_array_mut(), its["trades"].as_array())
+    else {
+        return;
+    };
+    trades.extend(more.iter().cloned());
+    // All are in India's time, so their text sorts as they do.
+    trades.sort_by(|a, b| a["exit_time"].as_str().cmp(&b["exit_time"].as_str()));
 }
 
 /// How often each reason came up.

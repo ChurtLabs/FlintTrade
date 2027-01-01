@@ -581,14 +581,14 @@ reaches an order.
 | `strategy-tests/{id}` (**GET**) | `state`: `prices` (reading or downloading candles) or `running`, with `done` of `of` where that is known; `done` with the `result`; `stopped`; or `failed` with an `error` and sometimes a `message`. |
 | `strategy-tests/{id}` (**DELETE**) | Stop it. |
 | `strategy-tests/python` (**GET**) | The optional download that a script's test needs: `state` (`absent`, `downloading`, `installed`), its size in `bytes`, how many are `done`, and the `error` of the last try (`python_unavailable`, `python_different`, `python_not_saved`). |
-| `strategy-tests/python` (**POST**) | Download it, 129 MB from PyPI. `202`. |
+| `strategy-tests/python` (**POST**) | Download it, 132 MB in two files from PyPI. `202`. |
 | `strategy-tests/python` (**DELETE**) | Stop the download, or delete what is there. `409 test_running`. |
 
 A test's body: `{ "instrument": "NSE:INE154A01025", "from": "2026-01-01", "to": "2026-12-24", … }` with one of
 
 - `"id": 3`, a saved strategy, and its `version` if not the latest;
 - `"strategy": {…}`, one that is not saved;
-- `"script": { "text": "…", "symbol": "ITC", "exchange": "NSE", "candle": "5m" }`, an OpenAlgo Python script, run unchanged. `symbol` is the only one it can ask about, by the name it uses.
+- `"script": { "text": "…", "symbol": "ITC", "exchange": "NSE", "candle": "5m" }`, an OpenAlgo Python script, run unchanged. `symbol` is the main one, by the name the script uses. When it asks about other shares or indices of NSE or BSE, their candles are fetched and the test starts again.
 
 For a strategy, `settings` tries other values (`{ "fast": 12 }`) without saving
 them, `lot_size` is the units in one lot (needed for anything but a share or an
@@ -613,7 +613,8 @@ days are looked up, the largest moves first). `without_trading` counts the
 trades opened or closed in a candle in which nothing was traded, as in the last
 quarter of an hour before the closing auction from August to 6 December 2026,
 and each such trade has `without_trading` too: a real order may not have been
-filled there. Stops and targets fill on the strategy's own price step, or else
+filled there. When a script traded several symbols, each trade has its
+`symbol`, and a `comparison` takes only those of the main one. Stops and targets fill on the strategy's own price step, or else
 on the one the exchange's list of the day gives. The
 `comparison` has its `label` (`matches`, `matches_except`, `does_not_match`,
 `not_compared`), `same`, `theirs`, `ours`, `outside`, every one of the
