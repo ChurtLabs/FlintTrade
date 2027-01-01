@@ -461,6 +461,10 @@ fn blocks(b: &mut Builder, signed_in: bool, form: &SecurityForm) {
                 w::NEEDS_ENGINE
             },
         );
+        if !signed_in {
+            let open = button(press::OPEN_SYSTEM, w::OPEN_SYSTEM, Look::Outline, false);
+            b.controls("security-open-system", vec![open]);
+        }
         note(b, form);
         return;
     };
@@ -572,6 +576,12 @@ mod tests {
         }
         form.turn_to(Open::Nothing);
         assert!(form.password.is_empty() && form.new.is_empty() && form.code.is_empty());
+    }
+
+    #[::core::prelude::v1::test]
+    fn signed_out_it_only_leads_to_the_sign_in() {
+        let page = page::drawn(|b| blocks(b, false, &form(true)));
+        assert_eq!(page::buttons(&page), [press::OPEN_SYSTEM]);
     }
 
     #[::core::prelude::v1::test]

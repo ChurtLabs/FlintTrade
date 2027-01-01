@@ -3152,7 +3152,7 @@ pub mod first_run {
     /// A box.
     pub const EMAIL: &str = "Email";
     /// Its rule.
-    pub const EMAIL_RULE: &str = "Used only to reset your password.";
+    pub const EMAIL_RULE: &str = "Kept on this computer. Nothing is sent to it.";
     /// What is wrong with it.
     pub const EMAIL_WRONG: &str = "Type a whole email address.";
     /// A box.
@@ -16153,6 +16153,8 @@ pub mod evaluation {
 pub mod security {
     /// Without a session.
     pub const NEEDS_ENGINE: &str = "Sign in under System to change these.";
+    /// Goes there.
+    pub const OPEN_SYSTEM: &str = "Open System settings";
     /// While the account is read.
     pub const READING: &str = "Reading your account…";
     /// The heading over the password.
