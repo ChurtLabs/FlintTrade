@@ -73,6 +73,7 @@ use crate::{
     pin,
     practice::PracticeDesk,
     price_alerts::PriceAlerts,
+    safety_notices::SafetyNotices,
     scan_view,
     settings::{self, Look, Prefs},
     settings_panel::Section,
@@ -177,6 +178,7 @@ pub struct Desk {
     pub awake: Entity<Awake>,
     /// The prices the user waits for.
     pub price_alerts: Entity<PriceAlerts>,
+    _safety_notices: Entity<SafetyNotices>,
     /// What changed at the brokers while FlintTrade was not looking.
     pub account_changes: Entity<ChangesRead>,
     /// The desk's connection to the Unsloth Studio the user runs, which
@@ -584,6 +586,10 @@ impl Desk {
                 cx.new(|cx| PriceAlerts::new(engine, cx))
             },
             awake: { cx.new(|cx| Awake::new(&practice, keep_awake, cx)) },
+            _safety_notices: {
+                let engine = practice.read(cx).engine().clone();
+                cx.new(|cx| SafetyNotices::new(engine, cx))
+            },
             kept_stops: {
                 let practice = practice.clone();
                 cx.new(|cx| KeptStops::new(practice, cx))
@@ -1504,7 +1510,7 @@ fn open_main(desk: Entity<Desk>, cx: &mut App) {
 
 fn open_settings(desk: Entity<Desk>, cx: &mut App) {
     let window_options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(None, size(px(940.), px(660.)), cx)),
+        window_bounds: Some(WindowBounds::centered(None, size(px(940.), px(692.)), cx)),
         titlebar: Some(TitlebarOptions {
             title: Some(format!("{} · {}", desk::SETTINGS, desk::APP_NAME).into()),
             ..Default::default()

@@ -1675,10 +1675,13 @@ impl Client {
         body: Option<&[u8]>,
     ) -> Result<Local<T>, LinkError> {
         let answer = self.local_send(session, path, body)?;
+        let refusal = serde_json::from_slice::<WordedRefusal>(&answer.body);
+        // A wrong PIN is not the session's end.
+        let wrong_pin = matches!(&refusal, Ok(r) if r.code.as_deref() == Some("pin_wrong"));
         match answer.status {
             200 => read::<Answer<T>>(&answer, path).map(|a| Local::Told(a.data)),
-            401 => Err(LinkError::SessionEnded),
-            status => match serde_json::from_slice::<WordedRefusal>(&answer.body) {
+            401 if !wrong_pin => Err(LinkError::SessionEnded),
+            status => match refusal {
                 // The words of a path that is not there, from any engine.
                 Ok(refusal)
                     if status != 404 || !refusal.message.eq_ignore_ascii_case("not found") =>

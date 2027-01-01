@@ -1,6 +1,6 @@
 //! What the engine says about looking after FlintTrade itself: its encrypted
-//! backups, new versions of it, and problem reports. The engine keeps all
-//! three for the desk on this computer only.
+//! backups, new versions of it, problem reports, and deleting it all. The
+//! engine keeps them for the desk on this computer only.
 
 use flinttrade_core::ist::IstDateTime;
 use serde::Deserialize;
@@ -145,6 +145,18 @@ pub struct UpdateStanding {
     /// The rule and charge tables, from an engine that gives them.
     #[serde(default)]
     pub rules: Option<RuleTables>,
+    /// Warnings about this version, from an engine that gives them.
+    #[serde(default)]
+    pub safety_notices: Vec<SafetyNotice>,
+}
+
+/// A warning about some versions of FlintTrade, from its makers.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SafetyNotice {
+    /// Its name.
+    pub id: String,
+    /// What to read.
+    pub text: String,
 }
 
 impl UpdateStanding {
@@ -259,6 +271,47 @@ pub enum AddressState {
     /// Nothing was typed.
     #[serde(other)]
     NotTold,
+}
+
+/// What "Delete everything" comes to ([`crate::engine::route::ERASE`]).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct EraseStanding {
+    /// The folders that go.
+    pub goes: Vec<Goes>,
+    /// Folders the user chose, for backups or prices, that stay.
+    pub stays: Vec<String>,
+    /// Backups go too, as they are in the workspace.
+    pub backups_go: bool,
+    /// Why it cannot be done here, in words.
+    pub error: Option<String>,
+    /// It begins when FlintTrade closes.
+    pub waiting_for_close: bool,
+}
+
+/// A folder that is deleted.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Goes {
+    /// What it is.
+    pub what: Erased,
+    /// Where it is.
+    pub path: String,
+    /// What it holds, in bytes.
+    pub size: u64,
+}
+
+/// What a folder that is deleted holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Erased {
+    /// Keys, accounts, records, prices and strategies.
+    Workspace,
+    /// The desk's layouts and look.
+    Desk,
+    /// The logs.
+    Logs,
+    /// One this desk does not know.
+    #[serde(other)]
+    Other,
 }
 
 /// Where problem reports stand ([`crate::engine::route::REPORTS`]).

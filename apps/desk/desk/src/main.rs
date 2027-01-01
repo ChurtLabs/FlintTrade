@@ -64,6 +64,7 @@ mod plot_screen;
 mod practice;
 mod practice_frame;
 mod price_alerts;
+mod safety_notices;
 mod screen_host;
 mod settings;
 mod settings_panel;
@@ -87,12 +88,13 @@ mod workspace;
 
 // The UI-free modules live in the desk's core; they keep their paths here.
 use flinttrade_desk_core::{
-    analytics, calc_pad, chain_view, covered_call, depth_view, feed, heatmap_view, live_sheet,
-    logbook, market, oi_book, oi_readings, oi_view, orders_view, overnight_gap, payoff_view, pin,
-    pnl_words, pomodoro, practice_order, practice_sheet, results_moves, risk_limits, safety_view,
-    scan_view, share, share_find, sound, straddle_view, strategy_view, surface_view, ticket_view,
-    tray, underlying, voice, watch_view,
+    analytics, calc_pad, chain_view, covered_call, depth_view, engine::launch, feed, heatmap_view,
+    live_sheet, logbook, market, oi_book, oi_readings, oi_view, orders_view, overnight_gap,
+    payoff_view, pin, pnl_words, pomodoro, practice_order, practice_sheet, results_moves,
+    risk_limits, safety_view, scan_view, share, share_find, sound, straddle_view, strategy_view,
+    surface_view, ticket_view, tray, underlying, voice, watch_view,
 };
+use flinttrade_store::Workspace;
 use gpui_kit::*;
 
 use crate::{app::Desk, lock::Guard, options::OptionsError};
@@ -126,6 +128,18 @@ fn main() {
             "log: cannot open {} ({e}); writing to the terminal only",
             options.log.display()
         ),
+    }
+    // Before anything of the workspace or the desk's own folder is read.
+    let workspace = options
+        .workspace
+        .as_ref()
+        .map_or_else(Workspace::resolve, Workspace::at);
+    if options.bench.is_none()
+        && workspace.is_ok_and(|workspace| workspace.restore_waits())
+        && let Some(program) = launch::installed()
+    {
+        let logs = options.log.parent().unwrap_or(std::path::Path::new("."));
+        launch::finish_restore(&program, options.workspace.as_deref(), logs);
     }
     // Only reads the workspace: nothing is created or changed.
     let (guard, found) = Guard::from_found(pin::find(options.workspace.as_deref()));

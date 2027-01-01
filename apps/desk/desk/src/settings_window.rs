@@ -1056,6 +1056,7 @@ impl SettingsView {
                 | Section::Backup
                 | Section::Updates
                 | Section::Reports
+                | Section::Erase
         );
         if current.owner() == Owner::Engine && !says {
             b.quiet("in-the-engine", w::IN_THE_ENGINE);
@@ -1072,7 +1073,7 @@ impl SettingsView {
             Section::Risk => self.risk_page(&mut b, cx),
             Section::Data => self.data(&mut b, cx),
             Section::System => self.system_page(&mut b, cx),
-            Section::Backup | Section::Updates | Section::Reports => {
+            Section::Backup | Section::Updates | Section::Reports | Section::Erase => {
                 self.upkeep_page(&mut b, cx);
             }
             Section::Logs => self.logs(&mut b, cx),

@@ -6148,7 +6148,7 @@ pub mod kept_stops {
 pub mod upkeep {
     use crate::en_in;
     use crate::upkeep::{
-        AddressState, BackupReason, ReportChoice, RestoredAccounts, UpdateOutcome,
+        AddressState, BackupReason, Erased, ReportChoice, RestoredAccounts, UpdateOutcome,
     };
     use flinttrade_core::Decimal;
 
@@ -6233,6 +6233,8 @@ pub mod upkeep {
     pub const UPDATES: &str = "Updates";
     /// The section for problem reports.
     pub const REPORTS: &str = "Problem reports";
+    /// The section that deletes it all, and its button.
+    pub const ERASE: &str = "Delete everything";
 
     // Shared.
     /// The heading when the engine is not signed in.
@@ -6500,8 +6502,11 @@ pub mod upkeep {
     /// Whether it looks by itself.
     pub const BY_ITSELF: &str = "Look once a day";
     /// Under it.
-    pub const BY_ITSELF_DETAIL: &str = "Looking only asks GitHub for the list of versions. \
-        Nothing is ever downloaded or installed until you say so.";
+    pub const BY_ITSELF_DETAIL: &str = "Looking only asks GitHub for the list of versions and, \
+        every half hour, for warnings about the version you have. Nothing is ever downloaded or \
+        installed until you say so.";
+    /// The title over a warning about the version that runs.
+    pub const SAFETY_NOTICE: &str = "A warning about this version";
     /// It waits for the desk to close.
     pub const WAITS_FOR_CLOSE: &str = "An update waits for FlintTrade to close.";
     /// How the last one ended.
@@ -6532,6 +6537,52 @@ pub mod upkeep {
     }
     /// A newer set needs a newer version.
     pub const RULES_NEED_UPDATE: &str = "A newer set is out, and needs a newer FlintTrade.";
+
+    // Delete everything.
+    /// What it does.
+    pub const ERASE_DETAIL: &str = "Deletes all that FlintTrade keeps on this computer, then \
+        closes: broker keys, your account, journal, Practice account, strategies, prices, \
+        layouts and logs. It can't be undone.";
+    /// What it does not touch at a broker.
+    pub const ERASE_BROKERS: &str = "Nothing changes at your brokers. Open positions and orders \
+        stay there, and FlintTrade no longer watches them or places their exits. Close them \
+        first if you don't want that.";
+    /// Backups in the workspace go too.
+    pub const ERASE_BACKUPS: &str = "Your backups are in FlintTrade's own folder, so they are \
+        deleted too. To keep them, copy them to another folder first.";
+    /// Over the folders that go.
+    pub const ERASE_GOES: &str = "What is deleted";
+    /// Over the folders that stay.
+    pub const ERASE_STAYS: &str = "What stays";
+    /// Under it.
+    pub const ERASE_STAYS_DETAIL: &str = "You chose these folders for backups, prices or \
+        records. Delete them yourself if you want them gone.";
+    /// The program itself.
+    pub const ERASE_APP: &str = "FlintTrade itself stays installed. Remove it as you would any \
+        other app.";
+    /// The folder column.
+    pub const ERASE_FOLDER: &str = "Folder";
+    /// The column of what is in it.
+    pub const ERASE_HOLDS: &str = "Holds";
+    /// The PIN's box.
+    pub const ERASE_PIN: &str = "Your account's PIN";
+    /// Asked before it begins.
+    pub const ERASE_SURE: &str = "All of the above is deleted for good as soon as FlintTrade \
+        closes. Nobody can bring it back.";
+    /// The last press.
+    pub const ERASE_NOW: &str = "Delete it all and close";
+    /// It waits for the desk to close.
+    pub const ERASE_WAITS: &str = "Everything is deleted once FlintTrade closes.";
+    /// What a folder holds.
+    #[must_use]
+    pub const fn erased(what: Erased) -> &'static str {
+        match what {
+            Erased::Workspace => "Keys, account and records",
+            Erased::Desk => "Layouts and look",
+            Erased::Logs => "Logs",
+            Erased::Other => "Other files",
+        }
+    }
 
     // Problem reports.
     /// What a report is.
