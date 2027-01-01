@@ -736,6 +736,8 @@ impl Editor {
             w::VALUES.to_owned()
         } else if self.chosen.starts_with("/remembered/") {
             w::ADD_KEPT.to_owned()
+        } else if self.chosen.starts_with("/lists/") {
+            w::ADD_LIST.to_owned()
         } else {
             row.map(|row| row.lead).unwrap_or_default()
         };

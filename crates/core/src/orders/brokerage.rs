@@ -192,12 +192,12 @@ struct ExtraRate {
 }
 
 #[derive(Debug, Clone)]
-struct DeltaRates {
-    futures_taker: Decimal,
+pub(super) struct DeltaRates {
+    pub(super) futures_taker: Decimal,
     futures_maker: Decimal,
-    options: Decimal,
-    option_cap: Decimal,
-    gst: Decimal,
+    pub(super) options: Decimal,
+    pub(super) option_cap: Decimal,
+    pub(super) gst: Decimal,
 }
 
 #[derive(Debug, Clone)]
@@ -447,24 +447,29 @@ pub fn extra_charge(
     else {
         return Ok(None);
     };
-    let mut amount = row.amount;
-    if !row.includes_gst {
-        let gst = lookup_rate(
-            ChargeExchange::Any,
-            Segment::Any,
-            Component::Gst,
-            RateSide::Both,
-            on,
-        )?
-        .ok_or(OrderError::MissingRate {
-            component: Component::Gst.code(),
-            segment: Segment::Any.code().to_owned(),
-        })?
-        .rate;
-        let tax = amount.checked_mul(gst).ok_or(OrderError::Overflow)?;
-        amount = amount.checked_add(tax).ok_or(OrderError::Overflow)?;
+    if row.includes_gst {
+        return Ok(Some(round_paise(row.amount)));
     }
-    Ok(Some(round_paise(amount)))
+    with_gst(row.amount, on).map(Some)
+}
+
+/// `amount` and its GST on `on`, to the paisa.
+pub(crate) fn with_gst(amount: Decimal, on: Date) -> Result<Decimal, OrderError> {
+    let gst = lookup_rate(
+        ChargeExchange::Any,
+        Segment::Any,
+        Component::Gst,
+        RateSide::Both,
+        on,
+    )?
+    .ok_or(OrderError::MissingRate {
+        component: Component::Gst.code(),
+        segment: Segment::Any.code().to_owned(),
+    })?
+    .rate;
+    let tax = amount.checked_mul(gst).ok_or(OrderError::Overflow)?;
+    let whole = amount.checked_add(tax).ok_or(OrderError::Overflow)?;
+    Ok(round_paise(whole))
 }
 
 /// What an order will cost, before it is sent.
@@ -523,6 +528,10 @@ pub fn estimate(
         brokerage_known: fee.is_some(),
         rate,
     })
+}
+
+pub(super) fn delta_rates() -> Result<&'static DeltaRates, OrderError> {
+    Ok(&table()?.delta)
 }
 
 /// Delta Exchange India's fee on one fill, with GST, in the currency of

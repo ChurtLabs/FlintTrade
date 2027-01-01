@@ -27,6 +27,7 @@ pub enum Kind {
 /// Longest first, so `<=` is not read as `<`.
 const MARKS: &[&str] = &[
     "==", "!=", "<=", ">=", "<", ">", "=", "+", "-", "*", "/", "%", "(", ")", "[", "]", ",", ":",
+    ".",
 ];
 
 pub fn problem(line: usize, message: impl Into<String>) -> Problem {
@@ -166,7 +167,9 @@ fn lex_line(
                 let (text, length) = lex_text(rest, first, line)?;
                 (Kind::Text(text), length)
             }
-            _ if first.is_ascii_digit() || first == '.' => {
+            _ if first.is_ascii_digit()
+                || (first == '.' && rest[1..].starts_with(|c: char| c.is_ascii_digit())) =>
+            {
                 let length = number_length(rest);
                 let number = rest[..length].replace('_', "");
                 if !number.parse::<f64>().is_ok_and(f64::is_finite) {

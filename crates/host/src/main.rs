@@ -34,6 +34,7 @@ use flinttrade_host::charges::ChargeRoutes;
 use flinttrade_host::child::{Backend, ChildSpec, exit_code};
 use flinttrade_host::clock_check::{self, HostClockCheck};
 use flinttrade_host::coming::ComingRoutes;
+use flinttrade_host::companies::CompanyRoutes;
 use flinttrade_host::crypto::{CryptoRoutes, DELTA_INDIA, Perpetuals};
 use flinttrade_host::daily_backup::DailyBackup;
 use flinttrade_host::engine::{self, Wiring};
@@ -418,6 +419,11 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         UPSTOX_API,
         (daily.clone(), Arc::clone(&holidays)),
         Arc::clone(&prices),
+        Arc::new(SystemClock),
+        workspace.root(),
+    )?);
+    host = host.with_companies(CompanyRoutes::new(
+        NSE_ARCHIVES,
         Arc::new(SystemClock),
         workspace.root(),
     )?);

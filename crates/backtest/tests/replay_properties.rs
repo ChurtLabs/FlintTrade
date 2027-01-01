@@ -84,6 +84,7 @@ fn setup(product: Product, slip: u32) -> Setup {
         late_candles: 0,
         trade_from: None,
         rules_on: None,
+        perpetual: None,
         facts: Default::default(),
     }
 }

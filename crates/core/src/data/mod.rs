@@ -42,10 +42,12 @@
 //! [`nse_events`] companies' dividends, splits, bonuses and board meetings,
 //! [`nse_year_range`] each share's highest and lowest price in a year,
 //! [`nse_market_day`] how many shares rose and fell and where each index
-//! closed, and [`nse_participants`] who holds the open futures and options.
+//! closed, [`nse_participants`] who holds the open futures and options, and
+//! [`nse_companies`] how large each company is and its sector.
 
 pub mod bar;
 pub mod fresh;
+pub mod nse_companies;
 pub mod nse_delivery;
 pub mod nse_events;
 pub mod nse_market_day;

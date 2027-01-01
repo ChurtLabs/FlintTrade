@@ -339,6 +339,16 @@ pub enum Action {
         /// The index.
         index: usize,
     },
+    /// Heatmap: each tile as large as its company, or all the same.
+    TileSize {
+        /// As large as its company.
+        by_size: bool,
+    },
+    /// Heatmap: a sector's tiles together, or not.
+    BySector {
+        /// Together.
+        on: bool,
+    },
     /// An options widget: a choice of a row, by its place in the row.
     Choose {
         /// The row.

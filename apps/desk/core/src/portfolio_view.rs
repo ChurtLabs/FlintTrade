@@ -6,12 +6,14 @@
 //! reads as not given, never as zero, and a holding without a price is left
 //! out of the totals and counted under them.
 
+use std::collections::BTreeMap;
+
 use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_view::{
     brokers::{AccountRow, Brokers},
     en_in,
-    engine::{AccountFunds, AccountHolding, AccountList, AccountPosition, MtfLoans},
+    engine::{AccountFunds, AccountHolding, AccountList, AccountPosition, FundedShares, MtfLoans},
     words::{kept_stops, portfolio as w, practice},
 };
 use rust_decimal::prelude::ToPrimitive;
@@ -35,16 +37,19 @@ pub enum Tab {
     Pledged,
     /// The shares bought partly with the broker's money.
     Funded,
+    /// The shares the broker lends money to buy, where it says so.
+    Fundable,
 }
 
 impl Tab {
     /// The views, in order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Holdings,
         Self::Positions,
         Self::Margin,
         Self::Pledged,
         Self::Funded,
+        Self::Fundable,
     ];
 }
 
@@ -237,6 +242,8 @@ pub fn view(read: Option<&PortfolioSnapshot>, picked: Option<&AccountId>, tab: T
                 ))
             }),
         },
+        // The list is read by itself: [`fundable`].
+        Tab::Fundable => Sheet::only(Body::Note(w::READING.to_owned())),
     };
     View {
         accounts: picks,
@@ -264,7 +271,9 @@ fn tabs(held: &AccountHeld) -> Vec<String> {
     };
     Tab::ALL
         .iter()
+        .filter(|tab| **tab != Tab::Fundable || lists_funded(&held.id))
         .map(|tab| match tab {
+            Tab::Fundable => w::FUNDABLE.to_owned(),
             Tab::Holdings => named(w::HOLDINGS, holdings.read().map(|l| l.rows.len())),
             Tab::Positions => named(w::POSITIONS, positions.read().map(|l| l.rows.len())),
             Tab::Margin => w::MARGIN.to_owned(),
@@ -282,6 +291,83 @@ fn tabs(held: &AccountHeld) -> Vec<String> {
             ),
         })
         .collect()
+}
+
+/// Whether the broker of `id` says which shares it lends on.
+#[must_use]
+pub fn lists_funded(id: &AccountId) -> bool {
+    id.adapter == "upstox"
+}
+
+/// The account shown, when its [`Tab::Fundable`] can be.
+#[must_use]
+pub fn listed_account(read: &PortfolioSnapshot) -> Option<&AccountId> {
+    let id = &read.held.as_ref()?.id;
+    lists_funded(id).then_some(id)
+}
+
+/// The shares the broker lends money to buy whose code holds `find`, with
+/// how many of each are in `held`.
+#[must_use]
+pub fn fundable(told: &Held<FundedShares>, held: &AccountHeld, find: &str) -> Sheet {
+    let list = match told {
+        Held::Read(list) => list,
+        Held::NoAnswer => {
+            return Sheet::only(Body::empty(w::FUNDABLE_LATER, w::FUNDABLE_LATER_DETAIL));
+        }
+        other => return part(other, "", |_| Sheet::only(Body::Note(String::new()))),
+    };
+    // A share on two exchanges is one row.
+    let mut shares: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for one in &list.shares {
+        let exchanges = shares.entry(&one.symbol).or_default();
+        if !exchanges.contains(&one.exchange.as_str()) {
+            exchanges.push(&one.exchange);
+        }
+    }
+    let count = shares.len();
+    let find = find.trim().to_uppercase();
+    let mine = |symbol: &str| {
+        let rows = &held.holdings.read()?.rows;
+        let row = rows.iter().find(|row| row.symbol == symbol)?;
+        Some(quantity(row.quantity))
+    };
+    let rows: Vec<Vec<Cell>> = shares
+        .into_iter()
+        .filter(|(symbol, _)| symbol.contains(&find))
+        .map(|(symbol, mut exchanges)| {
+            exchanges.sort_unstable_by(|a, b| b.cmp(a));
+            [
+                symbol.to_owned(),
+                exchanges.join(", "),
+                mine(symbol).unwrap_or_default(),
+            ]
+            .map(|text| Cell {
+                text,
+                ..Cell::default()
+            })
+            .to_vec()
+        })
+        .collect();
+    Sheet {
+        summary: Some((
+            Figure {
+                label: w::FUNDABLE_COUNT.to_owned(),
+                value: en_in::number(Decimal::from(count), 0),
+                tone: Tone::Plain,
+            },
+            Vec::new(),
+        )),
+        body: if rows.is_empty() {
+            Body::empty(w::FUNDABLE_NONE, w::FUNDABLE_NONE_DETAIL)
+        } else {
+            Body::Table {
+                columns: vec![(w::SHARE, 120.0), (w::EXCHANGE, 90.0), (w::YOU_HOLD, 80.0)],
+                rows,
+            }
+        },
+        foot: Some(w::FUNDABLE_NOTE.to_owned()),
+    }
 }
 
 /// `read` through `show`, or why the broker gave nothing.
@@ -934,7 +1020,14 @@ mod tests {
         let v = view(Some(&read()), None, Tab::Holdings);
         assert_eq!(
             v.tabs,
-            ["Holdings (2)", "Positions", "Margin", "Pledged (1)", "MTF"]
+            [
+                "Holdings (2)",
+                "Positions",
+                "Margin",
+                "Pledged (1)",
+                "MTF",
+                "MTF list"
+            ]
         );
         assert_eq!(v.read_at.as_deref(), Some("Read at 10:41:00 IST"));
         let (total, parts) = v.sheet.summary.as_ref().expect("summary");
@@ -1124,5 +1217,49 @@ mod tests {
             heading(&view(Some(&read), None, Tab::Margin)),
             w::VAULT_CLOSED
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_funded_list_is_one_row_a_share_and_says_what_is_held() {
+        let snapshot = read();
+        assert!(listed_account(&snapshot).is_some());
+        let held = snapshot.held.as_ref().expect("held");
+        let told = Held::Read(from(json!({"as_of": "2026-12-31", "shares": [
+            {"exchange": "BSE", "symbol": "ITC"}, {"exchange": "NSE", "symbol": "ITC"},
+            {"exchange": "NSE", "symbol": "WIPRO"}, {"exchange": "NSE", "symbol": "INFY"}
+        ]})));
+        let texts = |sheet: &Sheet| -> Vec<Vec<String>> {
+            let row = |row: &Vec<Cell>| row.iter().map(|cell| cell.text.clone()).collect();
+            rows(sheet).iter().map(row).collect()
+        };
+        let all = fundable(&told, held, "");
+        assert_eq!(all.summary.as_ref().expect("count").0.value, "3");
+        assert_eq!(
+            texts(&all),
+            [
+                ["INFY", "NSE", ""],
+                ["ITC", "NSE, BSE", "100"],
+                ["WIPRO", "NSE", ""]
+            ]
+        );
+        let found = fundable(&told, held, " it ");
+        assert_eq!(texts(&found), [["ITC", "NSE, BSE", "100"]]);
+        assert_eq!(found.summary.as_ref().expect("count").0.value, "3");
+        for (told, words) in [
+            (&told, w::FUNDABLE_NONE),
+            (&Held::NoAnswer, w::FUNDABLE_LATER),
+            (&Held::NotAllowed, w::NOT_ALLOWED),
+        ] {
+            let Body::Empty { heading, .. } = fundable(told, held, "zzz").body else {
+                panic!("not empty");
+            };
+            assert_eq!(heading, words);
+        }
+        // A broker that says nothing has no such tab.
+        let mut other = read();
+        if let Some(held) = &mut other.held {
+            held.id.adapter = "zerodha".into();
+        }
+        assert!(listed_account(&other).is_none());
     }
 }

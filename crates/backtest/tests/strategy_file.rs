@@ -112,6 +112,7 @@ fn setup(product: Product) -> Setup {
         late_candles: 0,
         trade_from: None,
         rules_on: None,
+        perpetual: None,
         facts: Default::default(),
     }
 }

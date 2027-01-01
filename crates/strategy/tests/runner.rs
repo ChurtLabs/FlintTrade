@@ -522,20 +522,58 @@ fn a_fall_from_the_best_ends_a_strategy_for_good() {
 }
 
 #[test]
+fn losing_days_in_a_row_end_the_strategy() {
+    const DAY: i64 = 86_400_000;
+    // Each day buys at its first price and ends at its last.
+    let days = [
+        ("100", "99"),
+        ("99", "98"),
+        ("98", "99"),
+        ("99", "98"),
+        ("98", "97"),
+        ("97", "96"),
+        ("96", "95"),
+    ];
+    let prices: Vec<_> = (0..)
+        .zip(days)
+        .flat_map(|(day, (first, last))| {
+            [first, first, last]
+                .into_iter()
+                .zip(0..)
+                .map(move |(price, turn)| {
+                    candle(OPEN + day * DAY + turn * 900_000, [price; 4], "1")
+                })
+        })
+        .collect();
+    let file = strategy(
+        "most = setting(3)\nexits(losing_days=most)",
+        "    if position == 0:\n        buy(units=1)",
+    );
+    let ran = run_with_money(&file, &prices);
+    // Days four, five and six lost; the seventh closes at its first price.
+    let last = fills(&ran).pop().unwrap();
+    assert_eq!(last, filled(FillReason::Close, Side::Sell, "96"));
+    assert_eq!(turned_away(&ran, SkipReason::LostTooMuch)[20], 1);
+}
+
+#[test]
 fn a_loss_limit_that_cannot_be_checked_lets_nothing_in() {
     let prices = flat(&["100", "101"]);
     for (limit, reason) in [
         ("day_loss=50", SkipReason::NoEquity),
         ("drawdown_percent=5", SkipReason::NoEquity),
+        ("losing_days=2", SkipReason::NoEquity),
         ("orders_per_day=None", SkipReason::TooManyToday),
     ] {
         let file = strategy(&format!("exits({limit})"), "    buy(units=1)");
         let ran = run(&file, &prices);
         assert_eq!(turned_away(&ran, reason), [1, 1], "{limit}");
     }
-    let file = strategy("exits(day_loss=None)", "    buy(units=1)");
-    let ran = run_with_money(&file, &prices);
-    assert_eq!(turned_away(&ran, SkipReason::LostTooMuch), [1, 1]);
+    for limit in ["day_loss=None", "losing_days=None"] {
+        let file = strategy(&format!("exits({limit})"), "    buy(units=1)");
+        let ran = run_with_money(&file, &prices);
+        assert_eq!(turned_away(&ran, SkipReason::LostTooMuch), [1, 1]);
+    }
 }
 
 #[test]
@@ -833,8 +871,8 @@ fn bad_candles_stop_the_run() {
 #[test]
 fn a_saved_run_carries_on_as_if_never_stopped() {
     let file = strategy(
-        "slow = ema(close, 5)\nhighs = remember(None)\ncount = remember(0)\nexits(entries_per_day=3)",
-        "    highs = max(or_else(highs, high), high)\n    count = or_else(count[2], 0) + 1\n    if close > slow and position == 0:\n        buy(units=count + 1, stop=2, id=\"L\")\n    if candles_in_trade >= 3 or highs[1] > highs:\n        close_position(\"L\")",
+        "slow = ema(close, 5)\nhighs = remember(None)\ncount = remember(0)\nlast = list(\"number\")\nexits(entries_per_day=3)",
+        "    last.add(close)\n    if list_size(last) > 4:\n        last.remove(0)\n    highs = max(or_else(highs, high), high)\n    count = or_else(count[2], 0) + 1\n    if close > slow and position == 0:\n        buy(units=count + list_highest(last), stop=2, id=\"L\")\n    if candles_in_trade >= 3 or highs[1] > highs:\n        close_position(\"L\")",
     );
     let prices: Vec<String> = (0..60_i32)
         .map(|n| (100 + (n * 7) % 11 - (n * 3) % 5).to_string())
@@ -923,4 +961,98 @@ fn a_close_leaves_alone_an_entry_asked_for_with_it() {
         &update.state,
         OrderState::Refused { code } if code == NOTHING_TO_CLOSE
     )));
+}
+
+/// A value the rules worked out on the last candle.
+fn at_last(before: &str, rules: &str, name: &str, prices: &[Candle]) -> Option<Decimal> {
+    let file = strategy(
+        &format!("{before}\nexits(open_entries=1000)"),
+        &format!("{rules}\n    cancel()\n    buy(units=1000 + {name}, limit=0.01)"),
+    );
+    let ran = run(&file, prices);
+    let asked = ran.decisions.last()?.requests.iter();
+    asked.into_iter().find_map(|request| match &request.ask {
+        Ask::Enter {
+            quantity: Quantity::Units(units),
+            ..
+        } => Some(units - Decimal::ONE_THOUSAND),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_list_keeps_what_the_rules_put_in_it() {
+    let rules = "    levels.add(close)
+    if list_size(levels) > 3:
+        levels.remove(0)
+    oldest = list_item(levels, 0)";
+    let prices = flat(&["100", "104", "102", "106"]);
+    for (value, expected) in [
+        ("oldest", Some("104")),
+        ("oldest[1]", Some("100")),
+        ("list_item(levels, -1)", Some("106")),
+        ("list_item(levels, 3)", None),
+        ("list_find(levels, 102)", Some("1")),
+        ("list_find(levels, 100)", None),
+        ("list_lowest(levels)", Some("102")),
+        ("list_highest(levels)", Some("106")),
+        ("list_total(levels)", Some("312")),
+        ("list_average(levels)", Some("104")),
+        ("list_percentile(levels, 50)", Some("104")),
+        ("list_percentile(levels, 75)", Some("105")),
+        ("round(1000 * list_deviation(levels))", Some("1633")),
+    ] {
+        let found = at_last("levels = list(\"number\")", rules, value, &prices);
+        assert_eq!(found, expected.map(dec), "{value}");
+    }
+}
+
+#[test]
+fn each_change_to_a_list_does_what_it_says() {
+    for (change, expected) in [
+        ("a.insert(0, 9)", "9 3 1 2"),
+        ("a.insert(-1, 9)", "3 1 9 2"),
+        ("a.insert(3, 9)", "3 1 2 9"),
+        ("a.insert(4, 9)", "3 1 2"),
+        ("a.replace(1, 9)", "3 9 2"),
+        ("a.replace(3, 9)", "3 1 2"),
+        ("a.remove(-1)", "3 1"),
+        ("a.remove(7)", "3 1 2"),
+        ("a.remove(None)", "3 1 2"),
+        ("a.clear()", ""),
+        ("a.fill(2, 7)", "7 7"),
+        ("a.fill(-1, 7)", ""),
+        ("a.sort()", "1 2 3"),
+        ("a.sort(down=True)", "3 2 1"),
+        ("a.reverse()", "2 1 3"),
+        ("a.copy(a, 1)", "1 2"),
+        ("a.copy(a, 0, 2)", "3 1"),
+        ("a.copy(a, -2, 9)", "1 2"),
+        ("a.copy(a, 2, 1)", ""),
+        ("a.copy(a, 0, None)", ""),
+    ] {
+        let rules =
+            format!("    a.clear()\n    a.add(3)\n    a.add(1)\n    a.add(2)\n    {change}");
+        let read = |value: &str| at_last("a = list(\"number\")", &rules, value, &flat(&["100"]));
+        let items: Vec<String> = (0..5)
+            .filter_map(|at| read(&format!("list_item(a, {at})")))
+            .map(|item| item.to_string())
+            .collect();
+        assert_eq!(items.join(" "), expected, "{change}");
+        let size = Decimal::from(items.len());
+        assert_eq!(read("list_size(a)"), Some(size), "{change}");
+    }
+}
+
+#[test]
+fn a_list_that_only_grows_stops_the_strategy() {
+    let file = strategy(
+        "a = list(\"number\")",
+        "    for i in range(0, 4000):\n        a.add(i)",
+    );
+    let mut runner = Runner::new(&file, instrument()).unwrap();
+    let mut filler = PlainFiller::new(PlainRules::of(&file, Decimal::ONE, None));
+    let prices = flat(&["100", "101", "102"]);
+    let ran = replay(&mut runner, &mut filler, &prices, &mut |_, _, _| {});
+    assert_eq!(ran.unwrap_err(), RunError::TooManyItems);
 }

@@ -6,7 +6,7 @@ use flinttrade_core::codes::{Product, Side};
 use flinttrade_core::instrument::{InstrumentKind, LotTerms, SettlementKind};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::brokerage::{
-    BrokerSegment, Channel, Extra, Fee, broker_rate, extra_charge,
+    BrokerSegment, Channel, Extra, Fee, Liquidity, broker_rate, delta_fee, extra_charge,
 };
 use flinttrade_core::orders::charges::{
     ChargeExchange, Component, RateSide, Segment, calculate_leg, lookup_rate, option_exercise_stt,
@@ -15,7 +15,8 @@ use time::Date;
 
 use super::book::Book;
 use super::fill::Slip;
-use super::{Brokerage, Cause, Fill, Margin, PlayError, Setup};
+use super::loan::Loan;
+use super::{Brokerage, Candle, Cause, Fill, Margin, PlayError, Setup};
 use crate::money;
 
 /// A fill, and what slippage cost in it.
@@ -34,10 +35,14 @@ pub(super) struct Market<'a> {
     pub brokerage_left_out: usize,
     pub later_brokerage: usize,
     pub hidden_candles: usize,
-    charge: (ChargeExchange, Segment),
+    /// Who charges what; `None` on a perpetual, where only the exchange does.
+    charge: Option<(ChargeExchange, Segment)>,
     fee: Option<Fee>,
     fee_from: Option<Date>,
     demat_paid: Option<Date>,
+    loan: Option<Loan>,
+    /// Up to when funding has been paid.
+    funded: Option<IstDateTime>,
 }
 
 /// The broker's price for an order, and the day it was read when it is a
@@ -56,8 +61,14 @@ fn price_of(setup: &Setup, segment: Segment) -> Result<(Option<Fee>, Option<Date
 }
 
 impl<'a> Market<'a> {
-    pub fn new(setup: &'a Setup, charge: (ChargeExchange, Segment)) -> Result<Self, PlayError> {
-        let (fee, fee_from) = price_of(setup, charge.1)?;
+    pub fn new(
+        setup: &'a Setup,
+        charge: Option<(ChargeExchange, Segment)>,
+    ) -> Result<Self, PlayError> {
+        let (fee, fee_from) = match charge {
+            Some((_, segment)) => price_of(setup, segment)?,
+            None => (None, None),
+        };
         Ok(Self {
             setup,
             slip: Slip {
@@ -77,6 +88,8 @@ impl<'a> Market<'a> {
             fee,
             fee_from,
             demat_paid: None,
+            loan: Loan::of(setup)?,
+            funded: None,
         })
     }
 
@@ -98,6 +111,66 @@ impl<'a> Market<'a> {
                 .checked_div(Decimal::from(terms.lot_size))
                 .ok_or(PlayError::Overflow)
         })
+    }
+
+    /// A candle begins: a loan has cost its nights since the last, and a
+    /// perpetual paid the funding in between.
+    pub fn begin(&mut self, candle: &Candle) -> Result<(), PlayError> {
+        let day = candle.open_at.date();
+        self.fund(candle.open_at, candle.bar.open)?;
+        let cost = self.book.cost(self.per_unit(day)?)?;
+        let rules = self.rules(day);
+        let Some(loan) = &mut self.loan else {
+            return Ok(());
+        };
+        let cost = loan.until(day, cost, rules)?;
+        let cost = self.times(cost)?;
+        self.book.carry(cost)
+    }
+
+    /// Pays the funding due since the last time, up to `to`.
+    pub fn fund(&mut self, to: IstDateTime, price: Decimal) -> Result<(), PlayError> {
+        let setup = self.setup;
+        let (Some(perpetual), Some(from)) = (&setup.perpetual, self.funded.replace(to)) else {
+            return Ok(());
+        };
+        let Some(position) = self.book.position() else {
+            return Ok(());
+        };
+        let notional = money::mul(price, Decimal::from(position.units))
+            .and_then(|value| money::mul(value, self.per_unit(to.date()).ok()?))
+            .ok_or(PlayError::Overflow)?;
+        self.book
+            .carry(perpetual.paid((from, to), position.side, notional)?)
+    }
+
+    /// Ends a perpetual's position whose margin these prices have used up.
+    /// The exchange keeps the margin, and charges nothing more.
+    pub fn take_over(
+        &mut self,
+        at: IstDateTime,
+        range: (Decimal, Decimal),
+    ) -> Result<Option<Done>, PlayError> {
+        let (Some(perpetual), Margin::Fraction(own), Some(position)) = (
+            &self.setup.perpetual,
+            self.setup.margin,
+            self.book.position(),
+        ) else {
+            return Ok(None);
+        };
+        let Some(price) = perpetual.taken_over(position, own, range) else {
+            return Ok(None);
+        };
+        let fill = Fill {
+            order: String::new(),
+            cause: Cause::Liquidation,
+            at,
+            side: position.side.opposite(),
+            units: position.units,
+            price,
+            charges: Decimal::ZERO,
+        };
+        self.fill(fill, price, at.date()).map(Some)
     }
 
     /// Whether the money covers the position this fill would leave. Making a
@@ -136,6 +209,12 @@ impl<'a> Market<'a> {
         Ok(needed <= self.book.equity(price, per_unit)?)
     }
 
+    /// Whether shares are taken into the demat account, so that none can be
+    /// sold that are not there.
+    pub fn delivers(&self) -> bool {
+        matches!(self.setup.product, Product::Cnc | Product::Mtf)
+    }
+
     /// Charges and brokerage for a fill, at the day's rates.
     pub fn charges(
         &self,
@@ -144,10 +223,14 @@ impl<'a> Market<'a> {
         side: Side,
         day: Date,
     ) -> Result<Decimal, PlayError> {
-        let (exchange, segment) = self.charge;
         let value = money::mul(price.abs(), Decimal::from(units))
             .and_then(|value| money::mul(value, self.per_unit(day).ok()?))
             .ok_or(PlayError::Overflow)?;
+        let Some((exchange, segment)) = self.charge else {
+            // A resting order pays less, but whether it rested is not known.
+            let fee = delta_fee(None, Liquidity::Taker, value).map_err(PlayError::NoCharges)?;
+            return self.times(fee);
+        };
         let lots = units / self.lots(day).map_or(1, |terms| terms.lot_size);
         let brokerage = match self.fee {
             Some(fee) => fee.amount(value, lots).map_err(PlayError::NoCharges)?,
@@ -163,13 +246,18 @@ impl<'a> Market<'a> {
             lots,
         )
         .map_err(PlayError::NoCharges)?;
-        let sold_shares = self.setup.product == Product::Cnc && side == Side::Sell;
+        let sold_shares = self.delivers() && side == Side::Sell;
         let extra = if sold_shares && self.demat_paid != Some(day) {
             self.extra(Extra::DematSale, day)?
         } else {
             Decimal::ZERO
         };
-        self.times(money::add(leg.total, extra).ok_or(PlayError::Overflow)?)
+        let release = match &self.loan {
+            Some(loan) if sold_shares => loan.release(units, day, self.rules(day))?,
+            _ => Decimal::ZERO,
+        };
+        let all = money::add(leg.total, extra).and_then(|all| money::add(all, release));
+        self.times(all.ok_or(PlayError::Overflow)?)
     }
 
     /// A published broker's other charge; zero when it publishes none.
@@ -188,7 +276,9 @@ impl<'a> Market<'a> {
 
     /// Whether the table's rates for this day start later than the day.
     fn is_estimate(&self, side: Side, day: Date) -> Result<bool, PlayError> {
-        let (exchange, segment) = self.charge;
+        let Some((exchange, segment)) = self.charge else {
+            return Ok(false);
+        };
         let day = self.rules(day);
         let side = match side {
             Side::Buy => RateSide::Buy,
@@ -205,14 +295,22 @@ impl<'a> Market<'a> {
     }
 
     pub fn fill(&mut self, fill: Fill, from: Decimal, day: Date) -> Result<Done, PlayError> {
-        if fill.cause != Cause::Expiry && self.is_estimate(fill.side, day)? {
-            self.estimated_charges += 1;
-        }
-        if fill.cause != Cause::Expiry {
-            self.brokerage_left_out += usize::from(self.fee.is_none());
+        if self.charge.is_some() && fill.cause != Cause::Expiry {
+            self.estimated_charges += usize::from(self.is_estimate(fill.side, day)?);
+            let unknown_pledge = self
+                .loan
+                .as_ref()
+                .is_some_and(|of| !of.is_pledge_known(self.rules(day)));
+            self.brokerage_left_out += usize::from(self.fee.is_none() || unknown_pledge);
             self.later_brokerage += usize::from(self.fee_from.is_some_and(|from| day < from));
-            if self.setup.product == Product::Cnc && fill.side == Side::Sell {
+            if self.delivers() && fill.side == Side::Sell {
                 self.demat_paid = Some(day);
+            }
+            if let Some(loan) = &mut self.loan {
+                match fill.side {
+                    Side::Buy => loan.buy(fill.units, day),
+                    Side::Sell => loan.sell(fill.units, day),
+                }
             }
         }
         let per_unit = self.per_unit(day)?;
@@ -281,8 +379,10 @@ impl<'a> Market<'a> {
                 .max(Decimal::ZERO);
                 // The buyer pays tax when the option is exercised. Settling
                 // is not a trade, so nothing else is charged.
-                let charges = if position.side == Side::Buy && worth > Decimal::ZERO {
-                    let (exchange, segment) = self.charge;
+                let charges = if let Some((exchange, segment)) = self.charge
+                    && position.side == Side::Buy
+                    && worth > Decimal::ZERO
+                {
                     // On a commodity the tax is on the strike price, and
                     // elsewhere on what the option is worth.
                     let taxed = if segment == Segment::CommodityOptions {

@@ -123,6 +123,7 @@ pub fn share(symbol: &str) -> Setup {
         late_candles: 0,
         trade_from: None,
         rules_on: None,
+        perpetual: None,
         facts: BTreeMap::new(),
     }
 }

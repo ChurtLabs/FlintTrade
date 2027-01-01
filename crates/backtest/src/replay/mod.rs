@@ -28,17 +28,27 @@
 //! Candle prices must be the prices traded that day. Prices adjusted later
 //! for a split or bonus were not known then, and give wrong charges.
 //!
+//! Shares bought with the broker's money (MTF) pay the broker's published
+//! interest for every night held, and for the pledge. The broker's margin
+//! calls are not played: it can sell the shares when the price falls far.
+//!
+//! A crypto perpetual pays Delta Exchange India's fee for a trade at the
+//! market on every fill, pays or receives each funding, and is taken over by
+//! the exchange when its margin is nearly gone ([`Perpetual`]).
+//!
 //! Not covered yet: several contracts at once, exchange price bands and
-//! freeze quantities, interest on margin funding (so MTF is refused), and
-//! delivery at expiry (a run that would need it stops).
+//! freeze quantities, and delivery at expiry (a run that would need it
+//! stops).
 
 mod book;
 mod fill;
 mod known;
+mod loan;
 mod market;
 mod order;
 mod orders;
 mod peek;
+mod perpetual;
 mod run;
 mod strategy_file;
 
@@ -60,6 +70,7 @@ use time::{Date, Time};
 pub use known::KnownSeries;
 pub use order::{Order, OrderState, Quantity, Refusal, Request, Update, Validity};
 pub use peek::{Peek, find_peek};
+pub use perpetual::Perpetual;
 pub use strategy_file::StrategyReplay;
 
 /// One finished candle.
@@ -168,6 +179,8 @@ pub struct Setup {
     /// own, to test whether an old result would survive today's rules. The
     /// strategy should ask for lots, since units may no longer fit.
     pub rules_on: Option<Date>,
+    /// How a crypto perpetual is run; needed for one, and for nothing else.
+    pub perpetual: Option<Perpetual>,
     /// Other inputs by name, each with the time it became known.
     pub facts: BTreeMap<String, KnownSeries>,
 }
@@ -200,6 +213,9 @@ pub enum Cause {
     DayEnd,
     /// The contract expired.
     Expiry,
+    /// The exchange took the position over because its margin was nearly
+    /// gone.
+    Liquidation,
 }
 
 /// One trade in the market.
@@ -239,7 +255,8 @@ pub struct Trade {
     pub exit: Decimal,
     /// Profit before charges, slippage included.
     pub gross: Decimal,
-    /// Charges and brokerage.
+    /// Charges and brokerage, with what a loan for the shares cost and the
+    /// funding a perpetual paid, less what it received.
     pub charges: Decimal,
     /// Profit after charges.
     pub net: Decimal,
@@ -333,7 +350,8 @@ pub struct Replay {
     /// Intraday positions closed at the day's end at the last known price
     /// because nothing traded any more. Really, they might not have closed.
     pub untraded_closes: usize,
-    /// Fills whose brokerage is not known. Their costs are too low.
+    /// Fills whose brokerage, or the pledge of shares bought with the
+    /// broker's money, has no known price. Their costs are too low.
     pub brokerage_left_out: usize,
     /// Fills older than the broker's price they were charged.
     pub later_brokerage: usize,
@@ -424,6 +442,13 @@ pub enum PlayError {
         /// Why.
         reason: RunError,
     },
+    /// Shares are bought with the broker's money, and it publishes no
+    /// interest for the loan.
+    #[error("the broker publishes no interest for this loan")]
+    NoLoanRate,
+    /// A perpetual was held at a funding time whose rate was not given.
+    #[error("a position was held at a funding time with no known rate")]
+    NoFundingRate,
     /// MIS needs a square-off time.
     #[error("an intraday run needs a square-off time")]
     NoSquareOff,

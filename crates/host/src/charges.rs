@@ -16,12 +16,16 @@ use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use flinttrade_core::Decimal;
+use flinttrade_core::brokers::Broker;
 use flinttrade_core::codes::Side;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::OrderError;
 use flinttrade_core::orders::brokerage::{BrokerRate, BrokerSegment, Channel, Fee, broker_rate};
 use flinttrade_core::orders::charges::{Segment, classify_fill};
 use flinttrade_core::orders::cost::{Charger, Cost, LeftOut, Leg, cost};
+use flinttrade_core::orders::delta::{DeltaCost, DeltaOrder, delta_cost};
+use flinttrade_core::practice::crypto::EXCHANGE as CRYPTO;
+use flinttrade_core::practice::crypto_options::OptionName;
 use flinttrade_store::Workspace;
 use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
@@ -149,6 +153,19 @@ impl ChargeRoutes {
         let mut rows = Vec::new();
         for leg in legs {
             let asked = Asked::read(leg)?;
+            if asked.leg.exchange == CRYPTO && (practice || broker == Broker::Delta.code()) {
+                rows.push(match asked.at_delta() {
+                    Ok(cost) => {
+                        total = total.and_then(|sum| sum.checked_add(cost.total));
+                        json!({"estimate": told_delta(&cost), "reason": null})
+                    }
+                    Err(reason) => {
+                        total = None;
+                        json!({"estimate": null, "reason": reason})
+                    }
+                });
+                continue;
+            }
             let found = if practice {
                 asked.practice(on)
             } else {
@@ -240,6 +257,7 @@ impl Costs {
         let asked = Asked {
             leg: *leg,
             lot_known: true,
+            coins_worth: None,
         };
         let found = match &self.broker {
             None => asked.practice(self.on),
@@ -253,6 +271,8 @@ impl Costs {
 struct Asked<'a> {
     leg: Leg<'a>,
     lot_known: bool,
+    /// What the coins in one crypto option are worth, in rupees.
+    coins_worth: Option<Decimal>,
 }
 
 impl<'a> Asked<'a> {
@@ -286,7 +306,35 @@ impl<'a> Asked<'a> {
                 lot_size: lot_size.unwrap_or(1),
             },
             lot_known: lot_size.is_some(),
+            coins_worth: match leg.get("coins_worth") {
+                None | Some(Value::Null) => None,
+                some => Some(
+                    number(some)
+                        .filter(|worth| *worth > Decimal::ZERO && *worth <= most)
+                        .ok_or_else(bad)?,
+                ),
+            },
         })
+    }
+
+    /// What Delta Exchange takes for it: the same in Practice and Live.
+    fn at_delta(&self) -> Result<DeltaCost, String> {
+        let leg = &self.leg;
+        let option = OptionName::read(leg.symbol).is_some();
+        let coins_worth = self.coins_worth.filter(|_| option);
+        if option && coins_worth.is_none() {
+            return Err(
+                "An option's fee depends on what its coins are worth. Send that as coins_worth."
+                    .to_owned(),
+            );
+        }
+        delta_cost(&DeltaOrder {
+            side: leg.side,
+            contracts: leg.quantity,
+            price: leg.price,
+            coins_worth,
+        })
+        .map_err(|why| self.reason(&why))
     }
 
     fn practice(&self, on: Date) -> Result<(Option<&'static str>, Cost), String> {
@@ -393,6 +441,21 @@ fn told(cost: &Cost, from: Option<&str>, broker: &str) -> Value {
         "left_out": left(&cost.left_out),
         "break_even": cost.break_even,
         "break_even_left_out": left(&cost.break_even_left_out),
+    })
+}
+
+/// As [`told`], for an order at Delta Exchange: its fee and the GST on it.
+fn told_delta(cost: &DeltaCost) -> Value {
+    json!({
+        "charges": [
+            {"code": "exchange", "name": "Delta Exchange trading fee", "amount": cost.fee},
+            {"code": "gst", "name": "GST", "amount": cost.gst},
+        ],
+        "total": cost.total,
+        "brokerage_from": null,
+        "left_out": [],
+        "break_even": cost.break_even,
+        "break_even_left_out": [],
     })
 }
 

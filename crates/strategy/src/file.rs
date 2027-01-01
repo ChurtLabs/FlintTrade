@@ -54,6 +54,9 @@ pub struct StrategyFile {
     /// Values the rules keep from one candle to the next.
     #[serde(default)]
     pub remembered: Vec<Remembered>,
+    /// Lists the rules keep from one candle to the next.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lists: Vec<List>,
     /// Exits and limits that apply to every entry.
     #[serde(default)]
     pub exits: Exits,
@@ -84,6 +87,7 @@ impl StrategyFile {
             settings: Vec::new(),
             calculations: Vec::new(),
             remembered: Vec::new(),
+            lists: Vec::new(),
             exits: Exits::default(),
             test: TestRules::default(),
             rules_comment: None,
@@ -577,6 +581,20 @@ pub struct Remembered {
     pub start: Expr,
 }
 
+/// A list of values the rules fill and keep from candle to candle. It is
+/// empty before the first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct List {
+    /// Its name.
+    pub name: String,
+    /// The user's comment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+    /// What each of its values is.
+    pub of: Item,
+}
+
 /// Exits and limits for every entry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -610,6 +628,10 @@ pub struct Exits {
     /// one order, and closing at a limit counts too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orders_per_day: Option<Expr>,
+    /// Once this many days in a row have ended with less money than the day
+    /// before, close everything and take no more entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub losing_days: Option<Expr>,
     /// The most entries open at once in one direction.
     pub open_entries: u32,
 }
@@ -625,6 +647,7 @@ impl Default for Exits {
             day_loss: None,
             drawdown: None,
             orders_per_day: None,
+            losing_days: None,
             open_entries: 1,
         }
     }
@@ -724,6 +747,20 @@ worded! {
         Buy => "buy",
         /// Sell: open or add to a short position.
         Sell => "sell",
+    }
+}
+
+worded! {
+    /// What a list holds.
+    Item {
+        /// Numbers.
+        Number => "number",
+        /// Answers, yes or no.
+        YesNo => "yes_no",
+        /// Words.
+        Word => "word",
+        /// Times of day.
+        Time => "time",
     }
 }
 
@@ -860,6 +897,13 @@ pub enum Action {
         /// The value.
         value: Expr,
     },
+    /// Changes a list.
+    Change {
+        /// The list's name.
+        list: String,
+        /// What to do with it.
+        how: Change,
+    },
     /// Does one of several things.
     If {
         /// The question.
@@ -933,6 +977,72 @@ pub enum Action {
     },
     /// A comment at the end of a block, with no step to belong to.
     Note(String),
+}
+
+/// What to do with a list. Places count from 0, and below zero from the
+/// end, so -1 is the last. A place the list does not have changes nothing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Change {
+    /// Puts a value at the end.
+    Add(Expr),
+    /// Puts a value before the one at a place, or at the end.
+    Insert {
+        /// The place.
+        at: Expr,
+        /// The value.
+        value: Expr,
+    },
+    /// Puts a value in the place of another.
+    Replace {
+        /// The place.
+        at: Expr,
+        /// The value.
+        value: Expr,
+    },
+    /// Takes the value at a place out.
+    Remove(Expr),
+    /// Empties it.
+    Clear,
+    /// Makes it hold one value so many times and nothing else.
+    Fill {
+        /// How many times.
+        times: Expr,
+        /// The value.
+        value: Expr,
+    },
+    /// Makes it hold part of a list, or all of it, and nothing else.
+    Copy {
+        /// The other list's name.
+        of: String,
+        /// The first place.
+        from: Expr,
+        /// The place to stop before; its end when left out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<Expr>,
+    },
+    /// Puts its values in order, missing ones last.
+    Sort {
+        /// The largest first.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        down: bool,
+    },
+    /// Turns it round.
+    Reverse,
+}
+
+impl Change {
+    /// The values it works out.
+    #[must_use]
+    pub fn values(&self) -> Vec<&Expr> {
+        match self {
+            Self::Add(value) | Self::Remove(value) => vec![value],
+            Self::Insert { at, value } | Self::Replace { at, value } => vec![at, value],
+            Self::Fill { times, value } => vec![times, value],
+            Self::Copy { from, to, .. } => std::iter::once(from).chain(to).collect(),
+            Self::Clear | Self::Sort { .. } | Self::Reverse => Vec::new(),
+        }
+    }
 }
 
 /// A further question of an [`Action::If`].

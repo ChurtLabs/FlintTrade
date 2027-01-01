@@ -11,7 +11,8 @@ use time::Date;
 use time::macros::date;
 
 use crate::brokers::Broker;
-use crate::orders::round_paise;
+use crate::orders::brokerage::with_gst;
+use crate::orders::{OrderError, round_paise};
 
 const YEAR: Decimal = Decimal::from_parts(365, 0, 0, false, 0);
 
@@ -119,6 +120,28 @@ impl LoanRate {
     }
 }
 
+/// What `broker` charges to pledge funded shares once bought, and the same
+/// again to take them off pledge when sold: rupees with the GST of `on`, for
+/// one share and one day. Read on 1 January 2027 from the brokers' own pages;
+/// `None` where a page names no amount.
+///
+/// # Errors
+///
+/// As [`brokerage::extra_charge`](crate::orders::brokerage::extra_charge).
+pub fn pledge_fee(broker: Broker, on: Date) -> Result<Option<Decimal>, OrderError> {
+    let rupees: i64 = match broker {
+        // https://support.zerodha.com/, "Interest calculation for MTF".
+        // https://dhan.co/support/, "What charges do I have to pay on MTF".
+        Broker::Zerodha | Broker::Dhan => 15,
+        // https://upstox.com/brokerage-charges/ and https://groww.in/pricing
+        Broker::Upstox | Broker::Groww => 20,
+        // TradeSmart's MTF terms and conditions.
+        Broker::TradeSmart => 12,
+        Broker::IndMoney | Broker::KotakNeo | Broker::Delta => return Ok(None),
+    };
+    with_gst(Decimal::from(rupees), on).map(Some)
+}
+
 /// What the broker lent on shares bought for `value`, of which the person
 /// puts up `own`: never below nothing.
 #[must_use]
@@ -167,6 +190,22 @@ mod tests {
         assert_eq!(a_day(Broker::Dhan, "50000000.01"), None);
         assert_eq!(LoanRate::of(Broker::KotakNeo), None);
         assert_eq!(LoanRate::of(Broker::Delta), None);
+    }
+
+    #[test]
+    fn a_pledge_is_charged_with_its_tax() {
+        let day = date!(2026 - 12 - 30);
+        for (broker, fee) in [
+            (Broker::Zerodha, Some("17.70")),
+            (Broker::Dhan, Some("17.70")),
+            (Broker::Upstox, Some("23.60")),
+            (Broker::Groww, Some("23.60")),
+            (Broker::TradeSmart, Some("14.16")),
+            (Broker::IndMoney, None),
+            (Broker::KotakNeo, None),
+        ] {
+            assert_eq!(pledge_fee(broker, day), Ok(fee.map(d)), "{broker:?}");
+        }
     }
 
     #[test]

@@ -9,6 +9,7 @@ mod calls;
 mod dates;
 mod inputs;
 mod larger;
+mod lists;
 mod live;
 mod loops;
 pub(crate) mod names;
@@ -27,7 +28,7 @@ use flinttrade_strategy::file::{
 };
 use flinttrade_strategy::words::Kind;
 use pinewasm_span::{SourceFile, SourceId, Span};
-use pinewasm_syntax::ast::{EnumDecl, FuncDef, Item, Program, Stmt};
+use pinewasm_syntax::ast::{EnumDecl, FuncDef, Item, Program, Stmt, TypeDecl};
 
 use self::live::Live;
 use self::value::Val;
@@ -204,6 +205,8 @@ enum Bound {
     Changing(String),
     /// Lost with a line that was not converted.
     Lost,
+    /// An object from a list whose order changed since.
+    Gone,
 }
 
 struct Reader<'a> {
@@ -212,7 +215,10 @@ struct Reader<'a> {
     text: &'a SourceFile,
     lines: Vec<&'a str>,
     functions: HashMap<String, &'a FuncDef>,
+    /// Functions of one name that differ in what they take.
+    twice: HashSet<String>,
     enums: HashMap<String, &'a EnumDecl>,
+    types: HashMap<String, &'a TypeDecl>,
     live: Live,
     refused: &'a HashMap<usize, Refusal>,
     /// Settings that stay as they are, because a loop counts with them.
@@ -265,8 +271,33 @@ struct Reader<'a> {
     turns: u32,
     /// Whether the script lets entries buy, and sell.
     allowed: [Expr; 2],
+    /// The most units the script lets itself hold.
+    most_held: Option<Expr>,
+    /// What `strategy.order` adds up to on a candle.
+    net: Option<orders::Net>,
     /// Whether an entry was read already.
     entered: bool,
+
+    /// The name for a list made by the value being read.
+    list_name: Option<String>,
+    /// How many lists there were before the statement being read.
+    lists_before: usize,
+    /// Lists and kept values the statement being read has read so far.
+    reads: HashSet<String>,
+    /// The same of the statements that called the function being read.
+    pending: HashSet<String>,
+    /// The lists being gone through.
+    walked: Vec<lists::ListOf>,
+    /// Whether the loop is left right after the statement being read.
+    leaves_next: bool,
+    /// How many scopes lay outside each loop being read.
+    loops: Vec<usize>,
+    /// Values of the file that hold a part of an object.
+    slots: HashSet<String>,
+    /// The remembered answer to whether the rules ran before.
+    started: Option<String>,
+    /// How many questions about settings stand before this part.
+    ways: u32,
 }
 
 impl<'a> Reader<'a> {
@@ -279,17 +310,25 @@ impl<'a> Reader<'a> {
         stays: &'a HashSet<String>,
     ) -> Self {
         let mut functions = HashMap::new();
+        let mut twice = HashSet::new();
         let mut enums = HashMap::new();
+        let mut types = HashMap::new();
         let mut statements = Vec::new();
         let mut reassigned = HashSet::new();
         for item in &program.items {
             match item {
                 Item::FuncDef(function) => {
-                    functions.insert(function.name.name.clone(), function);
+                    let name = function.name.name.clone();
+                    if functions.insert(name.clone(), function).is_some() {
+                        twice.insert(name);
+                    }
                     note_reassigned(&function.body, &mut reassigned);
                 }
                 Item::EnumDef(kinds) => {
                     enums.insert(kinds.name.name.clone(), kinds);
+                }
+                Item::TypeDef(own) => {
+                    types.insert(own.name.name.clone(), own);
                 }
                 Item::Stmt(statement) => {
                     statements.push(statement);
@@ -298,7 +337,7 @@ impl<'a> Reader<'a> {
                 _ => {}
             }
         }
-        let live = Live::new(&statements, &functions);
+        let live = Live::new(&statements, &functions, &types);
         let mut file = StrategyFile::new("Imported strategy", options.candle);
         file.prices.holding = flinttrade_strategy::file::Holding::Overnight;
         file.test.path = PricePath::NearestFirst;
@@ -311,7 +350,9 @@ impl<'a> Reader<'a> {
             text,
             lines: source.lines().collect(),
             functions,
+            twice,
             enums,
+            types,
             live,
             refused,
             stays,
@@ -341,7 +382,19 @@ impl<'a> Reader<'a> {
             standing: 0,
             turns: 0,
             allowed: [Expr::Truth(true), Expr::Truth(true)],
+            most_held: None,
+            net: None,
             entered: false,
+            list_name: None,
+            lists_before: 0,
+            reads: HashSet::new(),
+            pending: HashSet::new(),
+            walked: Vec::new(),
+            leaves_next: false,
+            loops: Vec::new(),
+            slots: HashSet::new(),
+            started: None,
+            ways: 0,
         }
     }
 
@@ -368,17 +421,15 @@ impl<'a> Reader<'a> {
                 }
                 Item::FuncDef(function) => {
                     let name = &function.name.name;
-                    if self.live.has(name) || self.live.ordering.contains(name) {
+                    let is_method = function.receiver.is_some() && self.live.has_method(name);
+                    if self.live.has(name) || is_method || self.live.ordering.contains(name) {
                         Mark::Converted
                     } else {
                         self.unused()
                     }
                 }
                 Item::EnumDef(kinds) if self.live.has(&kinds.name.name) => Mark::Converted,
-                Item::TypeDef(own) if self.live.has(&own.name.name) => {
-                    self.notes = vec![calls::NO_LISTS.to_owned()];
-                    Mark::NotConverted
-                }
+                Item::TypeDef(own) if self.live.has(&own.name.name) => Mark::Converted,
                 // Pine's own calculations are read by the same first word as a
                 // library's; one that is not Pine's own is refused where it
                 // is used.
@@ -394,6 +445,14 @@ impl<'a> Reader<'a> {
             };
             let reasons = std::mem::take(&mut self.notes);
             self.mark(first, last, 1, mark, &reasons);
+        }
+        self.send_net(&mut rules);
+        if let Some(started) = self.started.clone() {
+            let set = Action::Set {
+                name: started,
+                value: Expr::Truth(true),
+            };
+            rules.push(self.line, set);
         }
         rules
     }
@@ -586,7 +645,8 @@ impl<'a> Reader<'a> {
             let (Loss::Money(most) | Loss::Percent(most)) = loss;
             see(most);
         }
-        exits.orders_per_day.iter().for_each(&mut see);
+        let counts = exits.orders_per_day.iter().chain(&exits.losing_days);
+        counts.for_each(&mut see);
         // A calculation only reads those above it.
         let mut kept = Vec::new();
         for calculation in std::mem::take(&mut self.file.calculations)
@@ -626,6 +686,7 @@ impl<'a> Reader<'a> {
             "settings" => &self.file.settings.get(index?)?.name,
             "calculations" => &self.file.calculations.get(index?)?.name,
             "remembered" => &self.file.remembered.get(index?)?.name,
+            "lists" => &self.file.lists.get(index?)?.name,
             "rules" => {
                 let mut origin = origins.get(index?)?;
                 while let Some(part) = parts.next() {

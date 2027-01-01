@@ -16,6 +16,8 @@ use flinttrade_backtest::playbooks::simple_rule;
 use flinttrade_backtest::proof::{Case, FoldPlan, Marks, Version};
 use flinttrade_backtest::replay::{Brokerage, Candle, Margin, Setup, Slippage};
 use flinttrade_core::Decimal;
+use flinttrade_core::accounts::loan::LoanRate;
+use flinttrade_core::brokers::Broker;
 use flinttrade_core::codes::{Exchange, Product};
 use flinttrade_core::data::time::BarInterval;
 use flinttrade_core::instrument::{
@@ -44,6 +46,9 @@ const SEALED: Duration = Duration::days(183);
 /// How far back the tests go from the sealed dates.
 const MINUTE_DAYS: Duration = Duration::days(1_095);
 const DAILY_DAYS: Duration = Duration::days(3_650);
+/// The part of a price, in percent, a broker may ask of the user: none lends
+/// more than five times it.
+const LENT_ON: std::ops::RangeInclusive<u8> = 20..=100;
 /// The name the forecasters' tries are counted under.
 const FORECASTERS: &str = "your shares, range to the close";
 /// The name a strategy goes by while its versions are compared, so that a
@@ -70,6 +75,14 @@ pub struct Settings {
     pub broker: Option<String>,
     /// Rupees for each share.
     pub money: Decimal,
+    /// How much of a share's price is the user's own, in percent, when a
+    /// strategy keeps it overnight. Below 100 the broker lends the rest (MTF).
+    #[serde(default = "in_full")]
+    pub own_percent: u8,
+}
+
+const fn in_full() -> u8 {
+    100
 }
 
 impl Default for Settings {
@@ -82,6 +95,7 @@ impl Default for Settings {
             forecaster: false,
             broker: None,
             money: Decimal::from(100_000),
+            own_percent: in_full(),
         }
     }
 }
@@ -131,6 +145,15 @@ impl Settings {
             && !brokerage::plans(broker).is_ok_and(|plans| !plans.is_empty())
         {
             return refused("This broker's price is not known.");
+        }
+        if !LENT_ON.contains(&self.own_percent) {
+            return refused("Your own part of the price can be 20% to 100%.");
+        }
+        if self.own_percent < 100
+            && let Some(broker) = &self.broker
+            && Broker::from_code(broker).and_then(LoanRate::of).is_none()
+        {
+            return refused("This broker publishes no interest on shares bought with MTF.");
         }
         if self.on && self.shares.is_empty() {
             return refused("Choose the shares to test on.");
@@ -252,10 +275,17 @@ impl Plan {
             shares,
             broker,
             money,
+            own_percent,
             ..
         } = &self.settings;
         let shares: BTreeSet<String> = shares.iter().map(ToString::to_string).collect();
-        forms::id(&(self.sealed, shares, broker, money))
+        let basis = (self.sealed, shares, broker, money);
+        // Paid in full, a night is the same as before there was a choice.
+        if *own_percent == 100 {
+            forms::id(&basis)
+        } else {
+            forms::id(&(basis, own_percent))
+        }
     }
 
     /// The candles it needs.
@@ -437,6 +467,7 @@ impl Plan {
     fn setup(&self, share: &InstrumentId, holding: Holding) -> Result<Setup, String> {
         let id = RulesInstrument::new(share.exchange(), share.token())
             .map_err(|error| error.to_string())?;
+        let borrows = self.settings.own_percent < 100;
         Ok(Setup {
             instrument: Instrument {
                 id,
@@ -452,12 +483,17 @@ impl Plan {
             },
             product: match holding {
                 Holding::Intraday => Product::Mis,
+                Holding::Overnight if borrows => Product::Mtf,
                 Holding::Overnight => Product::Cnc,
             },
             // Not known here, so a fund pays a share's higher tax.
             fund: None,
             capital: self.settings.money,
-            margin: Margin::Full,
+            margin: if holding == Holding::Overnight && borrows {
+                Margin::Fraction(Decimal::new(self.settings.own_percent.into(), 2))
+            } else {
+                Margin::Full
+            },
             brokerage: match &self.settings.broker {
                 Some(broker) => Brokerage::Published {
                     broker: broker.clone(),
@@ -475,6 +511,7 @@ impl Plan {
             late_candles: 0,
             trade_from: None,
             rules_on: None,
+            perpetual: None,
             facts: BTreeMap::default(),
         })
     }
@@ -613,6 +650,35 @@ mod tests {
         plan.settings.forecaster = false;
         assert_eq!(made(&plan, &prices).len(), 3);
         assert_eq!(plan.names().len(), 2);
+    }
+
+    #[test]
+    fn a_part_of_the_price_borrows_the_rest_for_what_is_kept_overnight() {
+        let share: InstrumentId = "NSE:INE154A01025".parse().expect("a share");
+        let mut plan = Plan {
+            settings: Settings::default(),
+            sealed: date!(2026 - 04 - 01),
+            strategies: Vec::new(),
+        };
+        let traded = |plan: &Plan, holding| {
+            let setup = plan.setup(&share, holding).expect("a setup");
+            (setup.product, setup.margin)
+        };
+        let whole = plan.basis();
+        assert_eq!(
+            traded(&plan, Holding::Overnight),
+            (Product::Cnc, Margin::Full)
+        );
+        plan.settings.own_percent = 25;
+        assert_eq!(
+            traded(&plan, Holding::Overnight),
+            (Product::Mtf, Margin::Fraction(Decimal::new(25, 2)))
+        );
+        assert_eq!(
+            traded(&plan, Holding::Intraday),
+            (Product::Mis, Margin::Full)
+        );
+        assert_ne!(plan.basis(), whole, "another result, so tested again");
     }
 
     #[test]

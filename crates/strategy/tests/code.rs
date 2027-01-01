@@ -7,9 +7,9 @@ use flinttrade_core::Decimal;
 use flinttrade_strategy::StrategyFile;
 use flinttrade_strategy::code;
 use flinttrade_strategy::file::{
-    Action, Branch, Calculation, CandleSize, Clock, CompareOp, Entry, Exits, Expr, Holding, Level,
-    MathOp, Part, Protection, Remembered, Setting, SettingKind, SettingValue, Side, Size, Step,
-    Trail,
+    Action, Branch, Calculation, CandleSize, Change, Clock, CompareOp, Entry, Exits, Expr, Holding,
+    Item, Level, List, MathOp, Part, Protection, Remembered, Setting, SettingKind, SettingValue,
+    Side, Size, Step, Trail,
 };
 use flinttrade_strategy::plain::{PlainFiller, PlainRules};
 use flinttrade_strategy::runner::{RunError, Runner, replay};
@@ -39,8 +39,13 @@ yesterday = larger("1d", daily[1], previous=True)
 count = remember(0)
 last_high = remember(None)
 
+# Where the price turned.
+levels = list("number")
+top_five = list("number")
+moments = list("time")
+
 # Always out by 15:15.
-exits(stop_percent=1, target=2 * atr(14), trail=atr(14), trail_after_percent=0.5, square_off="15:15", last_entry="14:30", entries_per_day=5, day_loss_percent=2.5, drawdown=5 * width, orders_per_day=20, open_entries=3)
+exits(stop_percent=1, target=2 * atr(14), trail=atr(14), trail_after_percent=0.5, square_off="15:15", last_entry="14:30", entries_per_day=5, day_loss_percent=2.5, drawdown=5 * width, orders_per_day=20, losing_days=4, open_entries=3)
 
 test(fill="same_close", path="nearest_first", ema_start="first_value", tick=0.05)
 
@@ -62,6 +67,19 @@ def on_candle():
     if new_day:
         pass
         # To do.
+    # The newest last.
+    levels.add(high)
+    levels.insert(0, low - 1)
+    levels.replace(-1, list_average(levels))
+    if list_size(levels) > 20:
+        levels.remove(0)
+    top_five.copy(levels, 0, 5)
+    top_five.copy(levels, -5)
+    top_five.sort(down=True)
+    top_five.sort()
+    top_five.reverse()
+    moments.fill(3, time)
+    moments.clear()
     change_now = close if close > open else open if open > low else low
     protect(trail_percent=width, id="L", percent=50, name="Half")
     protect(stop=9, id="L")
@@ -260,6 +278,60 @@ fn mistakes_are_named_with_their_place() {
             "exits(trail_after=5)",
             "    pass",
             "line 2: trail_after needs a trail",
+        ),
+        (
+            "a = list(\"money\")",
+            "    pass",
+            "line 2: say what it holds",
+        ),
+        (
+            "a = list(\"number\")",
+            "    a.push(1)",
+            "line 4: a list has no push",
+        ),
+        (
+            "a = list(\"number\")",
+            "    a.insert(1)",
+            "line 4: insert needs 2 inputs",
+        ),
+        (
+            "a = list(\"number\")",
+            "    a.add(True)",
+            "/rules/0/action/change/how/add: this needs a number, not yes or no",
+        ),
+        (
+            "a = list(\"number\")",
+            "    a = 1",
+            "a can't be changed by the rules",
+        ),
+        ("a = list(\"number\")", "    x = a", "a is a list"),
+        (
+            "a = list(\"number\")",
+            "    x = list_item(a, 0)[1]",
+            "a list has no values on earlier candles",
+        ),
+        (
+            "a = list(\"number\")",
+            "    x = crosses(close, list_item(a, 0))",
+            "a list has no values on earlier candles",
+        ),
+        ("", "    a.add(1)", "there is no list called a"),
+        ("x = 1", "    y = list_size(x)", "there is no list called x"),
+        ("", "    y = list_size(3)", "this needs the name of a list"),
+        (
+            "a = list(\"word\")",
+            "    y = list_total(a)",
+            "list_total needs a list of numbers",
+        ),
+        (
+            "a = list(\"word\")",
+            "    a.sort()",
+            "only numbers and times can be put in order",
+        ),
+        (
+            "a = list(\"word\")\nb = list(\"number\")",
+            "    b.copy(a, 0)",
+            "both lists must hold the same kind",
         ),
     ] {
         let found = problem(before, rules);
@@ -464,7 +536,27 @@ fn leaf_step() -> impl Strategy<Value = Step> {
                 2 => Size::Money(a.clone()),
                 _ => Size::EquityPercent(a.clone()),
             };
-            let action = match pick[0] % 7 {
+            let action = match pick[0] % 9 {
+                7 | 8 => Action::Change {
+                    list: "levels".to_owned(),
+                    how: match pick[1] % 9 {
+                        0 => Change::Add(a),
+                        1 => Change::Insert { at: a, value: b },
+                        2 => Change::Replace { at: a, value: b },
+                        3 => Change::Remove(a),
+                        4 => Change::Clear,
+                        5 => Change::Fill { times: a, value: b },
+                        6 => Change::Copy {
+                            of: "levels".to_owned(),
+                            from: a,
+                            to: (pick[2] & 1 > 0).then_some(b),
+                        },
+                        7 => Change::Sort {
+                            down: pick[2] & 1 > 0,
+                        },
+                        _ => Change::Reverse,
+                    },
+                },
                 0 => Action::Set {
                     name: "kept".to_owned(),
                     value: a,
@@ -652,6 +744,11 @@ fn strategies() -> impl Strategy<Value = StrategyFile> {
                     comment: None,
                     start: Expr::Number(0.0),
                 }];
+                file.lists = vec![List {
+                    name: "levels".to_owned(),
+                    comment: None,
+                    of: Item::Number,
+                }];
                 file.exits = Exits {
                     entries_per_day: most,
                     ..Exits::default()
@@ -682,7 +779,9 @@ proptest! {
         let candles = flat(&["100", "101", "99.5", "100", "102"]);
         // A random repeat may well be endless; being stopped is the right end.
         match replay(&mut runner, &mut filler, &candles, &mut |_, _, _| {}) {
-            Ok(_) | Err(RunError::TooMuchWork | RunError::TooManyOrders) => {}
+            Ok(_) | Err(
+                RunError::TooMuchWork | RunError::TooManyOrders | RunError::TooManyItems,
+            ) => {}
             Err(error) => panic!("{error}"),
         }
     }
@@ -716,6 +815,7 @@ fn every_place_in_the_file_knows_its_line() {
         ("/settings/1", "width = setting"),
         ("/calculations/0/value", "trend = ema"),
         ("/remembered/1", "last_high = remember"),
+        ("/lists/1", "top_five = list"),
         ("/exits", "exits("),
         ("/test/tick", "test("),
         ("/rules/0", "if mode =="),
@@ -727,8 +827,9 @@ fn every_place_in_the_file_knows_its_line() {
             "/rules/0/action/if/otherwise/0/action/repeat/do/1/action/set/value",
             "last_high = max",
         ),
-        ("/rules/2", "change_now"),
-        ("/rules/8", "    close_position()"),
+        ("/rules/5/action/if/do/0", "levels.remove(0)"),
+        ("/rules/13", "change_now"),
+        ("/rules/19", "    close_position()"),
     ] {
         assert_eq!(
             lines.of(place),

@@ -1,0 +1,74 @@
+//@version=6
+strategy("List functions", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+// Keeps the last values given to it.
+keepLast(array<float> xs, float x, int most) =>
+    xs.push(x)
+    if xs.size() > most
+        xs.shift()
+    xs.size()
+method spread(array<float> this) =>
+    this.max() - this.min()
+weighted(xs) =>
+    total = 0.0
+    weights = 0.0
+    for [i, x] in xs
+        total += x * (i + 1)
+        weights += i + 1
+    total / weights
+lastRise(float src) =>
+    var array<float> rises = array.new<float>(3, 0.0)
+    if src > src[1]
+        rises.unshift(src - src[1])
+        rises.pop()
+    rises.avg()
+takeOldest(array<float> xs) =>
+    oldest = xs.get(0)
+    xs.remove(0)
+    oldest
+firstAbove(array<float> xs, float level) =>
+    int found = -1
+    for i = 0 to xs.size() - 1
+        if xs.get(i) > level
+            found := i
+            break
+    found
+makeWindow(int length) =>
+    window = array.new_float()
+    for i = 0 to length - 1
+        window.push(hl2[i])
+    window
+var closes = array.new_float()
+var queue = array.from(close, open)
+count = keepLast(closes, close, 12)
+queue.push(high)
+taken = queue.size() > 4 ? 1 : 0
+float oldest = na
+if taken == 1
+    oldest := takeOldest(queue) + 0.0
+before = closes.get(0)
+closes.set(0, before * 1.0)
+window = makeWindow(8)
+window.insert(2, low)
+window.concat(closes)
+place = firstAbove(closes, weighted(closes))
+inOrder = closes.copy()
+inOrder.sort()
+inOrder.reverse()
+rise = lastRise(close)
+var flags = array.new_bool(4)
+flags.push(close > open)
+flags.shift()
+var array<string> names = array.new_string()
+names.push(close > open ? "up" : "down")
+if names.size() > 3
+    names.remove(0)
+allUp = flags.every()
+anyUp = flags.some()
+if count == 12 and place >= 0 and place < 8 and close > weighted(closes) and closes.spread() > rise
+    strategy.entry("L", strategy.long)
+if allUp and names.includes("down") == false and close > inOrder.get(1) or window.indexof(low) > 2 and not anyUp
+    strategy.entry("S", strategy.short)
+if strategy.position_size > 0 and close < oldest and closes.percentile_linear_interpolation(40) > close
+    strategy.close("L")
+if strategy.position_size < 0 and close > window.avg() + window.stdev(false)
+    strategy.close("S")

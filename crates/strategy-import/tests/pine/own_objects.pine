@@ -1,0 +1,27 @@
+//@version=6
+strategy("Objects", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+type Point
+    int at
+    float price
+type Swing
+    Point high
+    Point low
+    bool broken = false
+makePoint(float price) =>
+    Point.new(bar_index - 3, price)
+var Swing swing = Swing.new(Point.new(0, na), Point.new(0, na))
+var Point lastLow = na
+ph = ta.pivothigh(high, 3, 3)
+pl = ta.pivotlow(low, 3, 3)
+if not na(ph)
+    swing.high := makePoint(ph)
+    swing.broken := false
+if not na(pl)
+    swing.low := makePoint(pl)
+    lastLow := Point.new(bar_index, pl)
+if close > swing.high.price and not swing.broken and not na(lastLow)
+    strategy.entry("L", strategy.long)
+    swing.broken := true
+if not na(lastLow)
+    if close < lastLow.price and bar_index > lastLow.at
+        strategy.close("L")

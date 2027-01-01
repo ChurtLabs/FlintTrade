@@ -13,6 +13,7 @@ use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::options::{self, Choices, Figure};
+use super::watchlists::find_field;
 use super::{Art, Tone, empty_with, foot_note, ink, numbers};
 
 /// What the widget draws.
@@ -30,6 +31,10 @@ pub struct Board {
     /// The account the figures are of, and the others to choose.
     #[serde(default)]
     pub account: Option<Choices>,
+    /// The field that looks a row up, by what it says while it is empty.
+    /// What is typed is posted as [`super::Action::FindShare`].
+    #[serde(default)]
+    pub find: Option<String>,
     /// The rows, or what shows in their place.
     pub body: Body,
     /// The note at the foot.
@@ -198,6 +203,8 @@ pub(super) fn draw(key: String, board: Memo<Board>) -> AnyElement {
     let bar = computed(move || board.with(|b| (b.tabs.clone(), b.account.clone())));
     let heading = computed(move || board.with(|b| b.heading.clone()));
     let foot = computed(move || board.with(|b| b.foot.clone()));
+    let find = computed(move || board.with(|b| b.find.clone()));
+    let find_key = key.clone();
     let shape = computed(move || {
         board.with(|b| match b.body {
             Body::Table(_) => Shape::Table,
@@ -267,6 +274,20 @@ pub(super) fn draw(key: String, board: Memo<Board>) -> AnyElement {
             })
         }))
         .child(dynamic(move || summary.get().map(summary_strip)))
+        .child(dynamic(move || {
+            find.get().map(|hint| {
+                view()
+                    .flex_none()
+                    .flex_row()
+                    .px_2()
+                    .pt_2()
+                    .child(find_field(
+                        find_key.clone(),
+                        move || hint.clone(),
+                        signal(String::new()),
+                    ))
+            })
+        }))
         .child(view().flex_1().min_h_0().child(body))
         .child(dynamic(move || {
             foot.get().map(|words| foot_note(move || words.clone()))
@@ -637,6 +658,7 @@ mod tests {
             summary: None,
             tabs: None,
             account: None,
+            find: None,
             body: Body::Table(Table {
                 columns: vec![Column {
                     title: "Open P&L".into(),

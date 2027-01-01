@@ -66,7 +66,7 @@ const FILE_LIMIT: u64 = 64 << 20;
 /// The most days in one answer.
 const DAYS: i64 = 31;
 /// From when a day's own file is looked for.
-const MADE_FROM: Time = time!(18:00);
+pub(crate) const MADE_FROM: Time = time!(18:00);
 /// How old a day with no file is before it counts as one NSE did not trade.
 const LATE: i64 = 2;
 /// The most days before an expiry its last trading day is looked for.
@@ -202,9 +202,7 @@ impl Daily for Events {
     }
 
     fn path(day: Date) -> String {
-        let (year, month, day) = day.to_calendar_date();
-        let (year, month) = (year.rem_euclid(100), u8::from(month));
-        format!("archives/equities/bhavcopy/pr/PR{day:02}{month:02}{year:02}.zip")
+        pr_file(day)
     }
 
     fn parse(file: Vec<u8>) -> Result<(Date, Vec<Event>), String> {
@@ -245,6 +243,13 @@ impl Daily for Events {
     }
 }
 
+/// Where NSE has its packed file of `day`'s prices, sizes and events.
+pub(crate) fn pr_file(day: Date) -> String {
+    let (year, month, day) = day.to_calendar_date();
+    let (year, month) = (year.rem_euclid(100), u8::from(month));
+    format!("archives/equities/bhavcopy/pr/PR{day:02}{month:02}{year:02}.zip")
+}
+
 /// Which of the three files read `name` is, and of which day: `bc28122026.csv`,
 /// or `Bc140624.csv` as they were named until 2025.
 fn dated(name: &str) -> Option<(&'static str, Date)> {
@@ -265,11 +270,14 @@ fn day_of(name: &str, kind: &str, ending: &str) -> Option<Date> {
     Date::parse(&day, format_description!("[day][month][year]")).ok()
 }
 
-const PACKED: &str = "it does not unpack";
+pub(crate) const PACKED: &str = "it does not unpack";
 
 /// The name and text of each file `wanted` in the zip `file`; `None` when it
 /// does not unpack or they are too large.
-fn unpack(file: Vec<u8>, wanted: impl Fn(&str) -> bool) -> Option<Vec<(String, String)>> {
+pub(crate) fn unpack(
+    file: Vec<u8>,
+    wanted: impl Fn(&str) -> bool,
+) -> Option<Vec<(String, String)>> {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(file)).ok()?;
     let mut left = FILE_LIMIT;
     let mut found = Vec::new();
@@ -287,7 +295,7 @@ fn unpack(file: Vec<u8>, wanted: impl Fn(&str) -> bool) -> Option<Vec<(String, S
     Some(found)
 }
 
-fn unread(error: DailyFileError) -> String {
+pub(crate) fn unread(error: DailyFileError) -> String {
     let (fault, line) = (error.fault.code(), error.line);
     format!("it does not read ({fault} on line {line})")
 }

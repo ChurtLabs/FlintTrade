@@ -60,6 +60,9 @@ struct Signals {
     sell: Expr,
     short: Expr,
     cover: Expr,
+    /// The price each side waits for, and whether that is above the market.
+    /// Its signal is then the one of the candle before.
+    waits: [Option<(Expr, bool)>; 4],
 }
 
 const NO: Expr = Expr::Truth(false);
@@ -125,6 +128,7 @@ impl Reader<'_> {
             sell,
             short,
             cover,
+            waits: [const { None }; 4],
         };
         self.leave_first_only(&mut signals);
         self.prices(
@@ -217,12 +221,8 @@ impl Reader<'_> {
             && fits(&signals.short, &cover)
             && fits(&signals.cover, &short)
         {
-            *signals = Signals {
-                buy,
-                sell,
-                short,
-                cover,
-            };
+            (signals.buy, signals.sell) = (buy, sell);
+            (signals.short, signals.cover) = (short, cover);
         }
     }
 
@@ -231,6 +231,9 @@ impl Reader<'_> {
         let Expr::Name(own) = expr else {
             return expr.clone();
         };
+        if let Some(made) = self.made.get(own) {
+            return made.clone();
+        }
         let mut known = self.file.calculations.iter();
         let known = known.find(|known| known.name == *own && known.larger.is_none());
         known.map_or_else(|| expr.clone(), |known| known.value.clone())
@@ -243,11 +246,14 @@ impl Reader<'_> {
         sides: [(&str, usize, usize); 4],
         notes: &mut Vec<String>,
     ) {
+        for side in sides {
+            self.wait_at_price(signals, side, notes);
+        }
         let own = [&signals.buy, &signals.sell, &signals.short, &signals.cover];
         let active: Vec<(&str, usize, usize)> = sides
             .into_iter()
             .zip(own)
-            .filter(|(_, signal)| **signal != NO)
+            .filter(|((_, index, _), signal)| **signal != NO && signals.waits[*index].is_none())
             .map(|(side, _)| side)
             .collect();
         let mut price: Option<&str> = None;
@@ -280,10 +286,12 @@ impl Reader<'_> {
                 Expr::Name(word) if word == "open" => "open",
                 Expr::Name(word) if word == "close" => "close",
                 _ => {
-                    self.stopped(
-                        last,
-                        "it trades at a price of its own; only Open and Close are read yet",
-                    );
+                    let reason = if self.is_kept(&expr) {
+                        "it trades at a price that a loop makes, inside the very candle that reaches it, which isn't read yet; ApplyStop is, with stopTypeTrailing for a stop that follows"
+                    } else {
+                        "it trades at a price of its own; only Open, Close and a price that High or Low has to reach, known from the candle before, are read"
+                    };
+                    self.stopped(last, reason);
                     continue;
                 }
             };
@@ -313,15 +321,23 @@ impl Reader<'_> {
         let told = "The formula does not say when its orders trade; AmiBroker's own settings do.";
         let delay_told = "The formula does not say how many candles its orders wait (SetTradeDelays); AmiBroker's own settings do.";
         let forward = |reader: &Self, signals: &Signals| {
+            let moved = |index: usize, own: &Expr| match signals.waits[index] {
+                // It is the one of the candle before already.
+                Some(_) => Some(own.clone()),
+                None => reader.forward(own),
+            };
             Some(Signals {
-                buy: reader.forward(&signals.buy)?,
-                sell: reader.forward(&signals.sell)?,
-                short: reader.forward(&signals.short)?,
-                cover: reader.forward(&signals.cover)?,
+                buy: moved(0, &signals.buy)?,
+                sell: moved(1, &signals.sell)?,
+                short: moved(2, &signals.short)?,
+                cover: moved(3, &signals.cover)?,
+                waits: signals.waits.clone(),
             })
         };
         let early = "AmiBroker trades at the open of the very candle this is worked out from, before it can be known";
         let fill = match (delay, price) {
+            // Every order waits at a price of its own.
+            _ if active.is_empty() => FillTime::NextOpen,
             (Some(1.0), None | Some("open")) => FillTime::NextOpen,
             (Some(1.0), _) => {
                 let at = self.delays.map_or(0, |own| own.1);
@@ -367,6 +383,102 @@ impl Reader<'_> {
             }
         };
         self.file.test.fill = fill;
+    }
+
+    /// Reads `Buy = High > level; BuyPrice = level;` as an order that waits at
+    /// the level, when the level is known before the candle begins.
+    fn wait_at_price(
+        &mut self,
+        signals: &mut Signals,
+        (own, index, _): (&str, usize, usize),
+        notes: &mut Vec<String>,
+    ) {
+        let signal = match index {
+            0 => &mut signals.buy,
+            1 => &mut signals.sell,
+            2 => &mut signals.short,
+            _ => &mut signals.cover,
+        };
+        let Some(val) = self.global(own).cloned().filter(|_| *signal != NO) else {
+            return;
+        };
+        let What::Expr(price) = &val.what else {
+            return;
+        };
+        let price = self.written_out(price);
+        if price == name("open") || price == name("close") {
+            return;
+        }
+        let Some((level, is_above, known)) = self.touch(signal, &price) else {
+            return;
+        };
+        let last = val.from.last().copied().unwrap_or_default();
+        if let Some((delays, at)) = self.delays
+            && delays[index] != 0.0
+        {
+            self.stopped(
+                at,
+                "it waits a candle and then trades at a price that candle may not reach; make the delay 0",
+            );
+        } else if self.delays.is_none() {
+            let told = "The formula does not say how many candles its orders wait (SetTradeDelays); AmiBroker's own settings do. Those at a price of their own wait none here.";
+            if !notes.iter().any(|note| note == told) {
+                notes.push(told.to_owned());
+            }
+        }
+        self.used(&val.from);
+        let reason =
+            "the order waits at this price, and trades at the open when a candle opens beyond it";
+        let changed = &mut self.fates[last].changed;
+        if !changed.iter().any(|own| own == reason) {
+            changed.push(reason.to_owned());
+        }
+        *signal = known;
+        signals.waits[index] = Some((level, is_above));
+    }
+
+    /// The level a signal waits for, whether it is above the market, and the
+    /// rest of the signal, all as known when the candle before has finished.
+    fn touch(&self, signal: &Expr, price: &Expr) -> Option<(Expr, bool, Expr)> {
+        let mut signal = signal.clone();
+        for _ in 0..8 {
+            signal = self.once_out(&signal);
+        }
+        let parts = match signal {
+            Expr::All(parts) => parts,
+            one => vec![one],
+        };
+        let mut found = None;
+        let mut known = Vec::new();
+        for part in parts {
+            let part = self.once_out(&part);
+            let Some((level, is_above)) = reached(&part).filter(|_| found.is_none()) else {
+                known.push(self.forward(&part)?);
+                continue;
+            };
+            let edge = if is_above { "max" } else { "min" };
+            let with_open = |expr: &Expr| {
+                matches!(expr, Expr::Call { name: word, inputs } if word == edge
+                    && inputs.contains(&name("open"))
+                    && inputs.contains(&self.written_out(&level)))
+            };
+            if *price != self.written_out(&level) && !with_open(price) {
+                return None;
+            }
+            if matches!(part, Expr::Call { .. }) {
+                // `Cross` also asks that the candle before did not reach it.
+                let now = name(if is_above { "high" } else { "low" });
+                let op = if is_above {
+                    CompareOp::AtMost
+                } else {
+                    CompareOp::AtLeast
+                };
+                known.push(compare(op, now, level.clone()));
+            }
+            found = Some((self.forward(&level)?, is_above));
+        }
+        let (level, is_above) = found?;
+        Some((level, is_above, all(known)))
     }
 
     /// The same answer one candle earlier, if it only looks back.
@@ -646,14 +758,26 @@ impl Reader<'_> {
         }
         let same_bar = self.is_on("allowsamebarexit");
         let turns = self.is_on("reversesignalforcesexit");
+        let [buy_at, sell_at, short_at, cover_at] = &signals.waits;
+        let both_wait = buy_at.is_some() && short_at.is_some();
         let enter = |side: Side| -> Step {
+            let (at, id) = match side {
+                Side::Buy => (buy_at, "Buy"),
+                Side::Sell => (short_at, "Short"),
+            };
+            // A buy above the market waits for a rise, one below for a fall.
+            let of = |is_trigger: bool| {
+                let at = at.as_ref()?;
+                let is_stop = at.1 == (side == Side::Buy);
+                (is_stop == is_trigger).then(|| at.0.clone())
+            };
             Action::Enter(Box::new(Entry {
                 side,
                 size: size.clone(),
-                limit: None,
-                trigger: None,
-                id: None,
-                group: None,
+                limit: of(false),
+                trigger: of(true),
+                id: at.is_some().then(|| id.to_owned()),
+                group: (both_wait && at.is_some()).then(|| "Entries".to_owned()),
                 protection: protection.clone(),
             }))
             .into()
@@ -667,13 +791,42 @@ impl Reader<'_> {
                 all([own.clone(), not(other.clone())])
             }
         };
-        let flat = chain(vec![
-            (alone(self, &signals.buy, &signals.sell), enter(Side::Buy)),
-            (
-                alone(self, &signals.short, &signals.cover),
-                enter(Side::Sell),
-            ),
+        // An order that waits is put in again, or taken back, on each candle.
+        let waiting = |when: &Expr, side: Side| -> Step {
+            let id = if side == Side::Buy { "Buy" } else { "Short" };
+            let take_back = Action::Cancel {
+                id: Some(id.to_owned()),
+            };
+            match when {
+                Expr::Truth(true) => enter(side),
+                when => Action::If {
+                    when: when.clone(),
+                    then: vec![enter(side)],
+                    otherwise_if: Vec::new(),
+                    otherwise: vec![take_back.into()],
+                }
+                .into(),
+            }
+        };
+        let mut flat = chain(vec![
+            match buy_at {
+                None => (alone(self, &signals.buy, &signals.sell), enter(Side::Buy)),
+                Some(_) => (NO, enter(Side::Buy)),
+            },
+            match short_at {
+                None => (
+                    alone(self, &signals.short, &signals.cover),
+                    enter(Side::Sell),
+                ),
+                Some(_) => (NO, enter(Side::Sell)),
+            },
         ]);
+        if buy_at.is_some() {
+            flat.push(waiting(&signals.buy, Side::Buy));
+        }
+        if short_at.is_some() {
+            flat.push(waiting(&signals.short, Side::Sell));
+        }
         let close = || -> Step {
             Action::Close {
                 id: None,
@@ -693,8 +846,75 @@ impl Reader<'_> {
             chain(vec![(turn, enter(side)), (any(out), close())])
         };
         let [long_stops, short_stops] = leave;
-        let long = held(&signals.sell, &signals.short, Side::Sell, long_stops);
-        let short = held(&signals.cover, &signals.buy, Side::Buy, short_stops);
+        let mut odd = Vec::new();
+        let waits_out = [&signals.sell, &signals.cover]
+            .into_iter()
+            .zip([(sell_at, short_at), (cover_at, buy_at)])
+            .any(|(own, (at, turn))| *own != NO && at.is_some() && at != turn);
+        let mut side = |out: (&Expr, &Option<(Expr, bool)>),
+                        turn: (&Expr, &Option<(Expr, bool)>),
+                        into: Side,
+                        stops: Vec<Expr>| {
+            let mut steps = Vec::new();
+            let market = |own: (&Expr, &Option<(Expr, bool)>)| {
+                if own.1.is_none() { own.0.clone() } else { NO }
+            };
+            let is_turned = turns && turn.1.is_some();
+            if let Some((at, is_above)) = out.1
+                && !(is_turned && turn == out)
+            {
+                if is_turned || *out.0 != Expr::Truth(true) {
+                    odd.push(if is_turned {
+                        "it leaves the trade at one price and turns it round at another, which isn't read yet"
+                    } else {
+                        "its exit waits at a price only on some candles, which isn't read yet"
+                    });
+                }
+                let is_target = *is_above == (into == Side::Sell);
+                let level = Some(Level::Price(at.clone()));
+                let (stop, target) = if is_target {
+                    (None, level)
+                } else {
+                    (level, None)
+                };
+                if is_target && protection.target.is_some()
+                    || !is_target && (protection.stop.is_some() || protection.trail.is_some())
+                {
+                    odd.push("it has a stop of its own beside ApplyStop, which isn't read yet");
+                }
+                let protection = Protection {
+                    stop: stop.or_else(|| protection.stop.clone()),
+                    target: target.or_else(|| protection.target.clone()),
+                    trail: protection.trail.clone(),
+                };
+                steps.push(
+                    Action::Protect {
+                        id: None,
+                        name: None,
+                        part: None,
+                        protection,
+                    }
+                    .into(),
+                );
+            }
+            if is_turned {
+                steps.push(waiting(turn.0, into));
+            }
+            steps.extend(held(&market(out), &market(turn), into, stops));
+            steps
+        };
+        let long = side(
+            (&signals.sell, sell_at),
+            (&signals.short, short_at),
+            Side::Sell,
+            long_stops,
+        );
+        let short = side(
+            (&signals.cover, cover_at),
+            (&signals.buy, buy_at),
+            Side::Buy,
+            short_stops,
+        );
         let mut sides = vec![(equal(name("position"), num(0.0)), flat)];
         if signals.buy != NO {
             sides.push((above(name("position"), num(0.0)), long));
@@ -703,6 +923,17 @@ impl Reader<'_> {
             sides.push((below(name("position"), num(0.0)), short));
         }
         sides.retain(|(_, steps)| !steps.is_empty());
+        let price = ["sellprice", "coverprice"]
+            .iter()
+            .find_map(|own| self.global(own))
+            .and_then(|val| val.from.last().copied())
+            .unwrap_or_default();
+        if waits_out && same_bar {
+            self.fates[price].changed.push("the order that closes the trade waits from the candle after the entry; AmiBroker can close it on the same candle unless AllowSameBarExit is off".to_owned());
+        }
+        for reason in odd {
+            self.stopped(price, reason);
+        }
         let mut sides = sides.into_iter();
         let Some((when, then)) = sides.next() else {
             return;
@@ -732,6 +963,31 @@ impl Reader<'_> {
         };
         let (a, b) = (parts(a), parts(b));
         a.iter().any(|a| b.iter().any(|b| oppose(a, b)))
+    }
+}
+
+/// The level that the candle's high or low has to reach, and whether it is
+/// the high.
+fn reached(expr: &Expr) -> Option<(Expr, bool)> {
+    let (large, small) = match expr {
+        Expr::Compare {
+            op: CompareOp::AtLeast,
+            left,
+            right,
+        } => (&**left, &**right),
+        Expr::Compare {
+            op: CompareOp::AtMost,
+            left,
+            right,
+        } => (&**right, &**left),
+        expr => order(expr)?,
+    };
+    if *large == name("high") {
+        Some((small.clone(), true))
+    } else if *small == name("low") {
+        Some((large.clone(), false))
+    } else {
+        None
     }
 }
 

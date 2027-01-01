@@ -479,8 +479,8 @@ impl Instrument {
     /// [`InstrumentError::Invalid`] naming the first field that breaks one:
     /// NSE and BSE cash hold only equity, index segments only indices, and
     /// derivative segments only futures and options; options need an expiry
-    /// and a positive strike, futures an expiry and no strike; the tick is
-    /// positive; a traded instrument has lot terms and a settlement kind.
+    /// and a positive strike, futures no strike and, but for a crypto
+    /// perpetual, an expiry; the tick is positive; a traded instrument has lot terms and a settlement kind.
     pub fn validate(&self) -> Result<(), InstrumentError> {
         let invalid = |field, reason| Err(InstrumentError::Invalid { field, reason });
         let exchange = self.id.exchange;
@@ -508,7 +508,8 @@ impl Instrument {
                 }
             }
             InstrumentKind::Future => {
-                if self.expiry.is_none() {
+                // A crypto perpetual is a future that never ends.
+                if self.expiry.is_none() && exchange != Exchange::Crypto {
                     return invalid("expiry", "a future has an expiry");
                 }
                 if self.strike.is_some() {

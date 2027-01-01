@@ -1300,6 +1300,26 @@ pub mod desk {
     /// What the heatmap shows.
     pub const HEATMAP_DETAIL: &str = "Each tile is one symbol, coloured by its change from \
         the previous close. Click a tile to show it on the widget's link colour.";
+    /// The largest companies on NSE, a heatmap's source.
+    pub const LARGEST_COMPANIES: &str = "100 largest companies";
+    /// Every tile of the heatmap the same size.
+    pub const TILES_EQUAL: &str = "Equal";
+    /// Each tile as large as its company.
+    pub const TILES_BY_SIZE: &str = "By size";
+    /// The tiles of a sector together.
+    pub const TILES_BY_SECTOR: &str = "By sector";
+    /// The tiles whose sector or size NSE's lists do not have.
+    pub const TILES_NOT_PLACED: &str = "Not in NSE's lists";
+    /// Said with the tiles by size.
+    pub const TILES_BY_SIZE_DETAIL: &str = "A tile is as large as all the company's shares \
+        are worth. The smallest are drawn a little larger, so that they can be seen.";
+    /// Said with the tiles by sector or size, before the day.
+    pub const SIZES_OF: &str = "Sizes are NSE's of";
+    /// The companies are being read.
+    pub const COMPANIES_LATER: &str = "Reading NSE's sizes and sectors.";
+    /// They could not be.
+    pub const COMPANIES_NONE: &str = "NSE's sizes and sectors could not be read. They are \
+        asked for again every minute.";
     /// Nothing to put on the heatmap.
     pub const EMPTY_HEATMAP: &str = "Nothing to show. Pick every symbol or a watchlist \
         with symbols in it.";
@@ -4693,6 +4713,34 @@ pub mod portfolio {
             _ => "Broker didn't answer",
         }
     }
+    /// The shares that can be bought with the broker's money.
+    pub const FUNDABLE: &str = "MTF list";
+    /// How many there are.
+    pub const FUNDABLE_COUNT: &str = "Shares your broker lends on";
+    /// The column of exchanges.
+    pub const EXCHANGE: &str = "Exchange";
+    /// The column of shares held.
+    pub const YOU_HOLD: &str = "You hold";
+    /// The field that looks one up.
+    pub const FUNDABLE_FIND: &str = "Find a share";
+    /// The note under the list.
+    pub const FUNDABLE_NOTE: &str = "Your broker lends part of the price of these (MTF) and takes \
+        interest on it by the day. It changes the list, so an order can still be refused.";
+    /// The list is not in yet.
+    pub const FUNDABLE_LATER: &str = "The list is not in yet";
+    /// Under [`FUNDABLE_LATER`].
+    pub const FUNDABLE_LATER_DETAIL: &str = "FlintTrade reads it once the account is signed in, \
+        and asks again by itself.";
+    /// None is found.
+    pub const FUNDABLE_NONE: &str = "Not on the list";
+    /// Under [`FUNDABLE_NONE`].
+    pub const FUNDABLE_NONE_DETAIL: &str = "Your broker doesn't lend on a share whose code holds \
+        these letters.";
+    /// The day the list is from.
+    #[must_use]
+    pub fn list_of(day: &str) -> String {
+        format!("List of {day}")
+    }
     /// No margin-funded shares.
     pub const NO_FUNDED: &str = "No margin-funded shares";
     /// Under [`NO_FUNDED`].
@@ -7261,6 +7309,12 @@ pub mod overnight {
     pub const BROKER: &str = "Broker's charges to count";
     /// The money's box.
     pub const MONEY: &str = "Money for each share, in rupees";
+    /// The own part's box.
+    pub const OWN: &str = "Your own part of a share's price, in percent";
+    /// Under it.
+    pub const OWN_DETAIL: &str = "For strategies that hold overnight. At 100 you pay in full. \
+        Below it the broker lends the rest (MTF) and its interest is counted. A broker selling \
+        your shares after a large fall is not.";
     /// The start's box.
     pub const START: &str = "Start time";
     /// Under it.
@@ -7275,6 +7329,8 @@ pub mod overnight {
     pub const NEEDS_BROKER: &str = "Choose a broker, so its charges are counted.";
     /// The money does not read.
     pub const NEEDS_MONEY: &str = "Write the money as a number above zero.";
+    /// The own part does not read, or is out of range.
+    pub const NEEDS_OWN: &str = "Write your own part as a whole number from 20 to 100.";
     /// The time does not read, or is too early.
     pub const NEEDS_START: &str = "Write a time from 16:00 to 23:59, such as 18:00.";
     /// Too many shares.
@@ -7489,6 +7545,17 @@ pub mod crypto_options {
     /// Why.
     pub const GONE_DETAIL: &str = "It may have expired. One you hold is settled as soon as Delta \
         Exchange says what it paid.";
+    /// The page of one day's prices.
+    pub const ONE_DAY: &str = "One day";
+    /// Where a coin's surface comes from.
+    pub const SURFACE_NOTE: &str = "Worked out from Delta Exchange's mark prices. Each expiry \
+        lists its own strikes, so a round one is read between the two beside it. One that is \
+        beyond them, or whose option costs next to nothing, is left empty.";
+    /// No day has two prices.
+    pub const NO_SURFACE: &str = "Too few prices for a surface";
+    /// Why.
+    pub const NO_SURFACE_DETAIL: &str = "It needs an expiry with prices at two strikes or more \
+        near the coin's price.";
     /// The column of calls.
     pub const CALL: &str = "Call";
     /// The column of strikes.
@@ -7546,6 +7613,10 @@ pub mod crypto_options {
     pub const EVEN_DETAIL: &str = "the coin's price";
     /// The fee.
     pub const FEE: &str = "Fee to open";
+    /// The option's price at which closing it gives the fees back.
+    pub const EVEN_CLOSED: &str = "Even if closed at";
+    /// What that counts.
+    pub const EVEN_CLOSED_DETAIL: &str = "the option's price, once both fees are paid";
     /// What ends a sale.
     pub const ENDS_AT: &str = "Liquidated at";
     /// The option's price, that is.
@@ -7668,6 +7739,12 @@ pub mod crypto {
     pub const FEES: &str = "Fees, in and out";
     /// What the fees hold.
     pub const FEES_DETAIL: &str = "with GST";
+    /// From which price a purchase makes money.
+    pub const EVEN_LONG: &str = "Bought: even at";
+    /// From which a sale does.
+    pub const EVEN_SHORT: &str = "Sold: even at";
+    /// What that counts.
+    pub const EVEN_DETAIL: &str = "once both fees are paid";
     /// The next funding.
     pub const FUNDING: &str = "Next funding";
     /// The funding of a day.
@@ -11194,6 +11271,8 @@ pub mod strategy_editor {
     pub const VALUES: &str = "Values from prices";
     /// Values the rules keep.
     pub const KEPT: &str = "Values the rules keep";
+    /// Lists the rules keep.
+    pub const LISTS: &str = "Lists the rules keep";
     /// Exits for every entry.
     pub const EXITS: &str = "Exits for every entry";
     /// How a test fills.
@@ -11212,6 +11291,8 @@ pub mod strategy_editor {
     pub const ELSE: &str = "Otherwise";
     /// Gives a value.
     pub const SET: &str = "Set";
+    /// Changes a list.
+    pub const CHANGE_LIST: &str = "Change a list";
     /// Repeats.
     pub const REPEAT: &str = "Repeat";
     /// Leaves a repeat.
@@ -11382,6 +11463,92 @@ pub mod strategy_editor {
     pub const PER_DAY: &str = "Most entries in a day";
     /// The most at once.
     pub const OPEN_ENTRIES: &str = "Most entries open at once";
+    /// Stops the strategy after losing days.
+    pub const LOSING_DAYS: &str = "Stop after this many losing days in a row";
+    /// The same, said of one.
+    #[must_use]
+    pub fn after_losing_days(days: &str) -> String {
+        format!("stop after {days} losing days in a row")
+    }
+
+    // Lists.
+    /// What a list holds.
+    pub const LIST_OF: &str = "It holds";
+    /// Numbers.
+    pub const NUMBERS: &str = "Numbers";
+    /// True or false.
+    pub const YES_OR_NO: &str = "Yes or no";
+    /// Words.
+    pub const TEXTS: &str = "Words";
+    /// Times.
+    pub const TIMES: &str = "Times";
+    /// Which list.
+    pub const LIST: &str = "List";
+    /// What is done to it.
+    pub const LIST_HOW: &str = "What to do";
+    /// A place in it.
+    pub const LIST_PLACE: &str = "Place";
+    /// How places count.
+    pub const LIST_PLACE_NOTE: &str = "0 is the first, -1 the last";
+    /// How often.
+    pub const LIST_TIMES: &str = "Times";
+    /// The list copied.
+    pub const LIST_COPY_OF: &str = "List to copy";
+    /// Empty copies to the end.
+    pub const LIST_END_NOTE: &str = "Empty for its end";
+    /// Adds.
+    pub const LIST_ADD: &str = "Add a value at the end";
+    /// Puts one in.
+    pub const LIST_INSERT: &str = "Put a value in at a place";
+    /// Replaces one.
+    pub const LIST_REPLACE: &str = "Replace the value at a place";
+    /// Takes one out.
+    pub const LIST_REMOVE: &str = "Take out the value at a place";
+    /// Empties it.
+    pub const LIST_CLEAR: &str = "Empty it";
+    /// Fills it.
+    pub const LIST_FILL: &str = "Fill it with one value";
+    /// Copies.
+    pub const LIST_COPY: &str = "Copy from a list";
+    /// Smallest first.
+    pub const LIST_SORT_UP: &str = "Order it, smallest first";
+    /// Largest first.
+    pub const LIST_SORT_DOWN: &str = "Order it, largest first";
+    /// The other way round.
+    pub const LIST_REVERSE: &str = "Turn it round";
+    /// Adds `value`.
+    #[must_use]
+    pub fn list_add(value: &str) -> String {
+        format!("add {value} at the end")
+    }
+    /// Puts `value` in.
+    #[must_use]
+    pub fn list_insert(value: &str, at: &str) -> String {
+        format!("put {value} in at place {at}")
+    }
+    /// Replaces what is at `at`.
+    #[must_use]
+    pub fn list_replace(at: &str, value: &str) -> String {
+        format!("make place {at} hold {value}")
+    }
+    /// Takes out what is at `at`.
+    #[must_use]
+    pub fn list_remove(at: &str) -> String {
+        format!("take out place {at}")
+    }
+    /// Fills it.
+    #[must_use]
+    pub fn list_fill(value: &str, times: &str) -> String {
+        format!("hold {value}, {times} times")
+    }
+    /// Copies.
+    #[must_use]
+    pub fn list_copy(of: &str, from: &str, to: Option<&str>) -> String {
+        match to {
+            Some(to) => format!("hold what {of} has from place {from} to {to}"),
+            None => format!("hold what {of} has from place {from}"),
+        }
+    }
     /// When a market order fills.
     pub const FILL: &str = "A market order fills";
     /// The next open.
@@ -11435,6 +11602,8 @@ pub mod strategy_editor {
     pub const ADD_VALUE: &str = "Value";
     /// A kept value.
     pub const ADD_KEPT: &str = "Kept value";
+    /// A list.
+    pub const ADD_LIST: &str = "List";
     /// An if.
     pub const ADD_IF: &str = "If";
     /// A set.
@@ -11554,7 +11723,7 @@ pub mod strategy_editor {
     }
 
     /// The words that start a line of code, and what each does.
-    pub const STATEMENTS: [(&str, &str); 11] = [
+    pub const STATEMENTS: [(&str, &str); 12] = [
         (
             "strategy",
             "the name, the candle and whether it may stay overnight",
@@ -11564,6 +11733,7 @@ pub mod strategy_editor {
             "a number or choice to change without touching the rules",
         ),
         ("remember", "a value the rules keep from candle to candle"),
+        ("list", "a list of values the rules fill and keep"),
         ("exits", "the stop, target and times for every entry"),
         ("test", "how a test fills orders"),
         (
@@ -15582,6 +15752,12 @@ mod tests {
             desk::SCAN_MACD_UP,
             desk::SCAN_VOLUME,
             desk::HEATMAP_SOURCE,
+            desk::LARGEST_COMPANIES,
+            desk::TILES_EQUAL,
+            desk::TILES_BY_SIZE,
+            desk::TILES_BY_SECTOR,
+            desk::TILES_NOT_PLACED,
+            desk::SIZES_OF,
             desk::ALL_SYMBOLS,
             desk::ABOVE,
             desk::BELOW,
@@ -15605,6 +15781,9 @@ mod tests {
             desk::NO_MATCHES,
             desk::SCAN_DETAIL,
             desk::HEATMAP_DETAIL,
+            desk::TILES_BY_SIZE_DETAIL,
+            desk::COMPANIES_LATER,
+            desk::COMPANIES_NONE,
             desk::EMPTY_HEATMAP,
         ];
         let indicators: Vec<&str> = Indicator::ALL.iter().map(|&i| scan_indicator(i)).collect();

@@ -4,8 +4,8 @@
 use std::cell::RefCell;
 
 use flinttrade_backtest::replay::{
-    Brokerage, Candle, Cause, KnownSeries, Margin, Order, OrderState, PlayError, Quantity, Refusal,
-    Replay, Request, Setup, Slippage, Validity, View, find_peek,
+    Brokerage, Candle, Cause, KnownSeries, Margin, Order, OrderState, Perpetual, PlayError,
+    Quantity, Refusal, Replay, Request, Setup, Slippage, Validity, View, find_peek,
 };
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{Exchange, Product, Side};
@@ -109,6 +109,7 @@ fn setup(instrument: Instrument, product: Product) -> Setup {
         late_candles: 0,
         trade_from: None,
         rules_on: None,
+        perpetual: None,
         facts: Default::default(),
     }
 }
@@ -1271,13 +1272,161 @@ fn bad_input_is_refused() {
     no_time.square_off = None;
     assert_eq!(run(&no_time, &flat(DAY, "100", 3)), PlayError::NoSquareOff);
 
-    for product in [Product::Mtf, Product::Nrml] {
+    assert_eq!(
+        run(&setup(share(), Product::Nrml), &flat(DAY, "100", 3)),
+        PlayError::Product(Product::Nrml)
+    );
+}
+
+// Shares bought with the broker's money.
+
+/// A quarter of the price is the person's own.
+fn funded(broker: &str) -> Setup {
+    let mut setup = setup(share(), Product::Mtf);
+    setup.margin = Margin::Fraction(d("0.25"));
+    setup.brokerage = published(broker);
+    setup
+}
+
+/// Three candles at 100 on each of these days of June 2026.
+fn june(days: &[u8]) -> Vec<Candle> {
+    let on = |day: &u8| Date::from_calendar_date(2026, time::Month::June, *day).expect("day");
+    days.iter()
+        .flat_map(|day| flat(on(day), "100", 3))
+        .collect()
+}
+
+/// What was charged besides the fills.
+fn held(replay: &Replay) -> Decimal {
+    replay.charges
+        - replay
+            .fills
+            .iter()
+            .map(|fill| fill.charges)
+            .sum::<Decimal>()
+}
+
+#[test]
+fn a_loan_costs_interest_for_every_night_the_weekend_included() {
+    let buy = (0, vec![place(market("a", Side::Buy, 100))]);
+    let sell = |after| (after, vec![Request::Close("b".into())]);
+    // Bought on a Thursday and sold on the Monday: four nights of 0.04% of
+    // 7,500, and one pledge of 15 and its tax.
+    let replay = Replay::run(
+        &funded("zerodha"),
+        &june(&[4, 5, 8]),
+        &mut script(vec![buy.clone(), sell(6)]),
+    )
+    .expect("replay");
+    assert_eq!(held(&replay), d("29.70"));
+    let [trade] = &replay.trades[..] else {
+        panic!("one trade")
+    };
+    assert_eq!(trade.charges, replay.charges);
+    assert_eq!(replay.net, trade.net);
+    assert_eq!(trade.net, -replay.charges);
+
+    // The pledge is taken off again when they are sold.
+    let same_day = Replay::run(
+        &funded("zerodha"),
+        &june(&[4]),
+        &mut script(vec![buy, sell(1)]),
+    )
+    .expect("replay");
+    assert_eq!(held(&same_day), d("0"));
+    assert_eq!(
+        replay.fills[1].charges - same_day.fills[1].charges,
+        d("17.70")
+    );
+}
+
+#[test]
+fn a_part_sale_ends_its_part_of_the_loan() {
+    let replay = Replay::run(
+        &funded("zerodha"),
+        &june(&[1, 2, 3, 4]),
+        &mut script(vec![
+            (0, vec![place(market("a", Side::Buy, 100))]),
+            (3, vec![place(market("b", Side::Buy, 100))]),
+            (6, vec![place(market("c", Side::Sell, 150))]),
+        ]),
+    )
+    .expect("replay");
+    // 3 for 100 shares, 6 for 200, 1.50 for the 50 left, and two pledges.
+    assert_eq!(held(&replay), d("45.90"));
+    // The sale took shares of both days off pledge.
+    let one = Replay::run(
+        &funded("zerodha"),
+        &june(&[2, 3]),
+        &mut script(vec![
+            (0, vec![place(market("a", Side::Buy, 150))]),
+            (3, vec![place(market("c", Side::Sell, 150))]),
+        ]),
+    )
+    .expect("replay");
+    assert_eq!(replay.fills[2].charges - one.fills[1].charges, d("17.70"));
+}
+
+#[test]
+fn costs_twice_as_high_count_twice_in_a_loan() {
+    let mut twice = funded("zerodha");
+    twice.cost_multiple = 2;
+    let buy = || script(vec![(0, vec![place(market("a", Side::Buy, 100))])]);
+    let candles = june(&[1, 2]);
+    let once = Replay::run(&funded("zerodha"), &candles, &mut buy()).expect("replay");
+    let twice = Replay::run(&twice, &candles, &mut buy()).expect("replay");
+    assert_eq!(held(&once), d("20.70"));
+    assert_eq!(held(&twice), d("41.40"));
+}
+
+#[test]
+fn a_loan_nobody_prices_is_refused() {
+    let buy = || script(vec![(0, vec![place(market("a", Side::Buy, 100))])]);
+    let run = |setup: &Setup| Replay::run(setup, &june(&[1, 2]), &mut buy());
+    for broker in ["kotakneo", "delta"] {
         assert_eq!(
-            run(&setup(share(), product), &flat(DAY, "100", 3)),
-            PlayError::Product(product),
-            "MTF interest is not known yet, and shares have no NRML"
+            run(&funded(broker)).expect_err("refused"),
+            PlayError::NoLoanRate,
+            "{broker}"
         );
     }
+    let mut own = funded("zerodha");
+    own.brokerage = Brokerage::LeftOut;
+    assert_eq!(run(&own).expect_err("refused"), PlayError::NoLoanRate);
+    for margin in [Margin::Full, Margin::Fraction(d("1.01"))] {
+        let mut full = funded("zerodha");
+        full.margin = margin;
+        assert!(matches!(run(&full), Err(PlayError::Setting(_))));
+    }
+    // Dhan names no rate for more than ₹5 crore.
+    let mut large = funded("dhan");
+    large.capital = d("1000000000");
+    let mut many = script(vec![(0, vec![place(market("a", Side::Buy, 10_000_000))])]);
+    let mut candles = june(&[1, 2]);
+    for candle in &mut candles {
+        candle.bar.volume = None;
+    }
+    assert_eq!(
+        Replay::run(&large, &candles, &mut many).expect_err("refused"),
+        PlayError::NoLoanRate
+    );
+    // INDmoney's page names no pledge fee, so the costs are too low.
+    let replay = run(&funded("indmoney")).expect("replay");
+    assert_eq!(replay.brokerage_left_out, 1);
+}
+
+#[test]
+fn funded_shares_are_never_sold_short() {
+    let replay = Replay::run(
+        &funded("zerodha"),
+        &june(&[1]),
+        &mut script(vec![(0, vec![place(market("a", Side::Sell, 100))])]),
+    )
+    .expect("replay");
+    assert_eq!(
+        state(&replay, "a"),
+        &OrderState::Refused(Refusal::ShortDelivery)
+    );
 }
 
 // Tests on later dates, and the rules of another day.
@@ -1345,4 +1494,126 @@ fn a_run_can_use_the_lots_and_charges_of_another_day() {
         old,
         "only the rules move, not the trade"
     );
+}
+
+// Crypto perpetuals. A contract is a thousandth of a coin, and a dollar 85
+// rupees, so 10 contracts at 100,000 dollars are worth 85,000 rupees.
+
+fn perpetual() -> Setup {
+    let mut coin = share();
+    coin.id = InstrumentId::new(Exchange::Crypto, "BTCUSD").expect("id");
+    coin.symbol = "BTCUSD".into();
+    coin.underlying = "BTC".into();
+    coin.kind = InstrumentKind::Future;
+    coin.settlement = Some(SettlementKind::Cash);
+    coin.tick_size = d("0.5");
+    let terms = LotTerms {
+        price_units_per_lot: d("0.085"),
+        ..LotTerms::per_unit(1)
+    };
+    coin.lots = LotSchedule::fixed(date!(2020 - 01 - 01), terms);
+    let mut setup = setup(coin, Product::Nrml);
+    setup.margin = Margin::Fraction(d("0.1"));
+    setup.perpetual = Some(Perpetual {
+        maintenance_pct: d("0.5"),
+        funding_every: 8 * 3_600,
+        funding: vec![
+            (at(DAY, time!(05:30)), d("0.0001")),
+            (at(DAY, time!(13:30)), d("-0.0002")),
+        ],
+    });
+    setup
+}
+
+/// Hourly candles from 03:30, each `[open, high, low, close]`.
+fn hours(rows: &[[&str; 4]]) -> Vec<Candle> {
+    let mut candles = candles_on(DAY, rows);
+    for (hour, candle) in candles.iter_mut().enumerate() {
+        candle.open_at = later(at(DAY, time!(03:30)), 60 * hour as i64);
+        candle.end_at = later(candle.open_at, 60);
+        candle.known_at = candle.end_at;
+    }
+    candles
+}
+
+fn buy_ten(side: Side) -> Vec<(usize, Vec<Request>)> {
+    vec![(0, vec![place(market("a", side, 10))])]
+}
+
+#[test]
+fn a_perpetual_pays_the_exchanges_fee_and_the_funding() {
+    let candles = hours(&[["100000"; 4]; 12]);
+    for (side, funding) in [(Side::Buy, "-8.50"), (Side::Sell, "8.50")] {
+        // The position is held from 04:30 to 14:30: longs pay 8.50 at 05:30
+        // and receive 17 at 13:30.
+        let mut steps = buy_ten(side);
+        steps.push((10, vec![Request::Close("b".into())]));
+        let replay = Replay::run(&perpetual(), &candles, &mut script(steps)).expect("replay");
+        let fees: Vec<_> = replay.fills.iter().map(|fill| fill.charges).collect();
+        assert_eq!(fees, [d("50.15"), d("50.15")], "0.05% and its tax");
+        assert_eq!(held(&replay), d(funding), "{side:?}");
+        assert_eq!(replay.net, -replay.charges);
+        assert_eq!(replay.trades[0].charges, replay.charges);
+    }
+}
+
+#[test]
+fn a_perpetual_without_margin_left_is_taken_over_and_loses_only_that() {
+    let calm = ["100000"; 4];
+    // A tenth is the margin and 0.5% must stay: a long ends at 90,500.
+    let near = ["100000", "100000", "90500.5", "95000"];
+    let over = ["100000", "100000", "90500", "95000"];
+    let jump = ["80000", "81000", "79000", "80000"];
+    for (row, ends) in [(near, false), (over, true), (jump, true)] {
+        let candles = hours(&[calm, calm, row]);
+        let mut steps = script(buy_ten(Side::Buy));
+        let replay = Replay::run(&perpetual(), &candles, &mut steps).expect("replay");
+        assert_eq!(replay.trades.len(), usize::from(ends), "{row:?}");
+        if ends {
+            let last = replay.fills.last().expect("taken over");
+            assert_eq!(last.cause, Cause::Liquidation);
+            assert_eq!((last.price, last.charges), (d("90000"), d("0")));
+            assert_eq!(replay.trades[0].gross, d("-8500"));
+            assert!(replay.open.is_none());
+        }
+    }
+    // A short ends at 109,500.
+    let up = ["100000", "109500", "100000", "100000"];
+    let mut steps = script(buy_ten(Side::Sell));
+    let replay = Replay::run(&perpetual(), &hours(&[calm, calm, up]), &mut steps).expect("replay");
+    assert_eq!(replay.trades[0].gross, d("-8500"));
+}
+
+#[test]
+fn a_stop_nearer_than_the_take_over_comes_first() {
+    let calm = ["100000"; 4];
+    let fall = ["100000", "100000", "80000", "85000"];
+    let mut order = market("a", Side::Buy, 10);
+    order.stop = Some(d("95000"));
+    let mut steps = script(vec![(0, vec![place(order)])]);
+    let replay = Replay::run(&perpetual(), &hours(&[calm, calm, fall]), &mut steps).expect("run");
+    assert_eq!(replay.fills.last().expect("closed").cause, Cause::Stop);
+}
+
+#[test]
+fn a_perpetual_is_refused_without_what_it_needs() {
+    let candles = hours(&[["100000"; 4]; 12]);
+    let run = |setup: &Setup| {
+        Replay::run(setup, &candles, &mut script(buy_ten(Side::Buy))).expect_err("refused")
+    };
+    let mut unknown = perpetual();
+    unknown.perpetual.as_mut().expect("terms").funding.pop();
+    assert_eq!(run(&unknown), PlayError::NoFundingRate);
+    let mut full = perpetual();
+    full.margin = Margin::Full;
+    assert!(matches!(run(&full), PlayError::Setting(_)));
+    let mut bare = perpetual();
+    bare.perpetual = None;
+    assert!(matches!(run(&bare), PlayError::Setting(_)));
+    let mut shares = setup(share(), Product::Cnc);
+    shares.perpetual = perpetual().perpetual;
+    assert!(matches!(run(&shares), PlayError::Setting(_)));
+    let mut intraday = perpetual();
+    intraday.product = Product::Mis;
+    assert_eq!(run(&intraday), PlayError::Product(Product::Mis));
 }

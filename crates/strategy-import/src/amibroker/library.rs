@@ -693,7 +693,10 @@ impl<'a> Reader<'a> {
                 let (a, b) = (self.input(inputs, 0)?, self.input(inputs, 1)?);
                 call("crosses_above", [a, b])
             }
-            "barssince" => call("candles_since", [self.question(inputs, 0)?]),
+            "barssince" => {
+                let when = self.question(inputs, 0)?;
+                self.over("candles_since", [when])
+            }
             "valuewhen" => {
                 let when = self.question(inputs, 0)?;
                 let value = self.input(inputs, 1)?;
@@ -701,10 +704,10 @@ impl<'a> Reader<'a> {
                 if !(1.0..=10.0).contains(&count) || count.fract() != 0.0 {
                     return Err(FUTURE.to_owned());
                 }
-                let mut value = call("value_when", [when.clone(), value]);
+                let mut value = self.over("value_when", [when.clone(), value]);
                 let mut left = count;
                 while left > 1.0 {
-                    value = call("value_when", [when.clone(), ago(value, num(1.0))]);
+                    value = self.over("value_when", [when.clone(), ago(value, num(1.0))]);
                     left -= 1.0;
                 }
                 value
@@ -712,6 +715,12 @@ impl<'a> Reader<'a> {
             "exrem" => {
                 let (a, b) = (self.question(inputs, 0)?, self.question(inputs, 1)?);
                 let a = self.part("signal", a);
+                if self.is_kept(&a) || self.is_kept(&b) {
+                    let on = self.latch(&a, &b);
+                    let value = all([a.clone(), not(ago(on, num(1.0)))]);
+                    self.first_only.push((value.clone(), a, b));
+                    return Ok(Some(value));
+                }
                 let on = compare(
                     CompareOp::Below,
                     ago(call("candles_since", [a.clone()]), num(1.0)),
@@ -729,6 +738,9 @@ impl<'a> Reader<'a> {
             }
             "flip" => {
                 let (a, b) = (self.question(inputs, 0)?, self.question(inputs, 1)?);
+                if self.is_kept(&a) || self.is_kept(&b) {
+                    return Ok(Some(self.latch(&a, &b)));
+                }
                 below(
                     call("candles_since", [a]),
                     call(
@@ -742,7 +754,8 @@ impl<'a> Reader<'a> {
             }
             "hold" => {
                 let when = self.question(inputs, 0)?;
-                below(call("candles_since", [when]), self.count(inputs, 1, None)?)
+                let count = self.count(inputs, 1, None)?;
+                below(self.over("candles_since", [when]), count)
             }
             "ref" => {
                 let what = self.value(inputs.first().ok_or("one of its values is missing")?)?;
@@ -805,7 +818,7 @@ impl<'a> Reader<'a> {
             if matches!(key, "wilders" | "rsia") {
                 self.changed(FADES);
             }
-            return Ok(Some(call(simple, [of, period])));
+            return Ok(Some(self.over(simple, [of, period])));
         }
         let close = || name("close");
         Ok(Some(match key {
