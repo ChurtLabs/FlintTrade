@@ -456,6 +456,16 @@ impl PriceService {
             .find_map(|(_, hub)| hub.usable_token())
     }
 
+    /// The token of `account`, when it is signed in, for a read-only question
+    /// about that account alone.
+    #[must_use]
+    pub fn token_of(&self, account: &AccountRef) -> Option<AccessToken> {
+        self.hubs()
+            .into_iter()
+            .find(|(held, _)| held == account)
+            .and_then(|(_, hub)| hub.usable_token())
+    }
+
     /// Brings in the sign-ins the host keeps, so that its own work (resting
     /// orders, margins, closing prices) has prices with no desk open.
     /// An account that is signed in there no more loses its prices.

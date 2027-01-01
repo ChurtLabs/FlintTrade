@@ -66,26 +66,39 @@ impl Upstox {
         token: &AccessToken,
         limit: usize,
     ) -> Result<Vec<u8>, Fault> {
+        let answer = self.ask(path, token, limit).await;
+        answer.map_err(|status| match status {
+            Some(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) => Fault::SignIn,
+            Some(StatusCode::TOO_MANY_REQUESTS) => Fault::TooMany,
+            Some(StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND) => Fault::None,
+            _ => Fault::Unavailable,
+        })
+    }
+
+    /// As [`Self::get`], with the status Upstox refused with, or `None` when
+    /// it gave no whole answer.
+    pub(crate) async fn ask(
+        &self,
+        path: &str,
+        token: &AccessToken,
+        limit: usize,
+    ) -> Result<Vec<u8>, Option<StatusCode>> {
         let mut bearer = http::HeaderValue::from_str(&format!("Bearer {}", token.expose()))
-            .map_err(|_| Fault::SignIn)?;
+            .map_err(|_| Some(StatusCode::UNAUTHORIZED))?;
         bearer.set_sensitive(true);
         let request = self
             .http
             .get(format!("{}{path}", self.base))
             .header(http::header::AUTHORIZATION, bearer)
             .header(http::header::ACCEPT, "application/json");
-        let mut response = request.send().await.map_err(|_| Fault::Unavailable)?;
-        match response.status() {
-            StatusCode::OK => {}
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(Fault::SignIn),
-            StatusCode::TOO_MANY_REQUESTS => return Err(Fault::TooMany),
-            StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND => return Err(Fault::None),
-            _ => return Err(Fault::Unavailable),
+        let mut response = request.send().await.map_err(|_| None)?;
+        if response.status() != StatusCode::OK {
+            return Err(Some(response.status()));
         }
         let mut answer = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| Fault::Unavailable)? {
+        while let Some(chunk) = response.chunk().await.map_err(|_| None)? {
             if answer.len() + chunk.len() > limit {
-                return Err(Fault::Unavailable);
+                return Err(None);
             }
             answer.extend_from_slice(&chunk);
         }

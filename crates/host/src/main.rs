@@ -28,6 +28,7 @@ use flinttrade_host::agent_runs::AgentRuns;
 use flinttrade_host::arbitrage::ArbitrageRoutes;
 use flinttrade_host::backups::{self, BackupRoutes};
 use flinttrade_host::brief::BriefRoutes;
+use flinttrade_host::broker_charges::BrokerChargesRoutes;
 use flinttrade_host::brokers;
 use flinttrade_host::charges::ChargeRoutes;
 use flinttrade_host::child::{Backend, ChildSpec, exit_code};
@@ -302,7 +303,9 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         Arc::clone(&listed),
         Arc::new(SystemClock),
         workspace.root(),
-    )?;
+    )?
+    .with_accounts(Arc::clone(&prices))?
+    .with_crypto(DELTA_INDIA);
     let history = Arc::new(history);
     let daily = DailyRoutes::new(
         NSE_ARCHIVES,
@@ -358,6 +361,12 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         UPSTOX_API,
         Arc::clone(&listed),
         Arc::clone(&prices),
+        workspace.root(),
+    )?);
+    host = host.with_broker_charges(BrokerChargesRoutes::new(
+        UPSTOX_API,
+        Arc::clone(&prices),
+        Arc::new(SystemClock),
         workspace.root(),
     )?);
     let nse_lists = Arc::new(NseLists::new(NSE_ARCHIVES, Arc::new(SystemClock))?);
