@@ -264,6 +264,34 @@ async fn a_saved_strategy_trades_the_stored_candles_and_is_compared() {
 }
 
 /// A price corrected later was not the one a trader saw.
+/// The stand-in gives every instrument the same prices, so a rule that
+/// compares the two holds on no candle, and one that asks for the same does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_strategy_reads_another_instruments_prices() {
+    let workspace = signed_in_workspace();
+    let host = host(workspace.path(), PathBuf::from("none"), b"").await;
+    let asks = |of: &str, rule: &str| {
+        let text = format!(
+            "strategy(\"Two\", candle=\"5m\", holding=\"overnight\")\n\nit = other(\"{of}\", \"5m\", close)\n\ndef on_candle():\n    if {rule}:\n        buy(units=1)\n"
+        );
+        body(&json!({"strategy": code::read(&text).expect("the strategy")}))
+    };
+    let same = host
+        .test(&asks("NSE:TCS", "it == close and close > open"))
+        .await;
+    assert_eq!(same["state"], "done", "{same}");
+    assert_eq!(same["result"]["open_units"], "1", "{same}");
+    let none = host.test(&asks("NSE:TCS", "it != close")).await;
+    assert_eq!(none["state"], "done", "{none}");
+    assert_eq!(none["result"]["open_units"], "0", "{none}");
+    let unknown = host.test(&asks("NSE:NOBODY", "it == close")).await;
+    assert_eq!(unknown["error"], "no_other_prices", "{unknown}");
+    assert_eq!(
+        unknown["message"], "It reads the prices of NSE:NOBODY.",
+        "{unknown}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_corrected_candle_is_used_as_first_known() {
     let dir = signed_in_workspace();

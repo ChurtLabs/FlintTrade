@@ -626,7 +626,8 @@ what the result depends on.
 Refused with `400 test_invalid`, `strategy_mistakes`, `bad_setting`,
 `bad_days`, `bad_list` or `lot_size_needed`; `404 strategy_not_found`;
 `409 test_running`, `python_not_installed` or `script_program_missing`. A test
-fails with a price history error (see `prices/history`), `strategy_stopped`,
+fails with a price history error (see `prices/history`), `no_other_prices` when
+the strategy reads an instrument that has none, `strategy_stopped`,
 `test_too_slow` or `test_failed`.
 
 ### Morning brief (`/api/v1/brief`)
@@ -731,6 +732,7 @@ thing it did or could not do. An order's `state` is `filled`, `refused`, `skippe
 Refused with `400 run_invalid`, `strategy_mistakes` or `bad_setting`;
 `404 strategy_not_found`, `contract_unknown` or `run_not_found`;
 `409 already_running`, `too_many_running`, `prices_unavailable`,
+`no_other_prices`,
 `kill_switch_active` or `start_warnings`.
 
 ### Overnight run (`/api/v1/overnight`)

@@ -194,6 +194,10 @@ impl History {
     /// # Errors
     ///
     /// When the secure connection cannot be set up on this computer.
+    pub(crate) fn book(&self) -> &ListedBook {
+        &self.book
+    }
+
     pub fn new(
         base: &str,
         book: Arc<ListedBook>,

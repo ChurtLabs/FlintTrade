@@ -4,6 +4,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use flinttrade_strategy::file::{
     Calculation, CandleSize, Clock, CompareOp, Expr, Larger, MathOp, Setting, Step, StrategyFile,
+    SymbolRef,
 };
 use flinttrade_strategy::words::{self, CANDLE_WORDS, Kind};
 
@@ -41,13 +42,31 @@ impl From<Expr> for What {
     }
 }
 
+/// Other candles than the strategy's own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Frame {
+    pub size: CandleSize,
+    /// Another instrument.
+    pub of: Option<SymbolRef>,
+}
+
+impl Frame {
+    fn larger(&self) -> Larger {
+        Larger {
+            candle: self.size,
+            of: self.of.clone(),
+            previous: false,
+        }
+    }
+}
+
 /// A value under a name, and the statements it comes from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Val {
     pub what: What,
     pub from: BTreeSet<usize>,
-    /// The larger candle its prices are of.
-    pub frame: Option<CandleSize>,
+    /// The candles its prices are of, when not the strategy's own.
+    pub frame: Option<Frame>,
 }
 
 /// What became of a statement.
@@ -92,7 +111,7 @@ pub struct Reader<'a> {
     asked: BTreeSet<usize>,
     /// How many unanswered questions this statement depends on.
     pub unsure: u32,
-    pub frame: Option<CandleSize>,
+    pub frame: Option<Frame>,
     /// The name what is being read will get.
     pub naming: Option<String>,
     /// What each `ExRem` was made from: its result, and its two inputs.
@@ -319,7 +338,7 @@ impl<'a> Reader<'a> {
             for side in [&a, &b].into_iter().flatten() {
                 from.extend(side.from.iter().copied());
             }
-            let frame = a.as_ref().or(b.as_ref()).and_then(|own| own.frame);
+            let frame = a.as_ref().or(b.as_ref()).and_then(|own| own.frame.clone());
             let expr = |side: Option<Val>| match side.map(|own| own.what) {
                 None => Ok(Expr::Missing),
                 Some(What::Expr(expr)) => Ok(expr),
@@ -345,9 +364,21 @@ impl<'a> Reader<'a> {
         self.written
             .entry(key.clone())
             .or_insert_with(|| own.to_owned());
+        let mut foreign = false;
         let what = match what {
             What::Expr(expr) if size(&expr) > LARGEST => {
                 What::Unknown("this is too long to be read".to_owned())
+            }
+            What::Expr(expr) if self.is_foreign() && self.is_data(&expr) => {
+                // It has a value on each of the strategy's candles, so it can
+                // be read after the prices come back too.
+                let larger = self.frame.as_ref().map(Frame::larger);
+                foreign = true;
+                match self.others_in(&expr, larger.as_ref()) {
+                    0 => What::Expr(self.keep(own, expr, larger)),
+                    _ if matches!(expr, Expr::Name(_)) => What::Expr(expr),
+                    _ => What::Unknown("it is worked out from two kinds of candles; do that after RestorePriceArrays".to_owned()),
+                }
             }
             What::Expr(expr) if self.frame.is_none() => {
                 let base = match key.as_str() {
@@ -361,7 +392,7 @@ impl<'a> Reader<'a> {
         let val = Val {
             what,
             from: self.reading.clone(),
-            frame: self.frame,
+            frame: if foreign { None } else { self.frame.clone() },
         };
         self.give_all(&key, val);
     }
@@ -441,6 +472,35 @@ impl<'a> Reader<'a> {
         Expr::Name(own)
     }
 
+    /// Whether the prices are another instrument's, on candles of the
+    /// strategy's own size.
+    fn is_foreign(&self) -> bool {
+        let frame = self.frame.as_ref();
+        frame.is_some_and(|f| f.of.is_some() && f.size == self.file.prices.candle)
+    }
+
+    /// How many names in a value were worked out on other candles than these.
+    fn others_in(&self, expr: &Expr, here: Option<&Larger>) -> usize {
+        let mut count = 0;
+        each(expr, &mut |part| {
+            if let Expr::Name(own) = part {
+                let mut known = self.file.calculations.iter();
+                let known = known.find(|c| c.name == *own);
+                count += usize::from(known.is_some_and(|c| c.larger.as_ref() != here));
+            }
+        });
+        count
+    }
+
+    /// Whether a name's value was worked out on the candles being read now.
+    fn is_of_frame(&self, expr: &Expr) -> bool {
+        let (Expr::Name(own), Some(frame)) = (expr, &self.frame) else {
+            return false;
+        };
+        let mut known = self.file.calculations.iter();
+        known.any(|c| c.name == *own && c.larger.as_ref() == Some(&frame.larger()))
+    }
+
     pub fn setting(&mut self, setting: Setting, of: Kind) -> Expr {
         let own = setting.name.clone();
         self.kinds.insert(own.clone(), of);
@@ -492,7 +552,9 @@ impl<'a> Reader<'a> {
         match val.what {
             What::Unknown(reason) if reason == AFTER => Err(format!("it uses {own} {AFTER}")),
             What::Unknown(_) => Err(format!("it uses {own}, which could not be converted")),
-            What::Expr(expr) if val.frame != self.frame && self.is_data(&expr) => {
+            What::Expr(expr)
+                if val.frame != self.frame && self.is_data(&expr) && !self.is_of_frame(&expr) =>
+            {
                 // A calculation of the strategy's own candles, read again
                 // inside a TimeFrameSet, or the other way round.
                 Err(format!(
@@ -603,7 +665,7 @@ impl<'a> Reader<'a> {
             let val = Val {
                 what,
                 from: self.reading.clone(),
-                frame: self.frame,
+                frame: self.frame.clone(),
             };
             scope.names.insert(own.to_lowercase(), val);
         }

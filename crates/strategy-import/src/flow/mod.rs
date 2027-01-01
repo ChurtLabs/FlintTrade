@@ -791,14 +791,14 @@ impl<'a> Reader<'a> {
                 }
             }
             "priceCondition" => {
-                self.check_symbol(node)?;
+                let of = self.other(node)?;
                 let field = word(node, "field").unwrap_or_else(|| "ltp".to_owned());
                 if matches!(field.as_str(), "volume" | "close") {
                     return Err(format!(
                         "OpenAlgo has no price called {field} here and stops with an error"
                     ));
                 }
-                let left = self.quote(&field)?;
+                let left = self.quote(&field, of.as_ref())?;
                 let key = if node.data.contains_key("value") {
                     "value"
                 } else {

@@ -95,6 +95,20 @@ impl StrategyFile {
         }
     }
 
+    /// The other instruments it reads the prices of, each once.
+    #[must_use]
+    pub fn others(&self) -> Vec<&SymbolRef> {
+        let mut others = Vec::new();
+        for larger in self.calculations.iter().filter_map(|c| c.larger.as_ref()) {
+            if let Some(of) = &larger.of
+                && !others.contains(&of)
+            {
+                others.push(of);
+            }
+        }
+        others
+    }
+
     /// Whether one of its rules can sell what it does not hold.
     #[must_use]
     pub fn can_sell_first(&self) -> bool {
@@ -240,7 +254,7 @@ pub enum Holding {
     Overnight,
 }
 
-/// A candle's length: `5m`, `1d` or `1w`.
+/// A candle's length: `5m`, `1d`, `1w` or `1mo`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CandleSize {
     /// 1 to 1,440 minutes.
@@ -249,15 +263,21 @@ pub enum CandleSize {
     Day,
     /// One trading week.
     Week,
+    /// 1, 2, 3, 4, 6 or 12 months of the calendar, counted from January.
+    Months(u8),
 }
 
 impl CandleSize {
-    /// Reads `5m`, `1d` or `1w`.
+    /// Reads `5m`, `1d`, `1w` or `1mo`.
     #[must_use]
     pub fn from_code(code: &str) -> Option<Self> {
         match code {
             "1d" => Some(Self::Day),
             "1w" => Some(Self::Week),
+            _ if code.ends_with("mo") => [1, 2, 3, 4, 6, 12]
+                .map(Self::Months)
+                .into_iter()
+                .find(|size| size.to_string() == code),
             _ => {
                 let digits = code.strip_suffix('m')?;
                 let minutes: u16 = digits.parse().ok()?;
@@ -275,6 +295,7 @@ impl fmt::Display for CandleSize {
             Self::Minutes(minutes) => write!(f, "{minutes}m"),
             Self::Day => f.write_str("1d"),
             Self::Week => f.write_str("1w"),
+            Self::Months(months) => write!(f, "{months}mo"),
         }
     }
 }
@@ -303,6 +324,47 @@ impl InstrumentRef {
 impl fmt::Display for InstrumentRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}:{}", self.0.exchange().code(), self.0.token())
+    }
+}
+
+/// Another instrument whose prices a strategy reads, by the name people
+/// know it by: `NSE:RELIANCE` or `NSE_INDEX:NIFTY`.
+///
+/// A strategy travels between computers and platforms, where tokens differ,
+/// so it holds no token. What runs the strategy finds the instrument.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SymbolRef {
+    /// Where it trades.
+    pub exchange: Exchange,
+    /// Its name there.
+    pub symbol: String,
+}
+
+impl SymbolRef {
+    /// Reads `NSE:RELIANCE`.
+    ///
+    /// # Errors
+    ///
+    /// What is wrong with it, in plain words.
+    pub fn from_code(code: &str) -> Result<Self, String> {
+        let wrong = || format!("{code:?} is not an exchange and a symbol such as \"NSE:RELIANCE\"");
+        let (exchange, symbol) = code.split_once(':').ok_or_else(wrong)?;
+        let is_symbol = (1..=64).contains(&symbol.len())
+            && symbol.trim() == symbol
+            && !symbol.contains(|c: char| c.is_control() || matches!(c, ':' | '"' | '\\'));
+        if !is_symbol {
+            return Err(wrong());
+        }
+        Ok(Self {
+            exchange: Exchange::from_code(exchange).map_err(|e: UnknownCode| e.to_string())?,
+            symbol: symbol.to_owned(),
+        })
+    }
+}
+
+impl fmt::Display for SymbolRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.exchange.code(), self.symbol)
     }
 }
 
@@ -368,11 +430,13 @@ macro_rules! saved_as_text {
     };
 }
 
-saved_as_text!(CandleSize, |text| CandleSize::from_code(text)
-    .ok_or_else(|| format!("{text} is not a candle such as 15m, 1d or 1w")));
+saved_as_text!(CandleSize, |text| CandleSize::from_code(text).ok_or_else(
+    || format!("{text} is not a candle such as 15m, 1d, 1w or 1mo")
+));
 saved_as_text!(Clock, |text| Clock::from_code(text)
     .ok_or_else(|| format!("{text} is not a time such as 09:15")));
 saved_as_text!(InstrumentRef, InstrumentRef::from_code);
+saved_as_text!(SymbolRef, SymbolRef::from_code);
 
 /// A value the user may change without editing the rules.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -540,27 +604,36 @@ pub struct Calculation {
     /// The user's comment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
-    /// Works it out on larger candles than the strategy's own.
+    /// Works it out on larger candles than the strategy's own, or on another
+    /// instrument's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub larger: Option<Larger>,
     /// How it is worked out: from prices, settings and calculations above.
-    /// On larger candles, only from calculations on candles of that size.
+    /// On those, only from calculations on the same candles.
     pub value: Expr,
 }
 
-/// Which larger candle a [`Calculation`] is worked out on.
+/// Which other candles a [`Calculation`] is worked out on.
 ///
 /// Larger candles are built from the strategy's own. Their hours count from
 /// the market's opening time, a day is one session, and a week runs from
 /// Monday to Friday (a session on a weekend belongs to the week after it), or
-/// to Sunday in a market that never closes. A larger candle is finished when
+/// to Sunday in a market that never closes. A month ends with its last
+/// weekday. A larger candle is finished when
 /// its time is up. Where the close is not certain, it is finished when the
 /// next one begins, so a value may come one candle late but never early.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Another instrument's candles are its own. At each of the strategy's
+/// candles, those that were over by then count.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Larger {
     /// Its size.
     pub candle: CandleSize,
+    /// Another instrument, in the place of the one the strategy trades. Its
+    /// candles may be as small as the strategy's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<SymbolRef>,
     /// False for the last larger candle that has finished, true for the one
     /// before the candle the strategy is in. They differ only from the close
     /// of a larger candle until the next one begins.

@@ -6914,6 +6914,7 @@ pub mod strategy_run {
             "prices_unavailable" => {
                 "There are no live prices for this. Sign in to your broker first."
             }
+            "no_other_prices" => "There are no prices of another instrument the strategy reads.",
             "kill_switch_active" => "The kill switch is on. Turn it off first.",
             "run_not_found" => "It is no longer there. The engine was restarted.",
             _ => "It was not done.",
@@ -10482,6 +10483,7 @@ pub mod strategy_test {
             "history_unavailable" => "Upstox did not answer. Try again in a while.",
             "history_not_kept" => "The prices could not be saved. Is the disk full?",
             "no_history" => "There are no prices for those days.",
+            "no_other_prices" => "There are no prices of another instrument the strategy reads.",
             "strategy_not_found" => "The strategy is no longer there.",
             "strategy_mistakes" => "The strategy has mistakes. Correct them in the editor first.",
             "strategy_stopped" => "The strategy was stopped by one of its own rules.",
@@ -10949,7 +10951,13 @@ pub mod strategy_editor {
     /// Larger candles.
     pub const ON_CANDLE: &str = "On a larger candle";
     /// What to write there.
-    pub const ON_CANDLE_NOTE: &str = "Such as 60m or 1d. Empty for the strategy's own";
+    pub const ON_CANDLE_NOTE: &str = "Such as 60m, 1d or 1mo. Empty for the strategy's own";
+    /// Another instrument's prices.
+    pub const OF_OTHER: &str = "Of another instrument";
+    /// What to write there.
+    pub const OF_OTHER_NOTE: &str = "Such as NSE_INDEX:NIFTY. Empty for the strategy's own";
+    /// It is not an instrument.
+    pub const BAD_OTHER: &str = "Give an exchange and a name such as NSE:RELIANCE";
     /// What it starts as.
     pub const START: &str = "Starts as";
     /// How much.
@@ -11193,7 +11201,7 @@ pub mod strategy_editor {
     /// It is not a time.
     pub const BAD_TIME: &str = "Give a time such as 15:15";
     /// It is not a candle.
-    pub const BAD_CANDLE: &str = "Give a candle such as 5m, 1d or 1w";
+    pub const BAD_CANDLE: &str = "Give a candle such as 5m, 1d, 1w or 1mo";
     /// It can't be empty.
     pub const EMPTY: &str = "This can't be empty";
     /// The code has a mistake, so the blocks wait.

@@ -1,0 +1,27 @@
+1 start start: Changed
+  OpenAlgo also runs as the market opens, before the day has a candle; here the first run is when the first candle closes
+2 priorPeriodOhlc month: Converted
+3 indicator average: Converted
+4 priceCondition ask: Converted
+5 priceCondition above: Converted
+6 placeOrder buy: Converted
+  it can add to its position on every run, as in OpenAlgo; ask about the position first to stop that
+* It trades SBIN on NSE: pick that instrument when you test or start it.
+* OpenAlgo runs a workflow about two seconds after the clock time and orders at once. Here the rules run when the candle closes, and a test fills their orders at the next candle's open.
+
+strategy("Index filter", candle="15m", holding="overnight")
+
+index_ema_period = setting(20)
+
+nifty_last_month_high = other("NSE_INDEX:NIFTY", "1mo", high, previous=True)
+index_ema = other("NSE_INDEX:NIFTY", "15m", ema(close, index_ema_period))
+nifty_ltp = other("NSE_INDEX:NIFTY", "15m", close)
+
+exits(open_entries=1000)
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    if nifty_ltp > index_ema:
+        if nifty_ltp > nifty_last_month_high:
+            buy(units=1)

@@ -114,7 +114,7 @@ fn every_line_has_a_mark_and_drawing_is_left_out() {
 #[test]
 fn a_line_that_affects_orders_and_was_not_converted_stops_the_start() {
     let import = convert(
-        "h = request.security('NSE:INFY', 'D', high)\nif close > h\n    strategy.entry('L', strategy.long)\nif close < open\n    strategy.close('L')",
+        "h = request.security('NASDAQ:AAPL', 'D', high)\nif close > h\n    strategy.entry('L', strategy.long)\nif close < open\n    strategy.close('L')",
     );
     use Mark::{Converted, NotConverted};
     assert_eq!(
@@ -130,12 +130,12 @@ fn a_line_that_affects_orders_and_was_not_converted_stops_the_start() {
     assert!(!import.report.can_start());
     assert_eq!(
         reason(&import, 3),
-        "it reads another instrument, which FlintTrade's strategies can't do yet"
+        "it reads NASDAQ:AAPL, and FlintTrade has no prices of NASDAQ"
     );
     assert_eq!(reason(&import, 4), "it uses h, which was not converted");
     let text = written(&import);
     assert!(
-        text.contains("not_converted(\"h = request.security('NSE:INFY', 'D', high)\""),
+        text.contains("not_converted(\"h = request.security('NASDAQ:AAPL', 'D', high)\""),
         "{text}"
     );
     let file = import.strategy.unwrap();
@@ -147,7 +147,7 @@ fn a_line_that_affects_orders_and_was_not_converted_stops_the_start() {
 #[test]
 fn what_was_not_converted_but_only_draws_stops_nothing() {
     let import = convert(
-        "h = request.security('NSE:INFY', 'D', high)\nplot(h)\nif close > open\n    strategy.entry('L', strategy.long)",
+        "h = request.security('NASDAQ:AAPL', 'D', high)\nplot(h)\nif close > open\n    strategy.entry('L', strategy.long)",
     );
     assert_eq!(marks(&import)[0], Mark::LeftOut);
     assert!(import.report.can_start());
@@ -173,6 +173,23 @@ fn larger_candles_keep_their_names_and_comments() {
         "{}",
         reason(&import, 6)
     );
+}
+
+#[test]
+fn another_instrument_and_months_can_be_read() {
+    let import = convert(
+        "nifty = request.security('NSE:NIFTY', timeframe.period, close)\nslow = request.security('NSE:CNXIT', 'D', ta.sma(close, 20)[1], lookahead=barmerge.lookahead_on)\nmonth = request.security(syminfo.tickerid, 'M', high[1], lookahead=barmerge.lookahead_on)\nif nifty > nifty[1] and close > slow and close > month\n    strategy.entry('L', strategy.long)",
+    );
+    let text = written(&import);
+    let own = options().candle;
+    for line in [
+        format!("nifty = other(\"NSE_INDEX:NIFTY\", \"{own}\", close)\n"),
+        "slow = other(\"NSE_INDEX:NIFTYIT\", \"1d\", sma(close, 20), previous=True)\n".to_owned(),
+        "month_ = larger(\"1mo\", high, previous=True)\n".to_owned(),
+    ] {
+        assert!(text.contains(&line), "{text}");
+    }
+    assert!(import.report.can_start());
 }
 
 #[test]
@@ -223,7 +240,7 @@ fn risky_lines_are_never_guessed() {
         ),
         (
             "h = request.security(ticker.heikinashi('NSE:INFY'), 'D', high)\nif close > h\n    strategy.close('L')",
-            "another instrument",
+            "another instrument's Heikin Ashi",
         ),
         (
             "h = request.security(ticker.heikinashi(syminfo.tickerid), 'D', ta.atr(14))\nif close > h\n    strategy.close('L')",

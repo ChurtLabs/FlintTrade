@@ -50,10 +50,14 @@ pub struct Work {
     pub runner: Runner,
     pub filler: PlainFiller<PracticeAccount>,
     pub size: CandleSize,
+    /// The days of candles its calculations start from.
+    pub days_before: i64,
     pub shown: Shown,
     /// News for the rules' next candle.
     news: Vec<OrderUpdate>,
     last_candle: Option<IstDateTime>,
+    /// When the last candle given of each other instrument opened.
+    last_others: Vec<Option<IstDateTime>>,
     wait_until: Option<IstDateTime>,
     /// The money it began with.
     money: Option<Decimal>,
@@ -74,13 +78,15 @@ impl Work {
     pub fn new(
         runner: Runner,
         filler: PlainFiller<PracticeAccount>,
-        size: CandleSize,
+        days_before: i64,
         money: Option<Decimal>,
     ) -> Self {
         Self {
+            size: runner.file().prices.candle,
+            last_others: vec![None; runner.others().len()],
             runner,
             filler,
-            size,
+            days_before,
             shown: Shown::default(),
             news: Vec::new(),
             last_candle: None,
@@ -96,7 +102,8 @@ impl Work {
 
     /// Takes the candles before its start: they only prepare its
     /// calculations.
-    pub fn warm_up(&mut self, candles: &[Candle]) -> Result<(), End> {
+    pub fn warm_up(&mut self, candles: &[Candle], others: &[Vec<Candle>]) -> Result<(), End> {
+        self.give(others);
         for candle in candles {
             self.runner.warm_up(candle).map_err(broken)?;
             self.last_candle = Some(candle.open_time);
@@ -105,8 +112,26 @@ impl Work {
         Ok(())
     }
 
-    /// Runs the rules on each of `candles` it has not seen.
-    pub fn on_candles(&mut self, candles: &[Candle], now: IstDateTime) -> Result<(), End> {
+    /// Gives the rules the candles of other instruments they have not seen.
+    fn give(&mut self, others: &[Vec<Candle>]) {
+        for (other, (candles, last)) in others.iter().zip(&mut self.last_others).enumerate() {
+            let new = candles.partition_point(|candle| Some(candle.open_time) <= *last);
+            for candle in &candles[new..] {
+                self.runner.give(other, candle);
+                *last = Some(candle.open_time);
+            }
+        }
+    }
+
+    /// Runs the rules on each of `candles` it has not seen, with those of the
+    /// other instruments they read.
+    pub fn on_candles(
+        &mut self,
+        candles: &[Candle],
+        others: &[Vec<Candle>],
+        now: IstDateTime,
+    ) -> Result<(), End> {
+        self.give(others);
         self.let_go(now);
         let new = candles.partition_point(|candle| Some(candle.open_time) <= self.last_candle);
         for (index, candle) in candles.iter().enumerate().skip(new) {
@@ -153,7 +178,7 @@ impl Work {
                 let age = now.as_offset() - candle.close_time.as_offset();
                 age > Duration::minutes(i64::from(minutes)) + LATE
             }
-            CandleSize::Day | CandleSize::Week => false,
+            CandleSize::Day | CandleSize::Week | CandleSize::Months(_) => false,
         }
     }
 

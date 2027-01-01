@@ -361,6 +361,40 @@ def on_candle():
 "#;
 
 #[test]
+fn a_value_can_read_another_instrument() {
+    let mut draft = draft(
+        "strategy(\"Index\", candle=\"15m\", holding=\"overnight\")\n\nfast = ema(close, 9)\n\ndef on_candle():\n    if fast > 0:\n        buy(lots=1)\n",
+    );
+    let place = "/calculations/0";
+    draft.set(place, "other", "NSE_INDEX:NIFTY").unwrap();
+    assert!(
+        draft
+            .code()
+            .contains("fast = other(\"NSE_INDEX:NIFTY\", \"15m\", ema(close, 9))")
+    );
+    draft.set(place, "larger", "1mo").unwrap();
+    assert!(
+        draft
+            .code()
+            .contains("fast = other(\"NSE_INDEX:NIFTY\", \"1mo\", ema(close, 9))")
+    );
+    assert!(
+        draft
+            .rows()
+            .iter()
+            .any(|row| row.detail.contains("NSE_INDEX:NIFTY 1mo"))
+    );
+    assert_eq!(
+        draft.set(place, "other", "NIFTY"),
+        Err(w::BAD_OTHER.to_owned())
+    );
+    draft.set(place, "larger", "").unwrap();
+    assert!(draft.code().contains("other(\"NSE_INDEX:NIFTY\", \"15m\""));
+    draft.set(place, "other", "").unwrap();
+    assert!(draft.code().contains("fast = ema(close, 9)"));
+}
+
+#[test]
 fn a_list_is_shown_and_changed_as_blocks() {
     let mut draft = draft(LEVELS);
     let rows: Vec<String> = draft

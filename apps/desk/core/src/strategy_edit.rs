@@ -12,7 +12,7 @@ use flinttrade_strategy::code::{self, Lines, Mistake};
 use flinttrade_strategy::file::{
     Action, Branch, Calculation, CandleSize, Change, Clock, CompareOp, EmaStart, Entry, Expr,
     FillTime, Holding, InstrumentRef, Item, Larger, Level, List, Part, PricePath, Protection,
-    Remembered, Setting, SettingKind, Side, Size, Step, Trail,
+    Remembered, Setting, SettingKind, Side, Size, Step, SymbolRef, Trail,
 };
 use flinttrade_strategy::words::{ACCOUNT_WORDS, CALL_WORDS, CANDLE_WORDS};
 use flinttrade_view::words::strategy_editor as w;
@@ -849,6 +849,11 @@ fn rows(file: &StrategyFile) -> Vec<Row> {
         rows.extend(file.calculations.iter().enumerate().map(|(i, c)| {
             let value = code::write_value(&c.value);
             let detail = match &c.larger {
+                Some(Larger {
+                    candle,
+                    of: Some(of),
+                    ..
+                }) => format!("{value}, {of} {candle}"),
                 Some(larger) => format!("{value}, {}", larger.candle),
                 None => value,
             };
@@ -1536,10 +1541,23 @@ fn boxes(file: &StrategyFile, place: &str) -> Vec<Line> {
                     Takes::Text,
                     value
                         .larger
+                        .as_ref()
                         .map(|larger| larger.candle.to_string())
                         .unwrap_or_default(),
                 ),
                 w::ON_CANDLE_NOTE,
+            )]),
+            line(vec![noted(
+                slot(
+                    "other",
+                    w::OF_OTHER,
+                    Takes::Text,
+                    (value.larger.as_ref())
+                        .and_then(|larger| larger.of.as_ref())
+                        .map(ToString::to_string)
+                        .unwrap_or_default(),
+                ),
+                w::OF_OTHER_NOTE,
             )]),
             comment_line(value.comment.as_ref()),
         ];
@@ -2085,13 +2103,32 @@ fn set(file: &mut StrategyFile, place: &str, slot: &str, text: &str) -> Result<(
         return set_setting(setting, slot, text);
     }
     if let Some(index) = item(place, "/calculations") {
+        let own = file.prices.candle;
         let found = file.calculations.get_mut(index).ok_or_else(gone)?;
         match slot {
             "value" => found.value = value(text)?,
             "larger" => {
-                let previous = found.larger.is_some_and(|larger| larger.previous);
-                found.larger = maybe(text, CandleSize::from_code, w::BAD_CANDLE)?
-                    .map(|candle| Larger { candle, previous });
+                let candle = maybe(text, CandleSize::from_code, w::BAD_CANDLE)?;
+                let (of, previous) = (found.larger.take())
+                    .map_or((None, false), |larger| (larger.of, larger.previous));
+                // Another instrument's are read on some candle.
+                let candle = candle.or_else(|| of.is_some().then_some(own));
+                found.larger = candle.map(|candle| Larger {
+                    candle,
+                    of,
+                    previous,
+                });
+            }
+            "other" => {
+                let of = maybe(text, |text| SymbolRef::from_code(text).ok(), w::BAD_OTHER)?;
+                let (candle, previous) = (found.larger.take())
+                    .map_or((own, false), |larger| (larger.candle, larger.previous));
+                let is_needed = of.is_some() || candle != own;
+                found.larger = is_needed.then_some(Larger {
+                    candle,
+                    of,
+                    previous,
+                });
             }
             _ if is_comment => found.comment = maybe_text(text),
             _ => return Err(gone()),

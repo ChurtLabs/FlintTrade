@@ -121,6 +121,7 @@ pub fn convert(source: &str) -> Import {
         CandleSize::Minutes(minutes) => u32::from(*minutes),
         CandleSize::Day => 10_000,
         CandleSize::Week => 100_000,
+        CandleSize::Months(months) => 1_000_000 * u32::from(*months),
     };
     candles.sort_by_key(minutes);
     let base = candles.first().copied().unwrap_or(CandleSize::Day);
@@ -625,18 +626,16 @@ impl Parser<'_> {
 
     /// `latest`, `1 day ago`, `[-1] 15 minute` and so on.
     fn when(&mut self) -> Read<Option<When>> {
-        const MONTHS: &str = "monthly, quarterly and yearly candles aren't read yet";
         if self.words("latest") || self.words("daily") {
             return Ok(Some(When::Back(CandleSize::Day, 0)));
         }
         if self.words("weekly") {
             return Ok(Some(When::Back(CandleSize::Week, 0)));
         }
-        if ["monthly", "quarterly", "yearly"]
-            .iter()
-            .any(|word| self.words(word))
-        {
-            return Err(MONTHS.to_owned());
+        for (word, months) in [("monthly", 1), ("quarterly", 3), ("yearly", 12)] {
+            if self.words(word) {
+                return Ok(Some(When::Back(CandleSize::Months(months), 0)));
+            }
         }
         if self.take('[') {
             let is_of_day = self.take('=');
@@ -658,23 +657,20 @@ impl Parser<'_> {
         let start = self.at;
         if let Some(count) = self.number() {
             for (word, candle) in [
-                ("day", Some(CandleSize::Day)),
-                ("days", Some(CandleSize::Day)),
-                ("week", Some(CandleSize::Week)),
-                ("weeks", Some(CandleSize::Week)),
-                ("month", None),
-                ("months", None),
-                ("quarter", None),
-                ("quarters", None),
-                ("year", None),
-                ("years", None),
+                ("day", CandleSize::Day),
+                ("days", CandleSize::Day),
+                ("week", CandleSize::Week),
+                ("weeks", CandleSize::Week),
+                ("month", CandleSize::Months(1)),
+                ("months", CandleSize::Months(1)),
+                ("quarter", CandleSize::Months(3)),
+                ("quarters", CandleSize::Months(3)),
+                ("year", CandleSize::Months(12)),
+                ("years", CandleSize::Months(12)),
             ] {
                 if self.words(&format!("{word} ago")) {
                     let count = whole(count, 5000).ok_or("how far back it looks can't be read")?;
-                    return match candle {
-                        Some(candle) => Ok(Some(When::Back(candle, count))),
-                        None => Err(MONTHS.to_owned()),
-                    };
+                    return Ok(Some(When::Back(candle, count)));
                 }
             }
         }
@@ -688,6 +684,15 @@ impl Parser<'_> {
         }
         if self.words("weekly") || self.words("week") {
             return Ok(CandleSize::Week);
+        }
+        for (own, other, months) in [
+            ("monthly", "month", 1),
+            ("quarterly", "quarter", 3),
+            ("yearly", "year", 12),
+        ] {
+            if self.words(own) || self.words(other) {
+                return Ok(CandleSize::Months(months));
+            }
         }
         let count = self.number().ok_or("its candle size can't be read")?;
         let each = if self.words("minute") || self.words("minutes") {
@@ -839,13 +844,38 @@ impl Writer<'_> {
                 if back == 0 && expr == name("open") && candle == CandleSize::Day {
                     return Ok(call("value_when", [name("new_day"), expr]));
                 }
+                // The month's own first price, known from its first candle on.
+                if back == 0
+                    && expr == name("open")
+                    && let CandleSize::Months(months) = candle
+                {
+                    let part = |month: Expr| match months {
+                        1 => month,
+                        _ => call("ceil", [div(month, num(f64::from(months)))]),
+                    };
+                    let word = if months == 12 { "year" } else { "month" };
+                    let now = || {
+                        if months == 12 {
+                            name(word)
+                        } else {
+                            part(name(word))
+                        }
+                    };
+                    let is_new = compare(CompareOp::NotEqual, now(), past(now(), num(1.0)));
+                    return Ok(call("value_when", [is_new, expr]));
+                }
                 let size = match candle {
                     CandleSize::Day => "day".to_owned(),
                     CandleSize::Week => "week".to_owned(),
+                    CandleSize::Months(1) => "month".to_owned(),
+                    CandleSize::Months(3) => "quarter".to_owned(),
+                    CandleSize::Months(12) => "year".to_owned(),
+                    CandleSize::Months(months) => format!("months_{months}"),
                     CandleSize::Minutes(minutes) => format!("minutes_{minutes}"),
                 };
                 let larger = Larger {
                     candle,
+                    of: None,
                     previous: back > 0,
                 };
                 if back == 0 {
@@ -883,7 +913,7 @@ impl Writer<'_> {
             .file
             .calculations
             .iter()
-            .find(|own| own.larger == Some(larger) && own.value == value);
+            .find(|own| own.larger.as_ref() == Some(&larger) && own.value == value);
         if let Some(known) = known {
             return name(&known.name);
         }

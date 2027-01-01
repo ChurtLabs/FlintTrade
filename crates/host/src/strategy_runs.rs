@@ -68,6 +68,9 @@ const ASK_AGAIN: [Duration; 3] = [
     Duration::seconds(8),
     Duration::seconds(15),
 ];
+/// How long a finished candle waits for those of the other instruments the
+/// rules read, so that they see the same minute of all of them.
+const WAIT_FOR_OTHERS: Duration = Duration::seconds(25);
 /// Without a live price for this long, the market counts as closed, and
 /// candles are only asked for now and then.
 const QUIET: Duration = Duration::minutes(5);
@@ -94,6 +97,8 @@ struct Run {
     engine: Arc<Engine>,
     size: CandleSize,
     instrument: InstrumentId,
+    /// The others its rules read, in the runner's order.
+    others: Vec<InstrumentId>,
     /// Nothing is sent once this is set.
     stop: Arc<AtomicBool>,
     state: Mutex<State>,
@@ -394,6 +399,15 @@ impl StrategyRuns {
             .ok_or_else(unknown)?;
         let id: InstrumentId = instrument.parse().map_err(|_| unknown())?;
         contract.instrument = instrument;
+        let mut others = Vec::new();
+        for of in file.others() {
+            let found = shared.history.book().named(of.exchange.code(), &of.symbol);
+            others.push(found.ok_or_else(|| {
+                let mut answer = conflict("no_other_prices");
+                answer.body["message"] = json!(format!("It reads the prices of {of}."));
+                answer
+            })?);
+        }
 
         let mut runs = lock(&shared.runs);
         let at_work = || runs.kept.iter().filter(|run| !run.is_over());
@@ -432,6 +446,7 @@ impl StrategyRuns {
             engine: Arc::clone(engine),
             size: file.prices.candle,
             instrument: id,
+            others,
             stop,
             state: Mutex::new(State::Preparing),
             shown: Mutex::default(),
@@ -494,7 +509,7 @@ impl StrategyRuns {
             unclear: false,
         };
         let filler = PlainFiller::through(rules, account);
-        Ok(Work::new(runner, filler, file.prices.candle, money))
+        Ok(Work::new(runner, filler, days_before(file), money))
     }
 }
 
@@ -527,28 +542,62 @@ struct Parts {
     clock: Arc<dyn Clock>,
 }
 
-/// The days of candles read before a start, enough for the calculations of
-/// a few hundred candles.
-fn days_before(size: CandleSize) -> i64 {
-    match size {
+/// The days of candles read before `file` starts, enough for the
+/// calculations of a few hundred candles, and of the larger ones it reads.
+fn days_before(file: &StrategyFile) -> i64 {
+    let days = |size| match size {
         CandleSize::Minutes(minutes) => 30 + 2 * i64::from(minutes),
         CandleSize::Day => 1_100,
-        CandleSize::Week => 3_600,
-    }
+        CandleSize::Week | CandleSize::Months(_) => 3_600,
+    };
+    let size = file.prices.candle;
+    let larger = file.calculations.iter().filter_map(|c| c.larger.as_ref());
+    let larger = larger.map(|larger| match (size, larger.candle) {
+        // Made of one-minute candles, of which a year is a lot to read.
+        (CandleSize::Minutes(_), CandleSize::Day) => 400,
+        (CandleSize::Minutes(_), CandleSize::Week | CandleSize::Months(_)) => 1_100,
+        (_, candle) => days(candle),
+    });
+    larger.fold(days(size), i64::max)
 }
 
 const fn length(size: CandleSize) -> Length {
     match size {
         CandleSize::Minutes(_) => Length::Minute,
-        CandleSize::Day | CandleSize::Week => Length::Day,
+        CandleSize::Day | CandleSize::Week | CandleSize::Months(_) => Length::Day,
     }
+}
+
+/// Finished candles of a run's size.
+#[derive(Default)]
+struct News {
+    /// Those of its own instrument.
+    own: Vec<Candle>,
+    /// Those of each other one its rules read.
+    others: Vec<Vec<Candle>>,
 }
 
 /// The finished candles of `run`'s size from the day `from` to today, and
 /// when the last of those they are made of ended.
+async fn news(
+    parts: &Parts,
+    run: &Run,
+    from: Date,
+) -> Result<(News, Option<IstDateTime>), &'static str> {
+    let (own, mut newest) = candles(parts, run, &run.instrument, from).await?;
+    let mut others = Vec::new();
+    for instrument in &run.others {
+        let (read, reached) = candles(parts, run, instrument, from).await?;
+        newest = newest.min(reached);
+        others.push(read);
+    }
+    Ok((News { own, others }, newest))
+}
+
 async fn candles(
     parts: &Parts,
     run: &Run,
+    instrument: &InstrumentId,
     from: Date,
 ) -> Result<(Vec<Candle>, Option<IstDateTime>), &'static str> {
     let length = length(run.size);
@@ -557,18 +606,18 @@ async fn candles(
         if run.stop.load(Ordering::SeqCst) {
             return Ok((Vec::new(), None));
         }
-        parts.history.fetch(&run.instrument, length, days).await?;
+        parts.history.fetch(instrument, length, days).await?;
     }
     let days = (from.max(first_day(length)), today);
     let (seen, _) = parts
         .history
-        .as_seen(&run.instrument, length.interval(), days)
+        .as_seen(instrument, length.interval(), days)
         .await?;
     let read: Vec<Candle> = seen.candles.iter().map(|c| candle(c, length)).collect();
     let newest = read.last().map(|candle| candle.close_time);
     let read = match run.size {
         CandleSize::Day => read,
-        size => candles_of(size, run.instrument.exchange(), &read),
+        size => candles_of(size, instrument.exchange(), &read),
     };
     Ok((read, newest))
 }
@@ -592,7 +641,7 @@ impl Looks {
         let minute = later(asked, -into);
         let is_there = newest.is_some_and(|newest| later(newest, Duration::minutes(1)) > minute);
         let is_quiet = later(self.last_price, QUIET) < asked;
-        self.next = if matches!(size, CandleSize::Day | CandleSize::Week) || is_quiet {
+        self.next = if !matches!(size, CandleSize::Minutes(_)) || is_quiet {
             later(asked, ASK_WHEN_QUIET)
         } else if let Some(wait) = ASK_AGAIN.get(self.missed).filter(|_| !is_there) {
             self.missed += 1;
@@ -607,11 +656,11 @@ impl Looks {
 /// Works `run` until it is over.
 async fn work_on(parts: Parts, run: Arc<Run>) {
     let started = parts.clock.now();
-    let from = started.date() - Duration::days(days_before(run.size));
-    let newest = match candles(&parts, &run, from).await {
+    let from = started.date() - Duration::days(lock(&run.work).days_before);
+    let newest = match news(&parts, &run, from).await {
         Ok((before, newest)) => {
             let work = Arc::clone(&run);
-            let warm_up = move || work.work(|work| work.warm_up(&before));
+            let warm_up = move || work.work(|work| work.warm_up(&before.own, &before.others));
             if tokio::task::spawn_blocking(warm_up).await.is_err() {
                 run.end(End::Failed("run_failed", "It broke off.".to_owned()));
             }
@@ -636,13 +685,14 @@ async fn work_on(parts: Parts, run: Arc<Run>) {
         last_price: started,
     };
     looks.plan(run.size, started, newest);
-    let mut asking: Option<tokio::task::JoinHandle<_>> = None;
+    let mut asking: Option<tokio::task::JoinHandle<(IstDateTime, Told, Option<&'static str>)>> =
+        None;
     let mut every = tokio::time::interval(LOOK_EVERY);
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     while !run.stop.load(Ordering::SeqCst) {
         every.tick().await;
         let now = parts.clock.now();
-        let mut new = Vec::new();
+        let mut new = News::default();
         if asking
             .as_ref()
             .is_some_and(tokio::task::JoinHandle::is_finished)
@@ -655,7 +705,14 @@ async fn work_on(parts: Parts, run: Arc<Run>) {
             let newest = answer.as_ref().ok().and_then(|(_, newest)| *newest);
             looks.plan(run.size, at, newest);
             match answer {
-                Ok((candles, _)) => {
+                Ok((mut candles, newest)) => {
+                    // The last one waits a little for the other instruments.
+                    if !run.others.is_empty() {
+                        candles.own.retain(|candle| {
+                            Some(candle.close_time) <= newest
+                                || later(candle.close_time, WAIT_FOR_OTHERS) <= at
+                        });
+                    }
                     new = candles;
                     *lock(&run.problem) = watching;
                 }
@@ -668,8 +725,8 @@ async fn work_on(parts: Parts, run: Arc<Run>) {
         let (engine, working) = (Arc::clone(&parts.engine), Arc::clone(&run));
         let step = move || {
             working.work(|work| {
-                if !new.is_empty() {
-                    work.on_candles(&new, now)?;
+                if !new.own.is_empty() {
+                    work.on_candles(&new.own, &new.others, now)?;
                 }
                 work.step(&engine, now)
             });
@@ -689,7 +746,7 @@ async fn work_on(parts: Parts, run: Arc<Run>) {
     }
 }
 
-type Told = Result<(Vec<Candle>, Option<IstDateTime>), &'static str>;
+type Told = Result<(News, Option<IstDateTime>), &'static str>;
 
 /// Asks for the candles since the last one, and for the live price again:
 /// the broker's sign-in may have ended meanwhile.
@@ -714,9 +771,10 @@ async fn ask(
         CandleSize::Minutes(_) => 0,
         CandleSize::Day => 1,
         CandleSize::Week => 7,
+        CandleSize::Months(months) => 31 * i64::from(months),
     };
     let from = last.map_or(now.date(), IstDateTime::date) - Duration::days(back);
-    let told = candles(&parts, &run, from).await;
+    let told = news(&parts, &run, from).await;
     let problem = match watching {
         Ok(Some(_)) => None,
         // Such as one past its expiry.

@@ -211,6 +211,20 @@ impl ListedBook {
             .unwrap_or(instrument)
     }
 
+    /// What a script or a strategy calls `symbol` on `exchange`, where its
+    /// past prices can be read: a share or an index.
+    pub(crate) fn named(&self, exchange: &str, symbol: &str) -> Option<InstrumentId> {
+        match exchange {
+            "NSE" => Some(self.list(Exchange::Nse)?.share(symbol)?.instrument.clone()),
+            "BSE" => Some(self.list(Exchange::Bse)?.share(symbol)?.instrument.clone()),
+            "NSE_INDEX" | "BSE_INDEX" => {
+                let asked: InstrumentId = format!("{exchange}:{symbol}").parse().ok()?;
+                Some(self.index_by_name(asked))
+            }
+            _ => None,
+        }
+    }
+
     /// The step in rupees that prices of `instrument` move in today; `None`
     /// for an index, or when no list has it.
     pub(crate) fn price_step(&self, instrument: &InstrumentId) -> Option<Decimal> {

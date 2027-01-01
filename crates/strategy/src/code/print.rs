@@ -51,10 +51,14 @@ pub fn write(file: &StrategyFile) -> String {
             } else {
                 ""
             };
-            value = format!(
-                "larger({}, {value}{previous})",
-                text(&larger.candle.to_string())
-            );
+            let size = text(&larger.candle.to_string());
+            value = match &larger.of {
+                Some(of) => {
+                    let of = text(&of.to_string());
+                    format!("other({of}, {size}, {value}{previous})")
+                }
+                None => format!("larger({size}, {value}{previous})"),
+            };
         }
         line(&mut out, 0, &format!("{} = {value}", item.name));
     }

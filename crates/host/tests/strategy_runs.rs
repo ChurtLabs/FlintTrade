@@ -64,6 +64,17 @@ def on_candle():
         buy(units=1)
 "#;
 
+/// Buys when its candle and the index's closed at the same price, which the
+/// stand-in gives when it has both.
+const WITH_INDEX: &str = r#"strategy("Index", candle="5m", holding="overnight")
+
+index = other("NSE_INDEX:Nifty 50", "5m", close)
+
+def on_candle():
+    if index == close and position == 0:
+        buy(units=1)
+"#;
+
 const SHARE: (&str, &str) = ("NSE", "ITC");
 /// Seventy-five units a lot.
 const OPTION: (&str, &str) = ("NFO", "NIFTY29DEC2626000CE");
@@ -181,7 +192,8 @@ impl DecisionModel for Model {
 /// have none.
 type Rows = Arc<Mutex<Vec<Value>>>;
 
-async fn upstox(rows: Rows) -> SocketAddr {
+/// An index's candles are not there while `behind` says so.
+async fn upstox(rows: Rows, behind: Arc<AtomicBool>) -> SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
@@ -192,7 +204,11 @@ async fn upstox(rows: Rows) -> SocketAddr {
             let count = stream.read(&mut ask).await.unwrap_or(0);
             let ask = String::from_utf8_lossy(&ask[..count]).into_owned();
             let candles = if ask.contains("intraday") {
-                rows.lock().expect("rows").clone()
+                let mut rows = rows.lock().expect("rows").clone();
+                if ask.contains("NSE_INDEX") && behind.load(Ordering::SeqCst) {
+                    rows.drain(..5);
+                }
+                rows
             } else {
                 Vec::new()
             };
@@ -228,6 +244,7 @@ struct Rig {
     engine: Arc<Engine>,
     now: Now,
     rows: Rows,
+    behind: Arc<AtomicBool>,
     feed: Arc<Mutex<bool>>,
     asked: Arc<Mutex<Vec<Proposal>>>,
     deny: Arc<AtomicBool>,
@@ -262,7 +279,8 @@ async fn host_for(workspace: &Path, rules: &str, trades: (&'static str, &'static
     });
     let engine = Arc::new(Engine::new(services, PracticeConfig::default()).expect("engine"));
     let rows: Rows = Arc::default();
-    let server = upstox(Arc::clone(&rows)).await;
+    let behind = Arc::default();
+    let server = upstox(Arc::clone(&rows), Arc::clone(&behind)).await;
     let history = History::new(
         &format!("http://{server}"),
         Arc::new(listed()),
@@ -288,6 +306,7 @@ async fn host_for(workspace: &Path, rules: &str, trades: (&'static str, &'static
         engine,
         now,
         rows,
+        behind,
         feed,
         asked,
         deny,
@@ -436,6 +455,44 @@ async fn it_trades_on_practice_from_the_next_finished_candle() {
     let shown = rig.until(run, "sold", |s| s["position"].is_null()).await;
     assert_eq!(shown["orders"][0]["reason"], "close", "{shown}");
     assert_eq!((rig.orders(), rig.held()), (2, 0));
+}
+
+/// The index's candle comes seconds after its own, and the rules see both.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_candle_waits_for_the_other_instruments() {
+    let workspace = signed_in_workspace();
+    let rig = host(workspace.path(), WITH_INDEX).await;
+    rig.tick(105);
+    let run = rig.start().await;
+    rig.behind.store(true, Ordering::SeqCst);
+    rig.candle(20, false);
+    rig.now.set(25, 3);
+    rig.a_while().await;
+    let shown = rig.shown(run).await;
+    let last = shown["last_candle"].as_str().expect("one");
+    assert!(last.contains("09:15"), "{shown}");
+    rig.behind.store(false, Ordering::SeqCst);
+    // The second wait for a candle that is not there is eight seconds.
+    rig.now.set(25, 12);
+    rig.until(run, "at 09:25", |s| {
+        s["last_candle"]
+            .as_str()
+            .is_some_and(|t| t.contains("09:20"))
+    })
+    .await;
+    rig.tick(106);
+    rig.until(run, "bought", |s| s["position"]["units"] == "1")
+        .await;
+    // One that never comes is not waited for.
+    rig.behind.store(true, Ordering::SeqCst);
+    rig.candle(25, true);
+    rig.now.set(30, 32);
+    rig.until(run, "at 09:30", |s| {
+        s["last_candle"]
+            .as_str()
+            .is_some_and(|t| t.contains("09:25"))
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

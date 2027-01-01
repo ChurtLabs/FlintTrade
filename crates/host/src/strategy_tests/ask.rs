@@ -156,7 +156,7 @@ impl Ask {
                     return Err(invalid("The script is empty or longer than 1 MB."));
                 }
                 let candle = CandleSize::from_code(&script.candle)
-                    .filter(|candle| *candle != CandleSize::Week)
+                    .filter(|candle| !matches!(candle, CandleSize::Week | CandleSize::Months(_)))
                     .ok_or_else(|| invalid("The candle size is not known."))?;
                 (What::Script(script), candle, None)
             }
@@ -214,7 +214,7 @@ impl Ask {
     pub fn length(&self) -> Length {
         match self.candle {
             CandleSize::Minutes(_) => Length::Minute,
-            CandleSize::Day | CandleSize::Week => Length::Day,
+            CandleSize::Day | CandleSize::Week | CandleSize::Months(_) => Length::Day,
         }
     }
 

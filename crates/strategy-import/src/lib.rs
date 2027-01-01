@@ -40,6 +40,7 @@ mod report;
 pub mod secrets;
 #[cfg(test)]
 mod seen;
+mod symbols;
 
 pub use platform::Platform;
 pub use report::{Line, Mark, Report};

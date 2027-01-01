@@ -30,7 +30,7 @@ rupees, make it a setting and mark the line changed.
 what they should check. Leave the list empty when there is nothing.
 
 FlintTrade code looks like Python but knows only what is listed here. There \
-are no functions of your own, no lists, no while and no imports. An example:
+are no functions of your own, no lists but those below, no while and no imports. An example:
 
 ```
 ";
@@ -69,8 +69,11 @@ Use the candle you were given.
 - Settings: name = setting(value, min=, max=, step=, label=). A value is a \
 number, True, False, a time such as \"09:30\", or text with options=[...].
 - Calculations: name = a value worked out on every candle. value[1] is one \
-candle ago. larger(\"60m\", value) works it out on larger candles; \
-previous=True reads the one before.
+candle ago. larger(\"60m\", value) works it out on larger candles, \
+\"1d\", \"1w\" and \"1mo\" among them; previous=True reads the one before. \
+other(\"NSE_INDEX:NIFTY\", \"15m\", value) works it out on another \
+instrument's candles, of the strategy's own size or larger: NSE, BSE, \
+NSE_INDEX or BSE_INDEX, and its name there.
 - Kept values: name = remember(start). Rules change them with name = value.
 - Lists: name = list(\"number\"), or \"yes_no\", \"word\" or \"time\", \
 kept between candles. Places count from 0, and -1 is the last. Rules change \

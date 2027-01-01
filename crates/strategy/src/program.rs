@@ -16,8 +16,8 @@ use std::collections::HashMap;
 
 use crate::file::{
     Action, Calculation, CandleSize, Change, CompareOp, EmaStart, Entry, Exits, Expr, FORMAT,
-    Holding, Item, Level, Loss, MathOp, Part, Problem, Protection, SettingKind, Side, Size, Step,
-    StrategyFile, Trail, VERSION,
+    Holding, Item, Larger, Level, Loss, MathOp, Part, Problem, Protection, SettingKind, Side, Size,
+    Step, StrategyFile, SymbolRef, Trail, VERSION,
 };
 use crate::series::{self, Engine, OUTPUTS};
 use crate::words::{self, ACCOUNT_WORDS, CANDLE_WORDS, Kind, Takes};
@@ -28,6 +28,8 @@ pub const MAX_BACK: usize = 5000;
 pub const CHANGING_BACK: usize = 500;
 /// The most built-in calculations in one strategy.
 const MAX_SERIES: usize = 1000;
+/// The most other instruments one strategy reads.
+const MAX_OTHERS: usize = 20;
 /// The most steps in one strategy.
 const MAX_STEPS: usize = 5000;
 /// The most cells the table may have: 16 bytes each.
@@ -526,6 +528,24 @@ pub enum Prepare {
     Larger(usize, LargerValue),
 }
 
+/// The candles a [`Sheet`] is worked out on, when they are not the strategy's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct On {
+    pub size: CandleSize,
+    /// Another instrument.
+    pub of: Option<SymbolRef>,
+}
+
+impl std::fmt::Display for On {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} candles", self.size)?;
+        match &self.of {
+            Some(of) => write!(f, " of {of}"),
+            None => Ok(()),
+        }
+    }
+}
+
 /// A value on a larger candle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LargerValue {
@@ -659,7 +679,7 @@ pub struct Protect {
 pub struct Program {
     pub main: Sheet,
     /// What is worked out on each size of larger candle.
-    pub larger: Vec<(CandleSize, Sheet)>,
+    pub larger: Vec<(On, Sheet)>,
     /// Remembered values: column and start.
     pub remembered: Vec<(usize, Value)>,
     /// How many lists there are.
@@ -792,7 +812,7 @@ struct Compiler {
     /// ones at `on` while one of their calculations is read.
     draft: Draft,
     on: Option<usize>,
-    larger: Vec<(CandleSize, Draft)>,
+    larger: Vec<(On, Draft)>,
     remembered: Vec<(usize, Value)>,
     rules: Vec<Do>,
     steps: usize,
@@ -1021,7 +1041,8 @@ impl Compiler {
     fn calculation(&mut self, calculation: &Calculation, own: CandleSize) {
         let sheet = calculation
             .larger
-            .and_then(|larger| self.within(&"larger", 1, |c| c.sheet(larger.candle, own)));
+            .as_ref()
+            .and_then(|larger| self.within(&"larger", 1, |c| c.sheet(larger, own)));
         if calculation.larger.is_some() && sheet.is_none() {
             self.name(
                 &calculation.name,
@@ -1044,7 +1065,7 @@ impl Compiler {
             .unwrap_or(NOTHING);
         let mut column = self.column(Column::Prices);
         self.draft.prepare.push(Prepare::Column(column, code));
-        let previous = calculation.larger.is_some_and(|larger| larger.previous);
+        let previous = calculation.larger.as_ref().is_some_and(|l| l.previous);
         if previous {
             self.draft.reach = self.draft.reach.max(1);
         }
@@ -1062,26 +1083,57 @@ impl Compiler {
     }
 
     /// The sheet of a larger candle size, new when it is the first of it.
-    fn sheet(&mut self, size: CandleSize, own: CandleSize) -> Option<usize> {
-        let known = self.larger.iter().position(|(known, _)| *known == size);
+    fn sheet(&mut self, larger: &Larger, own: CandleSize) -> Option<usize> {
+        let size = larger.candle;
+        let on = On {
+            size,
+            of: larger.of.clone(),
+        };
+        let known = self.larger.iter().position(|(known, _)| *known == on);
         if known.is_some() {
             return known;
         }
+        if let Some(of) = &on.of {
+            let mut known: Vec<&SymbolRef> = Vec::new();
+            for other in self.larger.iter().filter_map(|(on, _)| on.of.as_ref()) {
+                if !known.contains(&other) {
+                    known.push(other);
+                }
+            }
+            if !known.contains(&of) && known.len() >= MAX_OTHERS {
+                self.problem(format!(
+                    "a strategy reads at most {MAX_OTHERS} other instruments"
+                ));
+                return None;
+            }
+        }
         match (own, size) {
+            _ if on.of.is_some() && own == size => {}
             (CandleSize::Minutes(own), CandleSize::Minutes(size)) if own < size && size <= 1440 => {
                 if !size.is_multiple_of(own) {
                     self.problem("a larger candle must hold a whole number of the strategy's own");
                     return None;
                 }
             }
-            (CandleSize::Minutes(_), CandleSize::Day | CandleSize::Week)
-            | (CandleSize::Day, CandleSize::Week) => {}
+            (
+                CandleSize::Minutes(_),
+                CandleSize::Day | CandleSize::Week | CandleSize::Months(_),
+            )
+            | (CandleSize::Day, CandleSize::Week | CandleSize::Months(_)) => {}
+            (CandleSize::Months(own), CandleSize::Months(size))
+                if own < size && size.is_multiple_of(own) => {}
+            _ if on.of.is_some() => {
+                self.problem(
+                    "another instrument's candle must be at least as large as the strategy's own",
+                );
+                return None;
+            }
             _ => {
                 self.problem("this candle must be larger than the strategy's own");
                 return None;
             }
         }
-        self.larger.push((size, Draft::new()));
+        self.larger.push((on, Draft::new()));
         Some(self.larger.len() - 1)
     }
 
@@ -1099,10 +1151,10 @@ impl Compiler {
             if let CandleSize::Minutes(minutes) = file.prices.candle
                 && !(1..=1440).contains(&minutes)
             {
-                c.problem("a candle is 1 to 1440 minutes, 1d or 1w");
+                c.problem("a candle is 1 to 1440 minutes, 1d, 1w or 1mo");
             }
             if daily && file.prices.holding == Holding::Intraday {
-                c.problem("a strategy on daily or weekly candles must hold overnight");
+                c.problem("a strategy on daily or larger candles must hold overnight");
             }
         });
     }
@@ -1301,9 +1353,9 @@ impl Compiler {
                     (None, _) => Code::Column(*column),
                     (Some(on), Some(from)) if from.sheet == on => Code::Column(from.column),
                     (Some(on), _) => {
-                        let size = self.larger[on].0;
+                        let on = self.larger[on].0.clone();
                         self.problem(format!(
-                            "{name} is not worked out on {size} candles, so this can't read it"
+                            "{name} is not worked out on {on}, so this can't read it"
                         ));
                         return NOTHING;
                     }

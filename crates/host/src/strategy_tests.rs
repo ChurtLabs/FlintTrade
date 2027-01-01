@@ -37,6 +37,7 @@ use flinttrade_feed::history::Length;
 use flinttrade_feed::model::InstrumentId;
 use flinttrade_script::{ApartError, Other, Setup, Times, test_apart};
 pub use flinttrade_script::{Download, Python};
+use flinttrade_strategy::StrategyFile;
 use flinttrade_strategy::candles_of;
 use flinttrade_strategy::file::CandleSize;
 use flinttrade_strategy::orders::{Candle, OrderUpdate};
@@ -372,14 +373,17 @@ async fn run(shared: Arc<Shared>, test: Arc<Test>, ask: Ask) -> State {
     let told = prices.told.clone();
     let (book, files) = (Arc::clone(&shared.book), shared.files.clone());
     let tested = match &ask.what {
-        What::Strategy(_) => {
+        What::Strategy(file) => {
+            let others = match others_of(&shared, &test, &ask, file).await {
+                Ok(others) => others,
+                Err(state) => return state,
+            };
             let work = move || {
                 let What::Strategy(file) = &ask.what else {
                     return Err(State::Failed("test_failed", None));
                 };
                 let step = shared.book.price_step(&ask.instrument);
-                let (result, updates) =
-                    strategy(&test, &ask, file, step, (&prices.candles, &prices.quiet))?;
+                let (result, updates) = strategy(&test, &ask, file, step, (&prices, &others))?;
                 let traded = Traded {
                     instrument: ask.instrument.clone(),
                     updates,
@@ -420,18 +424,53 @@ async fn run(shared: Arc<Shared>, test: Arc<Test>, ask: Ask) -> State {
     State::Done(result)
 }
 
+/// The candles of the other instruments `file` reads, in the runner's order.
+async fn others_of(
+    shared: &Shared,
+    test: &Test,
+    ask: &Ask,
+    file: &StrategyFile,
+) -> Result<Vec<Vec<Candle>>, State> {
+    let mut others = Vec::new();
+    for of in file.others() {
+        let failed = |code| State::Failed(code, Some(format!("It reads the prices of {of}.")));
+        let instrument = shared.book.named(of.exchange.code(), &of.symbol);
+        let instrument = instrument.ok_or_else(|| failed("no_other_prices"))?;
+        let prices = candles_for(&shared.history, test, ask, &instrument).await;
+        let candles = match prices {
+            Ok(prices) => prices.candles,
+            Err("no_history") => Vec::new(),
+            Err(code) => return Err(failed(code)),
+        };
+        if test.is_stopped() {
+            return Err(State::Stopped);
+        }
+        if candles.is_empty() {
+            return Err(failed("no_other_prices"));
+        }
+        others.push(candles);
+    }
+    Ok(others)
+}
+
 fn strategy(
     test: &Test,
     ask: &Ask,
-    file: &flinttrade_strategy::StrategyFile,
+    file: &StrategyFile,
     step: Option<Decimal>,
-    (candles, quiet): (&[Candle], &[IstDateTime]),
+    (prices, others): (&Prices, &[Vec<Candle>]),
 ) -> Result<(Value, Vec<OrderUpdate>), State> {
+    let (candles, quiet) = (&prices.candles, &prices.quiet);
     test.stage(State::Running, candles.len());
     let failed = |why: String| State::Failed("strategy_stopped", Some(why));
     let mut runner = ask
         .runner(file)
         .map_err(|problems| failed(problems.iter().map(ToString::to_string).collect()))?;
+    for (other, candles) in others.iter().enumerate() {
+        for candle in candles {
+            runner.give(other, candle);
+        }
+    }
     let mut rules = PlainRules::of(file, ask.lot_size, ask.money);
     // Most platforms' scripts don't say it.
     rules.tick = rules.tick.or(step);
@@ -491,8 +530,7 @@ async fn script(
             .needed
             .as_ref()
             .filter(|_| others.len() < MOST_SYMBOLS);
-        let found =
-            wanted.and_then(|(symbol, exchange)| instrument_of(&shared.book, symbol, exchange));
+        let found = wanted.and_then(|(symbol, exchange)| shared.book.named(exchange, symbol));
         if let (Some((symbol, exchange)), Some(instrument)) = (wanted, found) {
             let mut wanted = candles_for(&shared.history, &test, &ask, &instrument).await;
             if let Ok(found) = &mut wanted
@@ -558,20 +596,6 @@ async fn script(
     }
 }
 
-/// What a script calls `symbol` on `exchange`, where its prices can be read.
-fn instrument_of(book: &ListedBook, symbol: &str, exchange: &str) -> Option<InstrumentId> {
-    use flinttrade_engine::market::Exchange as Listing;
-    match exchange {
-        "NSE" => Some(book.list(Listing::Nse)?.share(symbol)?.instrument.clone()),
-        "BSE" => Some(book.list(Listing::Bse)?.share(symbol)?.instrument.clone()),
-        "NSE_INDEX" | "BSE_INDEX" => {
-            let asked: InstrumentId = format!("{exchange}:{symbol}").parse().ok()?;
-            Some(book.index_by_name(asked))
-        }
-        _ => None,
-    }
-}
-
 fn scripted(
     shared: &Shared,
     test: &Test,
@@ -587,7 +611,7 @@ fn scripted(
         exchange: &script.exchange,
         minutes: match ask.candle {
             CandleSize::Minutes(minutes) => minutes,
-            CandleSize::Day | CandleSize::Week => 1_440,
+            CandleSize::Day | CandleSize::Week | CandleSize::Months(_) => 1_440,
         },
         candles,
         from: first,
