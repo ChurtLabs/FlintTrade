@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use flinttrade_store::backup::{
     BackupError, Backups, Choices, KEEP_DAILY, Reason, SecretString, desk_folder,
 };
-use flinttrade_store::{Workspace, WorkspaceLease};
+use flinttrade_store::{LeaseError, Workspace, WorkspaceLease};
 use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 use serde_json::{Map, Value, json};
@@ -67,8 +67,10 @@ fn restore_now() -> Result<(), String> {
     let lease = loop {
         match WorkspaceLease::acquire_to_run(&workspace) {
             Ok(lease) => break lease,
-            Err(error) if began.elapsed() > LETS_GO => return Err(error.to_string()),
-            Err(_) => std::thread::sleep(Duration::from_millis(200)),
+            Err(LeaseError::Busy(_)) if began.elapsed() < LETS_GO => {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(error) => return Err(error.to_string()),
         }
     };
     updates::recover(&workspace, &lease).map_err(|error| error.to_string())?;

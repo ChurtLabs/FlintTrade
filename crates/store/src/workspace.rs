@@ -4,6 +4,8 @@
 use std::env;
 use std::path::{Path, PathBuf};
 
+use crate::swap;
+
 /// The workspace directory could not be resolved.
 #[derive(Debug, thiserror::Error)]
 pub enum WorkspaceError {
@@ -78,14 +80,16 @@ impl Workspace {
         self.root.join(UPDATES_DIR)
     }
 
-    /// Whether a backup waits to be put back at the next start.
+    /// Whether a backup waits to be put back at the next start, or a restore
+    /// was cut off and is to be undone then.
     #[must_use]
     pub fn restore_waits(&self) -> bool {
-        self.root
-            .join(BACKUPS_DIR)
+        let root = self.root.canonicalize();
+        self.join(BACKUPS_DIR)
             .join(WAITING_LIST)
             .symlink_metadata()
             .is_ok()
+            || root.is_ok_and(|root| swap::marker(&root).symlink_metadata().is_ok())
     }
 
     /// The directory snapshots are kept in, `<workspace>/snapshots`.
