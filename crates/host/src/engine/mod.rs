@@ -54,10 +54,10 @@
 //!   ([`calendar`]);
 //! - each contract's lot size and freeze: [`LoadedListings`], kept loaded
 //!   with Upstox's daily files ([`contracts`]);
-//! - the margin Upstox blocks for a contract Practice sells first:
-//!   [`UpstoxMargins`], its own calculator ([`margins`]);
+//! - the margin a broker blocks for a contract Practice sells first:
+//!   [`AnyMargins`], its own calculator ([`margins`]);
 //! - the closing prices expired Practice contracts settle at:
-//!   [`UpstoxCloses`], its daily candles ([`closes`]), looked for every
+//!   [`UpstoxCloses`], Upstox's public daily candles ([`closes`]), looked for every
 //!   [`SETTLE_EVERY`] while something has expired;
 //! - ticks: the host's own price hubs ([`ticks`]), with a square-off check
 //!   every [`SQUARE_OFF_EVERY`];
@@ -128,7 +128,7 @@ use self::closes::UpstoxCloses;
 use self::contracts::{ContractFiles, WholeFile};
 use self::day_limits::HostDayLimits;
 use self::emergency::{EveryAccount, FlaskEmergency};
-use self::margins::UpstoxMargins;
+use self::margins::{AnyMargins, UpstoxMargins};
 use self::studio::StudioModel;
 use self::ticks::HubTicks;
 use crate::brokers::Accounts;
@@ -539,6 +539,7 @@ pub fn services(
     if let Some(flask) = &flask {
         services.emergency = Box::new(flask.clone());
     }
+    let mut signed_in = None;
     if let Some(accounts) = &wiring.accounts {
         let mut reads = LiveReads::new(
             Arc::clone(accounts),
@@ -552,6 +553,7 @@ pub fn services(
             reads = reads.with_closes(Arc::new(closes));
         }
         let reads = Arc::new(reads);
+        signed_in = Some(Arc::clone(&reads));
         if flask.is_none() {
             // Flask keeps a journal of its own.
             runtime.spawn(keep_trades(TradeKeeper::new(Arc::clone(&reads), root)));
@@ -622,11 +624,8 @@ pub fn services(
         runtime.spawn(watch_seen(Seen::new(Arc::clone(&reads), root)));
         services.live = Box::new(reads);
     }
-    services.margins = Box::new(UpstoxMargins::new(
-        Arc::clone(&wiring.prices),
-        &wiring.margins,
-        runtime.clone(),
-    )?);
+    let upstox = UpstoxMargins::new(Arc::clone(&wiring.prices), &wiring.margins, runtime.clone())?;
+    services.margins = Box::new(AnyMargins::new(upstox, signed_in));
     services.crypto = Box::new(wiring.crypto.clone());
     services.day_limits = Box::new(HostDayLimits::new(
         Arc::clone(&wiring.prices),
@@ -636,7 +635,6 @@ pub fn services(
     )?);
     services.closes = Box::new(UpstoxCloses::new(
         wiring.daily.clone(),
-        Arc::clone(&wiring.prices),
         &wiring.candles,
         runtime.clone(),
     )?);

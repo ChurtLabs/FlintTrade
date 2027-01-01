@@ -646,6 +646,9 @@ python -m flinttrade_core.laya_runtime status
 python -m flinttrade_core.laya_runtime stop
 ```
 
+Run `install` once on each computer. Until then `start` downloads nothing and
+answers **Decision model isn't installed** with the command to run.
+
 `install` creates the managed decision-model environment at
 `<workspace>/runtime/laya/venv` (on Linux, `~/.flinttrade/runtime/laya/venv`,
 unless `FLINTTRADE_WORKSPACE_DIR` is set). That environment can share the

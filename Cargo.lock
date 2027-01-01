@@ -1861,6 +1861,7 @@ dependencies = [
  "httpdate",
  "hyper",
  "hyper-util",
+ "kiteconnect",
  "rayon",
  "regex",
  "reqwest",
