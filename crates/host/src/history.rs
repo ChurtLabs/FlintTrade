@@ -415,6 +415,11 @@ impl History {
             .ok_or(Fault::Unlisted)
     }
 
+    /// The day's lists its contracts are named by.
+    pub(crate) fn listed(&self) -> &ListedBook {
+        &self.book
+    }
+
     /// Today, by the clock the history goes by.
     pub(crate) fn today(&self) -> Date {
         self.clock.now().date()

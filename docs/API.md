@@ -648,7 +648,7 @@ All need a full session; a start needs a Practice one. Answers are
 | Route | What it does |
 |---|---|
 | `ai/agent/status` (**GET**) | How the agent stands: `status`, `params`, `position_details`, `trade_counts`, `daily_pnl` (closed today, before charges), `closed_pnl` (the whole run), `model_usage`, and `error` or `stop_failure` when it went wrong. |
-| `ai/agent/start` (**POST**) | Start it: `202`. `symbols` (1 to 20), `exchange` (`NSE` or `BSE`), `max_position_size`, `stop_loss_pct`, `take_profit_pct`, `daily_stop_loss` (below zero), `max_trades_per_symbol`, `cycle_interval_sec` (15 to 3600), `entry_rationale`, `model_call_limit` (a day), `model_output_limit`, `model`. `400` for a bad plan, `409` when it can't start now. |
+| `ai/agent/start` (**POST**) | Start it: `202`. `trades` (`shares`, or `index_options` for one lot of a bought call or put), `symbols` (1 to 20 shares, or `NIFTY` and `SENSEX`), `exchange` (`NSE` or `BSE`, for shares), `max_position_size` (1 for options), `stop_loss_pct`, `take_profit_pct`, `daily_stop_loss` (below zero), `max_trades_per_symbol`, `cycle_interval_sec` (15 to 3600), `entry_rationale`, `model_call_limit` (a day), `model_output_limit`, `model`. `400` for a bad plan, `409` when it can't start now. |
 | `ai/agent/stop` (**POST**) | Stop it and close what it holds. `404` when it is not running. |
 | `ai/agent/practice/runs` (**GET**) | Its runs, the newest first; `limit` up to 100. |
 | `ai/agent/practice/runs/{run_id}/events` (**GET**) | What one run did, the oldest first, after the entry `after`; `limit` up to 1000. |

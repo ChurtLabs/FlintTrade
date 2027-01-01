@@ -239,7 +239,24 @@ Python running, the Python agent above answers instead. What differs:
 - **It needs** a Practice session, live prices, the decision model ready in
   Unsloth Studio, which checks each chosen order, and an AI to ask. Other Practice positions may stay
   open, but not in a share the agent is to trade.
-- **NSE and BSE shares within the day only.** No options, no Live.
+- **Shares on NSE or BSE, or options on NIFTY and SENSEX, within the day
+  only.** No Live.
+
+With `trades` set to `index_options` it reads the index's own one-minute
+candles and asks the AI for a direction: `RISE`, `FALL` or `HOLD`.
+
+- **It only buys.** A rise buys one lot of a call, a fall one lot of a put. It
+  never sells an option it does not hold, so a position can lose no more than
+  it cost.
+- **Which option:** the strike nearest to the index at that look, of the first
+  expiry after today. It never buys an option on its last day.
+- **The stop-loss and target follow the option's price,** not the index. The
+  opposite answer sells the option, and the next look may buy the other side.
+- **A lot that is too large is not bought:** where its stop-loss would lose
+  more than what is left of your loss for the day, the record says so. A price
+  can jump past a stop-loss, so a loss can still be larger.
+- **An index whose last finished minute is over three minutes old** is not
+  asked about.
 
 A run that could not close a position on being stopped, for want of a live
 price, ends as `failed` and names it in `stop_failure`.

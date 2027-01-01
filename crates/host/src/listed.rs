@@ -108,7 +108,7 @@ impl ListedBook {
     }
 
     /// The list, when it is new enough for its contracts.
-    fn contracts_list(&self, exchange: Exchange, today: Date) -> Option<Arc<Listed>> {
+    pub(crate) fn contracts_list(&self, exchange: Exchange, today: Date) -> Option<Arc<Listed>> {
         self.held(exchange)
             .filter(|(day, _)| today - *day <= CONTRACTS_AGE)
             .map(|(_, listed)| listed)

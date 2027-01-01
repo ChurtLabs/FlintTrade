@@ -72,8 +72,9 @@ One window holds, inside a dock layout:
   either, so every figure there is called an estimate, and one that can't be
   worked out is not given, with why.
 - **Agent:** the engine's Practice agent, in Practice only. **Start in
-  Practice** takes the NSE shares it may trade, the most shares in one
-  position, entries a day, stop-loss, target and the day's loss it stops at;
+  Practice** takes the NSE shares it may trade and the most shares in one
+  position, or NIFTY and SENSEX, on which it buys one lot of a call or a put;
+  then entries a day, stop-loss, target and the day's loss it stops at;
   from then on the engine places Practice orders by itself. The widget shows
   what it holds and each thing it did with its reason, its limits, and its
   earlier runs, and **Stop and close its positions** ends it. The kill switch

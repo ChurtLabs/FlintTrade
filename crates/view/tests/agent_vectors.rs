@@ -5,7 +5,8 @@
 use std::path::PathBuf;
 
 use flinttrade_view::agent::{
-    AgentEvent, AgentRun, AgentState, Stage, StartBox, StartForm, deeds, fault, refusal,
+    AgentEvent, AgentPlan, AgentRun, AgentState, Stage, StartBox, StartForm, Trades, deeds, fault,
+    refusal,
 };
 use flinttrade_view::engine::{Answer, route};
 use flinttrade_view::system::Tone;
@@ -209,6 +210,7 @@ fn a_start_is_sent_only_once_every_box_is_right() {
     assert_eq!(
         serde_json::to_value(&start).expect("json"),
         json!({
+            "trades": "shares",
             "mode": "practice",
             "symbols": ["RELIANCE", "TCS", "M&M"],
             "exchange": "NSE",
@@ -316,5 +318,64 @@ fn an_order_is_told_with_the_reason_it_was_given() {
             w::RULE_STOP,
             "The AI model chose to buy. It said: It rose all morning.",
         ]
+    );
+}
+
+#[test]
+fn on_an_index_it_is_started_with_one_lot_and_wider_exits() {
+    let mut form = StartForm::default();
+    form.trade(Trades::IndexOptions);
+    assert!(!form.asks(StartBox::Symbols) && !form.asks(StartBox::Units));
+    form.pick("SENSEX");
+    let start = form.start().expect("no symbol is asked for");
+    assert_eq!(
+        (start.trades, start.max_position_size),
+        ("index_options", 1)
+    );
+    assert_eq!(start.symbols, ["NIFTY"]);
+    assert_eq!((start.stop_loss_pct, start.take_profit_pct), (20.0, 40.0));
+    form.pick("NIFTY");
+    assert!(form.needs_index());
+    assert_eq!(form.start(), None);
+
+    form.typed("stop-loss", "15".to_owned());
+    form.trade(Trades::Shares);
+    assert_eq!(form.text(StartBox::Stop), "15", "what was typed stays");
+
+    let plan: AgentPlan = serde_json::from_value(json!({
+        "trades": "index_options", "symbols": ["NIFTY"], "max_position_size": 1,
+    }))
+    .expect("plan");
+    let rows = plan.rows();
+    assert_eq!(rows[0], (w::MAY_TRADE, "Options on NIFTY".to_owned()));
+    assert_eq!(rows[1], (w::LARGEST, "1 lot".to_owned()));
+}
+
+#[test]
+fn a_put_is_bought_because_a_fall_was_expected() {
+    let order = json!({"symbol": "NIFTY05JAN2726000PE", "action": "BUY", "quantity": 65});
+    let filled = json!({"status": "COMPLETE", "fill_price": "120.5"});
+    let blocked = json!({"status": "blocked", "reason": "Max trades (1) reached for NIFTY"});
+    let told = deeds(&[
+        event(
+            1,
+            "dispatch_result",
+            json!({"order": order, "response": filled, "by": "model", "reason": "Under VWAP.",
+                "index": "NIFTY", "view": "FALL"}),
+        ),
+        event(
+            2,
+            "cycle_finished",
+            json!({"actions": {"NIFTY": {"signal": "RISE", "order": blocked}}}),
+        ),
+    ]);
+    assert_eq!(told[1].what, "Bought 65 NIFTY05JAN2726000PE at ₹120.50");
+    assert_eq!(
+        told[1].why,
+        "The AI model expected NIFTY to fall. It said: Under VWAP."
+    );
+    assert_eq!(
+        told[0].what,
+        "Did not trade NIFTY, though the AI model expected it to rise"
     );
 }

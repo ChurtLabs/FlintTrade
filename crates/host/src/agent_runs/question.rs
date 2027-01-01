@@ -3,7 +3,8 @@
 //!
 //! One question holds every share the agent may act on: its price, its day
 //! and a few common measures of its five-minute candles, worked out here.
-//! The model answers buy, sell or hold for each, with its reason. It has no
+//! The model answers buy, sell or hold for each, or rise, fall or hold for an
+//! index whose options it trades, with its reason. It has no
 //! tools, and its answer can't change a limit: what is done with it is
 //! decided in [`super::work`].
 
@@ -21,7 +22,7 @@ use flinttrade_studio::api::{ChatMessage, ChatRequest, Role};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::plan::Plan;
+use super::plan::{Plan, Trades};
 use super::work::Held;
 
 /// The longest reason kept.
@@ -35,20 +36,35 @@ you were given. Where a position is open, the opposite answer closes it. Hold wh
 stands out: most minutes need no trade. Never trade to win back a loss. Stops, targets and sizes \
 are set by the person and handled for you.";
 
+const INDEX_RULES: &str = "You trade options on Indian share indices within the day, on a practice \
+account. For each index below, answer RISE, FALL or HOLD and give one short, concrete reason taken \
+from the figures you were given. RISE buys one lot of a call option, FALL buys one lot of a put \
+option, both with the strike nearest to the index. Where a position is open, the opposite answer \
+closes it. An option loses worth while the index stands still, so answer RISE or FALL only when a \
+clear move is likely soon, and HOLD otherwise: most minutes need no trade. Never trade to win back \
+a loss. Stops, targets and sizes are set by the person and handled for you.";
+
 /// What the model chose for one share.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Act {
+    /// It expects the price to rise.
     Buy,
+    /// It expects the price to fall.
     Sell,
     Hold,
 }
 
 impl Act {
-    pub const fn code(self) -> &'static str {
-        match self {
-            Self::Buy => "BUY",
-            Self::Sell => "SELL",
-            Self::Hold => "HOLD",
+    const ALL: [Self; 3] = [Self::Buy, Self::Sell, Self::Hold];
+
+    /// Its word in an answer about what is traded.
+    pub const fn code(self, trades: Trades) -> &'static str {
+        match (self, trades) {
+            (Self::Buy, Trades::Shares) => "BUY",
+            (Self::Sell, Trades::Shares) => "SELL",
+            (Self::Buy, Trades::IndexOptions) => "RISE",
+            (Self::Sell, Trades::IndexOptions) => "FALL",
+            (Self::Hold, _) => "HOLD",
         }
     }
 }
@@ -64,6 +80,9 @@ pub struct Choice {
 /// candles for it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Figures {
+    /// The last candle's close, and when that candle ended.
+    pub last: Decimal,
+    pub until: Option<IstDateTime>,
     pub open: Decimal,
     pub high: Decimal,
     pub low: Decimal,
@@ -86,6 +105,8 @@ pub struct Seen {
     pub last: Decimal,
     pub figures: Figures,
     pub held: Option<Held>,
+    /// The option held on an index, and its price.
+    pub option: Option<(String, Option<Decimal>)>,
     pub entries_left: u64,
 }
 
@@ -123,6 +144,8 @@ pub fn figures(candles: &[Candle], exchange: Exchange, now: IstDateTime) -> Opti
     );
     let closes = larger.len().saturating_sub(6);
     Some(Figures {
+        last: day.last()?.close,
+        until: day.last().map(|candle| candle.close_time),
         open: first.open,
         high: day.iter().map(|candle| candle.high).max()?,
         low: day.iter().map(|candle| candle.low).min()?,
@@ -164,12 +187,13 @@ fn about(seen: &Seen) -> String {
     }
     let _ = write!(
         text,
-        "\n  Today: open {}, high {}, low {}, volume {}",
-        figures.open,
-        figures.high,
-        figures.low,
-        figures.volume.normalize()
+        "\n  Today: open {}, high {}, low {}",
+        figures.open, figures.high, figures.low,
     );
+    // An index has none.
+    if !figures.volume.is_zero() {
+        let _ = write!(text, ", volume {}", figures.volume.normalize());
+    }
     let mut measures = Vec::new();
     if let Some(vwap) = figures.vwap {
         measures.push(format!("VWAP {vwap:.2}"));
@@ -195,6 +219,19 @@ fn about(seen: &Seen) -> String {
         let _ = write!(text, "\n  Last five-minute closes: {}", closes.join(", "));
     }
     match &seen.held {
+        Some(held) if seen.option.is_some() => {
+            let (option, price) = seen.option.clone().unwrap_or_default();
+            let price = price.map_or_else(String::new, |price| format!(", now {price}"));
+            let _ = write!(
+                text,
+                "\n  Open position: one lot of the {} option {option}, bought at {}{price}, \
+                 stop-loss {}, target {}",
+                if held.rises { "call" } else { "put" },
+                held.entry,
+                held.stop.normalize(),
+                held.target.normalize()
+            );
+        }
         Some(held) => {
             let _ = write!(
                 text,
@@ -237,7 +274,7 @@ pub fn ask(plan: &Plan, day_pnl: Decimal, seen: &[Seen], now: IstDateTime) -> Ch
         "It is {:02}:{:02} in India. Closed trades today: ₹{day_pnl}, of a loss limit of ₹{}.\n",
         time.hour(),
         time.minute(),
-        plan.day_loss()
+        plan.day_loss().normalize()
     );
     if !plan.entry_rationale.is_empty() {
         let _ = writeln!(text, "The person's plan: {}", plan.entry_rationale);
@@ -249,7 +286,7 @@ pub fn ask(plan: &Plan, day_pnl: Decimal, seen: &[Seen], now: IstDateTime) -> Ch
     let answer = json!({
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["BUY", "SELL", "HOLD"]},
+            "action": {"type": "string", "enum": Act::ALL.map(|act| act.code(plan.trades))},
             "reason": {"type": "string", "maxLength": LONGEST_REASON},
         },
         "required": ["action", "reason"],
@@ -267,7 +304,14 @@ pub fn ask(plan: &Plan, day_pnl: Decimal, seen: &[Seen], now: IstDateTime) -> Ch
     });
     let message = |role, content| ChatMessage { role, content };
     let messages = vec![
-        message(Role::System, RULES.to_owned()),
+        message(
+            Role::System,
+            match plan.trades {
+                Trades::Shares => RULES,
+                Trades::IndexOptions => INDEX_RULES,
+            }
+            .to_owned(),
+        ),
         message(Role::User, text),
     ];
     ChatRequest {
@@ -278,7 +322,7 @@ pub fn ask(plan: &Plan, day_pnl: Decimal, seen: &[Seen], now: IstDateTime) -> Ch
 
 /// What the model chose for each of `symbols`; `None` when the answer is not
 /// one to the question. A share it left out is held.
-pub fn read(answer: &str, symbols: &[String]) -> Option<BTreeMap<String, Choice>> {
+pub fn read(answer: &str, trades: Trades, symbols: &[String]) -> Option<BTreeMap<String, Choice>> {
     #[derive(Deserialize)]
     struct Said {
         action: String,
@@ -298,12 +342,9 @@ pub fn read(answer: &str, symbols: &[String]) -> Option<BTreeMap<String, Choice>
             Some(one) => {
                 let one: Said = serde_json::from_value(one.clone()).ok()?;
                 Choice {
-                    act: match one.action.trim().to_uppercase().as_str() {
-                        "BUY" => Act::Buy,
-                        "SELL" => Act::Sell,
-                        "HOLD" => Act::Hold,
-                        _ => return None,
-                    },
+                    act: Act::ALL
+                        .into_iter()
+                        .find(|act| one.action.trim().eq_ignore_ascii_case(act.code(trades)))?,
                     reason: one_line(&one.reason),
                 }
             }
@@ -387,7 +428,8 @@ mod tests {
                 previous_close: Some(Decimal::from(100)),
                 ..Figures::default()
             },
-            held: Some(Held::new(true, 5, Decimal::from(104), &plan())),
+            held: Some(Held::new((true, true), 5, Decimal::from(104), &plan())),
+            option: None,
             entries_left: 2,
         };
         let asked = ask(&plan(), Decimal::ZERO, &[seen], at(10));
@@ -403,9 +445,39 @@ mod tests {
     }
 
     #[test]
+    fn about_an_index_it_asks_for_a_direction() {
+        let plan = Plan::read(&json!({"trades": "index_options", "symbols": ["NIFTY"]}));
+        let plan = plan.expect("plan");
+        let seen = Seen {
+            symbol: "NIFTY".to_owned(),
+            last: Decimal::from(25_960),
+            figures: Figures::default(),
+            held: Some(Held::new((true, false), 65, Decimal::from(100), &plan)),
+            option: Some(("NIFTY22DEC2625950PE".to_owned(), Some(Decimal::from(101)))),
+            entries_left: 2,
+        };
+        let asked = ask(&plan, Decimal::ZERO, &[seen], at(10));
+        let text = &asked.messages[1].content;
+        let position = "one lot of the put option NIFTY22DEC2625950PE, bought at 100, now 101, \
+                        stop-loss 98, target 104";
+        assert!(text.contains(position), "{text}");
+        assert!(!text.contains("volume"), "{text}");
+        let schema = serde_json::to_string(&asked).expect("json");
+        assert!(schema.contains(r#"["RISE","FALL","HOLD"]"#), "{schema}");
+
+        let names = ["NIFTY".to_owned()];
+        let read = |action: &str| {
+            let answer = json!({"NIFTY": {"action": action, "reason": ""}}).to_string();
+            super::read(&answer, Trades::IndexOptions, &names)
+        };
+        assert_eq!(read("fall").expect("read")["NIFTY"].act, Act::Sell);
+        assert_eq!(read("BUY"), None, "not an answer to this question");
+    }
+
+    #[test]
     fn only_an_answer_to_the_question_is_taken() {
         let names = ["ITC".to_owned(), "TCS".to_owned()];
-        let read = |text: &str| super::read(text, &names);
+        let read = |text: &str| super::read(text, Trades::Shares, &names);
         let said =
             read("```json\n{\"ITC\": {\"action\": \"buy\", \"reason\": \"Above\\nVWAP.\"}}\n```")
                 .expect("read");
@@ -414,7 +486,8 @@ mod tests {
         assert_eq!(said["TCS"].act, Act::Hold, "left out");
         assert_eq!(read("BUY"), None);
         let named = ["M&M".to_owned()];
-        let said = super::read("{\"M_M\": {\"action\": \"SELL\"}}", &named).expect("read");
+        let said =
+            super::read("{\"M_M\": {\"action\": \"SELL\"}}", Trades::Shares, &named).expect("read");
         assert_eq!(said["M&M"].act, Act::Sell, "as the question names it");
         assert_eq!(read("{}"), None);
         assert_eq!(read("{\"OTHER\": {\"action\": \"BUY\"}}"), None);
