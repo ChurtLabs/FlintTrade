@@ -1577,8 +1577,8 @@ pub mod desk {
         strategy from the strategy builder.";
     /// What the basket does.
     pub const BASKET_DETAIL: &str = "Each leg goes as its own order through the desk order \
-        gate, which in Practice sends it to the engine's Practice account. Legs you buy are \
-        sent first, and legs you sell wait until those have filled, so nothing is sold \
+        gate, which sends it to the engine's Practice account in Practice and to your broker \
+        in Live. Legs you buy are sent first, and legs you sell wait until those have filled, so nothing is sold \
         without its hedge. A leg that was not sent stays in the basket. Only the nearest \
         expiry trades. The basket \
         is kept for this run of the desk and is not saved.";
@@ -1602,6 +1602,9 @@ pub mod desk {
     /// Nobody knows whether a leg bought first was placed.
     pub const HEDGE_UNKNOWN: &str = "Nobody knows whether this leg was placed, so the legs to \
         sell were not sent. Check your orders and positions before you place them.";
+    /// Live began or ended, or another account was picked, half way.
+    pub const BASKET_MOVED: &str = "The mode or the account for orders changed meanwhile, so the \
+        legs left were not sent. They stay in the basket.";
     /// The engine refused a leg after the others went.
     pub const LEG_REFUSED_STAYS: &str = "A leg that was refused stays in the basket.";
     /// The basket's legs are on their way.
@@ -11138,8 +11141,6 @@ pub mod live_order {
     /// Refused: no account to send it to.
     pub const NO_ACCOUNT: &str = "No signed-in account is picked for Live orders. Sign in to it \
         in Brokers, or go Live again and pick one. Nothing was sent.";
-    /// Refused: a basket in Live.
-    pub const NO_BASKET: &str = "Baskets work in Practice only for now. Nothing was sent.";
     /// Refused: a share and its future at once in Live.
     pub const NO_PAIR: &str = "Both orders at once work in Practice only. A broker can fill one \
         and not the other. Nothing was sent.";
@@ -15204,6 +15205,7 @@ mod tests {
             desk::BASKET_LATER_EXPIRY,
             desk::BASKET_TOO_MANY_LOTS,
             desk::BASKET_STOPPED,
+            desk::BASKET_MOVED,
             desk::HEDGE_OPEN,
             desk::LEG_REFUSED_STAYS,
             desk::HEDGE_REFUSED,

@@ -828,7 +828,7 @@ live prices. Nothing reaches a broker.
   best price (1% for an option, 0.5% for a share or a future). It names the
   broker and the account and says `X-FlintTrade-Mode: live`. "Your broker has
   the order" means only that; Orders says when it fills. An order with no
-  clear answer waits in Live orders to check. Baskets stay in Practice. Once
+  clear answer waits in Live orders to check. A basket goes too. Once
   the engine has the kill switch it alone decides what is a way out, as the
   desk can't tell in Live.
 - **Closing one position.** Each open position in Positions has a Close
@@ -1396,14 +1396,16 @@ the strategy builder per position (lots × lot size), each labelled.
   strikes. **Place basket** first asks the order gate about every leg, and
   sends none when it would refuse one. Then the legs go, each at MARKET as
   the order ticket sends it: first those bought, and those sold only once
-  every one bought has filled, so nothing is sold without its hedge. If one
-  bought rests, is refused or gets no clear answer, the legs to sell are not
+  every one bought has filled, so nothing is sold without its hedge. In Live
+  the broker's orders are looked at every 2 seconds for that, for up to 30
+  seconds, and nothing more is sent if the mode or the account for orders
+  changes meanwhile. If one bought rests, is refused or gets no clear answer, the legs to sell are not
   sent and a notice says why. A leg not sent stays in the basket and is never
   sent by itself, even once the bought one fills: the notice stays above
   **Place basket**, and pressing that again sends what is left. While the legs
   are on their way, the basket holds still. It is kept in memory only, so
   closing the desk meanwhile drops the legs not sent; what was bought stays in
-  the Practice account. A leg may be on any listed expiry; one on an
+  the account. A leg may be on any listed expiry; one on an
   expiry that does not trade here, or over 5 lots, has the basket refused whole. Every leg's order carries the basket's
   **Note for the decision model**, which empties with the basket.
   With a broker account signed in, it shows the margin that broker would block

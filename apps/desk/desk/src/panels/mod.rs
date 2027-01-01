@@ -391,6 +391,7 @@ mod tests {
         assert_eq!(basket.matches("order_gate::send(").count(), 1);
         assert!(basket.contains("order_gate::send(leg.order, window, cx)"));
         assert!(basket.contains("basket::sells_wait("));
+        assert!(basket.contains("basket::look_again("));
         assert!(basket.contains(".orders(&tradable)"));
         for (name, source) in [sources[0]]
             .iter()
