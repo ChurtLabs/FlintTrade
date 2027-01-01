@@ -1,14 +1,13 @@
-//! The automation widget, FlintTrade's own: the alerts of the saved scans
-//! and what the engine runs.
+//! The automation widget, FlintTrade's own: the alerts of the saved scans,
+//! what FlintTrade told lately, and what the engine runs.
 //!
-//! The scan alerts are the saved scans' matches on the market's candles
-//! now, as the scanner works them out; the scanner reads only the test
-//! market's candles, not the live prices yet, so there are none. When the desk is signed in to the engine, the
-//! widget also shows what the engine runs: its uploaded strategies running
-//! and its scan alerts on, read every [`POLL`] (`GET /api/v1/strategies`
-//! and `GET /v1/scan-alerts`), with a button to the Automation window.
-//! Those two reads write nothing. Nothing here places, changes or cancels
-//! an order.
+//! The saved scans' matches are worked out here on the market's candles
+//! now. When the desk is signed in to the engine, the widget also counts
+//! what the engine runs: the strategies on a schedule (or, with Python, its
+//! uploaded ones) and the scan alerts that are on, read every [`POLL`], with
+//! a button to the Automation window. The notices are
+//! [`crate::automation_notices`]'s. Nothing here writes, and nothing here
+//! places, changes or cancels an order.
 //!
 //! Its screen is NSH's ([`crate::screen_host`]): a page of blocks
 //! ([`page`]) the panel works out from the alerts and what was read.
@@ -21,7 +20,7 @@ use flinttrade_screens::tracking::{
     page::{Look, Page},
 };
 use flinttrade_view::automation::Automation;
-use flinttrade_view::engine::{ScanAlertList, StrategyList};
+use flinttrade_view::engine::{AutomationNotice, ScanAlertList, ScheduleList, StrategyList};
 use flinttrade_view::words::automation as aw;
 use flinttrade_view::{theme::LinkColour, words::desk};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
@@ -31,8 +30,13 @@ use serde_json::Value;
 use super::WidgetHandles;
 use crate::{
     app::Desk,
+    automation_notices::AutomationNews,
     automation_view::{self, ScanAlert},
-    engine::{EngineLink, POLL, client::LinkError},
+    automation_window::told,
+    engine::{
+        EngineLink, POLL,
+        client::{LinkError, Part},
+    },
     page::{Builder, button, column},
     scan_view::ScanCache,
     screen_host::{self, Mount, ScreenPanel},
@@ -43,6 +47,7 @@ use crate::{
 struct EngineRead {
     generation: u64,
     strategies: Option<StrategyList>,
+    schedules: Option<ScheduleList>,
     alerts: Option<ScanAlertList>,
 }
 
@@ -51,6 +56,8 @@ pub const NAME: &str = "Automation";
 
 /// The most matches a scan alert names before it counts the rest.
 const SHOWN_MATCHES: usize = 6;
+/// The most notices shown: the rest are in the window.
+const SHOWN_NOTICES: usize = 3;
 
 /// The automation panel.
 pub struct AutomationPanel {
@@ -59,6 +66,7 @@ pub struct AutomationPanel {
     caches: BTreeMap<u32, ScanCache>,
     alerts: Vec<ScanAlert>,
     engine: Entity<EngineLink>,
+    news: Entity<AutomationNews>,
     engine_read: Option<EngineRead>,
     engine_reading: Option<Task<()>>,
     mount: Option<Mount>,
@@ -70,11 +78,13 @@ pub struct AutomationPanel {
 impl AutomationPanel {
     /// An automation widget.
     pub fn new(h: &WidgetHandles, cx: &mut Context<'_, Self>) -> Self {
-        let engine = Desk::global(cx).read(cx).engine.clone();
+        let desk = Desk::global(cx).read(cx);
+        let (engine, news) = (desk.engine.clone(), desk.automation_news.clone());
         let subs = vec![
             cx.observe(&h.market, |this, _, cx| this.refresh(cx)),
             cx.observe(&h.watch, |this, _, cx| this.refresh(cx)),
             cx.observe(&h.appearance, |_, _, cx| cx.notify()),
+            cx.observe(&news, |_, _, cx| cx.notify()),
             cx.observe(&engine, |this, _, cx| this.follow_engine(cx)),
         ];
         let poll = cx.spawn(async move |this, cx| {
@@ -90,6 +100,7 @@ impl AutomationPanel {
             caches: BTreeMap::new(),
             alerts: Vec::new(),
             engine,
+            news,
             engine_read: None,
             engine_reading: None,
             mount: None,
@@ -121,7 +132,8 @@ impl AutomationPanel {
         }
     }
 
-    /// Reads the engine's strategies and scan alerts, while signed in.
+    /// Reads the engine's strategies, schedules and scan alerts, while signed
+    /// in.
     fn read_engine(&mut self, cx: &mut Context<'_, Self>) {
         let Some(reader) = self.engine.read(cx).reader() else {
             return;
@@ -131,9 +143,19 @@ impl AutomationPanel {
         }
         let generation = reader.generation;
         let job = cx.background_executor().spawn(async move {
-            let strategies = reader.client.strategies(&reader.session)?;
-            let alerts = reader.client.scan_alerts(&reader.session)?;
-            Ok::<_, LinkError>((strategies, alerts))
+            let (client, session) = (&reader.client, &reader.session);
+            let schedules = client.schedules(session)?;
+            // An engine that keeps schedules has no uploaded strategies.
+            let strategies = match &schedules {
+                Some(_) => None,
+                None => client.strategies(session)?.read().cloned(),
+            };
+            Ok::<_, LinkError>(EngineRead {
+                generation,
+                strategies,
+                schedules: schedules.as_ref().and_then(Part::read).cloned(),
+                alerts: client.scan_alerts(session)?.read().cloned(),
+            })
         });
         self.engine_reading = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
@@ -144,13 +166,7 @@ impl AutomationPanel {
                     return;
                 }
                 match result {
-                    Ok((strategies, alerts)) => {
-                        this.engine_read = Some(EngineRead {
-                            generation,
-                            strategies: strategies.read().cloned(),
-                            alerts: alerts.read().cloned(),
-                        });
-                    }
+                    Ok(read) => this.engine_read = Some(read),
                     Err(error) => {
                         link.update(cx, |link, cx| link.read_failed(generation, &error, cx));
                     }
@@ -230,6 +246,7 @@ impl AutomationPanel {
         Some(
             Automation {
                 strategies: read.strategies.as_ref(),
+                schedules: read.schedules.as_ref(),
                 alerts: read.alerts.as_ref(),
                 ..Automation::default()
             }
@@ -238,10 +255,14 @@ impl AutomationPanel {
     }
 }
 
-/// The widget's page: the scan alerts, and what the engine runs when it
-/// was read.
+/// The widget's page: the scan alerts, the newest of `notices` (the newest
+/// first), and what the engine runs when it was read.
 #[must_use]
-pub fn page(alerts: &[ScanAlert], engine: Option<&[(&'static str, String)]>) -> Page {
+pub fn page(
+    alerts: &[ScanAlert],
+    notices: &[AutomationNotice],
+    engine: Option<&[(&'static str, String)]>,
+) -> Page {
     let mut b = Builder::widget();
     b.heading(
         "alerts",
@@ -265,6 +286,14 @@ pub fn page(alerts: &[ScanAlert], engine: Option<&[(&'static str, String)]>) -> 
         let id = format!("alert-{}", alert.id);
         b.heading(&id, &alert.name, Some(alert.matches.len().to_string()))
             .quiet(&format!("{id}-matches"), names.join(", "));
+    }
+    if !notices.is_empty() {
+        b.rule("notices-rule")
+            .heading("notices", &aw::NOTICES.to_uppercase(), None)
+            .story(
+                "notices-list",
+                notices.iter().take(SHOWN_NOTICES).map(told).collect(),
+            );
     }
     if let Some(summary) = engine {
         b.rule("engine-rule")
@@ -297,7 +326,11 @@ const OPEN_WINDOW: &str = "open-automation";
 impl ScreenPanel for AutomationPanel {
     fn screen(&self, cx: &App) -> Screen {
         let engine = self.engine_summary(cx);
-        Screen::Page(Box::new(page(&self.alerts, engine.as_deref())))
+        Screen::Page(Box::new(page(
+            &self.alerts,
+            self.news.read(cx).known(),
+            engine.as_deref(),
+        )))
     }
 
     fn act(&mut self, action: Action, _: &mut Window, cx: &mut Context<'_, Self>) {
@@ -344,7 +377,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn no_alerts_and_no_engine_say_so_and_offer_no_window() {
-        let shown = page(&[], None);
+        let shown = page(&[], &[], None);
         assert!(shown.dense);
         let words = texts(&shown);
         assert!(words.contains(&desk::NO_SCAN_ALERTS.to_owned()));
@@ -359,7 +392,7 @@ mod tests {
             name: "RSI strong".to_owned(),
             matches: (0..8).map(Instrument::test_share).collect(),
         };
-        let shown = page(std::slice::from_ref(&alert), None);
+        let shown = page(std::slice::from_ref(&alert), &[], None);
         let matches = shown
             .blocks
             .iter()
@@ -375,7 +408,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn what_the_engine_runs_comes_with_a_button_to_the_window() {
         let summary = [(aw::IN_ENGINE, "2".to_owned())];
-        let shown = page(&[], Some(&summary));
+        let shown = page(&[], &[], Some(&summary));
         let Some(Part::Controls { controls }) = shown
             .blocks
             .iter()
@@ -388,5 +421,26 @@ mod tests {
             controls[0],
             button(OPEN_WINDOW, aw::OPEN, Look::Outline, false)
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn only_the_newest_three_notices_are_shown() {
+        let notices: Vec<AutomationNotice> = (0..5)
+            .rev()
+            .map(|id| AutomationNotice {
+                id,
+                at: "2026-12-31T15:45:00+05:30".to_owned(),
+                warning: false,
+                title: format!("Number {id}"),
+                body: String::new(),
+            })
+            .collect();
+        let shown = page(&[], &notices, None);
+        let list = shown.blocks.iter().find(|b| b.id == "notices-list");
+        let Some(Part::Story { entries }) = list.map(|b| &b.part) else {
+            panic!("the notices");
+        };
+        let titles: Vec<&str> = entries.iter().map(|e| e.what.as_str()).collect();
+        assert_eq!(titles, ["Number 4", "Number 3", "Number 2"]);
     }
 }

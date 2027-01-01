@@ -129,7 +129,8 @@ and earlier real-account read evidence remain historical, not new SDK proof.
 | Item | Status | Notes |
 |---|---|---|
 | Automate pillar (webhooks / schedules / monitors / Telegram) | ✅ | Automation (`/automation`; a bookmark of `/automate` opens it) → run control (generic HMAC-signed custom webhooks, scheduler, kill-switch indicator), backed by the webhooks + automation packages |
-| Scan alerts | 🟡 | Saved scans that run while the exchange is open and send a desktop notification, over HTTP (`/v1/scan-alerts`). The React terminal has no screen for them; the desk lists them, read only. |
+| Scan alerts | 🟡 | Saved scans that run while the exchange is open and send a desktop notification, over HTTP (`/v1/scan-alerts`). The React terminal has no screen for them; the desk makes, changes and shows them, and the host runs them without Python. |
+| Strategy schedules, the day's report, automation notices | 🟡 | Without Python only: the host starts and stops saved strategies in Practice at set times (`/api/v1/automation/schedules`), works out how a day went for Practice and each broker, and tells both on the desk. Tried against a pretend broker only. |
 | Native copy trading | Unavailable | Account metadata is retained; mirroring, risk execution and linking remain unavailable pending a native safety design. |
 | Invest & Learn routes | ✅ | Portfolio (`/portfolio`; a bookmark of `/invest` opens it and keeps the hash) and `/learn` (guided learning) |
 

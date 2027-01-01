@@ -44,3 +44,6 @@ testing = []
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+flinttrade-automation = { workspace = true }
