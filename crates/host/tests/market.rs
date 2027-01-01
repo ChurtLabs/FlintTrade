@@ -306,9 +306,10 @@ async fn the_shares_and_indices_are_counted_live() {
     // S3 never traded.
     let index = json!({"instrument_token": "NSE_INDEX|Nifty Bank", "last_price": 51_000.0,
         "prev_close_price": 50_000.0});
-    let mut quotes = host.outside.quotes.lock().expect("quotes");
-    quotes.insert("NSE_INDEX|Nifty Bank".to_owned(), index);
-    drop(quotes);
+    {
+        let mut quotes = host.outside.quotes.lock().expect("quotes");
+        quotes.insert("NSE_INDEX|Nifty Bank".to_owned(), index);
+    }
     let (status, answer) = host.get("market").await;
     assert_eq!(status, 200, "{answer}");
     let data = &answer["data"];
@@ -368,10 +369,11 @@ async fn the_funds_are_given_by_day_with_the_open_contracts() {
             {"time_stamp": IstDateTime::new(date!(2026 - 12 - 29), time!(0:00)).unix_millis(),
              "buy_amount": buy, "sell_amount": sell}]}})
     };
-    let mut answers = host.outside.answers.lock().expect("answers");
-    answers.insert("/v2/market/fii?", day(100_000_000_000.0, 120_000_000_000.0));
-    answers.insert("/v2/market/dii?", day(150_000_000_000.0, 110_000_000_000.0));
-    drop(answers);
+    {
+        let mut answers = host.outside.answers.lock().expect("answers");
+        answers.insert("/v2/market/fii?", day(100_000_000_000.0, 120_000_000_000.0));
+        answers.insert("/v2/market/dii?", day(150_000_000_000.0, 110_000_000_000.0));
+    }
     let (_, answer) = host.get("funds").await;
     assert_eq!(
         answer["data"]["days"],

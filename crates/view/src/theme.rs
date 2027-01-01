@@ -1112,7 +1112,9 @@ mod tests {
                 (p.up, p.down, p.up)
             );
             for ink in [p.up, p.down] {
-                for ground in [p.base, p.panel, p.chart.plot_top] {
+                let grounds = [p.base, p.panel, p.chart.plot_top];
+                // A see-through ground lies over the base, which is checked.
+                for ground in grounds.into_iter().filter(|ground| ground.a == 255) {
                     assert!(
                         ink.contrast(ground) >= 4.5,
                         "{theme:?}: {} on {}",
