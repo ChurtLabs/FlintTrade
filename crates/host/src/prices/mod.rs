@@ -28,6 +28,7 @@
 //! already carries Flask's event streams the same way.
 
 pub mod delta;
+pub mod greeks;
 pub mod hub;
 pub mod keys;
 pub mod socket;
@@ -42,6 +43,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use bytes::Bytes;
+use flinttrade_core::brokers::Broker;
 use flinttrade_core::session::SpecialSession;
 use flinttrade_feed::model::{Detail, InstrumentId};
 use flinttrade_feed::subscribe::instrument_for;
@@ -55,8 +57,15 @@ use http_body_util::BodyExt as _;
 use http_body_util::channel::Channel;
 use hyper::body::Frame;
 
+use self::delta::{DELTA_SOCKET, DeltaFeed};
+use self::greeks::Chains;
 use self::hub::{Clock, Hub, HubConfig};
+use self::socket::Pace;
 use self::source::{Feeds, SharedConnector, Unfit};
+use self::tradesmart::{TRADESMART_SOCKET, TradeSmartFeed};
+use self::upstox::{UpstoxConnector, UpstoxFeed};
+use self::zerodha::ZerodhaFeed;
+use crate::brokers::names::Names;
 use crate::link::{AccessToken, AccountRef, DeskSession, EngineLink, LinkRefusal, decode};
 use crate::proxy::{self, Body};
 use crate::recorder::Recorder;
@@ -98,6 +107,7 @@ pub struct PriceService {
     config: ServiceConfig,
     hubs: Mutex<BTreeMap<AccountRef, Arc<Hub>>>,
     recorder: OnceLock<Arc<Recorder>>,
+    chains: OnceLock<Chains>,
     announced: Mutex<Vec<SpecialSession>>,
 }
 
@@ -105,6 +115,36 @@ impl std::fmt::Debug for PriceService {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PriceService").finish_non_exhaustive()
     }
+}
+
+/// Every broker FlintTrade takes live prices from, at its own address, each
+/// naming instruments by the day's files in `names`.
+#[must_use]
+pub fn every_feed(names: &Names, clock: &Arc<dyn Clock>) -> Feeds {
+    let named = |broker| keys::feed_names(names.clone(), broker);
+    UpstoxFeed::only(Arc::new(UpstoxConnector::default()))
+        .with(
+            Broker::Zerodha.code(),
+            Arc::new(ZerodhaFeed::new(named(Broker::Zerodha), Arc::clone(clock))),
+        )
+        .with(
+            Broker::TradeSmart.code(),
+            Arc::new(TradeSmartFeed::new(
+                TRADESMART_SOCKET,
+                named(Broker::TradeSmart),
+                Arc::clone(clock),
+                Pace::default(),
+            )),
+        )
+        .with(
+            Broker::Delta.code(),
+            Arc::new(DeltaFeed::new(
+                DELTA_SOCKET,
+                named(Broker::Delta),
+                Arc::clone(clock),
+                Pace::default(),
+            )),
+        )
 }
 
 /// A JSON answer that is never cached.
@@ -254,6 +294,7 @@ impl PriceService {
             config,
             hubs: Mutex::new(BTreeMap::new()),
             recorder: OnceLock::new(),
+            chains: OnceLock::new(),
             announced: Mutex::default(),
         })
     }
@@ -262,6 +303,12 @@ impl PriceService {
     /// the first stream.
     pub fn record_with(&self, recorder: Arc<Recorder>) {
         let _ = self.recorder.set(recorder);
+    }
+
+    /// Works out the Greeks of options, found by `chains`, for the brokers
+    /// that give none. Set once, before the first stream.
+    pub fn work_out_greeks(&self, chains: Chains) {
+        let _ = self.chains.set(chains);
     }
 
     /// Keeps the accounts signed in to here on the feed, forever, so that
@@ -394,6 +441,9 @@ impl PriceService {
             );
             if let Some(recorder) = self.recorder.get() {
                 hub.record(recorder.feed(&account.adapter));
+            }
+            if let Some(chains) = self.chains.get() {
+                hub.work_out_greeks(Arc::clone(chains));
             }
             let announced = self
                 .announced

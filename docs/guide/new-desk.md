@@ -69,7 +69,7 @@ All [29 lessons](../learn/README.md) are inside the app, with the word list. The
 | The AI agent | In Practice only. Tried with a pretend model, not a real one |
 | Live, with real money | Locked for everyone |
 | Sign in to a broker | Built for all eight [brokers](brokers/README.md). None has been tried with a real account |
-| Live prices | Indian markets from Upstox only, so Practice needs an Upstox account for now. Crypto from Delta Exchange, with no account there |
+| Live prices | Indian markets from an Upstox, Zerodha or TradeSmart account, so Practice needs one of them for now. Each has been tried against a pretend server only. Crypto from Delta Exchange, with no account there |
 | Sample data to look around with | None. Without a broker you can open Learn and the settings, and prices stay empty |
 | Windows, macOS and Linux | Built for all three. Nobody has used it on Windows or a Mac yet |
 | Phones | Not built |

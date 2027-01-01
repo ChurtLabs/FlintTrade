@@ -36,6 +36,7 @@ use flinttrade_view::engine::{FeedState, FeedStatus, PriceEvent, StopReason};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use super::greeks::{Chains, Worked};
 use super::source::{EventSink, FeedConnection, SharedConnector, SourceEvent, Unfit, Wants};
 use super::wire;
 use crate::link::{AccessToken, FeedCredential};
@@ -111,6 +112,7 @@ struct State {
     tap: Option<mpsc::UnboundedSender<Quote>>,
     recorder: Option<FeedTap>,
     specials: Vec<SpecialSession>,
+    worked: Worked,
 }
 
 /// The most last values kept for instruments no stream wants now.
@@ -265,7 +267,8 @@ impl Hub {
     /// The instruments wanted now, each at its detail.
     #[must_use]
     pub fn wanted(&self) -> Wants {
-        self.wants(&self.lock())
+        let mut state = self.lock();
+        self.wants(&mut state)
     }
 
     /// Whether the hub holds a broker credential it may still use: one that
@@ -327,6 +330,17 @@ impl Hub {
         self.reconcile_locked(&mut state);
     }
 
+    /// Works out the Greeks of options, found by `chains`, where the broker
+    /// gives none.
+    pub fn work_out_greeks(self: &Arc<Self>, chains: Chains) {
+        if self.connector.gives_greeks() {
+            return;
+        }
+        let mut state = self.lock();
+        state.worked.by(chains);
+        self.reconcile_locked(&mut state);
+    }
+
     /// Closes the feed for good and forgets its credential: the account was
     /// removed. Its streams end.
     pub fn end(&self) {
@@ -361,22 +375,31 @@ impl Hub {
         self.lock().listeners.len()
     }
 
-    /// [`union`] with the recorder's own instruments, where one connection
+    /// [`union`] with what its Greeks are worked out from and the recorder's
+    /// own instruments, each where one connection holds them all.
+    fn wants(&self, state: &mut State) -> Wants {
+        let mut wants = union(state);
+        let beside = state.worked.beside(&wants, self.clock.now());
+        self.add(&mut wants, beside);
+        if let Some(recorder) = &state.recorder {
+            self.add(&mut wants, recorder.wants());
+        }
+        wants
+    }
+
+    /// Adds `more` to `wants`, each at the most detail, where one connection
     /// holds them all.
-    fn wants(&self, state: &State) -> Wants {
-        let asked = union(state);
-        let Some(recorder) = &state.recorder else {
-            return asked;
-        };
-        let mut all = asked.clone();
-        for (instrument, detail) in recorder.wants() {
+    fn add(&self, wants: &mut Wants, more: impl IntoIterator<Item = (InstrumentId, Detail)>) {
+        let mut all = wants.clone();
+        for (instrument, detail) in more {
             let held = all.entry(instrument).or_insert(detail);
             *held = (*held).max(detail);
         }
+        if all.len() == wants.len() && all == *wants {
+            return;
+        }
         if self.connector.fits(&all).is_ok() {
-            all
-        } else {
-            asked
+            *wants = all;
         }
     }
 
@@ -471,14 +494,18 @@ impl Hub {
                 if set_status(&mut state, status(FeedState::Connected, None)) {
                     self.reconcile_locked(&mut state);
                 } else {
-                    let union = self.wants(&state);
+                    let union = self.wants(&mut state);
                     subscribe(&mut state, &union, now);
                 }
             }
             SourceEvent::Frame(frame) => {
                 let snapshot = frame.kind == FrameKind::Snapshot;
                 let mut slow = Vec::new();
-                for quote in frame.quotes {
+                state.worked.saw(&frame.quotes);
+                for mut quote in frame.quotes {
+                    if quote.greeks.is_none() && quote.detail >= Some(Detail::Greeks) {
+                        quote.greeks = state.worked.greeks(&quote, now);
+                    }
                     if let Some(recorder) = &state.recorder {
                         recorder.quote(now, &quote, snapshot);
                     }
@@ -588,6 +615,7 @@ fn subscribe(state: &mut State, union: &Wants, now: IstDateTime) {
         return;
     };
     let stopped = conn.hold(union);
+    state.worked.keep(union);
     if let Some(recorder) = &state.recorder {
         for instrument in stopped {
             recorder.unsubscribed(now, instrument);

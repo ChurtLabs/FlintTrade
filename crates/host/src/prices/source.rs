@@ -80,6 +80,11 @@ pub trait FeedConnector: Send + Sync + 'static {
     ///
     /// [`Unfit`], with the first reason found.
     fn fits(&self, wants: &Wants) -> Result<(), Unfit>;
+    /// Whether the broker sends an option's IV and Greeks; where it does not,
+    /// the hub works them out.
+    fn gives_greeks(&self) -> bool {
+        true
+    }
     /// Opens a connection with `credential`; its events go to `sink`.
     fn open(&self, credential: &FeedCredential, sink: EventSink) -> Box<dyn FeedConnection>;
 }

@@ -1,5 +1,6 @@
-//! What Upstox would block for a contract sold first or a future, from its
-//! own margin calculator, for Practice.
+//! What a broker would block for a contract sold first or a future, from its
+//! own margin calculator, for Practice: Upstox's where an account there feeds
+//! prices, and otherwise that of a broker signed in to ([`AnyMargins`]).
 //!
 //! It is a read: it places nothing and changes nothing. The host asks with
 //! the access token a price feed already holds in memory
@@ -19,6 +20,7 @@ use flinttrade_feed::subscribe::key_for;
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
+use crate::brokers::live::LiveReads;
 use crate::link::AccessToken;
 use crate::prices::{PriceService, upstox};
 
@@ -137,6 +139,27 @@ impl BrokerMargins for UpstoxMargins {
         let question = question(opening)?;
         let token = self.prices.token_at(upstox::ADAPTER)?;
         self.runtime.block_on(self.ask(&token, &question))
+    }
+}
+
+/// Upstox's figure, or that of another broker that is signed in to.
+#[derive(Debug)]
+pub struct AnyMargins {
+    upstox: UpstoxMargins,
+    others: Option<Arc<LiveReads>>,
+}
+
+impl AnyMargins {
+    /// `upstox`, and after it the accounts `others` reads.
+    #[must_use]
+    pub const fn new(upstox: UpstoxMargins, others: Option<Arc<LiveReads>>) -> Self {
+        Self { upstox, others }
+    }
+}
+
+impl BrokerMargins for AnyMargins {
+    fn required(&self, opening: &Opening) -> Option<Decimal> {
+        (self.upstox.required(opening)).or_else(|| self.others.as_ref()?.margin_anywhere(opening))
     }
 }
 

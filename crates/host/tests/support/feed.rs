@@ -91,7 +91,7 @@ impl EngineLink for FakeLink {
                     code: Some("account_read_unauthorised".to_owned()),
                 });
             }
-            if account.adapter != "upstox" {
+            if !matches!(account.adapter.as_str(), "upstox" | "zerodha") {
                 return Err(LinkRefusal::Refused {
                     status: 409,
                     code: Some("account_read_unsupported".to_owned()),

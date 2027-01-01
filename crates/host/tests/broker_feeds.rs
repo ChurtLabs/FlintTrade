@@ -2,7 +2,6 @@
 //! no broker, no real credential.
 
 #[path = "support/feed.rs"]
-#[allow(dead_code, reason = "each test file uses a part")]
 mod feed;
 
 use std::collections::BTreeMap;

@@ -98,6 +98,10 @@ impl FeedConnector for ZerodhaFeed {
         }
     }
 
+    fn gives_greeks(&self) -> bool {
+        false
+    }
+
     fn open(&self, credential: &FeedCredential, sink: EventSink) -> Box<dyn FeedConnection> {
         let (wants, wanted) = watch::channel(Wants::new());
         let (stop, mut stopped) = watch::channel(false);

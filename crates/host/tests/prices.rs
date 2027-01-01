@@ -13,10 +13,16 @@ use std::time::Duration;
 use bytes::Bytes;
 use feed::*;
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_engine::TickFeed as _;
+use flinttrade_feed::model::{Detail, Frame, FrameKind, InstrumentId, Quote};
 use flinttrade_feed::subscribe::Mode;
+use flinttrade_host::engine::ticks::HubTicks;
 use flinttrade_host::link::{AccessToken, AccountRef, EngineLink, FeedCredential, LINK_HEADER};
+use flinttrade_host::prices::greeks::{Chain, Strike};
 use flinttrade_host::prices::hub::{Clock, HubConfig};
-use flinttrade_host::prices::source::SourceEvent;
+use flinttrade_host::prices::source::{
+    EventSink, FeedConnection, FeedConnector, Feeds, SourceEvent, Unfit, Wants,
+};
 use flinttrade_host::prices::upstox::{UpstoxFeed, heard};
 use flinttrade_host::prices::{PriceService, ServiceConfig};
 use flinttrade_host::proxy::full;
@@ -835,4 +841,192 @@ async fn the_hosts_own_accounts_give_prices_with_no_desk_until_they_are_removed(
     rig.service.open_kept().await;
     assert!(!hub.has_credential());
     assert!(rig.connector.last().2.lock().expect("wire").closed);
+}
+
+/// A broker's connection that gives prices and no Greeks.
+#[derive(Default)]
+struct Plain {
+    sink: Mutex<Option<EventSink>>,
+    wants: Arc<Mutex<Wants>>,
+}
+
+struct PlainConnection(Arc<Mutex<Wants>>);
+
+impl FeedConnection for PlainConnection {
+    fn hold(&self, wants: &Wants) -> Vec<InstrumentId> {
+        *self.0.lock().expect("wants") = wants.clone();
+        Vec::new()
+    }
+
+    fn close(&self) {}
+}
+
+impl FeedConnector for Plain {
+    fn fits(&self, _: &Wants) -> Result<(), Unfit> {
+        Ok(())
+    }
+
+    fn gives_greeks(&self) -> bool {
+        false
+    }
+
+    fn open(&self, _: &FeedCredential, sink: EventSink) -> Box<dyn FeedConnection> {
+        sink.send(SourceEvent::Open);
+        *self.sink.lock().expect("sink") = Some(sink);
+        Box::new(PlainConnection(Arc::clone(&self.wants)))
+    }
+}
+
+fn id(text: &str) -> InstrumentId {
+    text.parse().expect("an id")
+}
+
+fn traded(instrument: &str, detail: Detail, price: f64) -> Quote {
+    Quote {
+        instrument: id(instrument),
+        detail: Some(detail),
+        last_price: flinttrade_feed::price::read(price),
+        last_quantity: None,
+        last_traded_at: Some(trading()),
+        previous_close: None,
+        volume: None,
+        open_interest: None,
+        greeks: None,
+        depth: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn a_broker_that_gives_no_greeks_has_them_worked_out() {
+    let plain = Arc::new(Plain::default());
+    let upstox = Arc::new(FakeConnector::default());
+    let service = PriceService::new(
+        FakeLink::new() as Arc<dyn EngineLink>,
+        UpstoxFeed::only(Arc::clone(&upstox)).with("zerodha", Arc::clone(&plain) as _),
+        Arc::new(FakeClock(Mutex::new(trading()))) as Arc<dyn Clock>,
+        ServiceConfig::default(),
+    );
+    let expires = IstDateTime::new(date!(2026 - 12 - 29), time!(15:30));
+    service.work_out_greeks(Arc::new(move |instrument: &InstrumentId| {
+        let chain = Chain {
+            on: id("NSE_INDEX:Nifty 50"),
+            expires,
+            strikes: vec![Strike {
+                strike: 26_000.0,
+                call: Some(id("NFO:1")),
+                put: Some(id("NFO:2")),
+            }],
+        };
+        chain.holds(instrument).then(|| Arc::new(chain))
+    }));
+    let path = route::price_stream("zerodha", "main", &["NFO:1"], "greeks");
+    let (path, query) = path.split_once('?').expect("query");
+    let answer = service
+        .handle(&Method::GET, path, Some(query), &headers(Some(DESK)))
+        .await;
+    let mut stream = Stream::new(answer);
+    stream.status(FeedState::Connected, None).await;
+    // A Zerodha account's prices come from Zerodha alone.
+    assert_eq!(upstox.opens(), 0);
+    assert_eq!(
+        *plain.wants.lock().expect("wants"),
+        Wants::from([
+            (id("NFO:1"), Detail::Greeks),
+            (id("NSE_INDEX:Nifty 50"), Detail::Last),
+        ]),
+        "what the option is on is streamed too"
+    );
+
+    let years = flinttrade_core::options::expiry::years_to_expiry(trading(), expires);
+    let rate = flinttrade_core::options::RiskFreeRate::new(0.0, trading().date()).expect("rate");
+    let option = flinttrade_core::options::black76::Black76::new(
+        flinttrade_core::options::OptionKind::Call,
+        26_050.0,
+        26_000.0,
+        years,
+        rate,
+    )
+    .expect("an option");
+    let sink = plain.sink.lock().expect("sink").clone().expect("open");
+    sink.send(SourceEvent::Frame(Box::new(Frame {
+        kind: FrameKind::Live,
+        sent_at: None,
+        quotes: vec![
+            traded("NFO:1", Detail::Greeks, option.price(0.12).expect("price")),
+            traded("NSE_INDEX:Nifty 50", Detail::Last, 26_050.0),
+        ],
+        segments: Vec::new(),
+        refused: Vec::new(),
+    })));
+    stream.until(|seen| !quotes(seen).is_empty()).await;
+    let Some(PriceEvent::Quote(quote)) = stream.seen.last() else {
+        panic!("a quote");
+    };
+    assert_eq!(quote.instrument, "NFO:1");
+    let (greeks, right) = (
+        quote.greeks.expect("greeks"),
+        option.greeks(0.12).expect("greeks"),
+    );
+    for (got, want) in [
+        (greeks.iv, 0.12),
+        (greeks.delta, right.delta),
+        (greeks.gamma, right.gamma),
+        (greeks.theta, right.theta),
+        (greeks.vega, right.vega),
+    ] {
+        assert!((got - want).abs() < 1e-3, "{got} {want}");
+    }
+    assert_eq!(
+        quotes(&stream.seen).len(),
+        1,
+        "only what the desk asked for"
+    );
+}
+
+/// A broker that serves no instrument asked of it.
+struct Elsewhere;
+
+impl FeedConnector for Elsewhere {
+    fn fits(&self, wants: &Wants) -> Result<(), Unfit> {
+        wants
+            .keys()
+            .next()
+            .map_or(Ok(()), |other| Err(Unfit::Unsupported(other.clone())))
+    }
+
+    fn open(&self, _: &FeedCredential, _: EventSink) -> Box<dyn FeedConnection> {
+        panic!("nothing to open it for")
+    }
+}
+
+#[tokio::test]
+async fn a_resting_orders_contract_is_held_where_a_broker_serves_it() {
+    let plain = Arc::new(Plain::default());
+    let link = FakeLink::new();
+    let account = |name: &str| {
+        let credential = FeedCredential {
+            token: AccessToken::new(TOKEN),
+            user: String::new(),
+            expires_at: 4_102_444_800,
+        };
+        (AccountRef::parse(name).expect("account"), credential)
+    };
+    *link.kept.lock().expect("kept") =
+        Some(vec![account("deltaexchange/main"), account("zerodha/main")]);
+    let service = PriceService::new(
+        link as Arc<dyn EngineLink>,
+        Feeds::default()
+            .with("deltaexchange", Arc::new(Elsewhere))
+            .with("zerodha", Arc::clone(&plain) as _),
+        Arc::new(FakeClock(Mutex::new(trading()))) as Arc<dyn Clock>,
+        ServiceConfig::default(),
+    );
+    service.open_kept().await;
+    let (ticks, _quotes) = HubTicks::new(Arc::clone(&service));
+    assert!(ticks.subscribe("NFO", "NIFTY29DEC2626000CE", Some("NFO:1")));
+    settle().await;
+    assert_eq!(
+        *plain.wants.lock().expect("wants"),
+        Wants::from([(id("NFO:1"), Detail::Last)])
+    );
 }

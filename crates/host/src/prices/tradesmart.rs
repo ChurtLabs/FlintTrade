@@ -80,6 +80,10 @@ impl FeedConnector for TradeSmartFeed {
         }
     }
 
+    fn gives_greeks(&self) -> bool {
+        false
+    }
+
     fn open(&self, credential: &FeedCredential, sink: EventSink) -> Box<dyn FeedConnection> {
         let talk = Noren {
             address: self.address.clone(),

@@ -536,6 +536,7 @@ mod tests {
         assert_eq!(format!("{token:?}"), "AccessToken(..)");
         let credential = FeedCredential {
             token,
+            user: "AB1234".to_owned(),
             expires_at: 1,
         };
         assert!(!format!("{credential:?}").contains("synthetic-token"));

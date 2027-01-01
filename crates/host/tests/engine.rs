@@ -543,26 +543,11 @@ async fn settled(running: &Running, bearer: &str) -> Vec<Value> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_expired_practice_option_settles_by_itself_once_upstox_is_signed_in() {
+async fn an_expired_practice_option_settles_by_itself_with_no_prices_open() {
+    // No screen has asked for prices, so no account's sign-in is here: the
+    // closes are public.
     let running = host_with(true, Some(Arc::new(SignedIn))).await;
     let practice = format!("Bearer {}", session("practice", false, "j1"));
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(
-        expired_sales(&running, &practice).await,
-        Vec::<Value>::new(),
-        "no account is signed in"
-    );
-
-    // The desk opens its prices, which brings the account's sign-in here.
-    let mut stream = tokio::net::TcpStream::connect(running.addr)
-        .await
-        .expect("connect");
-    let ask = format!(
-        "GET /api/v1/prices/stream?account=upstox/main&instruments=NSE_INDEX:Nifty%2050 HTTP/1.1\r\nHost: 127.0.0.1:5100\r\nAuthorization: {practice}\r\n\r\n"
-    );
-    tokio::io::AsyncWriteExt::write_all(&mut stream, ask.as_bytes())
-        .await
-        .expect("ask");
     let last = settled(&running, &practice).await;
     assert_eq!(last.len(), 1, "{last:?}");
     assert_eq!(last[0]["price"], json!(150.25), "{last:?}");

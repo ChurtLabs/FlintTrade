@@ -85,7 +85,7 @@ fn the_chain_and_the_depth_widget_ask_for_more_detail_while_open() {
 fn notices_say_what_to_do_in_plain_words() {
     use flinttrade_view::words::prices as w;
     let other = stage_notice(Some(Stage::Connecting), Stage::OtherBrokerOnly).expect("notice");
-    assert_eq!(other.body, w::UPSTOX_ONLY);
+    assert_eq!(other.body, w::NO_PRICES_BROKER);
     // Said once, not on every look.
     assert!(stage_notice(Some(Stage::OtherBrokerOnly), Stage::OtherBrokerOnly).is_none());
     assert!(stage_notice(Some(Stage::Streaming), Stage::Retrying).is_some());

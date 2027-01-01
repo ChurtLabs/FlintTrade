@@ -5,9 +5,8 @@
 //! The file is out in the evening of the expiry day. Until it is, the contract
 //! waits, for three days at most; then the close stands in.
 //!
-//! The close is a read, asked with the access token a price feed holds in memory
-//! ([`crate::prices::PriceService::token_at`]), or with the saved Upstox
-//! sign-in when no price screen is open. With no account signed in, or an answer that does not read, the price is not known and the
+//! Upstox gives its candles to anyone, so no account is needed and no token is
+//! sent. With an answer that does not read, the price is not known and the
 //! contract waits for the next check.
 //!
 //! A holiday on the last expiry weekday of a month moves that month's expiry
@@ -16,7 +15,7 @@
 //! candle may just not be out yet.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use flinttrade_core::Decimal;
@@ -27,9 +26,8 @@ use time::Date;
 use time::macros::format_description;
 use tokio::runtime::Handle;
 
-use crate::link::{AccessToken, encode};
+use crate::link::encode;
 use crate::nse_days::DailyRoutes;
-use crate::prices::{PriceService, upstox};
 
 /// Upstox's candles of past days.
 pub const UPSTOX_CANDLES: &str = "https://api.upstox.com/v3/historical-candle";
@@ -44,12 +42,11 @@ const LOOK_BACK: time::Duration = time::Duration::days(10);
 /// How far after it, for the day that shows the candles are out.
 const LOOK_AHEAD: time::Duration = time::Duration::days(10);
 
-/// Upstox's daily candles, asked with a signed-in account's token.
+/// Upstox's daily candles.
 pub struct UpstoxCloses {
     /// The exchanges' daily files, and when each level not out yet was last asked for.
     daily: Option<DailyRoutes>,
     waiting: Mutex<BTreeMap<Expired, Instant>>,
-    prices: Arc<PriceService>,
     base: String,
     http: reqwest::Client,
     runtime: Handle,
@@ -102,16 +99,10 @@ impl UpstoxCloses {
     /// # Errors
     ///
     /// When the secure connection cannot be set up on this computer.
-    pub fn new(
-        daily: Option<DailyRoutes>,
-        prices: Arc<PriceService>,
-        base: &str,
-        runtime: Handle,
-    ) -> anyhow::Result<Self> {
+    pub fn new(daily: Option<DailyRoutes>, base: &str, runtime: Handle) -> anyhow::Result<Self> {
         Ok(Self {
             daily,
             waiting: Mutex::default(),
-            prices,
             base: base.trim_end_matches('/').to_owned(),
             http: reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
@@ -121,22 +112,12 @@ impl UpstoxCloses {
         })
     }
 
-    async fn ask(
-        &self,
-        token: &AccessToken,
-        key: &str,
-        expiry: Date,
-        today: Date,
-    ) -> Option<Decimal> {
+    async fn ask(&self, key: &str, expiry: Date, today: Date) -> Option<Decimal> {
         let from = expiry.checked_sub(LOOK_BACK)?;
         let to = today.min(expiry.checked_add(LOOK_AHEAD)?);
-        let mut bearer =
-            reqwest::header::HeaderValue::from_str(&format!("Bearer {}", token.expose())).ok()?;
-        bearer.set_sensitive(true);
         let mut response = self
             .http
             .get(format!("{}/{}/days/1/{to}/{from}", self.base, encode(key)))
-            .header(reqwest::header::AUTHORIZATION, bearer)
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
             .await
@@ -176,8 +157,7 @@ impl ClosingPrices for UpstoxCloses {
     }
 
     fn close_on(&self, key: &str, expiry: Date, today: Date) -> Option<Decimal> {
-        let token = self.prices.token_at(upstox::ADAPTER)?;
-        self.runtime.block_on(self.ask(&token, key, expiry, today))
+        self.runtime.block_on(self.ask(key, expiry, today))
     }
 }
 
@@ -188,10 +168,6 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::*;
-    use crate::link::{FlaskLink, LinkSecret};
-    use crate::prices::ServiceConfig;
-    use crate::prices::hub::SystemClock;
-    use crate::prices::upstox::{UpstoxConnector, UpstoxFeed};
 
     fn answer(days: &[(&str, &str)]) -> String {
         let candles: Vec<String> = days
@@ -247,7 +223,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn upstox_is_asked_for_the_days_around_the_expiry_with_the_token() {
+    async fn upstox_is_asked_for_the_days_around_the_expiry_with_no_account() {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let base = format!("http://{}/v3", listener.local_addr().expect("addr"));
         let serving = tokio::spawn(async move {
@@ -266,19 +242,9 @@ mod tests {
             stream.write_all(text.as_bytes()).await.expect("write");
             request
         });
-        let prices = PriceService::new(
-            Arc::new(FlaskLink::new(
-                "127.0.0.1:9".parse().expect("addr"),
-                LinkSecret::generate().expect("secret"),
-            )),
-            UpstoxFeed::only(Arc::new(UpstoxConnector::default())),
-            Arc::new(SystemClock),
-            ServiceConfig::default(),
-        );
-        let closes = UpstoxCloses::new(None, prices, &base, Handle::current()).expect("client");
+        let closes = UpstoxCloses::new(None, &base, Handle::current()).expect("client");
         let price = closes
             .ask(
-                &AccessToken::new("a-token"),
                 "NSE_INDEX|Nifty 50",
                 date!(2026 - 12 - 29),
                 date!(2026 - 12 - 30),
@@ -290,6 +256,6 @@ mod tests {
             asked.starts_with("GET /v3/NSE_INDEX%7CNifty%2050/days/1/2026-12-30/2026-12-19 "),
             "{asked}"
         );
-        assert!(asked.contains("authorization: Bearer a-token"));
+        assert!(!asked.to_lowercase().contains("authorization"), "{asked}");
     }
 }
