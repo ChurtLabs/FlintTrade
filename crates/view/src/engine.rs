@@ -326,7 +326,7 @@ pub mod route {
     pub const AI_DISCONNECT: &str = "/v1/ai/models/disconnect";
     /// The models of a `provider` ([`crate::ai_models::AiModelList`]).
     pub const AI_LIST: &str = "/v1/ai/models/list";
-    /// Gives a `job` (`chooser` or `reader`) to a `provider`'s `model`, once
+    /// Gives a `job` (`chooser`, `reader` or `helper`) to a `provider`'s `model`, once
     /// it gave one good answer; without a provider, to Unsloth Studio again.
     pub const AI_SEAT: &str = "/v1/ai/models/job";
     /// Accepts the warning shown for the chooser: `provider`, `code` and
@@ -335,6 +335,26 @@ pub mod route {
     /// Asks the reader: `rules`, `question`, `schema` and `max_tokens`
     /// ([`crate::ai_models::AiAnswer`]).
     pub const AI_READ: &str = "/v1/ai/models/read";
+    /// Asks the helper, as [`AI_READ`], with who it goes `to`
+    /// ([`crate::helper::AiTo`]) as the person was told.
+    pub const AI_HELP: &str = "/v1/ai/models/help";
+    /// What the AIs remember ([`crate::helper::AiMemory`]). Each change
+    /// below answers as this does.
+    pub const AI_MEMORY: &str = "/v1/ai/memory";
+    /// Adds a note: `text`, and `from_ai` when its words were an AI's.
+    pub const AI_MEMORY_ADD: &str = "/v1/ai/memory/add";
+    /// Forgets a note: `id`.
+    pub const AI_MEMORY_FORGET: &str = "/v1/ai/memory/forget";
+    /// The user's documents ([`crate::helper::AiDocuments`]). Each change
+    /// below answers as this does.
+    pub const AI_DOCUMENTS: &str = "/v1/ai/documents";
+    /// Keeps a copy of a document: `name` and `text`.
+    pub const AI_DOCUMENTS_ADD: &str = "/v1/ai/documents/add";
+    /// Removes the copy: `id`.
+    pub const AI_DOCUMENTS_REMOVE: &str = "/v1/ai/documents/remove";
+    /// The passages of the documents and the lessons that fit a `question`
+    /// (a list of [`crate::helper::AiPassage`]). Asks no AI.
+    pub const AI_DOCUMENTS_SEARCH: &str = "/v1/ai/documents/search";
     /// What orders cost before they are sent. Posted
     /// a [`crate::charges::ChargeQuestion`]; asks no broker and holds nothing back.
     pub const CHARGES_ESTIMATE: &str = "/v1/charges/estimate";

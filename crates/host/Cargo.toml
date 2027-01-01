@@ -25,6 +25,8 @@ flinttrade-core = { workspace = true }
 flinttrade-engine = { workspace = true }
 flinttrade-feed = { workspace = true }
 flinttrade-lab = { workspace = true }
+# The lessons, which the documents' search finds too.
+flinttrade-learn = { path = "../learn" }
 # The remote-access gateway, off unless --remote-listen is given.
 flinttrade-remote = { path = "../remote" }
 # The AI providers the user can choose, and what each is asked.

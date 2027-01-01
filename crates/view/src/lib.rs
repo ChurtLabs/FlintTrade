@@ -88,6 +88,7 @@ pub mod engine;
 pub mod evaluation;
 pub mod flow;
 pub mod group_stops;
+pub mod helper;
 pub mod journal;
 pub mod live_orders;
 pub mod media;

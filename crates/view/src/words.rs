@@ -20,6 +20,7 @@ use flinttrade_core::scan::condition::{Indicator, Operator};
 use crate::theme::{InterfaceFace, LinkColour, NumbersFace, TextSize, ThemeId};
 
 pub mod ai_models;
+pub mod helper;
 
 /// The Mode chip's word.
 #[must_use]

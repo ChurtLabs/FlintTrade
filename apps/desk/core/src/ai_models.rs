@@ -4,8 +4,10 @@
 use flinttrade_view::ai_models::{AiAnswer, AiModel, AiModelList, AiModels};
 use flinttrade_view::brief::BriefQuestion;
 use flinttrade_view::engine::route;
+use flinttrade_view::helper::AiMemory;
 
 use crate::engine::client::{Client, LinkError, Local, Session};
+use crate::helper::{self, NoteAct};
 use crate::upkeep::Act;
 
 /// The act that lists a provider's models; every other answers with how
@@ -19,6 +21,10 @@ pub const MOST_SHOWN: usize = 40;
 pub enum Told {
     /// How everything stands.
     All(Box<AiModels>),
+    /// The same, with what the AIs remember where the engine told it.
+    Page(Box<AiModels>, Option<AiMemory>),
+    /// What the AIs remember.
+    Memory(AiMemory),
     /// One provider's models.
     List(AiModelList),
 }
@@ -35,7 +41,11 @@ pub fn ask(
 ) -> Result<Local<Told>, LinkError> {
     let Some(act) = act else {
         let all = client.local::<AiModels>(session, route::AI_MODELS, None)?;
-        return Ok(all.map(|all| Told::All(Box::new(all))));
+        let memory = match helper::memory(client, session, &NoteAct::Read) {
+            Ok(Local::Told(memory)) => Some(memory),
+            _ => None,
+        };
+        return Ok(all.map(|all| Told::Page(Box::new(all), memory)));
     };
     let path = format!("{}/{}", route::AI_MODELS, act.name);
     let body = Some(act.body.as_slice());

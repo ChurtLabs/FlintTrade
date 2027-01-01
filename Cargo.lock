@@ -1841,6 +1841,7 @@ dependencies = [
  "flinttrade-engine",
  "flinttrade-feed",
  "flinttrade-lab",
+ "flinttrade-learn",
  "flinttrade-models",
  "flinttrade-providers",
  "flinttrade-recordings",

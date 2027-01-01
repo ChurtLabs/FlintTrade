@@ -267,8 +267,15 @@ fn field(symbol: &str) -> String {
     symbol.chars().map(plain).collect()
 }
 
-/// The question for the model named in `plan`.
-pub fn ask(plan: &Plan, day_pnl: Decimal, seen: &[Seen], now: IstDateTime) -> ChatRequest {
+/// The question for the model named in `plan`. `notes` are what the person
+/// asked their AIs to remember.
+pub fn ask(
+    plan: &Plan,
+    day_pnl: Decimal,
+    seen: &[Seen],
+    notes: &[String],
+    now: IstDateTime,
+) -> ChatRequest {
     let time = now.time();
     let mut text = format!(
         "It is {:02}:{:02} in India. Closed trades today: ₹{day_pnl}, of a loss limit of ₹{}.\n",
@@ -278,6 +285,12 @@ pub fn ask(plan: &Plan, day_pnl: Decimal, seen: &[Seen], now: IstDateTime) -> Ch
     );
     if !plan.entry_rationale.is_empty() {
         let _ = writeln!(text, "The person's plan: {}", plan.entry_rationale);
+    }
+    if !notes.is_empty() {
+        text.push_str("What the person asked you to remember:\n");
+        for note in notes {
+            let _ = writeln!(text, "- {note}");
+        }
     }
     for one in seen {
         let _ = write!(text, "\n{}\n", about(one));
@@ -432,7 +445,7 @@ mod tests {
             option: None,
             entries_left: 2,
         };
-        let asked = ask(&plan(), Decimal::ZERO, &[seen], at(10));
+        let asked = ask(&plan(), Decimal::ZERO, &[seen], &[], at(10));
         let text = &asked.messages[1].content;
         for part in [
             "ITC: last price 105, +5.00% from the previous close of 100",
@@ -456,8 +469,15 @@ mod tests {
             option: Some(("NIFTY22DEC2625950PE".to_owned(), Some(Decimal::from(101)))),
             entries_left: 2,
         };
-        let asked = ask(&plan, Decimal::ZERO, &[seen], at(10));
+        let asked = ask(
+            &plan,
+            Decimal::ZERO,
+            &[seen],
+            &["No trade in the first hour.".to_owned()],
+            at(10),
+        );
         let text = &asked.messages[1].content;
+        assert!(text.contains("remember:\n- No trade in the first hour.\n"));
         let position = "one lot of the put option NIFTY22DEC2625950PE, bought at 100, now 101, \
                         stop-loss 98, target 104";
         assert!(text.contains(position), "{text}");

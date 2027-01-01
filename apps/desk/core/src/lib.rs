@@ -69,6 +69,7 @@ pub mod first_run;
 pub mod group_stops;
 pub mod heatmap_view;
 pub mod held_since;
+pub mod helper;
 pub mod import_view;
 pub mod instrument;
 pub mod kept_stops;

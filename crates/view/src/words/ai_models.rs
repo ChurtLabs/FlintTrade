@@ -83,11 +83,15 @@ pub const CHOOSER: &str = "AI for trading";
 /// What it does.
 pub const CHOOSER_ABOUT: &str = "It answers buy, sell or wait for the agent. With no answer, the agent opens nothing new. Its stop-losses, targets and your Stop button never wait for an AI.";
 /// What it is sent.
-pub const CHOOSER_SENT: &str = "It is sent the shares the agent watches, their recent prices, what the agent holds and your plan for it. It is never sent your name, your broker or any key.";
+pub const CHOOSER_SENT: &str = "It is sent the shares the agent watches, their recent prices, what the agent holds, your plan for it and the notes you let your AIs remember. It is never sent your name, your broker or any key.";
 /// The reader's job.
 pub const READER: &str = "AI for the morning's news";
 /// What it does.
 pub const READER_ABOUT: &str = "It reads the news and events of the day for your brief. The news comes from Upstox, whose terms don't say it may go to another company, so this AI has to run on your own computer or network.";
+/// The helper's job.
+pub const HELPER: &str = "AI that helps you";
+/// What it does.
+pub const HELPER_ABOUT: &str = "It coaches you in the Journal and answers questions from your documents in Learn, only when you ask. You see everything it would be sent, and where it goes, before you send it.";
 /// None was chosen.
 pub const BY_STUDIO: &str = "The model loaded in Unsloth Studio";
 /// Chooses one.

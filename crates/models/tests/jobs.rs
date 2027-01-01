@@ -209,3 +209,22 @@ fn saved_seats_are_checked_again_when_read() {
     let with_key = text.replace("\"model\"", "\"api_key\":\"x\",\"model\"");
     assert!(serde_json::from_str::<Seats>(&with_key).is_err());
 }
+
+#[test]
+fn a_helper_may_be_anyones_and_older_seats_keep_their_name() {
+    let mut seats = Seats::default();
+    seats.set(Job::Reader, Some(local("a")));
+    let before = (
+        seats.version(),
+        serde_json::to_string(&seats).expect("json"),
+    );
+    assert!(!before.1.contains("helper"));
+    seats.set(Job::Helper, Some(seat(Provider::OpenAi, WayIn::Key, "m")));
+    assert_ne!(seats.version(), before.0);
+    let text = serde_json::to_string(&seats).expect("json");
+    assert_eq!(serde_json::from_str::<Seats>(&text).expect("seats"), seats);
+    seats.set(Job::Helper, None);
+    assert_eq!(seats.version(), before.0);
+    // It trades nothing, so there is no warning to accept for it.
+    assert_eq!(seats.trading(), Seats::default().trading());
+}

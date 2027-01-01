@@ -1,4 +1,6 @@
-//! The user's AI providers and the AI of each job: `/v1/ai/models`.
+//! The user's AI providers and the AI of each job: `/v1/ai/models`; what the
+//! AIs remember: `/v1/ai/memory`; and the user's documents:
+//! `/v1/ai/documents`.
 //!
 //! The user connects a provider with their key, or with the address of a
 //! server they run, and gives a job to one of its models. A model gets the
@@ -15,12 +17,17 @@
 //! - **Reader**: reads the morning's news and events. The news is Upstox's,
 //!   whose terms don't say that it may go to another company, so only a
 //!   server of the user's own can have this job.
+//! - **Helper**: answers the user's own questions about their journal and
+//!   documents. The screen shows each whole question and who it goes to
+//!   before it is sent, and the host sends it to no one else.
 //!
 //! An AI that gives no answer costs a new trade and nothing else: stops and
 //! closing never wait for one. Nothing here can be asked with an API key or
 //! from another device, so no AI can change which AI it is.
 
 mod computer;
+mod documents;
+mod memory;
 mod send;
 
 use std::net::SocketAddr;
@@ -44,6 +51,7 @@ use flinttrade_view::ai_models::{
     provider_name, reason,
 };
 use flinttrade_view::engine::route;
+use flinttrade_view::helper::{AiMemory, AiTo};
 use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 use serde::{Deserialize, Serialize};
@@ -51,6 +59,7 @@ use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
 use tokio::sync::OnceCell;
 
+use self::documents::Documents;
 use self::send::Sender;
 use crate::agent_runs::{ChatHost, Picked, Unanswered};
 use crate::engine;
@@ -67,9 +76,9 @@ const LIST_LIMIT: Duration = Duration::from_secs(20);
 const TEST_LIMIT: Duration = Duration::from_secs(90);
 /// How long a model at the user's own place may take to load first.
 const LOAD_LIMIT: Duration = Duration::from_secs(180);
-/// How long the reader may take.
+/// How long the reader or the helper may take.
 const READ_LIMIT: Duration = Duration::from_secs(300);
-/// The longest answer a reader may be asked for, in tokens.
+/// The longest answer either may be asked for, in tokens.
 const LONGEST_ANSWER: u64 = 16_384;
 /// The characters of a choice's own name that are shown.
 const VERSION_SHOWN: usize = 12;
@@ -94,6 +103,9 @@ struct Chosen {
     seats: Seats,
     chooser: Option<Tested>,
     reader: Option<Tested>,
+    /// Left out where there is none, so that older versions keep their file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    helper: Option<Tested>,
 }
 
 impl Chosen {
@@ -101,6 +113,7 @@ impl Chosen {
         let tested = match job {
             Job::Chooser => self.chooser.as_ref(),
             Job::Reader => self.reader.as_ref(),
+            Job::Helper => self.helper.as_ref(),
             Job::Forecaster => None,
         };
         self.seats.get(job).zip(tested)
@@ -112,6 +125,7 @@ impl Chosen {
         match job {
             Job::Chooser => self.chooser = tested,
             Job::Reader => self.reader = tested,
+            Job::Helper => self.helper = tested,
             Job::Forecaster => {}
         }
     }
@@ -149,6 +163,7 @@ struct Shared {
     computer: OnceCell<Computer>,
     /// One change of the file at a time.
     changing: Mutex<()>,
+    documents: Documents,
 }
 
 /// The routes, and the chooser for the agent. Its calls block, so they are
@@ -298,14 +313,17 @@ impl AiModels {
             signed_in: SignedIn::new(root),
             computer: OnceCell::new(),
             changing: Mutex::new(()),
+            documents: Documents::new(root),
         })))
     }
 
     /// Whether `path` is one of these.
     #[must_use]
     pub fn serves(path: &str) -> bool {
-        path.strip_prefix(route::AI_MODELS)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        [route::AI_MODELS, route::AI_MEMORY, route::AI_DOCUMENTS]
+            .iter()
+            .filter_map(|of| path.strip_prefix(of))
+            .any(|rest| rest.is_empty() || rest.starts_with('/'))
     }
 
     /// Answers the routes for a client at `peer`.
@@ -317,7 +335,7 @@ impl AiModels {
         if automation_caller(&request).is_some() {
             return engine::answer(refuse(
                 StatusCode::FORBIDDEN,
-                "AI providers can be changed only from the FlintTrade screen you signed in on. Nothing was changed.",
+                "AI settings, notes and documents can be used only from the FlintTrade screen you signed in on. Nothing was changed.",
             ));
         }
         let computer = self.computer().await;
@@ -348,6 +366,22 @@ impl AiModels {
                 return given(self.list(&body, computer));
             }
             (&Method::POST, route::AI_READ) => return given(self.read(&body)),
+            (&Method::POST, route::AI_HELP) => return given(self.help(&body)),
+            (_, path) if path.starts_with(route::AI_MEMORY) => {
+                return given(self.remember(request, &body));
+            }
+            (&Method::GET, route::AI_DOCUMENTS) => return given(self.0.documents.list()),
+            (&Method::POST, route::AI_DOCUMENTS_ADD) => {
+                let _one = self.changing();
+                return given(self.0.documents.add(&body, self.0.clock.now()));
+            }
+            (&Method::POST, route::AI_DOCUMENTS_REMOVE) => {
+                let _one = self.changing();
+                return given(self.0.documents.remove(&body));
+            }
+            (&Method::POST, route::AI_DOCUMENTS_SEARCH) => {
+                return given(self.0.documents.search(&body));
+            }
             _ => Err((StatusCode::NOT_FOUND, "Not found".to_owned())),
         };
         given(done.and_then(|()| self.shown(computer)))
@@ -429,6 +463,7 @@ impl AiModels {
             providers: Provider::ALL.into_iter().map(provider).collect(),
             chooser: seat(Job::Chooser),
             reader: seat(Job::Reader),
+            helper: seat(Job::Helper),
             computer: computer::shown(computer),
         })
     }
@@ -615,7 +650,8 @@ impl AiModels {
         let job = match text(body, "job") {
             Some("chooser") => Job::Chooser,
             Some("reader") => Job::Reader,
-            _ => return Err(bad("Name the job: chooser or reader.")),
+            Some("helper") => Job::Helper,
+            _ => return Err(bad("Name the job: chooser, reader or helper.")),
         };
         if body.get("provider").is_none_or(Value::is_null) {
             return self.change(|chosen| {
@@ -717,7 +753,25 @@ impl AiModels {
         Ok(reply)
     }
 
-    fn read(&self, body: &Map<String, Value>) -> Result<AiAnswer, Refusal> {
+    /// The notes, after any change asked for.
+    fn remember(
+        &self,
+        request: &flinttrade_engine::Request,
+        body: &Map<String, Value>,
+    ) -> Result<AiMemory, Refusal> {
+        let _one = self.changing();
+        let root = &self.0.root;
+        match (&request.method, request.path.as_str()) {
+            (&Method::GET, route::AI_MEMORY) => memory::read(root),
+            (&Method::POST, route::AI_MEMORY_ADD) => memory::add(root, body, self.0.clock.now()),
+            (&Method::POST, route::AI_MEMORY_FORGET) => memory::forget(root, body),
+            _ => Err((StatusCode::NOT_FOUND, "Not found".to_owned())),
+        }
+    }
+
+    /// A question from `rules`, `question`, `schema` and `max_tokens`, with
+    /// no model named yet.
+    fn question(body: &Map<String, Value>) -> Result<ChatRequest, Refusal> {
         let wrong = || bad("The question is not whole.");
         let message = |role, key| {
             let content = text(body, key).ok_or_else(wrong)?.to_owned();
@@ -731,10 +785,53 @@ impl AiModels {
         let most = body.get("max_tokens").and_then(Value::as_u64);
         let most = most.filter(|most| (1..=LONGEST_ANSWER).contains(most));
         let (schema, most) = schema.zip(most).ok_or_else(wrong)?;
-        let asked = ChatRequest {
+        Ok(ChatRequest {
             max_tokens: u32::try_from(most).ok(),
             ..ChatRequest::strict_json(String::new(), messages, "answer", schema.clone(), 0)
-        };
+        })
+    }
+
+    /// Asks the helper, only if it is who the person was told.
+    fn help(&self, body: &Map<String, Value>) -> Result<AiAnswer, Refusal> {
+        let mut asked = Self::question(body)?;
+        let to = body.get("to").cloned().unwrap_or_default();
+        let to: AiTo = serde_json::from_value(to).map_err(|_| bad("Say who it goes to."))?;
+        let chosen = self.chosen()?;
+        let seat = chosen.of(Job::Helper).map(|(seat, _)| seat);
+        let now = seat.map_or(("local", ""), |seat| {
+            (code_of(seat.provider()), seat.model())
+        });
+        if now != (to.provider.as_str(), to.model.as_str()) {
+            return Err((
+                StatusCode::CONFLICT,
+                "You have chosen another AI since. Nothing was sent. Look again at where it goes, then send it.".to_owned(),
+            ));
+        }
+        let failed = |code| (StatusCode::BAD_GATEWAY, reason(code).to_owned());
+        if seat.is_some() {
+            // For the very choice looked at above, if it changes meanwhile.
+            let version = chosen.version(Job::Helper);
+            let reply = self.job(Job::Helper, Some(&version), asked, READ_LIMIT);
+            let reply = reply.map_err(failed)?;
+            return Ok(AiAnswer {
+                text: reply.text,
+                model: reply.model,
+            });
+        }
+        let studio = &self.0.studio;
+        let model = studio
+            .pick("")
+            .map_err(|why| (StatusCode::CONFLICT, why))?
+            .model;
+        model.clone_into(&mut asked.model);
+        let text = studio
+            .chat(&asked, READ_LIMIT)
+            .map_err(|why| failed(studio_code(why)))?;
+        Ok(AiAnswer { text, model })
+    }
+
+    fn read(&self, body: &Map<String, Value>) -> Result<AiAnswer, Refusal> {
+        let asked = Self::question(body)?;
         if self.chosen()?.of(Job::Reader).is_none() {
             return Err((
                 StatusCode::CONFLICT,
@@ -787,6 +884,14 @@ impl ChatHost for AiModels {
             provider: provider.to_owned(),
             version: chosen.version(Job::Chooser),
         })
+    }
+
+    fn remembered(&self) -> Vec<String> {
+        let _one = self.changing();
+        let notes = memory::read(&self.0.root).map(|memory| memory.notes);
+        // An AI without its notes still trades within the same limits.
+        let notes = notes.unwrap_or_default();
+        notes.into_iter().map(|note| note.text).collect()
     }
 
     fn chat_as(

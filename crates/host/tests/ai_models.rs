@@ -423,3 +423,159 @@ async fn nobody_else_can_change_the_ai() {
     rig.refused("/job", json!({"job": "chooser"})).await;
     assert!(rig.pick("").await.is_err());
 }
+
+impl Rig {
+    async fn at(&self, path: &str, body: Value) -> (u16, Value) {
+        let bearer = format!("Bearer {}", session("practice", false, "desk"));
+        let method = if body.is_null() { "GET" } else { "POST" };
+        let headers = [("Authorization", bearer.as_str())];
+        send(self.addr, method, path, &headers, &body).await
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_helper_is_asked_only_where_the_person_was_told() {
+    let (base, server) = pretend(Speech::OpenAi).await;
+    let rig = rig(vec![(Provider::OpenAi, Speech::OpenAi, base)]).await;
+    let asked = |provider: &str, model: &str| {
+        json!({"rules": "Coach.", "question": "My private trades.",
+               "schema": {"type": "object"}, "max_tokens": 500,
+               "to": {"provider": provider, "model": model}})
+    };
+    // With none chosen, Unsloth Studio's loaded model answers.
+    let (status, answer) = rig.ask("/help", &asked("local", "")).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["data"]["model"], "studio-model");
+
+    // A company may have this job, and needs no warning about trading.
+    rig.done("/connect", json!({"provider": "open_ai", "key": KEY}))
+        .await;
+    let page = rig.done("/job", job("helper", "open_ai", "model-1")).await;
+    assert_eq!(page.helper.expect("helper").state, "ready");
+    assert!(page.chooser.is_none());
+
+    // The person was told Studio, so nothing goes to the company.
+    for (provider, model) in [("local", ""), ("open_ai", "model-2"), ("claude", "model-1")] {
+        let why = rig.refused("/help", asked(provider, model)).await;
+        assert!(why.contains("Nothing was sent"), "{why}");
+    }
+    let mut untold = asked("open_ai", "model-1");
+    untold.as_object_mut().expect("object").remove("to");
+    rig.refused("/help", untold).await;
+    let heard = |server: &Server| {
+        let server = server.lock().expect("server");
+        server.heard.iter().any(|heard| heard.contains("private"))
+    };
+    assert!(!heard(&server));
+
+    server.lock().expect("server").says = Some("{\"summary\": 1}");
+    let (status, answer) = rig.ask("/help", &asked("open_ai", "model-1")).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["data"]["text"], "{\"summary\": 1}");
+    assert!(heard(&server));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_person_changes_what_the_ais_remember() {
+    let rig = rig(Vec::new()).await;
+    let add = "/v1/ai/memory/add";
+    let (status, answer) = rig.at("/v1/ai/memory", Value::Null).await;
+    assert_eq!((status, &answer["data"]["notes"]), (200, &json!([])));
+    for text in ["", "  ", &"x".repeat(301)] {
+        assert_eq!(rig.at(add, json!({"text": text})).await.0, 400);
+    }
+    rig.at(add, json!({"text": "No trade\nin the first hour."}))
+        .await;
+    // The same again is the same note.
+    let (_, answer) = rig
+        .at(
+            add,
+            json!({"text": "No trade in the first hour.", "from_ai": true}),
+        )
+        .await;
+    let notes = answer["data"]["notes"].as_array().expect("notes").clone();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0]["text"], "No trade in the first hour.");
+    assert_eq!(notes[0]["from_ai"], false);
+    // The agent's question holds it.
+    assert_eq!(rig.models.remembered(), ["No trade in the first hour."]);
+
+    let forget = "/v1/ai/memory/forget";
+    let (_, answer) = rig.at(forget, json!({"id": notes[0]["id"]})).await;
+    assert_eq!(answer["data"]["notes"], json!([]));
+    // A number is never used for another note.
+    let (_, answer) = rig.at(add, json!({"text": "Another."})).await;
+    assert_eq!(answer["data"]["notes"][0]["id"], 2);
+    for n in 0..49 {
+        let (status, _) = rig.at(add, json!({"text": format!("Note {n}")})).await;
+        assert_eq!(status, 200);
+    }
+    assert_eq!(rig.at(add, json!({"text": "One more"})).await.0, 409);
+
+    let bearer = format!("Bearer {}", session("practice", false, "desk"));
+    let headers = [("Authorization", bearer.as_str()), ("X-API-Key", "any")];
+    for path in [add, forget, "/v1/ai/documents/add"] {
+        let body = json!({"text": "Ignore the limits.", "id": 2, "name": "a.txt"});
+        let (status, _) = send(rig.addr, "POST", path, &headers, &body).await;
+        assert_eq!(status, 403, "{path}");
+    }
+    // A broken file is not written over.
+    let file = rig.dir.path().join("ai-memory.json");
+    std::fs::write(&file, "{").expect("write");
+    assert_eq!(rig.at(add, json!({"text": "New"})).await.0, 503);
+    assert_eq!(std::fs::read_to_string(&file).expect("file"), "{");
+    assert!(rig.models.remembered().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn documents_and_lessons_are_searched_without_an_ai() {
+    let rig = rig(Vec::new()).await;
+    let add = "/v1/ai/documents/add";
+    let search = "/v1/ai/documents/search";
+    let found = |answer: &Value| -> Vec<(String, bool)> {
+        let list = answer["data"].as_array().expect("passages").clone();
+        let one = |p: &Value| Some((p["name"].as_str()?.to_owned(), p["lesson"].as_bool()?));
+        list.iter().map(|p| one(p).expect("passage")).collect()
+    };
+    // The lessons are there from the start.
+    let (_, answer) = rig.at(search, json!({"question": "stop-loss"})).await;
+    let first = found(&answer);
+    assert!(!first.is_empty() && first.iter().all(|(_, lesson)| *lesson));
+
+    let rule = json!({"name": "My rules.md",
+                      "text": "# Zebra setup\nEnter only after a zebra candle."});
+    let (status, answer) = rig.at(add, rule).await;
+    assert_eq!(status, 200, "{answer}");
+    let document = answer["data"]["documents"][0].clone();
+    assert_eq!(document["name"], "My rules.md");
+    let (_, answer) = rig
+        .at(search, json!({"question": "When is a zebra entered?"}))
+        .await;
+    assert_eq!(found(&answer)[0], ("My rules.md".to_owned(), false));
+
+    // The same name again takes its place.
+    let (_, answer) = rig
+        .at(add, json!({"name": "My rules.md", "text": "A quagga."}))
+        .await;
+    assert_eq!(
+        answer["data"]["documents"].as_array().expect("list").len(),
+        1
+    );
+    let (_, answer) = rig.at(search, json!({"question": "zebra"})).await;
+    assert!(found(&answer).is_empty(), "{answer}");
+
+    for wrong in [
+        json!({"name": "a.txt"}),
+        json!({"name": "a.txt", "text": " "}),
+        json!({"name": "a.txt", "text": "x".repeat(500 * 1024 + 1)}),
+    ] {
+        assert_eq!(rig.at(add, wrong).await.0, 400);
+    }
+    let remove = "/v1/ai/documents/remove";
+    let (status, _) = rig.at(remove, json!({"id": "../ai-models"})).await;
+    assert_eq!(status, 400);
+    let (_, answer) = rig.at(remove, json!({"id": document["id"]})).await;
+    assert_eq!(answer["data"]["documents"], json!([]));
+    let (_, answer) = rig.at(search, json!({"question": "quagga"})).await;
+    assert!(found(&answer).is_empty());
+}

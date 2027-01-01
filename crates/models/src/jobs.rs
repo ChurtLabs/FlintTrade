@@ -1,4 +1,4 @@
-//! Which AI does each of the three jobs: forecaster, chooser and reader.
+//! Which AI does each of the four jobs: forecaster, chooser, reader and helper.
 //!
 //! The user fills a [`Seat`] for each job with a cloud provider or a model on
 //! their own computer. A provider opens here only after its rules on use in a
@@ -25,7 +25,7 @@ const MAX_MODEL_CHARS: usize = 200;
 /// The longest address, in characters.
 const MAX_ADDRESS_CHARS: usize = 300;
 
-/// One of the three jobs.
+/// One of the four jobs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Job {
     /// Forecasts how far a price may move, never which way.
@@ -34,6 +34,8 @@ pub enum Job {
     Chooser,
     /// Reads news and events, and writes the day's brief.
     Reader,
+    /// Answers about the user's own journal and documents, when they ask.
+    Helper,
 }
 
 /// Who runs the model.
@@ -380,6 +382,9 @@ pub struct Seats {
     forecaster: Option<Seat>,
     chooser: Option<Seat>,
     reader: Option<Seat>,
+    /// Left out where there is none, so that older versions keep their file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    helper: Option<Seat>,
     /// The warning the user accepted for the chooser's provider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     accepted: Option<Accepted>,
@@ -393,6 +398,7 @@ impl Seats {
             Job::Forecaster => self.forecaster.as_ref(),
             Job::Chooser => self.chooser.as_ref(),
             Job::Reader => self.reader.as_ref(),
+            Job::Helper => self.helper.as_ref(),
         }
     }
 
@@ -408,6 +414,7 @@ impl Seats {
             Job::Forecaster => self.forecaster = seat,
             Job::Chooser => self.chooser = seat,
             Job::Reader => self.reader = seat,
+            Job::Helper => self.helper = seat,
         }
     }
 
@@ -456,7 +463,12 @@ impl Seats {
     pub fn version(&self) -> String {
         // Hashed as it is saved, so a rename in this file changes no version.
         // Accepting a warning is not a change of AI, so it is left out.
-        let saved = serde_json::json!([self.forecaster, self.chooser, self.reader]).to_string();
+        let mut jobs = vec![&self.forecaster, &self.chooser, &self.reader];
+        // Left out when empty, so that older sets keep their name.
+        if self.helper.is_some() {
+            jobs.push(&self.helper);
+        }
+        let saved = serde_json::json!(jobs).to_string();
         let mut text = String::new();
         for byte in Sha256::digest(saved) {
             let _ = write!(text, "{byte:02x}");

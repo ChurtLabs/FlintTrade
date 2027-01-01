@@ -319,7 +319,8 @@ changes how or whether an order is sent.
   adapters for and their API rate limits (see [Brokers](#brokers)).
   Connecting and signing in stay in the terminal for now.
 - **AI models:** the user's AI providers, the AI that chooses the agent's
-  trades and the one that reads the morning's news, and what size of model
+  trades, the one that reads the morning's news and the one that helps the
+  user, the notes they remember, and what size of model
   this computer can run (`desk/src/settings_window/models.rs`). A key goes
   into a masked box and is never shown again. A model gets a job once it
   answered a test, which is timed; a cloud one trades only after the user
@@ -426,6 +427,12 @@ kept, merged or cut.
   leaving the form and when it locks.
 - **What stays in the terminal.** Setting the primary account and changing rate
   limits.
+- **Coach.** The user's own AI looks at the scores of the days shown
+  (`desk/src/journal_window/coach.rs`). The tab first shows the whole question
+  and who it goes to, and only Send sends it. It holds scores, symbols and the
+  best and worst days, no account, broker or order number, and today's note
+  only when that switch is on. What it says to try can be kept as a note the
+  AIs remember. Nothing it says does anything by itself.
 - **Without the engine.** Signed out, with the engine stopped or the
   session ended, it says so and offers **Open System settings**. It shows no
   account at all, and never a made-up one. Practice needs a connected broker
@@ -524,7 +531,7 @@ A window of its own, like Settings, opened from the Tools menu, the profile
 menu or Ctrl+Shift+J (Cmd+Shift+J on a Mac); Escape closes it. It replaces
 the React terminal's Trade Journal tool, which is frozen and takes fixes only.
 [Desk Journal](../../docs/desk-journal.md) lists every React feature as kept,
-merged or cut, and why the Coach tab and everything else that uses AI is cut.
+merged or cut.
 
 - **Where it reads.** The engine on this computer, through the same link and
   session as Settings > System (see [System and the engine](#system-and-the-engine)):

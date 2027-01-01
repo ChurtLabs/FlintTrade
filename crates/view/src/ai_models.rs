@@ -16,6 +16,10 @@ pub struct AiModels {
     pub chooser: Option<AiSeat>,
     /// The AI that reads the morning's news and events, likewise.
     pub reader: Option<AiSeat>,
+    /// The AI that answers the person's own questions, likewise. Older
+    /// engines have none.
+    #[serde(default)]
+    pub helper: Option<AiSeat>,
     /// This computer.
     pub computer: AiComputer,
 }

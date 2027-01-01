@@ -107,6 +107,11 @@ pub struct Picked {
 
 /// The chat models the agent may ask. Its calls block.
 pub trait ChatHost: Send + Sync {
+    /// What the person asked their AIs to remember.
+    fn remembered(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// The AI for a new run, where the person may have named the model they
     /// `wanted`.
     ///
@@ -754,11 +759,12 @@ async fn look(parts: Parts, run: Arc<Run>, now: IstDateTime) -> Option<Looked> {
         });
     }
     let asked = tokio::task::spawn_blocking(move || {
+        let notes = parts.model.remembered();
         let (question, symbols) = {
             let symbols: Vec<_> = seen.iter().map(|one| one.symbol.clone()).collect();
             let may = run.work(now, |work| {
                 let may = work.may_ask(now)?;
-                Ok(may.then(|| question::ask(&work.plan, work.closed_today(), &seen, now)))
+                Ok(may.then(|| question::ask(&work.plan, work.closed_today(), &seen, &notes, now)))
             });
             (may??, symbols)
         };

@@ -9,6 +9,7 @@
 
 use flinttrade_desk_core::{
     ai_models::{self as ask, LIST, MOST_SHOWN, Told},
+    helper::{self, NoteAct},
     upkeep::{Act, Value, body, sentence},
 };
 use flinttrade_screens::tracking::{
@@ -21,15 +22,16 @@ use flinttrade_view::{
         AiComputer, AiModelList, AiModels, AiProvider, AiSeat, provider_name, reason, warning,
     },
     en_in,
+    helper::AiMemory,
     system::engine_time,
-    words::{ai_models as w, desk, upkeep},
+    words::{ai_models as w, desk, helper as h, upkeep},
 };
 use gpui_kit::*;
 use zeroize::Zeroize as _;
 
 use super::{SettingsView, press, section_heading};
 use crate::engine::{
-    client::{LinkError, Local},
+    client::{Client, LinkError, Local, Session},
     entry::{Kind, SecretEntry},
 };
 use crate::page::{Builder, button, column};
@@ -56,6 +58,9 @@ mod id {
     pub const DISCONNECT: &str = "disconnect:";
     pub const KEY: &str = "key";
     pub const ADDRESS: &str = "address";
+    pub const NOTE: &str = "note";
+    pub const KEEP: &str = "keep";
+    pub const FORGET: &str = "forget:";
 }
 
 fn of(id: &str) -> String {
@@ -73,15 +78,18 @@ enum Job {
     Chooser,
     /// The morning's news.
     Reader,
+    /// The person's own questions.
+    Helper,
 }
 
 impl Job {
-    const ALL: [Self; 2] = [Self::Chooser, Self::Reader];
+    const ALL: [Self; 3] = [Self::Chooser, Self::Reader, Self::Helper];
 
     const fn code(self) -> &'static str {
         match self {
             Self::Chooser => "chooser",
             Self::Reader => "reader",
+            Self::Helper => "helper",
         }
     }
 
@@ -93,6 +101,7 @@ impl Job {
         match self {
             Self::Chooser => w::CHOOSER,
             Self::Reader => w::READER,
+            Self::Helper => w::HELPER,
         }
     }
 
@@ -100,6 +109,7 @@ impl Job {
         match self {
             Self::Chooser => w::CHOOSER_ABOUT,
             Self::Reader => w::READER_ABOUT,
+            Self::Helper => w::HELPER_ABOUT,
         }
     }
 
@@ -107,12 +117,13 @@ impl Job {
         match self {
             Self::Chooser => all.chooser.as_ref(),
             Self::Reader => all.reader.as_ref(),
+            Self::Helper => all.helper.as_ref(),
         }
     }
 
     /// Whether a model of `provider` may have this job.
     fn takes(self, provider: &AiProvider) -> bool {
-        (provider.connected || provider.code == STUDIO) && (self == Self::Chooser || provider.own)
+        (provider.connected || provider.code == STUDIO) && (self != Self::Reader || provider.own)
     }
 }
 
@@ -156,6 +167,10 @@ pub struct ModelsForm {
     /// The link generation [`Self::answer`] was read with.
     generation: Option<u64>,
     answer: Answer,
+    /// What the AIs remember, once read.
+    memory: Option<AiMemory>,
+    /// The note being typed.
+    typed: String,
     doing: Doing,
     /// Moves with each ask; an answer to an older one is dropped.
     turn: u64,
@@ -173,6 +188,8 @@ impl ModelsForm {
             shown: false,
             generation: None,
             answer: Answer::None,
+            memory: None,
+            typed: String::new(),
             doing: Doing::Nothing,
             turn: 0,
             asking: None,
@@ -207,6 +224,18 @@ impl ModelsForm {
                     self.note = Some((words.to_owned(), Tone::Good));
                     self.leave();
                 }
+            }
+            Local::Told(Told::Page(all, memory)) => {
+                self.answer = Answer::Told(all);
+                self.memory = memory;
+            }
+            Local::Told(Told::Memory(memory)) => {
+                self.memory = Some(memory);
+                if done == Some(h::MEMORY_KEPT) {
+                    self.typed.clear();
+                    self.reset += 1;
+                }
+                self.note = done.map(|words| (words.to_owned(), Tone::Good));
             }
             Local::Told(Told::List(list)) => {
                 if let Doing::Choosing {
@@ -254,6 +283,8 @@ impl SettingsView {
         }
         self.models.generation = current;
         self.models.answer = Answer::None;
+        self.models.memory = None;
+        self.models.typed.clear();
         self.models.note = None;
         self.models.asking = None;
         self.models.turn += 1;
@@ -279,6 +310,31 @@ impl SettingsView {
         done: Option<&'static str>,
         cx: &mut Context<'_, Self>,
     ) {
+        self.ask_engine(
+            move |client, session| ask::ask(client, session, act.as_ref()),
+            doing,
+            done,
+            cx,
+        );
+    }
+
+    /// Changes what the AIs remember.
+    fn note_act(&mut self, act: NoteAct, done: &'static str, cx: &mut Context<'_, Self>) {
+        self.ask_engine(
+            move |client, session| Ok(helper::memory(client, session, &act)?.map(Told::Memory)),
+            h::MEMORY_BUSY,
+            Some(done),
+            cx,
+        );
+    }
+
+    fn ask_engine(
+        &mut self,
+        how: impl FnOnce(&Client, &Session) -> Result<Local<Told>, LinkError> + Send + 'static,
+        doing: &'static str,
+        done: Option<&'static str>,
+        cx: &mut Context<'_, Self>,
+    ) {
         if self.models.asking.is_some() {
             return;
         }
@@ -294,7 +350,7 @@ impl SettingsView {
         let generation = reader.generation;
         let job = cx
             .background_executor()
-            .spawn(async move { ask::ask(&reader.client, &reader.session, act.as_ref()) });
+            .spawn(async move { how(&reader.client, &reader.session) });
         // Not kept: the engine goes on with a test whatever is shown here.
         cx.spawn(async move |this, cx| {
             let result: Result<Local<Told>, LinkError> = job.await;
@@ -346,6 +402,7 @@ impl SettingsView {
             }
             (Doing::Connecting { address, .. }, id::ADDRESS) => *address = text,
             (Doing::Choosing { find, .. }, id::FIND) => *find = text,
+            (Doing::Nothing, id::NOTE) => self.models.typed = text,
             (_, id::KEY) => text.zeroize(),
             _ => return,
         }
@@ -416,6 +473,21 @@ impl SettingsView {
                         address: String::new(),
                         key: SecretEntry::new(Kind::Key),
                     };
+                }
+            }
+            id::KEEP => {
+                let text = self.models.typed.trim().to_owned();
+                if !text.is_empty() {
+                    let act = NoteAct::Add {
+                        text,
+                        from_ai: false,
+                    };
+                    self.note_act(act, h::MEMORY_KEPT, cx);
+                }
+            }
+            id::FORGET => {
+                if let Ok(id) = rest.parse() {
+                    self.note_act(NoteAct::Forget(id), h::MEMORY_GONE, cx);
                 }
             }
             id::SEND => self.connect_provider(cx),
@@ -559,6 +631,9 @@ fn blocks(b: &mut Builder, form: &ModelsForm) {
             for job in Job::ALL {
                 seat(b, form, all, job);
             }
+            if let Some(memory) = &form.memory {
+                remembered(b, form, memory);
+            }
             providers(b, form, all);
             computer(b, &all.computer);
         }
@@ -674,6 +749,55 @@ fn seat(b: &mut Builder, form: &ModelsForm, all: &AiModels, job: Job) {
 fn day(code: &str) -> String {
     engine_time(&format!("{code}T00:00:00+05:30"))
         .map_or_else(|| code.to_owned(), |at| en_in::date(at.date()))
+}
+
+/// What the AIs remember, each note with its button, and a box for another.
+fn remembered(b: &mut Builder, form: &ModelsForm, memory: &AiMemory) {
+    section_heading(b, "memory-heading", h::MEMORY);
+    b.quiet("memory-about", h::MEMORY_ABOUT);
+    if memory.notes.is_empty() {
+        b.quiet("memory-none", h::MEMORY_NONE);
+    } else {
+        let rows = memory.notes.iter().map(|note| {
+            let added = engine_time(&note.added).map(|at| en_in::date(at.date()));
+            vec![
+                Cell::plain(note.text.clone()),
+                Cell::toned(added.unwrap_or_default(), Tone::Muted),
+                if form.asking.is_some() {
+                    Cell::plain("")
+                } else {
+                    Cell::press(h::MEMORY_FORGET, of(&format!("{}{}", id::FORGET, note.id)))
+                },
+            ]
+        });
+        let rows = rows.collect();
+        b.table(
+            "memory",
+            Table {
+                columns: vec![
+                    column(h::MEMORY_NOTE, 320.0, true),
+                    column(h::MEMORY_ADDED, 110.0, false),
+                    column("", 90.0, false),
+                ],
+                rows,
+            },
+        );
+    }
+    b.field(
+        &of_box(id::NOTE),
+        Field {
+            hint: h::MEMORY_BOX.to_owned(),
+            value: Some(form.typed.clone()),
+            submit: Some(of(id::KEEP)),
+            reset: form.reset,
+            width: Some(520.0),
+            ..Field::default()
+        },
+    )
+    .controls(
+        "memory-add",
+        vec![act(id::KEEP, h::MEMORY_ADD, Look::Outline, form)],
+    );
 }
 
 fn providers(b: &mut Builder, form: &ModelsForm, all: &AiModels) {
@@ -807,6 +931,7 @@ fn choosing(
         match job {
             Job::Chooser => w::CHOOSER_SENT,
             Job::Reader => w::READER_ABOUT,
+            Job::Helper => w::HELPER_ABOUT,
         },
     )
     .text("choosing-whose", w::WHOSE, Tone::Plain)
@@ -972,6 +1097,7 @@ fn connecting(b: &mut Builder, form: &ModelsForm, code: &str) {
 mod tests {
     use super::*;
     use flinttrade_screens::tracking::page::{Page, Part as Block};
+    use flinttrade_view::helper::AiNote;
 
     const ALL: &str = r#"{"providers":[
         {"code":"local","open":true,"own":true,"has_address":false,"needs_key":false,"address":null,"connected":false,"has_key":false,"warning":null},
@@ -1075,6 +1201,41 @@ mod tests {
         assert!(reader.contains(&"from:local".to_owned()));
         assert!(reader.contains(&"from:own_server".to_owned()));
         assert!(!reader.contains(&"from:open_ai".to_owned()));
+    }
+
+    #[::core::prelude::v1::test]
+    fn each_note_can_be_forgotten_and_another_added() {
+        let mut form = told();
+        assert!(!has(&page(&form), "memory-heading"), "not read yet");
+        let note = AiNote {
+            id: 7,
+            text: "One trade a day.".to_owned(),
+            ..AiNote::default()
+        };
+        let memory = AiMemory { notes: vec![note] };
+        form.typed = "half written".to_owned();
+        let forgot = Local::Told(Told::Memory(memory.clone()));
+        form.take(Some(h::MEMORY_GONE), forgot);
+        assert_eq!(form.typed, "half written");
+        let ids = presses(&page(&form));
+        assert!(ids.iter().any(|id| id == "forget:7") && ids.iter().any(|id| id == id::KEEP));
+        form.take(Some(h::MEMORY_KEPT), Local::Told(Told::Memory(memory)));
+        assert!(form.typed.is_empty());
+        form.take(
+            Some(h::MEMORY_GONE),
+            Local::Told(Told::Memory(AiMemory::default())),
+        );
+        assert!(has(&page(&form), "memory-none"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_company_may_help_but_needs_no_warning_for_it() {
+        let form = told();
+        let all = form.all().expect("all");
+        let open = &all.providers[2];
+        assert!(Job::Helper.takes(open) && !Job::Reader.takes(open));
+        assert!(!Job::Helper.takes(&all.providers[3]), "not connected");
+        assert!(has(&page(&form), "helper-heading") && !has(&page(&form), "helper-warning"));
     }
 
     #[::core::prelude::v1::test]

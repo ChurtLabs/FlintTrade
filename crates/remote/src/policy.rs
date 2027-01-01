@@ -118,6 +118,8 @@ const LOCAL_FAMILIES: &[&str] = &[
     "/api/v1/decision-model",
     "/v1/ai/local-runtime",
     "/v1/ai/models",
+    "/v1/ai/memory",
+    "/v1/ai/documents",
     "/v1/config",
     "/v1/backups",
     "/v1/reports",

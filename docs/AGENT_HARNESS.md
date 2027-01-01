@@ -212,7 +212,8 @@ Python running, the Python agent above answers instead. What differs:
   you choose, it asks a chat model loaded in the Unsloth Studio you connected
   for AI orders. Once a minute it sends one question: the last
   price, the day's range, VWAP, RSI, averages, MACD and Supertrend of each
-  share, what it holds, and your plan. The model answers buy, sell or hold for
+  share, what it holds, your plan, and the notes you let your AIs remember
+  (Settings, AI models), which change no limit. The model answers buy, sell or hold for
   each share with a reason. A question goes to that AI and nowhere else. It
   holds no name, broker, account or key. With Unsloth Studio, `model` in the
   start body picks one of the loaded models; without it, the first one that is
