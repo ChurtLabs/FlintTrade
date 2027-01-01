@@ -1,7 +1,7 @@
 """Measure how fast the installed app starts, and what it uses while it runs.
 
     python scripts/measure-desk.py <folder with flinttrade-desk and flinttrade-host>
-        [--installer <file>]... [--backtest <program>] [--orders <results.json>] [--last <results.json>] [--out <results.json>]
+        [--installer <file>]... [--backtest <program>] [--timed <results.json>]... [--last <results.json>] [--out <results.json>]
 
 Linux only, on an X display (`xvfb-run` gives one). Each run has an empty
 home folder and workspace of its own. It fails when a figure is more than 20%
@@ -46,6 +46,9 @@ FIGURES: dict[str, tuple[str, str, float | None, float]] = {
     "order_p95_ms": ("Practice order in the engine, 95 of 100", "ms", 20, 5),
     "order_p99_ms": ("Practice order in the engine, 99 of 100", "ms", 50, 10),
     "stop_ms": ("Stop button to first refused order, slowest of 50", "ms", 50, 10),
+    "price_engine_ms": ("Price through the engine, 95 of 100", "ms", None, 2),
+    "chain_open_ms": ("Option chain opens, before drawing, 95 of 100", "ms", None, 5),
+    "chain_change_ms": ("New prices in the option chain, before drawing, 95 of 100", "ms", None, 3),
     "backtest_ms": ("Backtest of a year of one-minute candles", "ms", 2000, 100),
     "installer_mb": ("Largest installer", "MB", 150, 2),
 }
@@ -225,7 +228,9 @@ def main() -> int:
     parser.add_argument("folder", type=Path)
     parser.add_argument("--installer", type=Path, action="append", default=[])
     parser.add_argument("--backtest", type=Path, help="flinttrade-backtest's example year_of_minutes, built")
-    parser.add_argument("--orders", type=Path, help="what crates/engine/tests/speed.rs wrote")
+    parser.add_argument(
+        "--timed", type=Path, action="append", default=[], help="what a timed test wrote to FLINTTRADE_SPEED_OUT"
+    )
     parser.add_argument("--last", type=Path, help="the last good results, if there are any")
     parser.add_argument("--out", type=Path, help="where to write these results")
     args = parser.parse_args()
@@ -236,8 +241,8 @@ def main() -> int:
             float(subprocess.run([args.backtest.resolve()], check=True, capture_output=True, text=True).stdout)  # noqa: S603
             for _ in range(3 * STARTS)
         )
-    if args.orders:
-        now |= json.loads(args.orders.read_text())
+    for file in args.timed:
+        now |= json.loads(file.read_text())
     if args.installer:
         now["installer_mb"] = max(file.stat().st_size for file in args.installer) / MB
     last = json.loads(args.last.read_text()) if args.last and args.last.is_file() else {}

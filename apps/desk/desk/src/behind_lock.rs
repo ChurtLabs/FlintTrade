@@ -15,6 +15,32 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 
 use crate::{app::Desk, lock::DeskLock};
 
+/// Counts a pointer that moves or scrolls anywhere in the window against the
+/// idle lock, in `last`. It listens before any view does: a screen drawn by
+/// NSH covers what is under it, so a listener on the window's own element
+/// never hears of a pointer over one.
+pub fn pointer_counts(last: &Rc<Cell<Instant>>) -> impl IntoElement {
+    let last = last.clone();
+    canvas(
+        |_, _, _| (),
+        move |_, (), window, _| {
+            let moved = last.clone();
+            window.on_mouse_event(move |_: &MouseMoveEvent, phase, _, _| {
+                if phase == DispatchPhase::Capture {
+                    moved.set(Instant::now());
+                }
+            });
+            window.on_mouse_event(move |_: &ScrollEvent, phase, _, _| {
+                if phase == DispatchPhase::Capture {
+                    last.set(Instant::now());
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
 /// A window's view, hidden while the desk is locked.
 pub struct BehindLock {
     desk_lock: Entity<DeskLock>,
@@ -45,7 +71,7 @@ impl Render for BehindLock {
             let last = self.last_input.clone();
             move || last.set(Instant::now())
         };
-        let (key, click, moved, scrolled) = (input(), input(), input(), input());
+        let (key, click) = (input(), input());
         let theme = cx.theme();
         div()
             .id("behind-lock")
@@ -54,8 +80,7 @@ impl Render for BehindLock {
             // The capture phase sees keys and clicks before the view does.
             .capture_key_down(move |_, _, _| key())
             .capture_any_mouse_down(move |_, _, _| click())
-            .on_mouse_move(move |_, _, _| moved())
-            .on_scroll(move |_, _, _| scrolled())
+            .child(pointer_counts(&self.last_input))
             .when(!locked, |this| this.child(self.view.clone()))
             .when(locked, |this| {
                 this.child(
