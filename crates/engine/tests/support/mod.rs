@@ -63,6 +63,8 @@ pub struct World {
     pub monotonic: Decimal,
     /// How many seconds the clock is ahead of the true time, when known.
     pub clock_ahead: Option<f64>,
+    /// Today's profit or loss over every Live account, when known.
+    pub together: Option<Decimal>,
     /// The broker new Live orders are on hold at, and why.
     pub held_at: Option<(&'static str, &'static str)>,
     pub decision: Option<Verdict>,
@@ -227,6 +229,10 @@ impl DecisionModel for Shared {
 }
 
 impl LiveAccounts for Shared {
+    fn together(&self) -> Option<Decimal> {
+        self.with(|w| w.together)
+    }
+
     fn safety_inputs(&self, _selector: &str, _order: &OrderBody) -> Result<LiveInputs, Unread> {
         if let Some(meanwhile) = self.with(|w| w.while_read.take()) {
             meanwhile();

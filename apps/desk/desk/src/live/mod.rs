@@ -337,10 +337,9 @@ impl LiveFeed {
 
 /// The instruments the desk shows: the future, the `watched` watchlist
 /// symbols, what each link colour follows, what each chart shows (so a
-/// chart that is not linked gets its own pick's prices too), the calls and
-/// puts the option chains and the open interest widgets show and what each
-/// depth widget shows. The
-/// charts', the depth widgets' and the chains' instruments are noted apart
+/// chart that is not linked gets its own pick's prices too) and is compared
+/// with, the calls and puts the option chains and the open interest widgets
+/// show and what each depth widget shows. The charts', the depth widgets' and the chains' instruments are noted apart
 /// as well: they are streamed first, the depth widgets' with five levels
 /// and the chains' with their Greeks.
 #[must_use]
@@ -352,6 +351,7 @@ pub fn desk_shows(watched: impl IntoIterator<Item = Instrument>, links: &LinkBus
     all.extend(watched);
     all.extend(links.links.all());
     all.extend(charts.iter().copied());
+    all.extend(links.history.all());
     all.extend(depth.iter().copied());
     all.extend(chains.iter().copied());
     // A chain names its future too, so that its contracts are read before

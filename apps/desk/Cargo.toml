@@ -12,6 +12,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 [workspace.dependencies]
+flinttrade-automation = { path = "../../crates/automation" }
 flinttrade-core = { path = "../../crates/core" }
 flinttrade-view = { path = "../../crates/view" }
 # FlintTrade's common price model and one-minute candles, without input or

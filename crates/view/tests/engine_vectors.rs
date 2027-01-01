@@ -1125,7 +1125,7 @@ fn automation_answers_round_trip_and_read_as_the_terminal_showed_them() {
         rows[0].cadence,
         "Every 15 minutes · Quiet for 60 minutes after a match"
     );
-    assert_eq!(rows[0].last_run, "16 Dec 2026, 10:16:00 IST");
+    assert_eq!(rows[0].last_run, "Last run 16 Dec 2026, 10:16:00 IST");
     assert_eq!(rows[1].scope, "Nifty Bank · NSE · 15-minute bars");
     assert_eq!(
         rows[1].conditions,

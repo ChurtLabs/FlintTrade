@@ -115,8 +115,9 @@ A **Journal** window (Tools menu, profile menu, Ctrl+Shift+J or Cmd+Shift+J)
 shows the engine's trade journal once the desk is signed in to the engine,
 and says so plainly when it is not. See [Journal](#journal). An **Automation**
 window (Tools menu, profile menu, the Automation widget, Ctrl+Shift+A or
-Cmd+Shift+A) shows the engine's strategies, scheduled jobs, scan alerts and
-order audit once signed in, read only. See [Automation](#automation).
+Cmd+Shift+A) puts saved strategies on a schedule in Practice, keeps scan
+alerts, and shows how the day went, what FlintTrade told and the order audit.
+See [Automation](#automation).
 A **Strategies** window (Tools menu, profile menu, Ctrl+Shift+S or
 Cmd+Shift+S) turns a script from another platform into a FlintTrade strategy,
 says what became of every line, and lists the saved ones. See
@@ -311,7 +312,8 @@ changes how or whether an order is sent.
   engine's limits: the daily-loss pause and hard stop, MTM stop-loss and
   target, opening risk capital, and the most open positions, margin in use,
   net delta and net vega. With an engine on the Rust order routes it instead
-  shows the order limits to change with the PIN, and the kill switch, which
+  shows the order limits to change with the PIN, each Live account to pause,
+  and the kill switch, which
   the PIN turns off here. AI's permission to trade in Live is given and ended
   here too, with a list of who was allowed, on which account and what ended it.
 - **Practice:** Practice capital, reset, export and import, and the price
@@ -592,36 +594,55 @@ Automate page and its Strategy Monitor widget, which are frozen with the
 Conditional Triggers and Alerts widgets and take fixes only.
 [Desk Automation](../../docs/desk-automation.md) lists every React feature as
 kept, merged, cut or left for later, and why webhooks, Telegram and anything
-that uses AI are cut.
+that uses AI are cut. What it shows depends on the engine: one without Python
+has the schedules, the day's report and the notices; one with Python has the
+uploaded strategies and the ones it runs inside instead.
 
 - **Where it reads.** The engine on this computer, through the same link and
-  session as Settings > System: `GET /api/v1/strategies`,
-  `/api/v1/backtest/strategies/running`, `/api/v1/cron/jobs` and
-  `/v1/scan-alerts` every 30 seconds while the window is open and on
-  **Refresh**; a strategy's log from `/api/v1/strategies/<id>/logs` on **Show
-  log**; and a day's order audit from `/v1/audit/events`, 50 events a page.
-  Each request is sent once and never retried.
-- **What it writes.** Nothing. It starts, stops, pauses, resumes, arms or
-  changes no strategy, job, trigger or alert, and sends, changes or cancels
-  no order.
-- **Strategies:** the uploaded strategies, each with its process (Running,
+  session as Settings > System: `GET /api/v1/cron/jobs` and
+  `/v1/scan-alerts`, with `/api/v1/automation/schedules` and
+  `/api/v1/automation/notices` (without Python) or `/api/v1/strategies` and
+  `/api/v1/backtest/strategies/running` (with it), every 30 seconds while the
+  window is open and on **Refresh**; a day's report from
+  `/api/v1/automation/report`; a strategy's log from
+  `/api/v1/strategies/<id>/logs` on **Show log**; and a day's order audit from
+  `/v1/audit/events`, 50 events a page.
+- **What it writes.** A schedule, a scan alert, and whether a job is paused,
+  each on a press and sent once. When the answer is lost it says so and reads
+  the list again; it never sends a change twice. Nothing here places a real
+  order: a schedule's strategy trades the Practice account, and a scan alert
+  only tells.
+- **Schedules:** each saved strategy on a schedule, with its contract, its
+  times and days, whether it is on, running or waiting for prices, and what
+  became of its last start. **Add a schedule** and **Change** open a form:
+  the strategy, what it trades, how it holds it, its money, when it starts
+  and stops, its days, whether it closes what it holds as it stops, and which
+  warnings are accepted beforehand. Under them, each job by name, with its
+  description, its state, last run in IST, runs and failures, and **Pause**
+  or **Resume**; the housekeeping jobs are behind **Show system jobs**.
+- **Scan alerts:** each alert, On or Off, what it scans (Nifty 50 · NSE ·
+  Daily bars), each condition (RSI (period 14) above 70), how often it runs,
+  how long it stays quiet after a match, its last run in IST and what that
+  found or could not read. **Add a scan alert** and **Change** open its form.
+- **Day report:** one IST day, a part for Practice and one for each broker,
+  never added together: the result after and before charges, the charges, the
+  trades closed, the best and the worst, and the result by strategy. Charges
+  are estimates; when one is not known, no result after charges is shown.
+- **Notices:** what was told, the newest first: scan matches, what each
+  schedule did or why it did not start, the day's report and warnings. Each
+  also shows once at the top right and stays behind the bell, and the widget
+  shows the newest three.
+- **Strategies** (with Python)**:** the uploaded strategies, each with its process (Running,
   Stopped, Crashed, Not readable) and why, its memory and time up, and its log
   split into time, level and message; then the strategies running inside the
   engine, with their lifecycle, exchange, ticks processed and a warning when
   one was set aside after a fault.
-- **Schedules:** each job by the terminal's name for it, its description, On
-  schedule, Paused or Off, its kind of schedule, last run in IST, runs and
-  failures, with the engine's housekeeping jobs behind **Show system jobs**.
-- **Scan alerts:** each alert, On or Off, what it scans (Nifty 50 · NSE ·
-  Daily bars), each condition (RSI (period 14) above 70), how often it runs,
-  how long it stays quiet after a match, and its last run in IST.
 - **Execution log:** one IST day's order and safety audit, newest first, as
   System words it, with Previous day, Next day, Today and **Load more**.
-- **What stays in the terminal.** Uploading, starting, stopping and deleting a
-  strategy; stopping a strategy running inside the engine; pausing and
-  resuming a job; making and changing scan alerts; conditional triggers; price
-  alerts; the post-market report; and strategy schedules. The window lists them
-  so nobody looks for them here. The overnight tests have a page of their own
+- **What stays in the terminal** (with Python)**.** Uploading, starting,
+  stopping and deleting a strategy; stopping a strategy running inside the
+  engine; and conditional triggers. The window lists them so nobody looks for
+  them here. The overnight tests have a page of their own
   in the Strategies window.
 - **Without the engine.** Signed out, with the engine stopped or the
   session ended, it says so and offers **Open System settings**. It shows

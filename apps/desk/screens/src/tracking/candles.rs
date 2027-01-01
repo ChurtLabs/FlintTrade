@@ -72,6 +72,8 @@ pub struct Toolbar {
     pub style: Menu,
     /// The indicators, any number of them on.
     pub studies: Menu,
+    /// The instruments to compare with, on a chart that offers them.
+    pub compare: Option<Menu>,
     /// The tool in use.
     pub tool: Tool,
     /// The drawing tools, top to bottom, each with its name.
@@ -254,6 +256,79 @@ pub struct CandleChart {
     /// switch is on.
     #[serde(default)]
     pub signals: Vec<SignalMark>,
+    /// Stretches of time between two prices, such as a gap, under the
+    /// candles.
+    #[serde(default)]
+    pub zones: Vec<Zone>,
+    /// The closed candles in view that make a pattern.
+    #[serde(default)]
+    pub patterns: Vec<PatternMark>,
+    /// The user's own waiting orders and position, a line each.
+    #[serde(default)]
+    pub orders: Vec<OrderLine>,
+    /// The menu a right click opened.
+    #[serde(default)]
+    pub menu: Option<OrderMenu>,
+}
+
+/// A line across the plot at a price of the user's own.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct OrderLine {
+    /// The price, and its tag on the axis.
+    pub tag: Tag,
+    /// What it is, in words.
+    pub words: String,
+    /// A buy or what is held, rather than a sell or what is sold.
+    pub buy: bool,
+    /// A position, drawn whole, rather than an order, drawn in dashes.
+    pub held: bool,
+}
+
+/// What can be ordered at the price a right click was on.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct OrderMenu {
+    /// Where the click was, over the chart's area.
+    pub at: (f32, f32),
+    /// The price, in words; empty when nothing can be ordered.
+    pub title: String,
+    /// Why nothing can be ordered; empty otherwise.
+    pub why: String,
+    /// How many lots or shares the rows order: `2 lots`.
+    pub count: String,
+    /// Whether there can be fewer, and more.
+    pub can: (bool, bool),
+    /// The names of the buttons for fewer and more.
+    pub names: (String, String),
+    /// The rows: what each does, and whether it buys, sells (`None`:
+    /// cancels).
+    pub rows: Vec<(String, Option<bool>)>,
+}
+
+/// A stretch of time between two prices, tinted as a rise or a fall.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Zone {
+    /// Its first candle's index.
+    pub from: f64,
+    /// Its last one's.
+    pub to: f64,
+    /// Its lower price.
+    pub low: f64,
+    /// Its upper price.
+    pub high: f64,
+    /// Whether it is a rise.
+    pub up: bool,
+}
+
+/// The mark on a candle that makes a pattern: a diamond under its low for
+/// one read as a rise, over its high for one read as a fall or as neither.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PatternMark {
+    /// The candle's index.
+    pub at: f64,
+    /// Whether it is read as a rise, a fall or neither.
+    pub up: Option<bool>,
+    /// The price the mark is drawn against.
+    pub anchor: f64,
 }
 
 /// The adopted signal model's call on a candle.
@@ -473,8 +548,23 @@ pub enum ChartInput {
     },
     /// It left the chart.
     Leave,
-    /// A right click.
-    Cancel,
+    /// A right click at `(x, y)`.
+    Menu {
+        /// Across.
+        x: f32,
+        /// Down.
+        y: f32,
+    },
+    /// A row of the menu a right click opened.
+    Order {
+        /// Which row.
+        index: usize,
+    },
+    /// One lot or share more or fewer for that menu's rows.
+    Lots {
+        /// By how many.
+        by: i32,
+    },
     /// A tool was picked.
     Tool {
         /// Which.
@@ -498,6 +588,11 @@ pub enum ChartInput {
     },
     /// Turn an indicator on or off: the row of the menu.
     Study {
+        /// Which row.
+        index: usize,
+    },
+    /// Compare with another instrument: the row of the menu.
+    Compare {
         /// Which row.
         index: usize,
     },
@@ -900,6 +995,16 @@ fn top_strip(key: &str, t: Toolbar) -> AnyElement {
             &[],
             |index| ChartInput::Study { index },
         ))
+        .children(t.compare.map(|menu| {
+            strip_menu(
+                key,
+                "chart-compare",
+                menu,
+                icon_in(Glyph::Compare, 20.0, || strip_ink(false, true)),
+                &[],
+                |index| ChartInput::Compare { index },
+            )
+        }))
         .children(t.signals.map(|s| signal_switch(key, s)))
         .child(rule(true))
         .child(strip_glyph(
@@ -1124,16 +1229,26 @@ fn corner(key: String, chart: Memo<CandleChart>, id: Memo<usize>) -> AnyElement 
                         }))
                         .child(figure(l.change).text_color(tone)),
                 )
-                .children(l.studies.into_iter().map(|(colour, name, value)| {
+                .children((!l.studies.is_empty()).then(|| {
                     view()
-                        .flex_row()
-                        .gap_2()
-                        .child(figure(name).text_xs().text_color(ink))
-                        .child(
-                            figure(value).text_xs().text_color(move || {
-                                token(&study_token(colour), theme().foreground)
-                            }),
-                        )
+                        .test_id("chart-studies")
+                        .self_start()
+                        .max_w(px(width))
+                        .flex_col()
+                        .gap_0p5()
+                        .px(px(4.0))
+                        .mx(px(-4.0))
+                        .rounded(px(3.0))
+                        .bg(behind_words)
+                        .children(l.studies.into_iter().map(|(colour, name, value)| {
+                            view()
+                                .flex_row()
+                                .gap_2()
+                                .child(figure(name).text_xs().text_color(ink))
+                                .child(figure(value).text_xs().text_color(move || {
+                                    token(&study_token(colour), theme().foreground)
+                                }))
+                        }))
                 }))
                 .into_element()
         }))
@@ -1234,6 +1349,121 @@ fn corner(key: String, chart: Memo<CandleChart>, id: Memo<usize>) -> AnyElement 
         .into_element()
 }
 
+/// How wide the menu a right click opens is, and how high a row of it.
+const ORDER_MENU_W: f32 = 290.0;
+const ORDER_ROW_H: f32 = 34.0;
+
+/// The menu a right click opened, beside where it was. It is drawn again only
+/// when it changes, never for a price, so a press on a row always reaches it.
+fn order_menu(key: String, chart: Memo<CandleChart>, id: Memo<usize>) -> AnyElement {
+    let menu = computed(move || chart.with(|c| c.menu.clone()));
+    let area =
+        computed(move || chart.with(|c| (c.frame.w + c.frame.axis_w, c.frame.h + c.frame.time_h)));
+    dynamic(move || {
+        let Some(m) = menu.get() else {
+            return view().into_element();
+        };
+        let send = |input: ChartInput| {
+            let key = key.clone();
+            move || {
+                post(
+                    &key,
+                    Action::Chart {
+                        chart: id.get_untracked(),
+                        input: input.clone(),
+                    },
+                );
+            }
+        };
+        let (w, h) = area.get();
+        #[allow(clippy::cast_precision_loss)]
+        let high = 78.0 + ORDER_ROW_H * m.rows.len().max(1) as f32;
+        let left = m.at.0.min(w - ORDER_MENU_W - 4.0).max(0.0);
+        let top = m.at.1.min(h - high - 4.0).max(0.0);
+        let words = |words: String| text(words).text_xs().text_color(|| theme().foreground);
+        let step = |test_id: &str, sign: &'static str, name: String, by: i32, can: bool| {
+            button()
+                .test_id(test_id)
+                .accessibility_label(name)
+                .disabled(!can)
+                .w(px(30.0))
+                .h(px(28.0))
+                .items_center()
+                .justify_center()
+                .rounded_md()
+                .opacity(if can { 1.0 } else { 0.4 })
+                .hover(|s| s.bg(|| token(LOOK_TOKENS.menu_hover, theme().accent)))
+                .on_press(send(ChartInput::Lots { by }))
+                .child(text(sign).text_sm().text_color(|| theme().foreground))
+        };
+        let can_order = !m.title.is_empty();
+        let count = can_order.then(|| {
+            view()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .px_1()
+                .child(step(
+                    "chart-fewer",
+                    "\u{2212}",
+                    m.names.0.clone(),
+                    -1,
+                    m.can.0,
+                ))
+                .child(
+                    words(m.count.clone())
+                        .test_id("chart-count")
+                        .min_w(px(64.0))
+                        .text_center(),
+                )
+                .child(step("chart-more", "+", m.names.1.clone(), 1, m.can.1))
+        });
+        let heading = if can_order {
+            m.title.clone()
+        } else {
+            m.why.clone()
+        };
+        let rows = m.rows.iter().enumerate().map(|(index, (row, buy))| {
+            let buy = *buy;
+            button()
+                .test_id(&format!("chart-order-{index}"))
+                .flex_row()
+                .items_center()
+                .min_h(px(ORDER_ROW_H))
+                .px_2()
+                .rounded_md()
+                .hover(|s| s.bg(|| token(LOOK_TOKENS.menu_hover, theme().accent)))
+                .on_press(send(ChartInput::Order { index }))
+                .child(text(row.clone()).text_xs().text_color(move || {
+                    let t = theme();
+                    match buy {
+                        Some(true) => token(UP_TOKEN, t.primary),
+                        Some(false) => token(DOWN_TOKEN, t.destructive),
+                        None => t.foreground,
+                    }
+                }))
+        });
+        view()
+            .test_id("chart-menu")
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .w(px(ORDER_MENU_W))
+            .flex_col()
+            .p_2()
+            .gap_0p5()
+            .rounded_lg()
+            .border_1()
+            .border_color(|| token(LOOK_TOKENS.menu_line, theme().border))
+            .bg(|| token(LOOK_TOKENS.menu, theme().background))
+            .child(words(heading).test_id("chart-menu-title").px_2().py_1())
+            .children(count)
+            .children(rows)
+            .into_element()
+    })
+    .into_element()
+}
+
 /// What the still canvas draws.
 #[derive(Clone, Debug, PartialEq)]
 struct Still {
@@ -1248,6 +1478,10 @@ struct Still {
     boxes: Vec<[(f64, f64); 2]>,
     studies: Vec<StudyLine>,
     signals: Vec<SignalMark>,
+    zones: Vec<Zone>,
+    patterns: Vec<PatternMark>,
+    /// The user's own prices: whether each is a buy's, and a position's.
+    orders: Vec<(f64, bool, bool)>,
 }
 
 impl Still {
@@ -1272,6 +1506,13 @@ impl Still {
             levels: c.levels.iter().map(|t| t.at).collect(),
             lines: c.lines.clone(),
             signals: c.signals.clone(),
+            zones: c.zones.clone(),
+            patterns: c.patterns.clone(),
+            orders: c
+                .orders
+                .iter()
+                .map(|line| (line.tag.at, line.buy, line.held))
+                .collect(),
         }
     }
 }
@@ -1326,6 +1567,7 @@ fn plot_area(key: String, chart: Memo<CandleChart>, focus: Option<ElementRef>) -
     let pending = computed(move || chart.with(|c| c.pending));
     let linked = computed(move || chart.with(|c| c.linked));
     let corner = corner(key.clone(), chart, id);
+    let menu = order_menu(key.clone(), chart, id);
     let tool = computed(move || chart.with(|c| c.tool));
     let send = move |input: ChartInput| {
         post(
@@ -1346,7 +1588,7 @@ fn plot_area(key: String, chart: Memo<CandleChart>, focus: Option<ElementRef>) -
         send.clone(),
         send,
     );
-    view()
+    let plot = view()
         .test_id("chart-plot")
         .flex_1()
         .min_h(px(120.0))
@@ -1383,7 +1625,10 @@ fn plot_area(key: String, chart: Memo<CandleChart>, focus: Option<ElementRef>) -
         })
         .on_aux_click(move |e: &AuxClickEvent| {
             if matches!(e.button, AuxClickButton::Right) {
-                s5(ChartInput::Cancel);
+                s5(ChartInput::Menu {
+                    x: e.position.x.0,
+                    y: e.position.y.0,
+                });
             }
         })
         .claim_touches(TouchClaim::on_start())
@@ -1431,7 +1676,16 @@ fn plot_area(key: String, chart: Memo<CandleChart>, focus: Option<ElementRef>) -
                 .h_full(),
         )
         .child(labels(chart, frame, hover))
-        .child(corner)
+        .child(corner);
+    // The menu lies beside the plot, not in it, or a press on a row would
+    // also be one on the chart, which closes the menu first.
+    view()
+        .flex_1()
+        .min_h(px(120.0))
+        .flex_col()
+        .relative()
+        .child(plot)
+        .child(menu)
         .into_element()
 }
 
@@ -1489,6 +1743,17 @@ fn still_drawing(s: &Still, (width, height): (f32, f32)) -> Painter {
         .begin_path()
         .rect(bounds(point(px(0.0), px(0.0)), size(px(f.w), px(f.h))))
         .clip();
+    for z in &s.zones {
+        let (x0, x1) = (f.x(z.from), f.x(z.to) + f.bar_w / 2.0);
+        let (y0, y1) = (f.y(z.high), f.y(z.low));
+        let ink = tone_ink(Some(z.up));
+        d = d
+            .fill_color(ink.opacity(0.14))
+            .fill_rect(x0, y0, x1 - x0, y1 - y0)
+            .fill_color(ink.opacity(0.5))
+            .fill_rect(x0, y0, x1 - x0, 1.0)
+            .fill_rect(x0, y1, x1 - x0, 1.0);
+    }
     for bar in &s.bars {
         d = volume(d, &f, bar, s.volume_top);
     }
@@ -1518,6 +1783,9 @@ fn still_drawing(s: &Still, (width, height): (f32, f32)) -> Painter {
     for mark in &s.signals {
         d = call_mark(d, &f, mark);
     }
+    for mark in &s.patterns {
+        d = pattern_mark(d, &f, mark);
+    }
     let ink = chart_ink(CHART_TOKENS.ink, t.foreground);
     let drawn = hsla(t.primary);
     for [a, b] in &s.boxes {
@@ -1543,6 +1811,15 @@ fn still_drawing(s: &Still, (width, height): (f32, f32)) -> Painter {
             .move_to(f.x(a.0), f.y(a.1))
             .line_to(f.x(b.0), f.y(b.1))
             .stroke();
+    }
+    for &(at, buy, held) in &s.orders {
+        let y = f.y(at).round();
+        d = d.fill_color(tone_ink(Some(buy)));
+        d = if held {
+            d.fill_rect(0.0, y, f.w, 1.0)
+        } else {
+            dashes(d, y, f.w, 6.0, 3.0)
+        };
     }
     d.restore()
 }
@@ -1675,6 +1952,36 @@ fn call_mark(d: Painter, f: &Frame, mark: &SignalMark) -> Painter {
                 .fill_rect(x - dot / 2.0, y + gap, dot, dot)
         }
     }
+}
+
+/// The colour of a rise, a fall or neither.
+fn tone_ink(up: Option<bool>) -> Hsla {
+    let t = theme();
+    match up {
+        Some(true) => chart_ink(UP_TOKEN, t.primary),
+        Some(false) => chart_ink(DOWN_TOKEN, t.destructive),
+        None => chart_ink(CHART_TOKENS.cross, t.muted_foreground),
+    }
+}
+
+/// A pattern's diamond: under the candle for a rise, over it otherwise, and
+/// clear of a model's call on the same candle.
+fn pattern_mark(d: Painter, f: &Frame, mark: &PatternMark) -> Painter {
+    let half = (f.bar_w * 0.45).clamp(2.5, 5.0);
+    let away = 12.0 + half;
+    let x = f.x(mark.at);
+    let y = match mark.up {
+        Some(true) => f.y(mark.anchor) + away,
+        _ => f.y(mark.anchor) - away,
+    };
+    d.fill_color(tone_ink(mark.up))
+        .begin_path()
+        .move_to(x, y - half)
+        .line_to(x + half, y)
+        .line_to(x, y + half)
+        .line_to(x - half, y)
+        .close_path()
+        .fill()
 }
 
 /// Dashes across from `x` to `to` at `y`, `on` points drawn and `off` left.
@@ -1819,6 +2126,12 @@ fn tag(words: String, f: &Frame, y: f32, ground: AdaptiveColor, ink: AdaptiveCol
         )
 }
 
+/// The ground behind words that lie over the candles, so that they can be
+/// read there.
+fn behind_words() -> AdaptiveColor {
+    token(CHART_TOKENS.plot_top, theme().background).opacity(0.78)
+}
+
 /// The token's colour in the host's theme, or `fallback`.
 fn token(name: &str, fallback: AdaptiveColor) -> AdaptiveColor {
     theme().color(name).unwrap_or(fallback)
@@ -1838,6 +2151,7 @@ fn labels(
     let readout = computed(move || chart.with(|c| c.readout.clone()));
     let up = computed(move || chart.with(rising));
     let notes = computed(move || chart.with(|c| c.notes.clone()));
+    let orders = computed(move || chart.with(|c| c.orders.clone()));
     let last_y = computed(move || frame.with(|f| f.y(last.with(|l| l.at))));
     let layer = || {
         view()
@@ -1901,6 +2215,52 @@ fn labels(
                 .into_element()
         }))
         .child(dynamic(move || {
+            // The user's own orders and position: words on the line, at the
+            // plot's right, and the price on the axis.
+            let f = frame.get();
+            let t = theme();
+            let paper = token(CHART_TOKENS.paper, t.background);
+            layer()
+                .children(
+                    orders
+                        .get()
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, line)| (i, f.y(line.tag.at), line))
+                        .filter(|(_, y, _)| *y > 0.0 && *y < f.h)
+                        .flat_map(|(i, y, line)| {
+                            let ink = if line.buy {
+                                token(UP_TOKEN, t.primary)
+                            } else {
+                                token(DOWN_TOKEN, t.destructive)
+                            };
+                            let w = measure(f.label_px, &line.words) + 16.0;
+                            let half = (f.label_px * 0.8).round();
+                            let words = view()
+                                .absolute()
+                                .left(px((f.w - w - 6.0).max(0.0)))
+                                .top(px((y - half).round()))
+                                .w(px(w))
+                                .h(px(half * 2.0))
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(2.0))
+                                .border_1()
+                                .border_color(move || ink)
+                                .bg(move || paper)
+                                .child(
+                                    text(line.words)
+                                        .test_id(&format!("chart-own-{i}"))
+                                        .number_of_lines(1)
+                                        .text_size(px(f.label_px))
+                                        .text_color(move || ink),
+                                );
+                            [words, tag(line.tag.text, &f, y, ink, paper)]
+                        }),
+                )
+                .into_element()
+        }))
+        .child(dynamic(move || {
             // The words beside the drawings, on the plot's right.
             let f = frame.get();
             let ink = token(CHART_TOKENS.ink, theme().foreground);
@@ -1912,7 +2272,9 @@ fn labels(
                         .map(|(at, words)| ((f.x(at.0), f.y(at.1)), words))
                         .filter(|((x, y), _)| *x > 0.0 && *x < f.w && *y > 0.0 && *y < f.h)
                         .map(|((x, y), words)| {
-                            label(words, x + 6.0, f.label_px, ink).top(px(y - f.label_px * 0.6))
+                            label(words, x + 6.0, f.label_px, ink)
+                                .top(px(y - f.label_px * 0.6))
+                                .bg(behind_words)
                         }),
                 )
                 .into_element()

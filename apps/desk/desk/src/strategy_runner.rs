@@ -120,6 +120,26 @@ fn id(id: &str) -> String {
     format!("{PREFIX}{id}")
 }
 
+/// What a strategy can be started on without a search: what the desk's
+/// tickets, chains and charts are on, and the index futures.
+pub fn offered(desk: &Entity<Desk>, cx: &App) -> Vec<Traded> {
+    let desk = desk.read(cx);
+    let bus = desk.links.read(cx);
+    let links: Vec<Instrument> = bus
+        .links
+        .all()
+        .into_iter()
+        .chain(bus.charted.all())
+        .collect();
+    let futures = INDICES.into_iter().map(Instrument::future);
+    let market = desk.market.read(cx);
+    market
+        .live
+        .book()
+        .map(|book| on_screen(book, links.into_iter().chain(futures)))
+        .unwrap_or_default()
+}
+
 impl StrategyRunner {
     /// The page on the running desk.
     pub fn new(desk: Entity<Desk>) -> Self {
@@ -135,14 +155,7 @@ impl StrategyRunner {
 
     /// Shows the form that starts saved strategy `id`.
     pub fn open(&mut self, id: i64, name: String, cx: &mut Context<'_, Self>) {
-        let links = self.links(cx);
-        let futures = INDICES.into_iter().map(Instrument::future);
-        let market = self.desk.read(cx).market.read(cx);
-        let on_screen = market
-            .live
-            .book()
-            .map(|book| on_screen(book, links.into_iter().chain(futures)))
-            .unwrap_or_default();
+        let on_screen = offered(&self.desk, cx);
         self.page.form = Some(Form {
             id,
             name,
@@ -157,16 +170,6 @@ impl StrategyRunner {
     pub fn home(&mut self) {
         self.page.press(press::CANCEL);
         self.page.press(press::BACK);
-    }
-
-    /// What the desk's tickets, chains and charts are on.
-    fn links(&self, cx: &App) -> Vec<Instrument> {
-        let bus = self.desk.read(cx).links.read(cx);
-        bus.links
-            .all()
-            .into_iter()
-            .chain(bus.charted.all())
-            .collect()
     }
 
     /// The page came up or went away: it reads the engine only while it

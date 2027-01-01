@@ -411,7 +411,13 @@ A scan alert is a saved scan that `scan_alert_job` runs while its exchange is
 open, and that sends a desktop notification when a symbol starts to match. It
 reads live data only, so nothing runs without a connected broker. A scan alert
 never places, changes or cancels an order. The React terminal has no screen for
-these routes; the native desk's Automation window lists the alerts, read only.
+these routes; the native desk's Automation window makes and changes them.
+Without Python the host answers the same routes (`crates/host/src/automation`).
+It tells through `automation/notices` in place of the desktop, reads daily bars
+without a broker, and adds to each alert what its last run since the host
+started came to: `checked`, `matched` and `problem` (null when nothing went
+wrong). Bars shorter than a day take at most 50 symbols. A changed alert runs at
+the next look, and a run ends when Upstox asks for patience for too long.
 
 | Endpoint | Purpose |
 |---|---|
@@ -502,8 +508,9 @@ The operations blueprint mounts at `/api/v1`, so the Vite/dev-proxy form is
 | `safety/kill-switch` (**GET**) | The kill switch, one for Practice and Live: `is_active`, `readable`, `closing`, `reason`, `pressed_ms`, what `practice` still holds, whether the Live accounts closed with it are flat (`live_closed`: null when Live had no part) and what turning it off needs (`reset_needs`: `pin`, `live` or null). Answered only with the Rust order routes on. |
 | `safety/kill-switch` (**POST**) | Latch Layer 5. Body `{ "reason": "…" }`. Cancels open orders and requests supported flatten. With the Rust order routes on, any signed-in session may send it, and `"action": "stop"` only refuses new orders while `"close"` (the default) also closes everything: Live and Practice from a Live session, Practice alone from a Practice one. `207` says something is still open. The Python engine refuses `"stop"` with 400. |
 | `safety/kill-switch` (**DELETE**) | Reset Layer 5 after emergency actions complete. Incomplete flatten keeps the latch. With the Rust order routes on, a switch that closed no Live account is turned off with `{ "pin": "…" }` from a signed-in screen, or with none when no PIN is set (`403 reset_screen_only`, `401 pin_wrong`); one that did needs the unlocked Live mode (`reset_needs_live`). An API key is always refused (`reset_screen_only`). |
-| `safety/limits` (**GET**) | The order limits in force, what each may be, and the Practice account's day against the two loss steps: `limits`, `changed_ms`, `ranges`, `practice_day`. Answered only with the Rust order routes on. `503 order_limits_unavailable` when they cannot be read. |
+| `safety/limits` (**GET**) | The order limits in force, what each may be, and the Practice account's day against the two loss steps: `limits`, `changed_ms`, `ranges`, `practice_day`, and `paused_accounts`, the Live accounts that take no new order. Answered only with the Rust order routes on. `503 order_limits_unavailable` when they cannot be read. |
 | `safety/limits` (**PUT**) | Change the limits named in `{ "pin": "…", "limits": { "lots_per_order": 4 } }`; answers as the GET does. Only from a signed-in screen (`403 limits_screen_only` for an API key or in-process caller) and only with the PIN: `401 pin_wrong`, `409 pin_not_set`, `429 pin_tries`, `503 pin_unavailable`. `400` names a limit that is unknown or outside its range. |
+| `safety/account-pauses` (**PUT**) | Pause new Live orders on one account, `{ "account": "upstox:…", "paused": true }`, or let them in again with `"paused": false` and the `pin`. Answers as `safety/limits` does, with its refusals. Only from a signed-in screen. `400 account_pause_invalid` when the account or the choice is missing. Exits and cancels still go. |
 | `safety/ai-permission` (**GET**) | AI's Live permission: `permission` (the `ai`, `codex` or `studio`, the `broker` and `account_id`, the last day `until`, `given_ms` and whether it is `in_force`; null when no AI has one), the `history` of the newest 50 changes (`event` `given`, `stopped` or `kill_switch`, the `ai`, `broker`, `account_id`, `until`, `at_ms` and `by`; `at_ms` null and `by` empty for a kill switch pressed in another program; `history` null when it can't be read), the engine's day `today` and the `latest` last day one may be given for. Answered only with the Rust order routes on. |
 | `safety/ai-permission` (**PUT**) | Let one AI trade Live on one account: `{ "pin": "…", "ai": "codex", "broker": "upstox", "account_id": "…", "until": "2026-12-31" }`, in place of any other. Answers as the GET does. Only from a signed-in screen (`403 ai_permission_screen_only`) and only with the PIN, whose refusals are those of `safety/limits`. `400 ai_permission_invalid` names what is wrong; `409 kill_switch_active` while the switch is on. |
 | `safety/ai-permission` (**DELETE**) | End it at once. Any signed-in session may, with no PIN. |
@@ -895,6 +902,36 @@ The operations blueprint mounts at `/api/v1`, so the Vite/dev-proxy form is
 | `cron/jobs` (**GET**) | List registered cron jobs with status (`name`, `description`, `trigger_type`, `status`, `last_run`, `run_count`, `error_count`). |
 | `cron/jobs/<name>/pause` (**POST**) | Pause a job by name. Sample-data writes (JWT `mode` claim or `X-FlintTrade-Mode: explore`) return HTTP 403 with `code: "mode_blocked"`. Operators see example data, not a Mode in the menu. Practice and Live are not blocked by this gate. CronManager missing → 503 (`CronManager not available`). Unknown name → 404 (`Job '<name>' not found`). |
 | `cron/jobs/<name>/resume` (**POST**) | Resume a paused job by name. Same sample-data `mode_blocked` gate, 503, and 404 as pause. |
+
+Without Python the host answers these three itself, with four jobs of its own
+(`scan_alert_job`, `post_market_analysis`, `square_off_warning_job`,
+`health_check_job`). Each row also has `problem`, what went wrong with the last
+run or null, and a pause outlives a restart.
+
+### Automation without Python (`/api/v1/automation`)
+
+Source: `crates/host/src/automation`. Served by the host alone, for a signed-in
+session; with Python behind it these paths are Flask's, which has none of them.
+A schedule starts a saved strategy on the Practice account, through the same
+checks as [`strategy-runs`](#strategy-runs-apiv1strategy-runs), and never on a
+broker's.
+
+| Endpoint | Purpose |
+|---|---|
+| `automation/schedules` (**GET**) | `schedules`: what each was asked for (below), with `id`, `enabled`, `name` (the strategy's, null once it is deleted), `since` (when it was made, changed or switched on), `last` (`day`, `at`, `started`, `reason`, `over`), `run` (the number of the run it started) and `waits_for` (why a start still being tried was not made yet). |
+| `automation/schedules` (**POST**) | A new one, on at once: `{ "strategy": 3, "exchange": "NSE", "symbol": "ITC", "start": "09:20", "stop": "15:15" }`, and optionally `product`, `settings`, `money`, `days` (`mon` to `sun`, every day when left out), `close` (close what it holds as it stops) and `understood` (the codes of the start warnings accepted beforehand). `201` with the `schedule`; `400` with a `message` when something is wrong. |
+| `automation/schedules/<id>` (**PUT**, **DELETE**) | Change it or delete it. `409` while its strategy runs, or is being started. |
+| `automation/schedules/<id>/enable`, `…/disable` (**POST**) | Switch it on or off. Off, it starts no more; what it started still stops at its time. |
+| `automation/report?day=2026-12-31` (**GET**) | How a day went: `sides`, one for Practice and one for each broker that filled an order, each with `fills`, `trades`, `won`, `lost`, `gross_pnl`, `charges` and `net_pnl` (both null when a charge is not known), `unclear` (the fills that closed something, or may have, with a result that can't be worked out, as with commodities at a broker; `gross_pnl` and `net_pnl` are null then), `best`, `worst` and `parts` by strategy. Fills restored from a backup are left out. |
+| `automation/notices` (**GET**) | The last 100 things told, the newest first: `id`, `at`, `about`, `warning`, `title`, `body`. |
+
+A schedule starts at most once a day, on days its exchange trades. A start 10
+minutes late or more is left out and told, as is one the kill switch stands in
+the way of, on that day; prices that are not there yet are waited for within
+those 10 minutes. The kill switch stands in the way while it is on, and for the
+rest of a day on which it was pressed. One that was left out may start that day after it is changed
+to a later time. After a restart nothing starts again by itself: a strategy
+that was running is told as ended.
 
 ### Telegram (`/api/v1/telegram`)
 
@@ -1546,6 +1583,8 @@ Errors:
 | 403 | `live_locked` | Live session without the PIN unlock. `Live mode not unlocked. Verify PIN first.` |
 | 503 | `clock_wrong` | This computer's clock is more than 5 seconds off, so a Live order that opens or adds to a position waits. One that closes, makes smaller or cancels always goes. |
 | 503 | `held_by_safety_notice` | A signed safety notice holds new Live orders at this broker; `message` says why. One that closes, makes smaller or cancels always goes. |
+| 403 | `account_paused` | The person paused this account. Exits, smaller orders and cancels still go. |
+| 403 | `loss_all_accounts` | The Live accounts together lost what `loss_all_rupees` allows for a day. New Live orders wait until the next day; exits, smaller orders and cancels still go. |
 | 422 | `oco_unsupported` | `stoploss` and `target` were both sent. Send one. |
 | 422 | `trailing_unsupported` | `trailing_sl` was sent. |
 | 422 | `gtt_unsupported` or `broker_held_unsupported` | See the `variety` field. |

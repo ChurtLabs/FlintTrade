@@ -359,7 +359,100 @@ pub mod desk {
     /// The chart styles, in the order they are offered.
     pub const CHART_STYLES: [&str; 4] = ["Candles", "Hollow candles", "Line", "Area"];
     /// The indicators, in the order they are offered.
-    pub const STUDIES: [&str; 5] = ["VWAP", "EMA 9", "EMA 21", "SMA 50", "Bollinger 20, 2"];
+    pub const STUDIES: [&str; 14] = [
+        "VWAP",
+        "EMA 9",
+        "EMA 21",
+        "SMA 50",
+        "Bollinger 20, 2",
+        "VWAP bands 1, 2",
+        "Pivots, classic",
+        "Pivots, Fibonacci",
+        "Pivots, Woodie",
+        "Pivots, Camarilla",
+        "Pivots, DeMark",
+        "Candle patterns",
+        "Opening gaps",
+        "Several time frames",
+    ];
+    /// The menu of instruments a chart is compared with.
+    pub const COMPARE: &str = "Compare with";
+    /// Compares with none.
+    pub const COMPARE_NONE: &str = "Nothing";
+    /// A compared instrument whose prices have not come.
+    pub const COMPARE_WAITING: &str = "no prices yet";
+    /// Said of a chart with no candles far enough back for its pivots.
+    pub const NO_PIVOTS: &str = "no candles before this to work them out from";
+    /// Said when no pattern is on the candles read.
+    pub const NO_PATTERN: &str = "none yet";
+    /// Said of a candle that makes no pattern.
+    pub const NO_PATTERN_HERE: &str = "none on this candle";
+    /// A day that opened within the smallest gap shown.
+    pub const NO_GAP: &str = "none on this day";
+
+    /// A day's gap: `up 0.45%, closed at 10:42`.
+    #[must_use]
+    pub fn gap(up: bool, size: &str, filled: Option<&str>) -> String {
+        let way = if up { "up" } else { "down" };
+        match filled {
+            Some(when) => format!("{way} {size}, closed {when}"),
+            None => format!("{way} {size}, still open"),
+        }
+    }
+
+    /// How many gaps closed on their own day: `7 of the 10 before closed the
+    /// same day`.
+    #[must_use]
+    pub fn gaps_closed(closed: &str, all: &str) -> String {
+        format!("{closed} of the {all} before closed the same day")
+    }
+
+    /// What traders call a pattern.
+    #[must_use]
+    pub const fn pattern(kind: flinttrade_core::indicators::PatternKind) -> &'static str {
+        use flinttrade_core::indicators::PatternKind as P;
+        match kind {
+            P::Doji => "Doji",
+            P::Hammer => "Hammer",
+            P::ShootingStar => "Shooting star",
+            P::BullishEngulfing => "Bullish engulfing",
+            P::BearishEngulfing => "Bearish engulfing",
+            P::MorningStar => "Morning star",
+            P::EveningStar => "Evening star",
+            P::ThreeWhiteSoldiers => "Three white soldiers",
+            P::ThreeBlackCrows => "Three black crows",
+        }
+    }
+
+    /// A candle length with too few candles to read.
+    pub const FRAME_TOO_FEW: &str = "not enough candles";
+    /// A candle length whose 20-candle average is over its 50-candle one.
+    pub const FRAME_RISING: &str = "rising";
+    /// One whose is under it.
+    pub const FRAME_FALLING: &str = "falling";
+    /// One whose are equal.
+    pub const FRAME_FLAT: &str = "flat";
+    /// A length with no 50-candle average yet.
+    pub const FRAME_NO_TREND: &str = "no trend yet";
+    /// The RSI, before its value.
+    pub const RSI: &str = "RSI";
+    /// The MACD's histogram above nothing.
+    pub const MACD_UP: &str = "MACD up";
+    /// And below.
+    pub const MACD_DOWN: &str = "MACD down";
+    /// The close at or over the 20-candle average.
+    pub const OVER_AVERAGE: &str = "over EMA 20";
+    /// And under it.
+    pub const UNDER_AVERAGE: &str = "under EMA 20";
+
+    /// How far the lengths agree: `3 of 4 rising`.
+    #[must_use]
+    pub fn frames_agree(count: usize, all: usize, way: &str) -> String {
+        format!("{count} of {all} {way}")
+    }
+
+    /// The lengths point both ways alike.
+    pub const FRAMES_SPLIT: &str = "no agreement";
     /// Every candle there is.
     pub const EVERY_CANDLE: &str = "All";
     /// The letters before a candle's open, high, low and close.
@@ -730,6 +823,8 @@ pub mod desk {
     pub const WIDGET_PAIRS: &str = "Pairs";
     /// The sector rotation widget.
     pub const WIDGET_ROTATION: &str = "Sector rotation";
+    /// The widget that plays a past day again.
+    pub const WIDGET_REPLAY: &str = "Replay";
     /// The covered calls widget.
     pub const WIDGET_COVERED: &str = "Covered calls";
     /// The rebalancing widget.
@@ -1133,6 +1228,8 @@ pub mod desk {
     pub const FROM_PAIR: &str = "Pair";
     /// Where an order came from: a row of the order ladder.
     pub const FROM_LADDER: &str = "Ladder";
+    /// Where an order came from: a chart.
+    pub const FROM_CHART: &str = "Chart";
     /// Where an order came from: a part of a larger one.
     pub const FROM_PARTS: &str = "In parts";
     /// An order of less than one whole lot, as a count.
@@ -1371,7 +1468,7 @@ pub mod desk {
     pub const KILL_SWITCH_DETAIL: &str = "While it is on, the desk order gate refuses new orders.";
     /// What the kill switch does when the engine shares it.
     pub const KILL_SWITCH_SHARED: &str = "One switch for Practice and Live, kept by the engine \
-        through a restart. While it is on, new orders are refused; you can still close Practice \
+        through a restart. While it is on, new orders are refused; you can still close \
         positions.";
     /// What closing everything from the desk reaches.
     pub const KILL_CLOSE_REACH: &str = "In Practice, closing everything closes your Practice \
@@ -1473,7 +1570,7 @@ pub mod desk {
         and safety.";
     /// An order refused while the kill switch is on.
     pub const REFUSED_KILL_SWITCH: &str = "The kill switch is on, so new orders are \
-        refused. You can still close Practice positions. To turn it off, open Settings, Risk and safety.";
+        refused. You can still close positions. To turn it off, open Settings, Risk and safety.";
     /// An order refused after the breaker tripped.
     pub const REFUSED_BREAKER: &str = "The MTM breaker has tripped: the day's loss \
         reached the limit, so new orders are refused.";
@@ -1982,6 +2079,29 @@ pub mod settings {
         you place an order.";
     /// Risk: the engine refused the change without saying why.
     pub const LIMITS_REFUSED: &str = "The limits were not changed.";
+    /// Risk: the heading over the Live accounts that can be paused.
+    pub const PAUSE_ACCOUNTS: &str = "Pause a Live account";
+    /// Risk: under it.
+    pub const PAUSE_ACCOUNTS_DETAIL: &str = "A paused account takes no new Live orders, yours or \
+        AI's. You can still close positions and cancel orders there. Letting orders in again \
+        takes your PIN.";
+    /// Risk: the box for the PIN that ends a pause.
+    pub const RESUME_PIN: &str = "Your PIN, to let orders in again";
+    /// Risk: pauses an account.
+    pub const PAUSE_ACCOUNT: &str = "Pause new orders";
+    /// Risk: ends the pause.
+    pub const RESUME_ACCOUNT: &str = "Let orders in again";
+    /// Risk: after the name of a paused account.
+    pub const ACCOUNT_IS_PAUSED: &str = "Paused";
+    /// Risk: after the name of one that is not.
+    pub const ACCOUNT_TAKES_ORDERS: &str = "Takes new orders";
+    /// Risk: an account was paused.
+    pub const ACCOUNT_PAUSED: &str = "Paused. No new Live order goes to this account.";
+    /// Risk: a pause was ended.
+    pub const ACCOUNT_RESUMED: &str = "New Live orders can go to this account again.";
+    /// Risk: whether the pause changed is not known.
+    pub const PAUSE_NOT_KNOWN: &str = "The engine did not answer, so check here whether the \
+        account is paused.";
     /// Risk: the heading over AI's Live permission.
     pub const AI_LIVE: &str = "AI trading in Live";
     /// Risk: under it.
@@ -4005,9 +4125,9 @@ pub mod automation {
     /// The heading when the engine is not signed in.
     pub const NEEDS_ENGINE: &str = "Automation needs a sign-in to the engine";
     /// Under [`NEEDS_ENGINE`].
-    pub const NEEDS_ENGINE_DETAIL: &str = "This window shows the strategies, scheduled jobs \
-        and scan alerts the engine keeps, and the day's order audit. Press Sign in at \
-        the top of the desk to read them. Nothing is shown until then.";
+    pub const NEEDS_ENGINE_DETAIL: &str = "This window keeps your strategy schedules \
+        and scan alerts, and shows how the day went. Press Sign in at the top of the \
+        desk to read them. Nothing is shown until then.";
     /// Opens Settings at System.
     pub const OPEN_SYSTEM: &str = "Open System settings";
     /// The engine stopped answering.
@@ -4031,9 +4151,12 @@ pub mod automation {
     /// The engine has not opened a part, or could not read it.
     pub const NOT_OPEN: &str = "The engine could not read this part just now. Try again in \
         a moment.";
-    /// Above everything.
-    pub const READ_ONLY_NOTE: &str = "Read only. Nothing here starts, stops, pauses or \
-        changes a strategy, a job or an alert, and nothing here sends an order.";
+    /// Above everything, where strategies start on a schedule.
+    pub const SAFE_NOTE: &str = "A schedule trades only your Practice account, and a scan alert \
+        only tells you. Nothing here places a real order.";
+    /// Above everything, where they don't.
+    pub const ALERTS_NOTE: &str = "A scan alert only tells you. Nothing here starts a strategy \
+        or sends an order.";
 
     // The tabs.
     /// The strategies tab.
@@ -4042,6 +4165,10 @@ pub mod automation {
     pub const SCHEDULES: &str = "Schedules";
     /// The scan alerts tab.
     pub const SCAN_ALERTS: &str = "Scan alerts";
+    /// The day's report tab.
+    pub const REPORT: &str = "Day report";
+    /// The tab of what automation told.
+    pub const NOTICES: &str = "Notices";
     /// The order audit tab.
     pub const EXECUTION_LOG: &str = "Execution log";
 
@@ -4050,6 +4177,8 @@ pub mod automation {
     pub const TILE_RUNNING: &str = "Strategies running";
     /// A tile: uploaded strategies stopped by a fault.
     pub const TILE_CRASHED: &str = "Stopped by a fault";
+    /// A tile: strategy schedules switched on.
+    pub const TILE_SCHEDULES: &str = "Strategy schedules on";
     /// A tile: jobs on their schedule.
     pub const TILE_JOBS: &str = "Jobs on schedule";
     /// A tile: scan alerts switched on.
@@ -4128,8 +4257,12 @@ pub mod automation {
     /// The heading over the jobs.
     pub const JOBS_HEADING: &str = "Scheduled jobs";
     /// Under the heading.
-    pub const JOBS_DETAIL: &str = "Jobs the engine runs on a schedule, in IST. Pausing and \
-        resuming stay in the FlintTrade terminal.";
+    pub const JOBS_DETAIL: &str = "Jobs the engine runs on a schedule, in IST. Each waits \
+        while it is paused.";
+    /// Holds a job.
+    pub const PAUSE: &str = "Pause";
+    /// Lets it go on.
+    pub const RESUME: &str = "Resume";
     /// No job.
     pub const NO_JOBS: &str = "The engine has no scheduled job.";
     /// Shows the engine's own housekeeping jobs.
@@ -4158,8 +4291,7 @@ pub mod automation {
     pub const ALERTS_HEADING: &str = "Scan alerts";
     /// Under the heading.
     pub const ALERTS_DETAIL: &str = "Saved scans the engine runs during market hours. Each \
-        notifies on new matches and never places an order. Making and changing them stays \
-        in the FlintTrade terminal.";
+        notifies on new matches and never places an order.";
     /// No alert.
     pub const NO_ALERTS: &str = "No scan alert is saved yet.";
     /// An alert switched on.
@@ -4202,6 +4334,350 @@ pub mod automation {
     /// A column: the order and check.
     pub const DETAILS: &str = "Details";
 
+    // Strategies on a schedule.
+    /// The heading, and the widget's line.
+    pub const ON_A_SCHEDULE: &str = "Strategies on a schedule";
+    /// Under it.
+    pub const ON_A_SCHEDULE_DETAIL: &str = "Each starts and stops a saved strategy on your \
+        Practice account at the times you choose, on the days its exchange trades. FlintTrade \
+        must be open. A start that is more than 10 minutes late is left out.";
+    /// None is kept.
+    pub const NO_SCHEDULES: &str = "No strategy is on a schedule yet.";
+    /// Makes one.
+    pub const ADD_SCHEDULE: &str = "Add a schedule";
+    /// Waits for prices.
+    pub const WAITING: &str = "Waiting to start";
+    /// It never started.
+    pub const NOT_STARTED_YET: &str = "Not started yet";
+    /// It was made after that day's start.
+    pub const FROM_NEXT_DAY: &str = "Starts on its next day";
+    /// It runs.
+    pub const STARTED: &str = "started";
+    /// It ran its time.
+    pub const STARTED_AND_STOPPED: &str = "started, and stopped on time";
+    /// The user stopped it.
+    pub const STOPPED_BY_YOU: &str = "started, and you stopped it";
+    /// FlintTrade closed while it ran.
+    pub const ENDED_WITH_APP: &str = "started, and ended when FlintTrade closed";
+    /// It ended by itself.
+    pub const ENDED_EARLY: &str = "started, and ended early";
+    /// Its strategy is gone.
+    pub const DELETED_STRATEGY: &str = "Deleted strategy";
+    /// A column.
+    pub const COL_STRATEGY: &str = "Strategy";
+    /// A column.
+    pub const COL_WHEN: &str = "When";
+    /// A column.
+    pub const COL_LAST_START: &str = "Last start";
+    /// Opens one to change it.
+    pub const CHANGE: &str = "Change";
+    /// Switches one on.
+    pub const TURN_ON: &str = "Turn on";
+    /// Switches one off.
+    pub const TURN_OFF: &str = "Turn off";
+    /// Opens the Strategies window, where they are made and watched.
+    pub const OPEN_STRATEGIES: &str = "Open Strategies";
+
+    /// Why a start was not made, or is waited with, by the engine's code.
+    #[must_use]
+    pub fn not_started(code: &str) -> &'static str {
+        match code {
+            "missed" => "not started, FlintTrade was closed at the time",
+            "no_calendar" => "not started, the exchange's trading days could not be read",
+            "kill_switch_active" => "not started, the kill switch was pressed that day",
+            "ended_today" => "not started, it had ended by itself that day",
+            "prices_unavailable" => "no live prices, sign in to your broker",
+            "contract_unknown" => "not started, the contract is not listed any more",
+            "already_running" => "not started, a strategy already traded it",
+            "too_many_running" => "not started, too many strategies were running",
+            "strategy_not_found" => "not started, the strategy was deleted",
+            "position_held" => "not started, you already held it",
+            "decision_model_down" => "not started, no decision model was connected",
+            "no_short_in_delivery" => "not started, it sells first and delivery can't",
+            _ => "not started",
+        }
+    }
+
+    /// `09:20 to 15:15`.
+    #[must_use]
+    pub fn times(start: &str, stop: &str) -> String {
+        format!("{start} to {stop}")
+    }
+
+    /// The days of the week, by the engine's code, Monday first.
+    pub const DAYS: [(&str, &str); 7] = [
+        ("mon", "Mon"),
+        ("tue", "Tue"),
+        ("wed", "Wed"),
+        ("thu", "Thu"),
+        ("fri", "Fri"),
+        ("sat", "Sat"),
+        ("sun", "Sun"),
+    ];
+
+    /// `Monday to Friday`, `Tue, Thu`.
+    #[must_use]
+    pub fn days(codes: &[String]) -> String {
+        let on: Vec<bool> = DAYS
+            .iter()
+            .map(|(code, _)| codes.iter().any(|c| c == code))
+            .collect();
+        match on[..] {
+            [true, true, true, true, true, true, true] => "Every trading day".to_owned(),
+            [true, true, true, true, true, false, false] => "Monday to Friday".to_owned(),
+            _ => {
+                let chosen = DAYS.iter().zip(on).filter(|(_, on)| *on);
+                chosen
+                    .map(|((_, day), _)| *day)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        }
+    }
+
+    // The form of one.
+    /// Its title, for a new one.
+    pub const NEW_SCHEDULE: &str = "Put a strategy on a schedule";
+    /// Its title, for one that is there.
+    pub const CHANGE_SCHEDULE: &str = "Change a schedule";
+    /// Over the saved strategies.
+    pub const WHICH_STRATEGY: &str = "Saved strategy";
+    /// None is saved.
+    pub const NONE_SAVED: &str = "You have no saved strategy. Make one in the Strategies window \
+        first.";
+    /// While they are read.
+    pub const READING_SAVED: &str = "Reading your saved strategies";
+    /// They could not be read.
+    pub const SAVED_UNREAD: &str = "Your saved strategies could not be read. Close this form and \
+        try again.";
+    /// A box: when it starts.
+    pub const STARTS_AT: &str = "Starts at";
+    /// A box: when it stops.
+    pub const STOPS_AT: &str = "Stops at";
+    /// Under them.
+    pub const TIME_NOTE: &str = "IST, such as 09:20";
+    /// Over the days.
+    pub const ON_DAYS: &str = "On these days";
+    /// Under them.
+    pub const DAYS_NOTE: &str = "Holidays are left out. Keep Saturday and Sunday on for the \
+        special sessions exchanges hold at times.";
+    /// The switch for what it holds.
+    pub const CLOSE_TOO: &str = "Close what it holds when it stops";
+    /// Under it, off.
+    pub const CLOSE_NOTE: &str = "Otherwise the position stays in Practice, without a stop.";
+    /// Over the warnings.
+    pub const START_ANYWAY: &str = "Start it even when";
+    /// Under them.
+    pub const START_ANYWAY_NOTE: &str = "With a switch off, the schedule does not start the \
+        strategy when that is so, and tells you.";
+    /// The warnings that can be accepted beforehand, by the engine's code.
+    pub const ACCEPTED: [(&str, &str); 3] = [
+        ("position_held", "I already hold a position in it"),
+        ("decision_model_down", "No decision model is connected"),
+        (
+            "no_short_in_delivery",
+            "It sells first at times, and delivery can't",
+        ),
+    ];
+    /// Keeps it.
+    pub const SAVE: &str = "Save";
+    /// While it is kept.
+    pub const SAVING: &str = "Saving";
+    /// Leaves the form.
+    pub const CANCEL: &str = "Cancel";
+    /// Removes it.
+    pub const DELETE: &str = "Delete";
+    /// Asks once more.
+    pub const DELETE_SURE: &str = "Delete it for good";
+    /// Does not.
+    pub const KEEP: &str = "Keep it";
+    /// Nothing is chosen to start.
+    pub const NEEDS_STRATEGY: &str = "Choose the strategy to start.";
+    /// A time does not read.
+    pub const NEEDS_TIME: &str = "Write both times as HH:MM, such as 09:20.";
+    /// They are the wrong way round.
+    pub const TIMES_TURNED: &str = "It must start before it stops, on the same day.";
+    /// No day is chosen.
+    pub const NEEDS_DAY: &str = "Choose at least one day.";
+    /// The answer was lost.
+    pub const CHANGE_UNKNOWN: &str = "The engine did not answer, so this may not be saved. Look \
+        at the list before you try again.";
+    /// The engine has no such thing.
+    pub const CHANGE_NEVER: &str = "This engine can't do that. It is an older one.";
+    /// It was not done, and the engine did not say why.
+    pub const NOT_CHANGED: &str = "It was not changed. Try again.";
+
+    // The form of a scan alert.
+    /// Makes one.
+    pub const ADD_ALERT: &str = "Add a scan alert";
+    /// Its title, for a new one.
+    pub const NEW_ALERT: &str = "New scan alert";
+    /// Its title, for one that is there.
+    pub const CHANGE_ALERT: &str = "Change a scan alert";
+    /// A box.
+    pub const NAME: &str = "Name";
+    /// Over the lists of shares.
+    pub const WHICH_SHARES: &str = "Shares to scan";
+    /// The user's own list.
+    pub const OWN_LIST: &str = "My own list";
+    /// The box of that list.
+    pub const SYMBOLS: &str = "Share codes, with commas between them";
+    /// Over the candles.
+    pub const CANDLES: &str = "Candles";
+    /// Under them.
+    pub const CANDLES_NOTE: &str = "Candles shorter than a day work on 50 shares at the most: \
+        Nifty 50, Nifty Bank or your own list.";
+    /// A box: how often.
+    pub const EVERY: &str = "Look every, in minutes";
+    /// Under it.
+    pub const EVERY_NOTE: &str = "From 5 to 60";
+    /// A box: how long quiet.
+    pub const QUIET: &str = "Quiet after a match, in minutes";
+    /// Under it.
+    pub const QUIET_NOTE: &str = "A share that keeps matching is not told again before this";
+    /// Over the conditions.
+    pub const ALL_OF: &str = "Tell me when a share meets all of these";
+    /// None yet.
+    pub const NO_CONDITION: &str = "No condition yet. Add one below.";
+    /// Over the one being made.
+    pub const ADD_CONDITION: &str = "Add a condition";
+    /// Adds it.
+    pub const ADD_IT: &str = "Add this condition";
+    /// Takes one off.
+    pub const TAKE_OFF: &str = "Remove";
+    /// A box: one level.
+    pub const LEVEL: &str = "Level";
+    /// A box: the low one.
+    pub const LOW: &str = "From";
+    /// A box: the high one.
+    pub const HIGH: &str = "To";
+    /// Under the level of a share's own price.
+    pub const PRICE_NOTE: &str = "A price, so scan one share with it";
+    /// It has no name.
+    pub const NEEDS_NAME: &str = "Give the alert a name.";
+    /// It has no condition.
+    pub const NEEDS_CONDITION: &str = "Add at least one condition.";
+    /// The own list is empty.
+    pub const NEEDS_SYMBOLS: &str = "Write at least one share code.";
+    /// A number does not read.
+    #[must_use]
+    pub fn needs_number(label: &str) -> String {
+        format!("Write a number for \u{201c}{label}\u{201d}.")
+    }
+
+    /// `MACD crosses above its signal line`.
+    #[must_use]
+    pub fn macd(operator: &str) -> String {
+        format!("MACD {operator} its signal line")
+    }
+
+    /// `EMA 20 crosses above EMA 50`.
+    #[must_use]
+    pub fn ema(fast: &str, operator: &str, slow: &str) -> String {
+        format!("EMA {fast} {operator} EMA {slow}")
+    }
+
+    /// `Close above the highest close of the 52 candles before it`.
+    #[must_use]
+    pub fn breakout(above: bool, candles: &str) -> String {
+        let (side, most) = if above {
+            ("above", "highest")
+        } else {
+            ("below", "lowest")
+        };
+        format!("Close {side} the {most} close of the {candles} candles before it")
+    }
+
+    /// `Bollinger Bands near their narrowest in 120 candles`.
+    #[must_use]
+    pub fn squeeze(candles: &str) -> String {
+        format!("Bollinger Bands near their narrowest in {candles} candles")
+    }
+
+    /// `Within 1% of support at 1,500`.
+    #[must_use]
+    pub fn near(support: bool, percent: &str, level: &str) -> String {
+        let what = if support { "support" } else { "resistance" };
+        format!("Within {percent}% of {what} at {level}")
+    }
+
+    /// `3 of 50 shares matched`.
+    #[must_use]
+    pub fn found(matched: u64, checked: u64) -> String {
+        let unit = if checked == 1 { "share" } else { "shares" };
+        format!("{} of {} {unit} matched", count(matched), count(checked))
+    }
+
+    // The day's report.
+    /// The heading.
+    pub const REPORT_HEADING: &str = "How the day went";
+    /// Under it.
+    pub const REPORT_DETAIL: &str = "Worked out from your journal. Practice and your brokers are \
+        never added together. Charges are estimates, so your contract note is what counts.";
+    /// Nothing filled that day.
+    pub const NO_TRADES: &str = "No order filled on this day.";
+    /// The Practice side.
+    pub const PRACTICE: &str = "Practice account";
+    /// The brokers' side.
+    pub const BROKERS: &str = "Your brokers";
+    /// A figure.
+    pub const NET: &str = "After charges";
+    /// A figure.
+    pub const GROSS: &str = "Before charges";
+    /// A figure.
+    pub const CHARGES: &str = "Charges";
+    /// A figure.
+    pub const TRADES: &str = "Trades closed";
+    /// A figure.
+    pub const FILLS: &str = "Orders filled";
+    /// A figure.
+    pub const BEST: &str = "Best trade";
+    /// A figure.
+    pub const WORST: &str = "Worst trade";
+    /// A column.
+    pub const BY_STRATEGY: &str = "By strategy";
+    /// A column.
+    pub const BY_ACCOUNT: &str = "By account";
+
+    /// `3 won, 1 lost`.
+    #[must_use]
+    pub fn won_lost(won: u64, lost: u64) -> String {
+        format!("{} won, {} lost", count(won), count(lost))
+    }
+
+    /// `1 order can't be worked out`.
+    #[must_use]
+    pub fn unclear(orders: u64) -> String {
+        let unit = if orders == 1 { "order" } else { "orders" };
+        format!("{} {unit} can't be worked out", count(orders))
+    }
+
+    /// `2 trades, 1 won`.
+    #[must_use]
+    pub fn trades_won(trades: u64, won: u64) -> String {
+        let unit = if trades == 1 { "trade" } else { "trades" };
+        format!("{} {unit}, {} won", count(trades), count(won))
+    }
+
+    /// Where a day's trades came from, by the journal's name.
+    #[must_use]
+    pub fn source(name: &str) -> String {
+        if name == "manual" {
+            "Your own orders".to_owned()
+        } else {
+            name.to_owned()
+        }
+    }
+
+    // The notices.
+    /// The heading.
+    pub const NOTICES_HEADING: &str = "What FlintTrade told you";
+    /// Under it.
+    pub const NOTICES_DETAIL: &str = "Scan matches, schedules, the day's report and warnings, \
+        the newest first. The last 100 are kept.";
+    /// None yet.
+    pub const NO_NOTICES: &str = "Nothing yet.";
+
     // What stays in the terminal.
     /// The heading.
     pub const LATER_HEADING: &str = "Not in the desk yet";
@@ -4212,16 +4688,8 @@ pub mod automation {
     pub const LATER_STRATEGIES: &str = "Upload, start, stop and delete a strategy";
     /// Later: stopping an in-process runner.
     pub const LATER_RUNNERS: &str = "Stop a strategy running inside the engine";
-    /// Later: pausing and resuming jobs.
-    pub const LATER_JOBS: &str = "Pause and resume a scheduled job";
-    /// Later: editing scan alerts.
-    pub const LATER_ALERTS: &str = "Make, change, switch and delete a scan alert";
     /// Later: conditional triggers.
     pub const LATER_TRIGGERS: &str = "Conditional triggers on a live broker";
-    /// Later: the post-market report.
-    pub const LATER_REPORT: &str = "The post-market report";
-    /// Later: strategy schedules.
-    pub const LATER_SCHEDULES: &str = "Start and stop a strategy on a schedule";
 
     // The widget.
     /// The widget's part read from the engine.
@@ -8004,6 +8472,68 @@ pub mod ladder {
     }
 }
 
+/// Words for orders placed from a chart.
+pub mod chart_orders {
+    /// Live has none.
+    pub const PRACTICE_ONLY: &str = "Orders from the chart are for Practice only.";
+    /// The chart shows something with no contract the engine named.
+    pub const NO_CONTRACT: &str = "This can't be traded from the chart.";
+    /// The price step is not known.
+    pub const NO_STEP: &str =
+        "The step this contract's prices move in is not known, so no order can be placed here.";
+    /// One lot or share fewer: a button's name.
+    pub const FEWER: &str = "Fewer";
+    /// One more.
+    pub const MORE: &str = "More";
+
+    const fn side(buy: bool) -> &'static str {
+        if buy { "Buy" } else { "Sell" }
+    }
+
+    /// The menu's heading.
+    #[must_use]
+    pub fn title(price: &str) -> String {
+        format!("Practice order at {price}, intraday")
+    }
+
+    /// Places a limit: `Buy 2 lots at ₹24,000.05, limit`.
+    #[must_use]
+    pub fn limit(buy: bool, count: &str, price: &str) -> String {
+        format!("{} {count} at {price}, limit", side(buy))
+    }
+
+    /// Places a stop: `Sell 2 lots if it falls to ₹23,900.00, stop`.
+    #[must_use]
+    pub fn stop(buy: bool, count: &str, price: &str) -> String {
+        let moves = if buy { "rises" } else { "falls" };
+        format!("{} {count} if it {moves} to {price}, stop", side(buy))
+    }
+
+    /// Cancels a waiting order: `Cancel buy of 1 lot at ₹24,000.05`.
+    #[must_use]
+    pub fn cancel(buy: bool, count: &str, price: &str) -> String {
+        let side = if buy { "buy" } else { "sell" };
+        format!("Cancel {side} of {count} at {price}")
+    }
+
+    /// A waiting order's line: `Buy 1 lot, limit`.
+    #[must_use]
+    pub fn waits(buy: bool, count: &str, stop: bool) -> String {
+        let kind = if stop { "stop" } else { "limit" };
+        format!("{} {count}, {kind}", side(buy))
+    }
+
+    /// A position's line, at its average price: `Holding 2 lots`.
+    #[must_use]
+    pub fn held(long: bool, count: &str) -> String {
+        if long {
+            format!("Holding {count}")
+        } else {
+            format!("Sold {count}")
+        }
+    }
+}
+
 /// Words for the Order in parts widget.
 pub mod parts {
     /// The whole order: a box's label, for shares.
@@ -9524,6 +10054,184 @@ pub mod share_box {
     pub const HINT: &str = "Type a share's code, such as TCS, and press Enter";
     /// It can't be one.
     pub const NOT_A_CODE: &str = "That is not a share's code.";
+}
+
+/// Words for Replay: a past day played again and traded in an account of
+/// its own.
+pub mod replay {
+    /// Without the engine.
+    pub const NEEDS_ENGINE: &str = "Not signed in to the engine";
+    /// How to.
+    pub const NEEDS_ENGINE_DETAIL: &str = "Sign in under Settings, System to read past days.";
+    /// The instrument has no contract yet.
+    pub const NO_CONTRACT: &str = "Waiting for the contracts";
+    /// Why.
+    pub const NO_CONTRACT_DETAIL: &str = "The engine has not named this one yet. Connect Upstox in \
+        Settings if it stays like this, or choose another.";
+    /// While the days are read.
+    pub const READING: &str = "Reading the past month\u{2026}";
+    /// What takes long.
+    pub const READING_DETAIL: &str = "The first time takes longer, as every minute is fetched.";
+    /// They could not be read now.
+    pub const LATER: &str = "Couldn't read the past days now";
+    /// What happens.
+    pub const LATER_DETAIL: &str = "Their source is busy or not answering. This tries again by \
+        itself.";
+    /// There are none.
+    pub const NONE: &str = "No past days for this one";
+    /// Why.
+    pub const NONE_DETAIL: &str = "It did not trade in the month asked for, or its source doesn't \
+        know it. Expired contracts can't be replayed.";
+
+    /// The heading over the days.
+    pub const PICK_DAY: &str = "Choose a day to replay";
+    /// What a replay is.
+    pub const WHAT: &str = "The day plays minute by minute, as if it were happening now. You \
+        trade it with \u{20b9}10,00,000 that exists only here.";
+    /// How it stays apart.
+    pub const APART: &str = "Separate from your Practice account. Nothing goes to a broker, and \
+        nothing is kept when you close it.";
+    /// A day on which contracts on it expired.
+    pub const EXPIRY_DAY: &str = "Expiry day";
+    /// The box for an older day.
+    pub const OLDER: &str = "An older day";
+    /// How one is written.
+    pub const DAY_HINT: &str = "2026-12-28";
+    /// The button beside it.
+    pub const SHOW_DAY: &str = "Show that month";
+    /// It is no day.
+    pub const NOT_A_DAY: &str = "Type a past day as year-month-day, such as 2026-12-28.";
+
+    /// Starts the clock.
+    pub const PLAY: &str = "Play";
+    /// Stops it.
+    pub const PAUSE: &str = "Pause";
+    /// Shows one more minute.
+    pub const NEXT: &str = "Next minute";
+    /// The heading over the speeds.
+    pub const SPEED: &str = "Minutes a second";
+    /// One minute takes one.
+    pub const REAL: &str = "Real time";
+    /// The box for a time to play on to.
+    pub const PLAY_TO: &str = "Play on to";
+    /// How one is written.
+    pub const TIME_HINT: &str = "10:30";
+    /// The button beside it.
+    pub const GO: &str = "Go";
+    /// It is no time.
+    pub const NOT_A_TIME: &str = "Type a later time of the day, such as 10:30.";
+    /// How far the day is.
+    #[must_use]
+    pub fn through(shown: &str, all: &str) -> String {
+        format!("minute {shown} of {all}")
+    }
+
+    /// What the day came to, after charges.
+    pub const RESULT: &str = "after charges";
+    /// Nothing is held.
+    pub const FLAT: &str = "Nothing held";
+    /// The tile of what is held.
+    pub const HELD: &str = "Held";
+    /// What is held: `Bought 65 at 24,010.00`.
+    #[must_use]
+    pub fn held(bought: bool, units: &str) -> String {
+        format!("{} {units}", if bought { "Bought" } else { "Sold" })
+    }
+    /// At which price.
+    #[must_use]
+    pub fn at(price: &str) -> String {
+        format!("at {price}")
+    }
+    /// The tile of the open part.
+    pub const OPEN: &str = "Open P&L";
+    /// The tile of the charges.
+    pub const CHARGES: &str = "Charges";
+    /// They are worked out, not billed.
+    pub const ESTIMATED: &str = "estimated";
+    /// The tile of the money left.
+    pub const FREE: &str = "Money free";
+    /// Some of it is blocked.
+    #[must_use]
+    pub fn blocked(amount: &str) -> String {
+        format!("{amount} blocked")
+    }
+
+    /// The box for the lots.
+    pub const LOTS: &str = "Lots";
+    /// The box for a share's quantity.
+    pub const SHARES: &str = "Shares";
+    /// What a lot holds.
+    #[must_use]
+    pub fn a_lot(units: &str) -> String {
+        format!("{units} in a lot")
+    }
+    /// An order at the price now.
+    pub const MARKET: &str = "Market";
+    /// One at a price or better.
+    pub const LIMIT: &str = "Limit";
+    /// One that goes once a price is reached.
+    pub const STOP: &str = "Stop";
+    /// The box for the price.
+    pub const PRICE: &str = "Price";
+    /// Buys.
+    pub const BUY: &str = "Buy";
+    /// Sells.
+    pub const SELL: &str = "Sell";
+    /// Closes what is held.
+    pub const CLOSE: &str = "Close and cancel orders";
+    /// The lots are none.
+    pub const NOT_LOTS: &str = "Type a whole number above 0.";
+    /// The price is not one.
+    pub const NOT_A_PRICE: &str = "Type a price above 0.";
+    /// A stop that would go off at once.
+    pub const BUY_STOP: &str = "A stop to buy goes above the price now.";
+    /// The same when selling.
+    pub const SELL_STOP: &str = "A stop to sell goes below the price now.";
+    /// Too little money.
+    #[must_use]
+    pub fn short_of(need: &str, free: &str) -> String {
+        format!("It needs {need}, and {free} is free.")
+    }
+    /// Another refusal.
+    pub const REFUSED: &str = "The account doesn't take this order.";
+    /// What a future or an option sold blocks.
+    pub const MARGIN: &str = "A future, or an option you sell, blocks an estimate: about 15% of \
+        the contract's worth, and a set share for commodities. Your broker's margin differs.";
+
+    /// The orders that wait.
+    pub const WAITING: &str = "Waiting orders";
+    /// Cancels one.
+    pub const CANCEL: &str = "Cancel";
+    /// An order: `Buy 65`.
+    #[must_use]
+    pub fn order(buy: bool, units: &str) -> String {
+        format!("{} {units}", if buy { BUY } else { SELL })
+    }
+    /// The fills.
+    pub const FILLS: &str = "Fills";
+    /// How they are made.
+    pub const HOW_FILLS: &str = "Orders at the market fill 0.1% worse than the last price. When \
+        one minute meets both your stop and your target, the stop fills first.";
+
+    /// Ends the day early.
+    pub const END: &str = "End the day";
+    /// Plays the same day again.
+    pub const AGAIN: &str = "Start this day again";
+    /// Back to the days.
+    pub const ANOTHER: &str = "Another day";
+    /// It ended.
+    pub const OVER: &str = "The day is over";
+    /// What happened to what was open.
+    pub const OVER_DETAIL: &str = "Anything still open was closed at the last price.";
+    /// How many trades, and how they went.
+    #[must_use]
+    pub fn trades(all: usize, won: usize) -> String {
+        match all {
+            0 => "no trade closed yet".to_owned(),
+            1 => format!("1 trade, {won} made money"),
+            _ => format!("{all} trades, {won} made money"),
+        }
+    }
 }
 
 /// Words for the widgets that study past prices: Seasonality, Volatility,
@@ -11850,8 +12558,7 @@ pub mod practice {
     /// Placed and filled.
     pub const FILLED: &str = "Filled in the Practice account at the live price.";
     /// Placed, resting at its limit.
-    pub const RESTING: &str =
-        "Resting at its limit in the Practice account until a price reaches it.";
+    pub const RESTING: &str = "It waits in the Practice account until the price reaches it.";
     /// A toast's heading when the answer is not known.
     pub const ORDER_UNKNOWN: &str = "Practice order status unknown";
     /// The answer is not known.
@@ -14942,6 +15649,10 @@ mod tests {
             s::ORDER_LIMITS_DETAIL,
             s::LIMITS_SAVED,
             s::LIMITS_NOT_KNOWN,
+            s::PAUSE_ACCOUNTS_DETAIL,
+            s::ACCOUNT_PAUSED,
+            s::ACCOUNT_RESUMED,
+            s::PAUSE_NOT_KNOWN,
             s::LIMITS_REFUSED,
             s::DAY_PAUSED,
             s::DAY_CLOSED,
@@ -14978,6 +15689,7 @@ mod tests {
             s::IN_THE_ENGINE,
             s::ACCOUNT_PASSWORD,
             s::CHANGE_PIN,
+            s::RESUME_PIN,
             s::AUTHENTICATOR,
             s::DELETE_ACCOUNT,
             s::DESK_LIMITS,
@@ -14985,6 +15697,11 @@ mod tests {
             s::BREAKER_LOSS,
             s::ORDER_LIMITS,
             s::LIMITS_PIN,
+            s::PAUSE_ACCOUNTS,
+            s::PAUSE_ACCOUNT,
+            s::RESUME_ACCOUNT,
+            s::ACCOUNT_IS_PAUSED,
+            s::ACCOUNT_TAKES_ORDERS,
             s::AI_LIVE,
             s::AI_CODEX,
             s::AI_STUDIO,
@@ -15149,6 +15866,7 @@ mod tests {
             desk::WIDGET_VOLATILITY,
             desk::WIDGET_PAIRS,
             desk::WIDGET_ROTATION,
+            desk::WIDGET_REPLAY,
             desk::GROUP_STUDIES,
             desk::WIDGET_DATES,
             desk::WIDGET_COMMODITIES,

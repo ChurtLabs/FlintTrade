@@ -248,7 +248,7 @@ pub fn sent_event(ticket: &Ticket) -> Event {
             words::side(ticket.side),
             en_in::quantity(i64::try_from(ticket.quantity()).unwrap_or(i64::MAX)),
             ticket.symbol,
-            price_words(ticket.price),
+            price_words(ticket.trigger.unwrap_or(ticket.price)),
             detail
         ),
     )
@@ -407,6 +407,7 @@ pub fn send(
         Source::Basket => "basket",
         Source::Pair => "pair",
         Source::Ladder => "ladder",
+        Source::Chart => "chart",
         Source::Parts => "part",
     };
     let mode_word = mode.map_or(words::top_bar::NO_MODE, words::mode);
@@ -1401,7 +1402,27 @@ mod tests {
         assert_eq!(stops.matches("stops.send(send, cx)").count(), 1);
         // A price alert set or removed places no order.
         assert_eq!(client.matches("route::PRICE_ALERT").count(), 3);
-        assert_eq!(client.matches("Method::Post").count(), 24);
+        // A scan alert, a schedule and a job are changed through one more,
+        // which names only those three parts and is pressed in the
+        // Automation window alone. A scan alert tells and orders nothing; a
+        // schedule's strategy is started by the engine, in Practice.
+        let automate = client
+            .split_once("pub fn automate(")
+            .and_then(|(_, rest)| rest.split_once("\n    }\n"))
+            .map(|(body, _)| body)
+            .expect("the sender");
+        assert_eq!(automate.matches("route::").count(), 3);
+        for part in ["SCAN_ALERTS", "SCHEDULES", "SCHEDULED_JOBS"] {
+            assert_eq!(automate.matches(&format!("route::{part}")).count(), 1);
+        }
+        assert_eq!(automate.matches("Method::Post").count(), 5);
+        assert_eq!(
+            include_str!("automation_window.rs")
+                .matches(".automate(")
+                .count(),
+            1
+        );
+        assert_eq!(client.matches("Method::Post").count(), 24 + 5);
         // A share and its future at once: the engine places both or neither,
         // in Practice alone, and the gate alone sends them.
         assert_eq!(client.matches("route::ORDER_PAIR,").count(), 1);
@@ -1462,7 +1483,9 @@ mod tests {
         // strategy changed, which starts nothing, and the price recorder.
         // The overnight run's settings and its stop reach no order either.
         // The decision model's connection asks for no order.
-        assert_eq!(client.matches("Method::Put").count(), 8);
+        // Two more are a scan alert and a schedule changed, above.
+        assert_eq!(automate.matches("Method::Put").count(), 2);
+        assert_eq!(client.matches("Method::Put").count(), 8 + 2);
         assert_eq!(client.matches("Method::Put, &body)").count(), 2);
         assert_eq!(client.matches("route::DECISION_STUDIO").count(), 2);
         assert_eq!(client.matches("Method::Put, route::OVERNIGHT,").count(), 1);
@@ -1475,7 +1498,19 @@ mod tests {
         assert_eq!(client.matches("path: route::RECORDER").count(), 1);
         assert_eq!(client.matches("Method::Put, &path").count(), 1);
         assert_eq!(client.matches("path: route::AI_PERMISSION").count(), 1);
-        assert_eq!(client.matches("path: route::ORDER_LIMITS").count(), 1);
+        // The limits, and pausing one account, which only holds orders back.
+        assert_eq!(
+            client
+                .matches("self.change_limits(session, route::ORDER_LIMITS,")
+                .count(),
+            1
+        );
+        assert_eq!(
+            client
+                .matches("self.change_limits(session, route::ACCOUNT_PAUSES,")
+                .count(),
+            1
+        );
         // One stop for a group, set, changed or taken off: marked Practice,
         // which is all the engine takes it for, and asked for from its
         // widget alone.
