@@ -217,6 +217,21 @@ pub mod route {
     /// fresh as [`PRICE_SCAN`]. Answers with
     /// [`ArbitrageTable`](crate::arbitrage::ArbitrageTable).
     pub const PRICE_ARBITRAGE: &str = "/api/v1/prices/arbitrage";
+    /// How the whole market stands: live from an Upstox account that is
+    /// signed in, or else NSE's last close. As fresh as [`PRICE_SCAN`]. The
+    /// same session as [`PRICE_STREAM`], as for the next three. Answers with
+    /// [`MarketNow`](crate::market::MarketNow).
+    pub const PRICE_MARKET: &str = "/api/v1/prices/market";
+    /// What the funds did with shares, and who holds the open futures and
+    /// options. Answers with [`Funds`](crate::market::Funds).
+    pub const PRICE_FUNDS: &str = "/api/v1/prices/funds";
+    /// News of NSE shares ([`price_news`]), from an Upstox account that is
+    /// signed in. Answers with [`News`](crate::market::News).
+    pub const PRICE_NEWS: &str = "/api/v1/prices/news";
+    /// Who owns a company by quarter ([`price_holders`]), from an Upstox
+    /// account that is signed in. Answers with
+    /// [`Owners`](crate::company::Owners).
+    pub const PRICE_HOLDERS: &str = "/api/v1/prices/holders";
     /// What was bought and sold at each price today ([`price_flow`]), counted
     /// while the instrument's five levels stream: a full session; 404
     /// `no_flow_yet` before that. Answers with
@@ -383,8 +398,24 @@ pub mod route {
     /// ticks seen and whether each is quarantined. Needs a session.
     pub const STRATEGY_RUNNERS: &str = "/api/v1/backtest/strategies/running";
     /// The scheduled jobs: each one's state, runs, failures and last run.
-    /// Needs a session. Runs, pauses or resumes nothing.
+    /// Needs a session. `/<name>/pause` and `/<name>/resume` (POST) hold one
+    /// and let it go on.
     pub const SCHEDULED_JOBS: &str = "/api/v1/cron/jobs";
+    /// The strategies that start and stop on a schedule
+    /// ([`super::ScheduleList`]); one more (POST), and `/<id>` to change
+    /// (PUT) or remove (DELETE) one. Practice only. An engine with Python
+    /// has none.
+    pub const SCHEDULES: &str = "/api/v1/automation/schedules";
+    /// What automation told the user, the newest first
+    /// ([`super::AutomationNotices`]). An engine with Python has none.
+    pub const AUTOMATION_NOTICES: &str = "/api/v1/automation/notices";
+
+    /// How `day` went ([`super::DayReport`]). An engine with Python has
+    /// none.
+    #[must_use]
+    pub fn day_report(day: time::Date) -> String {
+        format!("/api/v1/automation/report?day={}", iso_date(day))
+    }
     /// The saved scans that notify on new matches. Needs a session; answers
     /// 503 when their store is not open. Never places an order.
     pub const SCAN_ALERTS: &str = "/v1/scan-alerts";
@@ -748,6 +779,22 @@ pub mod route {
             every.code()
         )
     }
+
+    /// [`PRICE_HOLDERS`] for the company of `share` (`NSE:RELIANCE`).
+    #[must_use]
+    pub fn price_holders(share: &str) -> String {
+        format!("{PRICE_HOLDERS}?share={}", query_text(share))
+    }
+
+    /// [`PRICE_NEWS`] for NSE's `symbols`, at most
+    /// [`NEWS_SHARES`] of them.
+    #[must_use]
+    pub fn price_news(symbols: &[String]) -> String {
+        format!("{PRICE_NEWS}?shares={}", query_text(&symbols.join(",")))
+    }
+
+    /// The most shares [`price_news`] may name.
+    pub const NEWS_SHARES: usize = 30;
 
     /// [`PRICE_EVENTS`] for the company of NSE's `symbol`, both days
     /// included.
@@ -3047,6 +3094,9 @@ pub struct TestBreak {
 /// One closed trade. Its times are when its candles opened.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct TestTrade {
+    /// What was traded, when a script traded several.
+    #[serde(default)]
+    pub symbol: Option<String>,
     /// `buy` for long, `sell` for short.
     pub side: TestSide,
     /// Units.
@@ -3248,6 +3298,9 @@ pub struct StrategyRun {
     /// What it holds.
     #[serde(default)]
     pub position: Option<RunPosition>,
+    /// The options it holds, for one that chooses them itself.
+    #[serde(default)]
+    pub legs: Option<Vec<RunLeg>>,
     /// Its entries that wait for their price.
     #[serde(default)]
     pub waiting_entries: u64,
@@ -3293,6 +3346,16 @@ pub struct RunPosition {
     pub average_price: Decimal,
 }
 
+/// An option a strategy at work holds.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RunLeg {
+    /// The option's code: `NIFTY29DEC2626000CE`.
+    pub symbol: String,
+    /// Its side, units and average price.
+    #[serde(flatten)]
+    pub held: RunPosition,
+}
+
 /// One thing a strategy at work did, or did not do.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct RunOrder {
@@ -3300,6 +3363,9 @@ pub struct RunOrder {
     pub at: flinttrade_core::ist::IstDateTime,
     /// `filled`, `refused`, `skipped`, `not_done` or `closed_elsewhere`.
     pub state: String,
+    /// The option it was in, for a strategy that chooses them itself.
+    #[serde(default)]
+    pub symbol: Option<String>,
     /// Bought or sold, once filled.
     #[serde(default)]
     pub side: Option<TestSide>,
@@ -3587,6 +3653,9 @@ pub struct ScheduledJob {
     /// Times it failed.
     #[serde(default)]
     pub error_count: u64,
+    /// Why its last run failed, where the engine says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 /// Whether a scheduled job runs.
@@ -3650,6 +3719,179 @@ pub struct ScanAlert {
     /// When it last changed, Unix milliseconds.
     #[serde(default)]
     pub updated_ms: i64,
+    /// What its last run could not read, where the engine says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    /// The shares its last run read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked: Option<u64>,
+    /// Those that matched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched: Option<u64>,
+}
+
+/// [`route::SCHEDULES`]'s data.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ScheduleList {
+    /// Oldest first.
+    pub schedules: Vec<StrategySchedule>,
+}
+
+/// A saved strategy that starts on the Practice account at a time of day and
+/// stops at another.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StrategySchedule {
+    /// Its number.
+    pub id: u64,
+    /// Whether it starts.
+    pub enabled: bool,
+    /// The saved strategy.
+    pub strategy: i64,
+    /// That strategy's name; none once it was deleted.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The exchange segment.
+    pub exchange: String,
+    /// What it trades.
+    pub symbol: String,
+    /// How it holds it; as the strategy says when none.
+    #[serde(default)]
+    pub product: Option<String>,
+    /// The strategy's settings that differ from its own.
+    #[serde(default)]
+    pub settings: BTreeMap<String, serde_json::Value>,
+    /// The money it works with.
+    #[serde(default)]
+    pub money: Option<Decimal>,
+    /// The warnings accepted beforehand, by code.
+    #[serde(default)]
+    pub understood: Vec<String>,
+    /// `09:20`.
+    pub start: String,
+    /// `15:15`.
+    pub stop: String,
+    /// What it holds is closed as it stops.
+    #[serde(default)]
+    pub close: bool,
+    /// `mon` to `sun`.
+    pub days: Vec<String>,
+    /// When it was made, changed or switched on, RFC 3339 in IST. It makes
+    /// no start that was due before.
+    #[serde(default)]
+    pub since: String,
+    /// What became of its last start.
+    #[serde(default)]
+    pub last: Option<ScheduleLast>,
+    /// Why a start that is still tried was not made yet, by code.
+    #[serde(default)]
+    pub waits_for: Option<String>,
+}
+
+/// What became of a schedule's last start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduleLast {
+    /// The day it was for, `2026-12-31`.
+    pub day: String,
+    /// When that was settled, RFC 3339 in IST.
+    pub at: String,
+    /// Whether it started.
+    pub started: bool,
+    /// Why not, or how it ended, by code.
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// It is over; the strategy runs when it is not.
+    pub over: bool,
+}
+
+/// [`route::day_report`]'s data: how a day went.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DayReport {
+    /// The day, `2026-12-31`.
+    pub day: String,
+    /// Each side that traded: Practice, and the brokers. Never added
+    /// together.
+    pub sides: Vec<DaySide>,
+}
+
+/// One side's day.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DaySide {
+    /// `practice` or `live`.
+    pub account: String,
+    /// Every order that filled.
+    pub fills: u64,
+    /// Those that closed something.
+    pub trades: u64,
+    /// Closed with a gain.
+    pub won: u64,
+    /// Closed with a loss.
+    pub lost: u64,
+    /// Fills that closed something, or may have, with a result that can't be
+    /// worked out.
+    #[serde(default)]
+    pub unclear: u64,
+    /// Made or lost before charges; none when one result is not known.
+    #[serde(default)]
+    pub gross_pnl: Option<f64>,
+    /// What was charged, estimated; none when one is not known.
+    #[serde(default)]
+    pub charges: Option<f64>,
+    /// What is left after charges.
+    #[serde(default)]
+    pub net_pnl: Option<f64>,
+    /// The best trade.
+    #[serde(default)]
+    pub best: Option<DayTrade>,
+    /// The worst one.
+    #[serde(default)]
+    pub worst: Option<DayTrade>,
+    /// By strategy in Practice, by account at the brokers.
+    #[serde(default)]
+    pub parts: Vec<DayPart>,
+}
+
+/// One trade of a day.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DayTrade {
+    /// What was traded.
+    pub symbol: String,
+    /// What it made or lost, before charges.
+    pub pnl: f64,
+}
+
+/// One strategy's, or one account's, part of a day.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DayPart {
+    /// Its name.
+    pub name: String,
+    /// The trades it closed.
+    pub trades: u64,
+    /// Those with a gain.
+    pub won: u64,
+    /// What they made or lost, before charges.
+    pub pnl: f64,
+}
+
+/// [`route::AUTOMATION_NOTICES`]'s data.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutomationNotices {
+    /// The newest first.
+    pub notices: Vec<AutomationNotice>,
+}
+
+/// Something automation told the user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutomationNotice {
+    /// Its number, never used again.
+    pub id: u64,
+    /// When, RFC 3339 in IST.
+    pub at: String,
+    /// It tells of something that went wrong or needs the user.
+    pub warning: bool,
+    /// The heading.
+    pub title: String,
+    /// The words.
+    pub body: String,
 }
 
 /// One condition of a scan alert.

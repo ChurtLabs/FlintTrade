@@ -26,7 +26,7 @@ struct Envelope {
 }
 
 /// A box of the workflow.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Node {
     pub id: String,
     #[serde(rename = "type")]

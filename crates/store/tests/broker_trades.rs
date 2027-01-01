@@ -71,6 +71,11 @@ impl Kept {
         self.db.journal(first, date!(2027 - 12 - 31)).expect("read")
     }
 
+    fn unclear(&mut self) -> Vec<bool> {
+        let fills = self.from(MONDAY);
+        fills.iter().map(|fill| fill.unclear).collect()
+    }
+
     fn results(&mut self) -> Vec<Option<Decimal>> {
         self.from(MONDAY).iter().map(|fill| fill.pnl).collect()
     }
@@ -185,6 +190,8 @@ fn what_is_not_known_gives_no_result() {
     unsaid.keep(&look(MONDAY, (65, None), sold.clone()));
     // Flat once, so what follows is known.
     assert_eq!(unsaid.results(), [None, None, made(650)]);
+    // A close without a result is told apart from an opening.
+    assert_eq!(unsaid.unclear(), [true, false, false]);
 
     // The average is kept from a look before the contract traded.
     let mut before = kept();
@@ -201,6 +208,7 @@ fn what_is_not_known_gives_no_result() {
     day.openings.clear();
     lost.keep(&day);
     assert_eq!(lost.results(), [None, None]);
+    assert_eq!(lost.unclear(), [true, true]);
 }
 
 #[test]
@@ -220,6 +228,7 @@ fn a_commodity_has_no_result_or_charges() {
     for fill in kept.from(MONDAY) {
         assert_eq!((fill.pnl, fill.fees), (None, None));
     }
+    assert_eq!(kept.unclear(), [false, true]);
 }
 
 #[test]

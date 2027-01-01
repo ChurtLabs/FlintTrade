@@ -1211,6 +1211,10 @@ impl JournalView {
 }
 
 impl ScreenPanel for JournalView {
+    fn shows_amounts(&self) -> bool {
+        true
+    }
+
     fn screen(&self, cx: &App) -> Screen {
         Screen::Page(Box::new(self.page(cx)))
     }

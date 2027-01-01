@@ -523,17 +523,17 @@ impl Shared {
     }
 }
 
-struct Article {
-    symbols: BTreeSet<String>,
-    title: String,
-    text: String,
-    link: Option<String>,
-    published: i64,
+pub(crate) struct Article {
+    pub(crate) symbols: BTreeSet<String>,
+    pub(crate) title: String,
+    pub(crate) text: String,
+    pub(crate) link: Option<String>,
+    pub(crate) published: i64,
 }
 
 /// The articles in Upstox's answer, the newest first. One told of two shares
 /// is one article of both.
-fn articles(answer: &[u8], by_key: &BTreeMap<String, &str>) -> Option<Vec<Article>> {
+pub(crate) fn articles(answer: &[u8], by_key: &BTreeMap<String, &str>) -> Option<Vec<Article>> {
     let answer: Value = serde_json::from_slice(answer).ok()?;
     if answer.get("status")?.as_str()? != "success" {
         return None;

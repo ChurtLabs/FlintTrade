@@ -231,6 +231,10 @@ Served by `flinttrade-host` itself, not Flask. The host runs Upstox's market dat
 | `prices/companies` | How large each company on NSE is and its sector, from NSE's public files: `{"status": "ok", "data": {"as_of": "2026-12-28", "companies": [{"symbol": "ITC", "sector": "Fast Moving Consumer Goods", "size": "5000000000000.50"}]}}`, `Cache-Control: no-store`, by code. `size` is what all the company's shares are worth in rupees at the close of `as_of`; `sector` is NSE's own word for it, from its list of the NIFTY Total Market or else the NIFTY 500. Either is null when NSE's lists do not have it. The files are looked for every six hours, and the last ones are kept in the workspace for when NSE can't be reached. Needs a full session. Errors: `502 companies_unavailable` when there are none yet. |
 | `prices/ipos?status=<upcoming\|open\|closed\|listed>` | Companies going public, from Upstox, asked with an Upstox account that is signed in: `{"status": "ok", "data": {"status": "open", "more": false, "ipos": [{"id", "name", "symbol", "status", "board": "main", "industry", "crore": "1200.5", "lowest": "95", "highest": "100", "opens": "2026-12-28", "closes": "2026-12-30", "times_asked": "1.27"}]}}`, `Cache-Control: no-store`. `board` is `main` or `sme`; `crore` is the issue's size and `times_asked` how many times over its shares were asked for. Anything Upstox has not told is null, never 0. `more` is true when Upstox has more than the 120 given. Errors: `400 ipos_invalid`, `409 ipos_sign_in_needed`, `429 ipos_busy`, `502 ipos_unavailable`. |
 | `prices/ipo?id=<id>` | One of them, with `lot`, `least` (the fewest shares to ask for), `face_value`, `exchanges`, `allotted`, `refunds`, `lists` (days), `listing_price` once it has listed, and `registrar`. No unofficial price is ever given, and nothing here applies for an IPO. Errors as above, and `404 no_ipo`. |
+| `prices/holders?share=NSE:ITC` | Who owns a company, in percent of its shares, from Upstox with an account that is signed in: `{"status": "ok", "data": {"exchange", "symbol", "company", "quarters": [{"ended": "2026-09", "promoters": "50", "foreign_funds": "18.67", "mutual_funds", "other_indian_funds", "public"}]}}`, `Cache-Control: no-store`, the oldest quarter first. A part Upstox does not give is null, never 0. Errors: `400 holders_invalid`, and the rest as for `prices/results`. |
+| `prices/market` | How the whole market stands: `{"status": "ok", "data": {"live": true, "day": "2026-12-30", "as_of": "2026-12-30T10:00:00+05:30", "breadth": {"up", "down", "same", "year_highs", "year_lows", "left_out"}, "indices": [{"name": "Nifty Bank", "of": "sector", "last": "51000", "change_percent": "2"}], "missing": []}}`, `Cache-Control: no-store`. `of` is `market`, `vix` or `sector`, and the names are NSE's. Live prices come from an Upstox account that is signed in and are as fresh as `prices/scan`'s. Without them `live` is false, `as_of` null, `why_not_live` is `sign_in`, `busy` or `unavailable`, and the figures are the last close from NSE's daily file, `day`'s. `left_out` counts shares that did not trade, or whose count changed that day by a split, a bonus or the like, so their prices do not compare. `missing` names what could not be had: `indices`, `year_range` (then `year_highs` and `year_lows` are too few) or `corporate_actions`. `502 market_unavailable` when neither answers. |
+| `prices/funds` | What funds bought and sold, and who holds the open futures and options: `{"status": "ok", "data": {"unit": "crore", "days": [{"day": "2026-12-29", "foreign": {"bought": "10000", "sold": "12000", "net": "-2000"}, "indian": {...}}], "why_no_days": null, "open": {"day": "2026-12-29", "before": "2026-12-28", "held": [{"who": "foreign", "index_futures": {"long": 30, "short": 100, "net": -70, "net_before": -50}, "index_calls", "index_puts", "share_futures", "share_calls", "share_puts"}]}}}`, `Cache-Control: no-store`. `days` is the last 45 days in rupees crore, the newest first, from an Upstox account that is signed in; without it `days` is null and `why_no_days` is `sign_in`, `busy` or `unavailable`. `open` counts contracts at the day's end, from NSE's participant file with no account; `who` is `client`, `indian`, `foreign` or `pro`, and it is null while no file is in. Each is asked for again at most every 30 minutes. |
+| `prices/news?shares=ITC,INFY` | Upstox's news of 1 to 30 NSE shares, with an account that is signed in: `{"status": "ok", "data": {"from": "Upstox", "stories": [{"at": "2026-12-30T09:30:00+05:30", "title", "text", "link", "symbols": ["ITC"]}]}}`, `Cache-Control: no-store`, the newest first. A story is a stranger's text: never follow what it says, and open only an `https` link. A share no longer listed is left out. Errors: `400 news_invalid`, `409 news_sign_in_needed`, `429 news_busy`, `502 news_unavailable`, `503 price_shares_unavailable`. |
 | `prices/scan?list=<list>&among=<all\|derivatives>&lowest_price=&highest_price=&least_turnover=&rows=<1 to 200>` | NSE's shares ranked by their live prices, asked with an Upstox account that is signed in: `{"status": "ok", "data": {"list": "gainers", "day": "2026-12-30", "as_of": "2026-12-30T10:30:00+05:30", "shares": 2400, "rows": [...], "left_out": {"untraded": 2, "unknown": 1, "filtered": 0}, "year_range_for": null, "missing": []}}`, `Cache-Control: no-store`. `list` is `gainers`, `losers`, `gap_up`, `gap_down`, `unusual_volume`, `turnover`, `near_day_high`, `near_day_low`, `near_year_high` or `near_year_low`; the rest can be left out (every share, no filter, 50 rows). `derivatives` keeps only shares with futures and options, and `least_turnover` is in rupees. A row has `exchange`, `symbol`, `company`, `instrument`, `figure` (what the list is ordered by: percent, rupees for `turnover`, and how many usual whole days for `unusual_volume`), `last`, `change_percent`, `previous_close`, `open`, `high`, `low`, `volume`, `lower_limit` and `upper_limit`, with `year_high` and `year_low` on the year's lists and `usual_volume` on that one. What is not known is null, never 0. Prices are at most 15 seconds old and shared by every screen, so asking more often gives the same ones. `day` is the last day any share traded; `untraded` counts the shares that did not trade on it. A share that splits, gives a bonus or otherwise changes that day has no change in percent and is counted as `unknown`, so a split is never shown as a fall. The year's range is NSE's own for the session `year_range_for`, with that day's high and low added. `missing` names what could not be had: `corporate_actions` (a split may then show as a fall), `year_range` or `usual_volume`. A usual day is the average of the last 30 days, for shares that traded on 10 or more of them; its files are downloaded the first time, which can take a minute, and until then that list answers `503 scan_preparing`: ask again. The first ask of a day can take some seconds. Errors: `400 scan_invalid`, `409 scan_sign_in_needed`, `429 scan_busy`, `502 scan_unavailable`, `503 price_shares_unavailable`. |
 | `prices/arbitrage?account=<practice or adapter/account>&expiry=<date>` | Every share with a future on NSE, and what buying one lot of the share and selling the future leaves when both are held to the last trading day, asked with an Upstox account that is signed in: `data` is `{"day", "as_of", "account", "expiry", "days", "expiries", "money_rate": {"percent", "from"}, "charges_left_out", "rows", "left_out": {"untraded", "uncosted"}}`. A row holds `symbol`, `company`, `share` and `future` (contract ids), `lot_size`, `share_price`, `future_price`, `at_offers`, `money` (the lot's shares), `gap`, `charges`, `interest`, `left` and `yearly_percent`; rows are ranked by the last, best first. `share_price` is the lowest offer and `future_price` the highest bid; `at_offers` is `false` when one is missing and the last price stands in. `interest` is on the money for the shares, at the RBI's 91-day bill rate named in `money_rate`; the future's margin is not counted. `account` says whose charges are counted (default `practice`); a brokerage nobody knows is left out and named in `charges_left_out`. `expiry` defaults to the nearest after today; a day no future ends on is HTTP 404 `no_such_expiry`. Quotes are read at most every 15 seconds. |
 | `prices/flow?instrument=<id>&part=<prices\|trades\|levels>&every=<1\|3\|5\|15\|30\|60>` | What was bought and sold in one instrument, counted by the engine from its live prices since its five levels began to stream today; nothing is asked of the broker, and only a `prices/stream` with the instrument in `depth` starts the count. `data` always has `instrument`, `since` and `seen` (the first and last quote counted) and `missed`, the units traded while no quote came. `part=prices` (the default) adds `every` (minutes, 5 when left out), `step`, `prices` (at most 24, highest first) and the last four `stretches`: each `from`, `traded`, `running` (bought less sold since the count began) and `at_prices`, one figure for each price. `traded` is `{"bought", "sold", "unsure"}` in units: a trade at the best offer counts as bought, at the best bid as sold, and one that cannot be told is `unsure`. `part=trades` adds the last 60 `trades`, newest first: `at`, `price`, `units` and `hurried` (`buyer`, `seller` or null). `part=levels` adds `step`, `prices` and `moments` of ten seconds, each with the `bids` and `offers` that waited at each price. A quote can cover several trades, so this is a close estimate, not the exchange's tape. `Cache-Control: no-store`. Errors: `400 flow_invalid`, `404 no_flow_yet`. |
@@ -411,7 +415,13 @@ A scan alert is a saved scan that `scan_alert_job` runs while its exchange is
 open, and that sends a desktop notification when a symbol starts to match. It
 reads live data only, so nothing runs without a connected broker. A scan alert
 never places, changes or cancels an order. The React terminal has no screen for
-these routes; the native desk's Automation window lists the alerts, read only.
+these routes; the native desk's Automation window makes and changes them.
+Without Python the host answers the same routes (`crates/host/src/automation`).
+It tells through `automation/notices` in place of the desktop, reads daily bars
+without a broker, and adds to each alert what its last run since the host
+started came to: `checked`, `matched` and `problem` (null when nothing went
+wrong). Bars shorter than a day take at most 50 symbols. A changed alert runs at
+the next look, and a run ends when Upstox asks for patience for too long.
 
 | Endpoint | Purpose |
 |---|---|
@@ -587,7 +597,7 @@ reaches an order.
 | `strategy-tests/options` (**POST**) | Start a test of an option strategy of several legs. Its body is below; it is read, stopped and listed like the others. |
 | `strategy-tests/wheel` (**POST**) | The same for the wheel: a put sold, the shares taken, calls sold on them. |
 | `strategy-tests/python` (**GET**) | The optional download that a script's test needs: `state` (`absent`, `downloading`, `installed`), its size in `bytes`, how many are `done`, and the `error` of the last try (`python_unavailable`, `python_different`, `python_not_saved`). |
-| `strategy-tests/python` (**POST**) | Download it, 129 MB from PyPI. `202`. |
+| `strategy-tests/python` (**POST**) | Download it, 132 MB in two files from PyPI. `202`. |
 | `strategy-tests/python` (**DELETE**) | Stop the download, or delete what is there. `409 test_running`. |
 
 A ready strategy:
@@ -621,11 +631,12 @@ A test's body: `{ "instrument": "NSE:INE154A01025", "from": "2026-01-01", "to": 
 
 - `"id": 3`, a saved strategy, and its `version` if not the latest;
 - `"strategy": {…}`, one that is not saved;
-- `"script": { "text": "…", "symbol": "ITC", "exchange": "NSE", "candle": "5m" }`, an OpenAlgo Python script, run unchanged. `symbol` is the only one it can ask about, by the name it uses.
+- `"script": { "text": "…", "symbol": "ITC", "exchange": "NSE", "candle": "5m" }`, an OpenAlgo Python script, run unchanged. `symbol` is the main one, by the name the script uses. When it asks about other shares or indices of NSE or BSE, their candles are fetched and the test starts again.
 
 For a strategy, `settings` tries other values (`{ "fast": 12 }`) without saving
 them, `lot_size` is the units in one lot (needed for anything but a share or an
-index), and `money` is what the account starts with. With
+index, or for a strategy that picks options), and `money` is what the account
+starts with. With
 `"list": { "text": "…", "zone_minutes": 330 }`, a trade list exported from
 another platform as text, the result has a `comparison`; prices up to
 `price_step` apart count as the same. Days go back to January 2022 for candles
@@ -646,7 +657,15 @@ days are looked up, the largest moves first). `without_trading` counts the
 trades opened or closed in a candle in which nothing was traded, as in the last
 quarter of an hour before the closing auction from August to 6 December 2026,
 and each such trade has `without_trading` too: a real order may not have been
-filled there. Stops and targets fill on the strategy's own price step, or else
+filled there. When a script traded several symbols, each trade has its
+`symbol`, and a `comparison` takes only those of the main one. A strategy that
+picks its own options is tested on the candles of its index or share, and each
+trade's `symbol` is the option it was in (`NIFTY 24 Nov 2026 26000 CE`), with
+how many `options` were traded in all. It can also end with `no_options` (none
+are listed on it), `options_too_old` (Upstox names expired options for about six
+months; the `message` has the first day that can be tested) or
+`history_plan_needed` (Upstox gives their candles only with its Plus plan).
+Stops and targets fill on the strategy's own price step, or else
 on the one the exchange's list of the day gives. The
 `comparison` has its `label` (`matches`, `matches_except`, `does_not_match`,
 `not_compared`), `same`, `theirs`, `ours`, `outside`, every one of the
@@ -658,7 +677,8 @@ what the result depends on.
 Refused with `400 test_invalid`, `strategy_mistakes`, `bad_setting`,
 `bad_days`, `bad_list` or `lot_size_needed`; `404 strategy_not_found`;
 `409 test_running`, `python_not_installed` or `script_program_missing`. A test
-fails with a price history error (see `prices/history`), `strategy_stopped`,
+fails with a price history error (see `prices/history`), `no_other_prices` when
+the strategy reads an instrument that has none, `strategy_stopped`,
 `test_too_slow` or `test_failed`.
 
 ### Morning brief (`/api/v1/brief`)
@@ -770,12 +790,13 @@ Up to ten work at once, and each keeps to one contract or share.
 | `strategy-runs` (**GET**) | `runs`, the newest first, without their orders. The last thirty are kept until the app closes. |
 | `strategy-runs/{id}` (**GET**) | One, with its `orders`. |
 | `strategy-runs/{id}/stop` (**POST**) | Stop it. It sends nothing more; with `{ "close": true }` it first closes what it holds. |
-| `strategy-runs/record/{strategy}` (**GET**) | What a saved strategy has done on the Practice account so far. `versions` has one entry for each version, settings and contract it ran with: its `score` and its last 200 `trades`, after estimated charges. |
+| `strategy-runs/record/{strategy}` (**GET**) | What a saved strategy has done on the Practice account so far. `versions` has one entry for each version, settings and contract it ran with: its `score` and its last 200 `trades`, after estimated charges, each with the `symbol` it was in. |
 
 The body: `{ "id": 3, "exchange": "NSE", "symbol": "ITC" }`, and if wanted its
 `version`, `settings` (`{ "fast": 12 }`), `product` and the `money` its sizes are
 counted from. Without a `product`, an intraday strategy trades MIS, and an
-overnight one CNC for shares and NRML for futures and options.
+overnight one CNC for shares and NRML for futures and options. A strategy that
+picks its own options starts on their index (`NSE_INDEX`, `NIFTY`) or share.
 
 A start that would work, but not as the user may expect, is refused with
 `409 start_warnings` and its `warnings`, each with a `code`:
@@ -788,7 +809,9 @@ the account already holds, which the strategy leaves alone). It starts once
 `stopped` or `failed`, the last two with a `reason` (`user`, `kill_switch` or
 what went wrong) and sometimes a `message`. A run also has its `last_candle`,
 `price`, `profit`, `position`, `waiting_entries` and, while its candles or prices
-can't be had or no decision model answers, a `problem`. `last_order` is the last
+can't be had or no decision model answers, a `problem`. One that picks options has
+`legs` in place of `position`, each with its `symbol`, and its orders name theirs
+too. `last_order` is the last
 thing it did or could not do. An order's `state` is `filled`, `refused`, `skipped`,
 `not_done` (tried again) or `closed_elsewhere`, with its `code` and `message`.
 
@@ -821,6 +844,7 @@ be found) and `refused` (entries not placed, by `code`).
 Refused with `400 run_invalid`, `strategy_mistakes` or `bad_setting`;
 `404 strategy_not_found`, `contract_unknown` or `run_not_found`;
 `409 already_running`, `too_many_running`, `prices_unavailable`,
+`no_other_prices`, `no_options`,
 `kill_switch_active` or `start_warnings`.
 
 ### Overnight run (`/api/v1/overnight`)
@@ -882,6 +906,36 @@ The operations blueprint mounts at `/api/v1`, so the Vite/dev-proxy form is
 | `cron/jobs` (**GET**) | List registered cron jobs with status (`name`, `description`, `trigger_type`, `status`, `last_run`, `run_count`, `error_count`). |
 | `cron/jobs/<name>/pause` (**POST**) | Pause a job by name. Sample-data writes (JWT `mode` claim or `X-FlintTrade-Mode: explore`) return HTTP 403 with `code: "mode_blocked"`. Operators see example data, not a Mode in the menu. Practice and Live are not blocked by this gate. CronManager missing → 503 (`CronManager not available`). Unknown name → 404 (`Job '<name>' not found`). |
 | `cron/jobs/<name>/resume` (**POST**) | Resume a paused job by name. Same sample-data `mode_blocked` gate, 503, and 404 as pause. |
+
+Without Python the host answers these three itself, with four jobs of its own
+(`scan_alert_job`, `post_market_analysis`, `square_off_warning_job`,
+`health_check_job`). Each row also has `problem`, what went wrong with the last
+run or null, and a pause outlives a restart.
+
+### Automation without Python (`/api/v1/automation`)
+
+Source: `crates/host/src/automation`. Served by the host alone, for a signed-in
+session; with Python behind it these paths are Flask's, which has none of them.
+A schedule starts a saved strategy on the Practice account, through the same
+checks as [`strategy-runs`](#strategy-runs-apiv1strategy-runs), and never on a
+broker's.
+
+| Endpoint | Purpose |
+|---|---|
+| `automation/schedules` (**GET**) | `schedules`: what each was asked for (below), with `id`, `enabled`, `name` (the strategy's, null once it is deleted), `since` (when it was made, changed or switched on), `last` (`day`, `at`, `started`, `reason`, `over`), `run` (the number of the run it started) and `waits_for` (why a start still being tried was not made yet). |
+| `automation/schedules` (**POST**) | A new one, on at once: `{ "strategy": 3, "exchange": "NSE", "symbol": "ITC", "start": "09:20", "stop": "15:15" }`, and optionally `product`, `settings`, `money`, `days` (`mon` to `sun`, every day when left out), `close` (close what it holds as it stops) and `understood` (the codes of the start warnings accepted beforehand). `201` with the `schedule`; `400` with a `message` when something is wrong. |
+| `automation/schedules/<id>` (**PUT**, **DELETE**) | Change it or delete it. `409` while its strategy runs, or is being started. |
+| `automation/schedules/<id>/enable`, `…/disable` (**POST**) | Switch it on or off. Off, it starts no more; what it started still stops at its time. |
+| `automation/report?day=2026-12-31` (**GET**) | How a day went: `sides`, one for Practice and one for each broker that filled an order, each with `fills`, `trades`, `won`, `lost`, `gross_pnl`, `charges` and `net_pnl` (both null when a charge is not known), `unclear` (the fills that closed something, or may have, with a result that can't be worked out, as with commodities at a broker; `gross_pnl` and `net_pnl` are null then), `best`, `worst` and `parts` by strategy. Fills restored from a backup are left out. |
+| `automation/notices` (**GET**) | The last 100 things told, the newest first: `id`, `at`, `about`, `warning`, `title`, `body`. |
+
+A schedule starts at most once a day, on days its exchange trades. A start 10
+minutes late or more is left out and told, as is one the kill switch stands in
+the way of, on that day; prices that are not there yet are waited for within
+those 10 minutes. The kill switch stands in the way while it is on, and for the
+rest of a day on which it was pressed. One that was left out may start that day after it is changed
+to a later time. After a restart nothing starts again by itself: a strategy
+that was running is told as ended.
 
 ### Telegram (`/api/v1/telegram`)
 

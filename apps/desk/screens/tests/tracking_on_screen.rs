@@ -9,7 +9,6 @@ use flinttrade_screens::tracking::{
     ACT_POST, Act, Action, SCREEN_EVENT, Screen, Shown, Tone,
     board::{Board, Body, Cell, Column, Heading, Table},
     calculator::{Calculator, KeyLook, PadKey},
-    news::{News, Stories, Story},
     options::{Choice, Choices, Group},
     pomodoro::{FieldRow, Pomodoro, SettingsSection},
     safety::{Card, KillButton, KillPress, Line, Safety, Word},
@@ -318,43 +317,6 @@ fn a_moving_loss_leaves_the_kill_switch_where_it_is() {
     show(&host, Screen::Safety(next));
     app.wait_for("text:-10,700.00").expect("the new loss");
     assert_eq!(app.screen().id("label:Stop new orders"), Ok(before));
-}
-
-fn news(linked_only: bool) -> News {
-    News {
-        topics: vec!["All".into(), "Markets".into(), "Stocks".into()],
-        topic: 0,
-        linked_label: "Linked instrument only".into(),
-        linked_only,
-        body: Stories::Empty {
-            title: "No news yet".into(),
-            detail: "News comes from a news feed in Practice and Live.".into(),
-        },
-    }
-}
-
-#[test]
-fn news_posts_its_topic_and_filter_and_shows_stories() {
-    let (mut app, host, acts) = start(Screen::News(news(false)));
-    app.wait_for("text:No news yet").expect("the empty state");
-    app.press("text:Stocks").expect("a topic");
-    app.press("label:Linked instrument only")
-        .expect("the filter");
-    assert_eq!(
-        actions(&acts_after(&mut app, &acts, 2)),
-        vec![Action::Topic { index: 2 }, Action::LinkedOnly { on: true }]
-    );
-    let mut next = news(true);
-    next.body = Stories::Stories {
-        rows: vec![Story {
-            headline: "Index closes higher".into(),
-            time: "15:31".into(),
-            source: "Feed".into(),
-            topic: "Markets".into(),
-        }],
-    };
-    show(&host, Screen::News(next));
-    app.wait_for("text:Index closes higher").expect("a story");
 }
 
 fn calculator(display: &str) -> Calculator {

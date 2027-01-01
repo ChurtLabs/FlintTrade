@@ -17,6 +17,8 @@ fn start(home: &Path) -> Child {
             "SystemRoot",
             std::env::var_os("SystemRoot").unwrap_or_default(),
         )
+        // Never this computer's own keychain.
+        .env("FLINTTRADE_SYSTEM_KEYCHAIN", "off")
         .env("FLINTTRADE_WORKSPACE_DIR", home.join("flinttrade"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -248,6 +250,14 @@ fn a_new_user_finishes_setup_and_can_start_on_a_broker() {
     assert_eq!(status, 200, "{answer}");
     let (_, answer) = ask_as(&address, &format!("GET {note}"), session, "");
     assert!(answer.contains(r#""content":"First day.""#), "{answer}");
+
+    // Automation is there without Python, with its own jobs and nothing else.
+    let (status, answer) = ask_as(&address, "GET /api/v1/cron/jobs", session, "");
+    assert_eq!(status, 200, "{answer}");
+    assert!(answer.contains(r#""post_market_analysis""#), "{answer}");
+    let (status, answer) = ask_as(&address, "GET /api/v1/automation/schedules", session, "");
+    assert_eq!(status, 200, "{answer}");
+    assert!(answer.contains(r#""schedules":[]"#), "{answer}");
 
     // The broker accounts open the vault with it, without a restart.
     let account = r#"{"adapter_id":"upstox","account_id":"main","label":"Main","api_key":"some-key","api_secret":"some-secret"}"#;

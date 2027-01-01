@@ -772,6 +772,7 @@ impl Reader<'_> {
                 (is_stop == is_trigger).then(|| at.0.clone())
             };
             Action::Enter(Box::new(Entry {
+                option: None,
                 side,
                 size: size.clone(),
                 limit: of(false),

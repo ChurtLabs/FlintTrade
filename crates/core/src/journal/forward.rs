@@ -52,6 +52,9 @@ pub enum What {
 /// Units bought and sold again, or the other way round.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Trade {
+    /// The run it was made in.
+    #[serde(skip)]
+    pub run: String,
     /// Whether it bought first.
     pub is_long: bool,
     /// Units.
@@ -157,6 +160,7 @@ pub fn score(events: &[Event]) -> (Vec<Trade>, Score) {
                 false => first.price.saturating_sub(price),
             });
             trades.push(Trade {
+                run: event.run.clone(),
                 is_long: first.is_long,
                 units: closing,
                 opened: first.at,

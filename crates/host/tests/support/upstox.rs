@@ -18,8 +18,9 @@ use crate::feed::*;
 use crate::support::send;
 use crate::support::session::{session, signed_in_workspace};
 
-/// What is answered only when no sign-in is sent: Delta Exchange's.
-const OPEN: &str = "/v2/history/candles";
+/// What is answered only when no sign-in is sent: Delta Exchange's, and
+/// Upstox's candles of what still trades.
+const OPEN: [&str; 2] = ["/v2/history/candles", "/v3/historical-candle/"];
 
 /// What the stand-in was asked, and what it answers by the start of the path.
 #[derive(Default)]
@@ -42,7 +43,7 @@ async fn upstox() -> (SocketAddr, Arc<Upstox>) {
             let ask = String::from_utf8_lossy(&ask[..count]).into_owned();
             let path = ask.split(' ').nth(1).unwrap_or_default().to_owned();
             let bare = !ask.to_lowercase().contains("\r\nauthorization:");
-            let allowed = if path.starts_with(OPEN) {
+            let allowed = if OPEN.iter().any(|open| path.starts_with(open)) {
                 bare
             } else {
                 ask.contains(&format!("Bearer {TOKEN}"))
@@ -101,9 +102,14 @@ impl Running {
 
     /// The host's answer to a signed-in session.
     pub async fn get(&self, path: &str) -> (u16, Value) {
+        self.ask("GET", path, &json!({})).await
+    }
+
+    /// The same, with `body`.
+    pub async fn ask(&self, method: &str, path: &str, body: &Value) -> (u16, Value) {
         let bearer = format!("Bearer {}", session("practice", false, "desk"));
         let headers = [("Authorization", bearer.as_str())];
-        send(self.addr, "GET", path, &headers, &json!({})).await
+        send(self.addr, method, path, &headers, body).await
     }
 
     /// The same, for what is sent.

@@ -64,6 +64,28 @@ def on_candle():
         buy(units=1)
 "#;
 
+/// Buys when its candle and the index's closed at the same price, which the
+/// stand-in gives when it has both.
+const WITH_INDEX: &str = r#"strategy("Index", candle="5m", holding="overnight")
+
+index = other("NSE_INDEX:Nifty 50", "5m", close)
+
+def on_candle():
+    if index == close and position == 0:
+        buy(units=1)
+"#;
+
+/// Buys the call nearest the index's price, with a stop five rupees below
+/// its own price, and a put that is not listed.
+const CHOOSES: &str = r#"strategy("Calls", candle="5m", holding="overnight")
+
+def on_candle():
+    if close > open and position == 0:
+        buy(lots=1, option=call(0, "month"), stop=5, id="call")
+        buy(lots=1, option=put(0, "month"), id="put")
+"#;
+
+const INDEX: (&str, &str) = ("NSE_INDEX", "NIFTY");
 const SHARE: (&str, &str) = ("NSE", "ITC");
 /// Seventy-five units a lot.
 const OPTION: (&str, &str) = ("NFO", "NIFTY29DEC2626000CE");
@@ -181,7 +203,8 @@ impl DecisionModel for Model {
 /// have none.
 type Rows = Arc<Mutex<Vec<Value>>>;
 
-async fn upstox(rows: Rows) -> SocketAddr {
+/// An index's candles are not there while `behind` says so.
+async fn upstox(rows: Rows, behind: Arc<AtomicBool>) -> SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
@@ -192,7 +215,11 @@ async fn upstox(rows: Rows) -> SocketAddr {
             let count = stream.read(&mut ask).await.unwrap_or(0);
             let ask = String::from_utf8_lossy(&ask[..count]).into_owned();
             let candles = if ask.contains("intraday") {
-                rows.lock().expect("rows").clone()
+                let mut rows = rows.lock().expect("rows").clone();
+                if ask.contains("NSE_INDEX") && behind.load(Ordering::SeqCst) {
+                    rows.drain(..5);
+                }
+                rows
             } else {
                 Vec::new()
             };
@@ -210,6 +237,9 @@ async fn upstox(rows: Rows) -> SocketAddr {
 /// The day's file, with a share and an option.
 fn listed() -> ListedBook {
     let file = json!([{
+        "segment": "NSE_INDEX", "instrument_type": "INDEX", "name": "Nifty 50",
+        "trading_symbol": "NIFTY", "instrument_key": "NSE_INDEX|Nifty 50",
+    }, {
         "segment": "NSE_EQ", "isin": "INE154A01025", "name": "ITC LTD", "trading_symbol": "ITC",
         "instrument_key": "NSE_EQ|INE154A01025",
     }, {
@@ -228,6 +258,7 @@ struct Rig {
     engine: Arc<Engine>,
     now: Now,
     rows: Rows,
+    behind: Arc<AtomicBool>,
     feed: Arc<Mutex<bool>>,
     asked: Arc<Mutex<Vec<Proposal>>>,
     deny: Arc<AtomicBool>,
@@ -262,7 +293,8 @@ async fn host_for(workspace: &Path, rules: &str, trades: (&'static str, &'static
     });
     let engine = Arc::new(Engine::new(services, PracticeConfig::default()).expect("engine"));
     let rows: Rows = Arc::default();
-    let server = upstox(Arc::clone(&rows)).await;
+    let behind = Arc::default();
+    let server = upstox(Arc::clone(&rows), Arc::clone(&behind)).await;
     let history = History::new(
         &format!("http://{server}"),
         Arc::new(listed()),
@@ -288,6 +320,7 @@ async fn host_for(workspace: &Path, rules: &str, trades: (&'static str, &'static
         engine,
         now,
         rows,
+        behind,
         feed,
         asked,
         deny,
@@ -443,6 +476,87 @@ async fn it_trades_on_practice_from_the_next_finished_candle() {
     let shown = rig.until(run, "sold", |s| s["position"].is_null()).await;
     assert_eq!(shown["orders"][0]["reason"], "close", "{shown}");
     assert_eq!((rig.orders(), rig.held()), (2, 0));
+}
+
+/// The index's candle comes seconds after its own, and the rules see both.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_candle_waits_for_the_other_instruments() {
+    let workspace = signed_in_workspace();
+    let rig = host(workspace.path(), WITH_INDEX).await;
+    rig.tick(105);
+    let run = rig.start().await;
+    rig.behind.store(true, Ordering::SeqCst);
+    rig.candle(20, false);
+    rig.now.set(25, 3);
+    rig.a_while().await;
+    let shown = rig.shown(run).await;
+    let last = shown["last_candle"].as_str().expect("one");
+    assert!(last.contains("09:15"), "{shown}");
+    rig.behind.store(false, Ordering::SeqCst);
+    // The second wait for a candle that is not there is eight seconds.
+    rig.now.set(25, 12);
+    rig.until(run, "at 09:25", |s| {
+        s["last_candle"]
+            .as_str()
+            .is_some_and(|t| t.contains("09:20"))
+    })
+    .await;
+    rig.tick(106);
+    rig.until(run, "bought", |s| s["position"]["units"] == "1")
+        .await;
+    // One that never comes is not waited for.
+    rig.behind.store(true, Ordering::SeqCst);
+    rig.candle(25, true);
+    rig.now.set(30, 32);
+    rig.until(run, "at 09:30", |s| {
+        s["last_candle"]
+            .as_str()
+            .is_some_and(|t| t.contains("09:25"))
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_option_it_chooses_has_its_own_price_and_stop() {
+    let dir = signed_in_workspace();
+    let rig = host_for(dir.path(), CHOOSES, INDEX).await;
+    let run = rig.start().await;
+    rig.candle(20, true);
+    rig.now.set(25, 3);
+    let (exchange, symbol) = OPTION;
+    let tick = |price: i64| {
+        let price = Decimal::from(price);
+        let _ = rig.engine.on_tick(exchange, symbol, price, rig.now.get());
+    };
+    let shown = rig
+        .until(run, "refused", |s| s["orders"][0]["state"] == "refused")
+        .await;
+    assert_eq!(shown["orders"][0]["code"], "no_such_option", "{shown}");
+    tick(200);
+    let shown = rig
+        .until(run, "bought", |s| s["legs"][0]["units"] == "75")
+        .await;
+    assert_eq!(shown["legs"][0]["symbol"], symbol, "{shown}");
+    assert_eq!(shown["orders"][0]["symbol"], symbol, "{shown}");
+    assert!(shown["position"].is_null(), "{shown}");
+    assert_eq!(shown["product"], "NRML");
+    tick(190);
+    let shown = rig
+        .until(run, "sold", |s| s["orders"][0]["reason"] == "stop")
+        .await;
+    assert_eq!(shown["legs"], json!([]), "{shown}");
+    assert_eq!(
+        (rig.orders(), shown["state"].as_str()),
+        (2, Some("running"))
+    );
+
+    let record = rig.record().await;
+    let (kept, trade) = (&record[0], &record[0]["trades"][0]);
+    assert_eq!(kept["symbol"], INDEX.1, "{record}");
+    assert_eq!(trade["symbol"], symbol, "{record}");
+    assert_ne!(trade["charges"], "0", "{record}");
+    assert_eq!(kept["score"]["trades"], 1, "{record}");
+    assert_eq!(kept["score"]["refused"]["no_such_option"], 1, "{record}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -54,7 +54,7 @@ async fn host() -> Running {
             .and_then(|history| history.with_accounts(Arc::clone(&rig.service)))
             .expect("history");
         let files = DailyRoutes::new(address, address, clock(), workspace).expect("files");
-        let download = Download {
+        let download = || Download {
             url: "",
             sha256: [0; 32],
             bytes: 0,
@@ -64,7 +64,7 @@ async fn host() -> Running {
             (book, files),
             workspace,
             PathBuf::new(),
-            download,
+            [download(), download()],
         );
         host.with_strategy_tests(tests.expect("tests"))
     })

@@ -8,7 +8,7 @@
 
 use flinttrade_ui::chart::ChartColours;
 use flinttrade_ui::colour::{hsla, readable_on};
-use flinttrade_view::theme::{DayResult, Palette, Rgba, palette, radius};
+use flinttrade_view::theme::{DayResult, Palette, Rgba, palette_in, radius};
 use gpui_kit::base::TypographyTokens;
 use gpui_kit::component::{Theme, ThemeColor, ThemeMode};
 use gpui_kit::{Anchor, App, px};
@@ -256,7 +256,7 @@ pub fn families(look: Look, installed: &[String], system: &str, system_mono: &st
 
 /// Installs `look` for the day's result `day` (which only the P&L theme uses).
 pub fn apply(look: Look, day: DayResult, cx: &mut App) {
-    let p = palette(look.theme, day);
+    let p = palette_in(look.theme, day, look.move_colours);
     let mode = if look.theme.is_dark() {
         ThemeMode::Dark
     } else {
@@ -297,7 +297,7 @@ impl Appearance {
     /// The palette to paint with.
     #[must_use]
     pub const fn palette(&self) -> Palette {
-        palette(self.look.theme, self.day)
+        palette_in(self.look.theme, self.day, self.look.move_colours)
     }
 
     /// The chart's colours.
@@ -322,7 +322,7 @@ pub fn text_scale(look: Look) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flinttrade_view::theme::{TextSize, ThemeId};
+    use flinttrade_view::theme::{MoveColours, TextSize, ThemeId, palette};
 
     #[::core::prelude::v1::test]
     fn every_slot_comes_from_the_palette() {
@@ -341,8 +341,11 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn text_is_readable_on_its_ground() {
-        for &theme in ThemeId::ALL {
-            let c = colours(&palette(theme, DayResult::None));
+        let all = ThemeId::ALL
+            .iter()
+            .flat_map(|&theme| MoveColours::ALL.iter().map(move |&moves| (theme, moves)));
+        for (theme, moves) in all {
+            let c = colours(&palette_in(theme, DayResult::None, moves));
             assert!(c.foreground.contrast(c.background) >= 7.0, "{theme:?}");
             for (ground, ink) in [
                 (c.primary, c.primary_foreground),

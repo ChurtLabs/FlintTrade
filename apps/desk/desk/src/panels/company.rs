@@ -2,7 +2,7 @@
 //! there. Its results by quarter or year, what NSE told of its company in
 //! the last month (dividends, splits, bonuses, board meetings), how much of
 //! its trading was delivered, how far it moved on its results days beside
-//! what its options price in now, and over them its price band, its price step
+//! what its options price in now, who owns it by quarter, and over them its price band, its price step
 //! and the surveillance it is under.
 //!
 //! The engine reads each from NSE's daily files or Upstox. A first read of
@@ -24,11 +24,11 @@ use std::{
 use flinttrade_core::Decimal;
 use flinttrade_screens::tracking::{
     Action, Screen, Tone,
-    board::{Cell, Column, Table},
+    board::{Cell, Table},
     page::{BarRow, Look, NotedField, Page, Part as Block, Tile},
 };
 use flinttrade_view::company::{
-    CompanyEvent, CompanyEvents, CompanyResults, DeliveryDays, Every, crore, day, grown,
+    CompanyEvent, CompanyEvents, CompanyResults, DeliveryDays, Every, Owners, crore, day, grown,
     missing_line,
 };
 use flinttrade_view::engine::{PastCandle, PriceShare};
@@ -54,7 +54,7 @@ use crate::{
         now_ist,
     },
     instrument::Instrument,
-    page::{Builder, button, column, note, noted, tab},
+    page::{Builder, button, column, figure, note, noted, tab},
     results_moves::{self, Move, SEASONS, Stretch},
     screen_host::{self, Mount, ScreenPanel},
     share::{Listed, Share},
@@ -84,6 +84,7 @@ mod press {
     pub const EVENTS: &str = "tab-events";
     pub const DELIVERY: &str = "tab-delivery";
     pub const MOVES: &str = "tab-moves";
+    pub const OWNERS: &str = "tab-owners";
     pub const QUARTERS: &str = "quarters";
     pub const YEARS: &str = "years";
     pub const AGAIN: &str = "again";
@@ -102,6 +103,8 @@ pub enum Tab {
     Delivery,
     /// How far it moves when results come.
     Moves,
+    /// Who owns it.
+    Owners,
 }
 
 /// One thing the engine is asked for.
@@ -112,6 +115,7 @@ enum Ask {
     Results(Every),
     Events,
     Delivery,
+    Owners,
     /// Its closes.
     Closes,
     /// The events of one of [`Known::stretches`].
@@ -141,6 +145,8 @@ pub struct Known {
     pub events: Told<CompanyEvents>,
     /// Its delivery.
     pub delivery: Told<DeliveryDays>,
+    /// Who owns it.
+    pub owners: Told<Owners>,
     /// Its daily candles.
     pub closes: Told<Vec<PastCandle>>,
     /// The days its past results came in.
@@ -179,6 +185,7 @@ enum Answer {
     Results(Every, CompanyRead<CompanyResults>),
     Events(CompanyRead<CompanyEvents>),
     Delivery(CompanyRead<DeliveryDays>),
+    Owners(CompanyRead<Owners>),
     Closes(CompanyRead<Vec<PastCandle>>),
     Sent(usize, Option<Sent>),
 }
@@ -252,6 +259,7 @@ impl Known {
             Answer::Results(Every::Year, read) => self.years = Some(read),
             Answer::Events(read) => self.events = Some(read),
             Answer::Delivery(read) => self.delivery = Some(read),
+            Answer::Owners(read) => self.owners = Some(read),
             Answer::Closes(read) => {
                 self.closes = Some(read);
                 self.work_out();
@@ -323,6 +331,7 @@ fn read(
         Ask::Results(every) => Answer::Results(every, client.price_results(session, &id, every)?),
         Ask::Events => Answer::Events(client.price_events(session, symbol, from, to)?),
         Ask::Delivery => Answer::Delivery(client.price_delivery(session, symbol, from, to)?),
+        Ask::Owners => Answer::Owners(client.price_holders(session, &id)?),
         Ask::Closes => {
             let from = to.saturating_sub(time::Duration::days(CLOSES));
             let read = client.price_history(session, &share.key(), "1d", from, to)?;
@@ -503,6 +512,7 @@ impl CompanyPanel {
             Tab::Results => vec![Ask::Results(self.every)],
             Tab::Events => vec![Ask::Events],
             Tab::Delivery => vec![Ask::Delivery],
+            Tab::Owners => vec![Ask::Owners],
             Tab::Moves => {
                 let mut asks = vec![Ask::Closes, Ask::Events];
                 asks.extend(self.known.next_stretch().map(Ask::Sent));
@@ -584,6 +594,7 @@ impl CompanyPanel {
             Ask::Results(every) => Answer::Results(every, CompanyRead::Later),
             Ask::Events => Answer::Events(CompanyRead::Later),
             Ask::Delivery => Answer::Delivery(CompanyRead::Later),
+            Ask::Owners => Answer::Owners(CompanyRead::Later),
             Ask::Closes => Answer::Closes(CompanyRead::Later),
             Ask::Sent(at) => Answer::Sent(at, None),
         });
@@ -610,6 +621,10 @@ impl CompanyPanel {
             Tab::Delivery => {
                 self.asked.remove(&Ask::Delivery);
                 known.delivery = None;
+            }
+            Tab::Owners => {
+                self.asked.remove(&Ask::Owners);
+                known.owners = None;
             }
             Tab::Moves => {
                 self.asked.remove(&Ask::Closes);
@@ -670,13 +685,6 @@ impl CompanyPanel {
     }
 }
 
-fn figure(title: &str, width: f32) -> Column {
-    let mut c = column(title, width, false);
-    c.end = true;
-    c.numbers = true;
-    c
-}
-
 fn sign(value: Option<Decimal>) -> Tone {
     match value {
         Some(v) if v > Decimal::ZERO => Tone::Up,
@@ -723,6 +731,7 @@ pub fn page(
             tab(press::EVENTS, w::TAB_EVENTS, shown == Tab::Events),
             tab(press::DELIVERY, w::TAB_DELIVERY, shown == Tab::Delivery),
             tab(press::MOVES, w::TAB_MOVES, shown == Tab::Moves),
+            tab(press::OWNERS, w::TAB_OWNERS, shown == Tab::Owners),
         ],
     );
     match shown {
@@ -740,6 +749,24 @@ pub fn page(
             );
             if let Some(read) = answered(&mut b, told.as_ref(), (w::READING, "")) {
                 results(&mut b, read);
+            }
+        }
+        Tab::Owners => {
+            let none = match &known.owners {
+                Some(CompanyRead::SignIn) => Some((w::OWNERS_SIGN_IN, w::OWNERS_SIGN_IN_DETAIL)),
+                Some(CompanyRead::None) => Some((w::NO_OWNERS, w::NO_OWNERS_DETAIL)),
+                _ => None,
+            };
+            if let Some((heading, detail)) = none {
+                b.empty("why", heading, detail);
+                if known.owners == Some(CompanyRead::SignIn) {
+                    b.controls(
+                        "retry",
+                        vec![button(press::AGAIN, w::AGAIN, Look::Outline, false)],
+                    );
+                }
+            } else if let Some(read) = answered(&mut b, known.owners.as_ref(), (w::READING, "")) {
+                owners(&mut b, read);
             }
         }
         Tab::Events | Tab::Delivery | Tab::Moves if share.exchange != Listed::Nse => {
@@ -1052,6 +1079,60 @@ fn delivery(b: &mut Builder, read: &DeliveryDays) {
     not_in(b, &read.missing);
 }
 
+/// Who owns the company, now and by quarter.
+fn owners(b: &mut Builder, read: &Owners) {
+    let Some(last) = read.quarters.last() else {
+        b.empty("why", w::NO_OWNERS, w::NO_OWNERS_DETAIL);
+        return;
+    };
+    let before = read.quarters.iter().rev().nth(1);
+    let percent = |part: Option<Decimal>| {
+        part.map_or_else(|| desk::NO_VALUE.to_owned(), |part| en_in::percent(part, 2))
+    };
+    let tiles = w::OWNERS
+        .iter()
+        .zip(last.shares())
+        .enumerate()
+        .map(|(at, (name, part))| Tile {
+            label: (*name).to_owned(),
+            value: percent(part),
+            tone: Tone::Plain,
+            detail: part
+                .zip(before.and_then(|before| before.shares()[at]))
+                .map(|(now, was)| w::on_quarter_before(now - was)),
+        })
+        .collect();
+    b.heading("owned", &w::owned_at(&last.period()), None)
+        .add("owners", Block::Tiles { tiles })
+        .heading("owners-before", w::OWNERS_BEFORE, None);
+    let rows = read.quarters.iter().rev().map(|quarter| {
+        let parts = quarter.shares().map(|part| {
+            Cell::plain(
+                part.map_or_else(|| desk::NO_VALUE.to_owned(), |part| en_in::number(part, 2)),
+            )
+        });
+        std::iter::once(Cell::plain(quarter.period()))
+            .chain(parts)
+            .collect()
+    });
+    let columns = std::iter::once(column(w::PERIOD, 76.0, true))
+        .chain(
+            [82.0, 104.0, 98.0, 132.0, 70.0]
+                .iter()
+                .zip(w::OWNERS)
+                .map(|(width, name)| figure(name, *width)),
+        )
+        .collect();
+    b.table(
+        "owners-list",
+        Table {
+            columns,
+            rows: rows.collect(),
+        },
+    )
+    .quiet("owners-note", w::OWNERS_NOTE);
+}
+
 /// The next results day, what options price in, and the moves on past ones.
 fn moves(b: &mut Builder, known: &Known, priced: Priced, today: Date) {
     let percent = |part: Decimal| en_in::percent((part * Decimal::ONE_HUNDRED).abs(), 1);
@@ -1210,6 +1291,7 @@ impl ScreenPanel for CompanyPanel {
             press::EVENTS => self.show(Tab::Events, cx),
             press::DELIVERY => self.show(Tab::Delivery, cx),
             press::MOVES => self.show(Tab::Moves, cx),
+            press::OWNERS => self.show(Tab::Owners, cx),
             press::QUARTERS => self.by(Every::Quarter, cx),
             press::YEARS => self.by(Every::Year, cx),
             press::AGAIN => self.again(cx),
@@ -1277,7 +1359,9 @@ impl Render for CompanyPanel {
 mod tests {
     use super::*;
     use crate::underlying::Underlying;
-    use flinttrade_view::company::{DeliveryDay, PeriodResult, PriceBand, Surveillance};
+    use flinttrade_view::company::{
+        DeliveryDay, OwnersQuarter, PeriodResult, PriceBand, Surveillance,
+    };
     use time::Month;
 
     fn page(sight: &Sight, shown: Tab, every: Every, today: Date) -> Page {
@@ -1581,5 +1665,38 @@ mod tests {
         assert_eq!(table(&page, "coming-list").rows[0][0].text, "5 Jan 2027");
         assert_eq!(table(&page, "past-list").rows.len(), 1);
         assert_eq!(table(&page, "replaced-list").rows.len(), 1);
+    }
+
+    #[::core::prelude::v1::test]
+    fn its_owners_stand_beside_the_quarter_before() {
+        let quarter = |ended: &str, promoters: i64| OwnersQuarter {
+            ended: ended.into(),
+            promoters: Some(Decimal::new(promoters, 2)),
+            ..OwnersQuarter::default()
+        };
+        let known = Known {
+            owners: Some(CompanyRead::Read(Owners {
+                quarters: vec![quarter("2026-06", 5_001), quarter("2026-09", 5_000)],
+            })),
+            ..Known::default()
+        };
+        let shown = page(&of(known), Tab::Owners, Every::Quarter, today());
+        let tiles = shown.blocks.iter().find_map(|block| match &block.part {
+            Block::Tiles { tiles } => Some(tiles.clone()),
+            _ => None,
+        });
+        let tiles = tiles.expect("tiles");
+        assert_eq!(tiles[0].value, "50.00%");
+        let change = tiles[0].detail.as_deref();
+        assert_eq!(change, Some("-0.01 on the quarter before"));
+        // What was not given is not a zero.
+        assert_eq!(tiles[1].value, desk::NO_VALUE);
+        assert_eq!(table(&shown, "owners-list").rows[0][0].text, "Sep 2026");
+        let known = Known {
+            owners: Some(CompanyRead::SignIn),
+            ..Known::default()
+        };
+        let shown = page(&of(known), Tab::Owners, Every::Quarter, today());
+        assert_eq!(empty(&shown), Some(w::OWNERS_SIGN_IN));
     }
 }

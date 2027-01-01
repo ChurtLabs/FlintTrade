@@ -26,6 +26,7 @@ pub mod address;
 pub mod agent_runs;
 pub mod ai_models;
 pub mod arbitrage;
+pub mod automation;
 pub mod backups;
 pub mod brief;
 pub mod broker_charges;
@@ -44,9 +45,11 @@ pub mod flow;
 pub mod history;
 pub mod holidays;
 pub mod journal;
+pub mod keychain;
 pub mod link;
 pub mod listed;
 mod local;
+pub mod market;
 pub mod nse_days;
 pub mod nse_lists;
 pub mod overnight;
@@ -83,6 +86,7 @@ use crate::address::AddressRoutes;
 use crate::agent_runs::AgentRuns;
 use crate::ai_models::AiModels;
 use crate::arbitrage::ArbitrageRoutes;
+use crate::automation::Automation;
 use crate::backups::BackupRoutes;
 use crate::brief::BriefRoutes;
 use crate::broker_charges::BrokerChargesRoutes;
@@ -98,6 +102,7 @@ use crate::history::HistoryRoutes;
 use crate::journal::JournalRoutes;
 use crate::link::{AccountRef, LINK_HEADER, is_private_path};
 use crate::listed::ListedRoutes;
+use crate::market::MarketRoutes;
 use crate::nse_days::DailyRoutes;
 use crate::overnight::Overnight;
 use crate::price_alerts::AlertRoutes;
@@ -138,6 +143,7 @@ pub struct Host {
     coming: Option<ComingRoutes>,
     companies: Option<CompanyRoutes>,
     scan: Option<ScanRoutes>,
+    market: Option<MarketRoutes>,
     arbitrage: Option<ArbitrageRoutes>,
     flow: Option<FlowRoutes>,
     crypto: Option<CryptoRoutes>,
@@ -146,6 +152,7 @@ pub struct Host {
     strategy_tests: Option<StrategyTests>,
     strategy_runs: Option<StrategyRuns>,
     agent_runs: Option<AgentRuns>,
+    automation: Option<Automation>,
     ai_models: Option<AiModels>,
     overnight: Option<Overnight>,
     status: Option<Arc<StatusRoutes>>,
@@ -187,6 +194,7 @@ impl Host {
             coming: None,
             companies: None,
             scan: None,
+            market: None,
             arbitrage: None,
             flow: None,
             crypto: None,
@@ -195,6 +203,7 @@ impl Host {
             strategy_tests: None,
             strategy_runs: None,
             agent_runs: None,
+            automation: None,
             ai_models: None,
             overnight: None,
             status: None,
@@ -342,6 +351,13 @@ impl Host {
         self
     }
 
+    /// Gives how the whole market stands, and news of shares.
+    #[must_use]
+    pub fn with_market(mut self, routes: MarketRoutes) -> Self {
+        self.market = Some(routes);
+        self
+    }
+
     /// Gives the gap between each share and its future.
     #[must_use]
     pub fn with_arbitrage(mut self, routes: ArbitrageRoutes) -> Self {
@@ -409,6 +425,14 @@ impl Host {
     #[must_use]
     pub fn with_agent_runs(mut self, routes: AgentRuns) -> Self {
         self.agent_runs = Some(routes);
+        self
+    }
+
+    /// Runs schedules, scan alerts and the day's report, which the backend
+    /// would run otherwise.
+    #[must_use]
+    pub fn with_automation(mut self, routes: Automation) -> Self {
+        self.automation = Some(routes);
         self
     }
 
@@ -556,6 +580,11 @@ impl Host {
         {
             return scan.handle(request, peer).await;
         }
+        if let Some(market) = &self.market
+            && MarketRoutes::serves(request.method(), request.uri().path())
+        {
+            return market.handle(request, peer).await;
+        }
         if let Some(arbitrage) = &self.arbitrage
             && ArbitrageRoutes::serves(request.method(), request.uri().path())
         {
@@ -585,6 +614,11 @@ impl Host {
             && AgentRuns::serves(request.uri().path())
         {
             return agent.handle(request, peer).await;
+        }
+        if let Some(automation) = &self.automation
+            && Automation::serves(request.uri().path())
+        {
+            return automation.handle(request, peer).await;
         }
         if let Some(models) = &self.ai_models
             && AiModels::serves(request.uri().path())

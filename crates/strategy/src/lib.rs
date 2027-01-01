@@ -17,6 +17,7 @@
 pub mod code;
 pub mod file;
 mod larger;
+pub mod legs;
 pub mod orders;
 pub mod plain;
 mod program;

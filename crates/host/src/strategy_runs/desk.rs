@@ -79,6 +79,27 @@ pub struct Fills {
 }
 
 impl PracticeAccount {
+    /// The account for the strategy called `name`, in `contract`, until
+    /// `stopped` is set.
+    pub fn new(
+        engine: &Arc<Engine>,
+        contract: Contract,
+        name: &str,
+        stopped: &Arc<AtomicBool>,
+    ) -> Self {
+        Self {
+            engine: Arc::clone(engine),
+            contract,
+            name: name.to_owned(),
+            note: None,
+            stopped: Arc::clone(stopped),
+            closing: false,
+            refusal: None,
+            unclear: false,
+            fills: Fills::default(),
+        }
+    }
+
     /// The units held in the contract: below zero when sold short.
     pub fn net(&self) -> i64 {
         net(&self.engine, &self.contract)

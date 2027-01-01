@@ -25,8 +25,11 @@ mod account_changes;
 mod ai_orders;
 mod app;
 mod ask_model;
+mod automation_form;
+mod automation_notices;
 mod automation_view;
 mod automation_window;
+mod awake;
 mod basket;
 mod behind_lock;
 mod charges;
@@ -39,6 +42,7 @@ mod fonts;
 mod go_live_window;
 mod gpu;
 mod helper_ask;
+mod hidden_amounts;
 mod hotkeys;
 mod instrument;
 mod journal_window;
@@ -89,7 +93,7 @@ mod workspace;
 // The UI-free modules live in the desk's core; they keep their paths here.
 use flinttrade_desk_core::{
     analytics, calc_pad, chain_view, covered_call, depth_view, engine::launch, feed, heatmap_view,
-    live_sheet, logbook, market, news_view, oi_book, oi_view, orders_view, overnight_gap,
+    live_sheet, logbook, market, oi_book, oi_readings, oi_view, orders_view, overnight_gap,
     payoff_view, pin, pnl_words, pomodoro, practice_order, practice_sheet, results_moves,
     risk_limits, safety_view, scan_view, share, share_find, sound, straddle_view, strategy_view,
     surface_view, ticket_view, tray, underlying, voice, watch_view,

@@ -572,6 +572,7 @@ fn leaf_step() -> impl Strategy<Value = Step> {
                     trigger: (pick[1] & 64 > 0).then_some(b),
                     group: id.clone(),
                     id,
+                    option: None,
                     protection,
                 })),
                 3 if !protection.is_empty() => Action::Protect {
@@ -689,6 +690,7 @@ fn strategies() -> impl Strategy<Value = StrategyFile> {
                         trigger: None,
                         id,
                         group: None,
+                        option: None,
                         protection: Protection::default(),
                     };
                     rules.insert(0, Action::Enter(Box::new(entry)).into());

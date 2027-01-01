@@ -10,6 +10,7 @@ use flinttrade_view::words::{strategy_run as w, strategy_test as tw};
 use crate::instrument::Instrument;
 use crate::live::book::IdBook;
 use crate::strategy_test::money;
+use crate::underlying::INDICES;
 
 /// What one trades, by the codes an order names it with.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,6 +38,19 @@ pub fn on_screen(book: &IdBook, shown: impl IntoIterator<Item = Instrument>) -> 
         }
     }
     found
+}
+
+/// The indices with options, for a strategy that picks its own.
+#[must_use]
+pub fn indices() -> [Traded; 7] {
+    INDICES.map(|index| Traded {
+        exchange: match index.as_str() {
+            "SENSEX" | "BANKEX" => "BSE_INDEX",
+            _ => "NSE_INDEX",
+        }
+        .to_owned(),
+        symbol: index.as_str().to_owned(),
+    })
 }
 
 impl Traded {
@@ -133,6 +147,12 @@ impl Asked {
 #[must_use]
 pub const fn at_work(run: &StrategyRun) -> bool {
     matches!(run.state, AtWork::Preparing | AtWork::Running)
+}
+
+/// Whether it holds anything: what it trades, or options it picked.
+#[must_use]
+pub fn is_holding(run: &StrategyRun) -> bool {
+    run.position.is_some() || run.legs.as_ref().is_some_and(|legs| !legs.is_empty())
 }
 
 /// Why one was not started or stopped, a line each: ours first, then what
@@ -241,6 +261,25 @@ mod tests {
         assert_eq!(offered[0].exchange, "NFO");
         assert!(offered[0].symbol.starts_with("NIFTY") && offered[0].symbol.ends_with("FUT"));
         assert!(on_screen(&IdBook::default(), [future]).is_empty());
+    }
+
+    #[::core::prelude::v1::test]
+    fn an_index_is_offered_by_its_own_exchange_and_held_as_a_contract() {
+        let offered = indices();
+        assert_eq!(offered[0].exchange, "NSE_INDEX");
+        assert_eq!(
+            (&*offered[5].exchange, &*offered[5].symbol),
+            ("BSE_INDEX", "SENSEX")
+        );
+        assert_eq!(offered[0].products()[1].0, "NRML");
+    }
+
+    #[::core::prelude::v1::test]
+    fn options_it_picked_count_as_held() {
+        assert!(!is_holding(&run(r#","state":"running","legs":[]"#)));
+        assert!(is_holding(&run(
+            r#","state":"running","legs":[{"symbol":"NIFTY29DEC2626000CE","side":"sell","units":"65","average_price":"120","since":"2026-12-30T10:05:00+05:30"}]"#
+        )));
     }
 
     #[::core::prelude::v1::test]

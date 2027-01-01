@@ -48,6 +48,7 @@ fn work(job: &Job) -> Result<Tested, String> {
         minutes: job.minutes,
         candles: &job.candles,
         from: job.from,
+        others: &job.others,
     };
     let limits = Limits {
         time: Duration::from_millis(job.candle_ms),

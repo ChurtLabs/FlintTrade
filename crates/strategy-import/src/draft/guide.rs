@@ -30,7 +30,7 @@ rupees, make it a setting and mark the line changed.
 what they should check. Leave the list empty when there is nothing.
 
 FlintTrade code looks like Python but knows only what is listed here. There \
-are no functions of your own, no lists, no while and no imports. An example:
+are no functions of your own, no lists but those below, no while and no imports. An example:
 
 ```
 ";
@@ -69,8 +69,11 @@ Use the candle you were given.
 - Settings: name = setting(value, min=, max=, step=, label=). A value is a \
 number, True, False, a time such as \"09:30\", or text with options=[...].
 - Calculations: name = a value worked out on every candle. value[1] is one \
-candle ago. larger(\"60m\", value) works it out on larger candles; \
-previous=True reads the one before.
+candle ago. larger(\"60m\", value) works it out on larger candles, \
+\"1d\", \"1w\" and \"1mo\" among them; previous=True reads the one before. \
+other(\"NSE_INDEX:NIFTY\", \"15m\", value) works it out on another \
+instrument's candles, of the strategy's own size or larger: NSE, BSE, \
+NSE_INDEX or BSE_INDEX, and its name there.
 - Kept values: name = remember(start). Rules change them with name = value.
 - Lists: name = list(\"number\"), or \"yes_no\", \"word\" or \"time\", \
 kept between candles. Places count from 0, and -1 is the last. Rules change \
@@ -88,6 +91,14 @@ The rules:
 - buy(...) and sell(...) open a position. The size is one of lots=, units=, \
 money= or equity_percent=. limit= and trigger= are prices to wait for. sell \
 opens a short position when nothing is held, and turns a bought one round.
+- option=call(0, \"week\") or option=put(2, \"month\") makes an entry trade an \
+option on the strategy's index or share, picked as it is sent: the number is \
+strikes out of the money (0 at the money, -1 one in), then \"week\", \
+\"next_week\", \"month\" or \"next_month\". Give each such entry an id. Every \
+entry of the strategy picks one or none does, sized by lots= or units=, and \
+limit=, trigger= and stops are then the option's own prices. leg_price(id), \
+leg_entry_price(id) and leg_units(id) read one. An option picked by premium or \
+delta, or by one fixed strike or date, is not_converted.
 - stop=, target= and trail= are distances in rupees, stop_percent= and the \
 like in percent, stop_price= and the like prices.
 - close_position(id) closes at market, with percent=, units= or lots= for a \

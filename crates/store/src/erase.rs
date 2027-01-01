@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::account::forget_vault_password;
 use crate::audit_chain::AuditChain;
 use crate::backup::{Backups, EXTENSION, desk_folder};
 use crate::lease::{LeaseError, WorkspaceLease};
@@ -90,6 +91,18 @@ pub enum EraseError {
         path: PathBuf,
         /// Why.
         source: io::Error,
+    },
+    /// The broker vault's password stayed in the system keychain. The files
+    /// went all the same, except those in `files`.
+    #[error(
+        "the password of your saved broker keys is still in this computer's keychain ({source}); remove the entry named FlintTrade vault there yourself{}",
+        .files.as_ref().map(|files| format!("; also, {files}")).unwrap_or_default()
+    )]
+    Keychain {
+        /// Why.
+        source: io::Error,
+        /// What else stayed.
+        files: Option<Box<EraseError>>,
     },
 }
 
@@ -209,56 +222,37 @@ impl Everything {
         }
     }
 
-    /// Waits for FlintTrade to close, then removes it all.
+    /// Waits for FlintTrade to close, then removes it all, the vault's
+    /// password in the system keychain too. Call
+    /// [`use_keychain`](crate::account::use_keychain) before.
     ///
     /// # Errors
     ///
     /// When it did not close, and then nothing is removed, or when some files
-    /// stayed.
+    /// or the keychain's entry stayed.
     pub fn erase(&self, waits: Waits) -> Result<(), EraseError> {
+        self.erase_with(waits, forget_vault_password)
+    }
+
+    fn erase_with(
+        &self,
+        waits: Waits,
+        forget: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> Result<(), EraseError> {
         let lease = self.lease(waits.close)?;
         let folders = self.goes()?;
         thread::sleep(waits.settle);
-        let until = Instant::now() + waits.held;
-        // The workspace first, as the keys are in it.
-        let clear_all = || {
-            let mut left = None;
-            for folder in &folders {
-                left = left.or(clear(&folder.path));
-            }
-            left
-        };
-        while clear_all().is_some() && Instant::now() < until {
-            thread::sleep(LOOK);
+        // A file in the workspace names the keychain's entry, so this is
+        // first. A keychain that does not answer keeps no file here.
+        let forgotten = forget(&folders[0].path);
+        let removed = remove(&folders, lease, waits.held);
+        match forgotten {
+            Ok(()) => removed,
+            Err(source) => Err(EraseError::Keychain {
+                source,
+                files: removed.err().map(Box::new),
+            }),
         }
-        // The locks are the last to go, and some systems keep a file that is
-        // open.
-        drop(lease);
-        if let Some((path, source)) = clear_all() {
-            return Err(EraseError::Left { path, source });
-        }
-        let root = &folders[0].path;
-        if let (Some(parent), Some(name)) = (root.parent(), root.file_name()) {
-            let name = name.to_string_lossy();
-            let beside = ["backend-instance.lock", "maintenance"]
-                .iter()
-                .find_map(|end| clear(&parent.join(format!(".{name}.{end}"))));
-            if let Some((path, source)) = beside {
-                return Err(EraseError::Left { path, source });
-            }
-        }
-        // `FlintTrade` over its logs, when nothing else is in it.
-        for folder in &folders {
-            if folder.what == What::Logs
-                && let Some(parent) = folder
-                    .path
-                    .parent()
-                    .filter(|dir| dir.ends_with("FlintTrade"))
-            {
-                let _ = fs::remove_dir(parent);
-            }
-        }
-        Ok(())
     }
 
     fn lease(&self, close: Duration) -> Result<WorkspaceLease, EraseError> {
@@ -272,6 +266,51 @@ impl Everything {
             }
         }
     }
+}
+
+/// Removes `folders`, the workspace first, trying for `held` while another
+/// program has a file open.
+fn remove(folders: &[Goes], lease: WorkspaceLease, held: Duration) -> Result<(), EraseError> {
+    let until = Instant::now() + held;
+    // The workspace first, as the keys are in it.
+    let clear_all = || {
+        let mut left = None;
+        for folder in folders {
+            left = left.or(clear(&folder.path));
+        }
+        left
+    };
+    while clear_all().is_some() && Instant::now() < until {
+        thread::sleep(LOOK);
+    }
+    // The locks are the last to go, and some systems keep a file that is
+    // open.
+    drop(lease);
+    if let Some((path, source)) = clear_all() {
+        return Err(EraseError::Left { path, source });
+    }
+    let root = &folders[0].path;
+    if let (Some(parent), Some(name)) = (root.parent(), root.file_name()) {
+        let name = name.to_string_lossy();
+        let beside = ["backend-instance.lock", "maintenance"]
+            .iter()
+            .find_map(|end| clear(&parent.join(format!(".{name}.{end}"))));
+        if let Some((path, source)) = beside {
+            return Err(EraseError::Left { path, source });
+        }
+    }
+    // `FlintTrade` over its logs, when nothing else is in it.
+    for folder in folders {
+        if folder.what == What::Logs
+            && let Some(parent) = folder
+                .path
+                .parent()
+                .filter(|dir| dir.ends_with("FlintTrade"))
+        {
+            let _ = fs::remove_dir(parent);
+        }
+    }
+    Ok(())
 }
 
 /// Where the desk keeps its log and its engine's, as the desk's `logbook`
@@ -433,6 +472,31 @@ mod tests {
         assert_eq!(left, ["mine"]);
         assert!(!computer.path("state/FlintTrade").exists());
         assert!(computer.path("mine/diary.txt").is_file());
+    }
+
+    #[test]
+    fn the_keychain_is_asked_first_and_a_refusal_stops_nothing_but_is_named() {
+        let computer = Computer::new();
+        let secret = computer.path("flinttrade/secrets/llm");
+        let refused = computer.everything().erase_with(NO_WAIT, |root| {
+            assert!(root.join("secrets/llm").is_file(), "asked too late");
+            Err(io::ErrorKind::TimedOut.into())
+        });
+        let Err(error @ EraseError::Keychain { files: None, .. }) = refused else {
+            panic!("the refusal is not named: {refused:?}");
+        };
+        assert!(error.to_string().contains("FlintTrade vault"));
+        assert!(!secret.exists());
+    }
+
+    #[test]
+    fn the_keychain_is_left_alone_when_nothing_is_deleted() {
+        let computer = Computer::new();
+        let _running = WorkspaceLease::acquire(&computer.workspace).expect("lease");
+        let refused = computer
+            .everything()
+            .erase_with(NO_WAIT, |_| panic!("FlintTrade is still open"));
+        assert!(matches!(refused, Err(EraseError::StillOpen)));
     }
 
     #[test]

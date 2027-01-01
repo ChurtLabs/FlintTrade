@@ -965,11 +965,15 @@ fn tiles(part: Memo<Option<Part>>, dense: bool) -> View {
                 .border_1()
                 .border_color(move || token(LOOK_TOKENS.card_line))
                 .bg(move || token(LOOK_TOKENS.card))
-                .child(
-                    text(move || t.with(|t| t.label.clone()))
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground),
-                )
+                .child(dynamic(move || {
+                    let label = t.with(|t| t.label.clone());
+                    super::explained(
+                        &label.clone(),
+                        text(label)
+                            .text_xs()
+                            .text_color(move || theme().muted_foreground),
+                    )
+                }))
                 .child(
                     text(move || t.with(|t| t.value.clone()))
                         .text_base()
@@ -1650,6 +1654,8 @@ fn day(d: Day) -> AnyElement {
 
 /// The room a [`Part::Shades`] row's label takes, and a row's height.
 const SHADE_LABEL: f32 = 60.0;
+/// About how wide a letter of it is.
+const SHADE_LETTER: f32 = 7.3;
 const SHADE_H: f32 = 18.0;
 
 fn shades(part: Memo<Option<Part>>) -> View {
@@ -1660,13 +1666,14 @@ fn shades(part: Memo<Option<Part>>) -> View {
     view().child(dynamic(move || {
         let (heads, rows) = found.get();
         let across: u16 = heads.iter().map(|head| head.over).sum();
+        let label = label_width(&rows);
         view()
             .w_full()
             .child(
                 view()
                     .flex_row()
                     .w_full()
-                    .child(view().flex_none().w(px(SHADE_LABEL)))
+                    .child(view().flex_none().w(px(label)))
                     .child(
                         view()
                             .flex_row()
@@ -1683,12 +1690,20 @@ fn shades(part: Memo<Option<Part>>) -> View {
                             })),
                     ),
             )
-            .children(rows.into_iter().map(shade_row))
+            .children(rows.into_iter().map(move |row| shade_row(row, label)))
             .into_element()
     }))
 }
 
-fn shade_row(row: ShadeRow) -> View {
+/// Wide enough for the longest label, so that two that start alike can be told
+/// apart.
+fn label_width(rows: &[ShadeRow]) -> f32 {
+    let longest = rows.iter().map(|row| row.label.chars().count()).max();
+    let longest = u16::try_from(longest.unwrap_or(0)).unwrap_or(u16::MAX);
+    (f32::from(longest) * SHADE_LETTER + 4.0).clamp(SHADE_LABEL, SHADE_LABEL * 2.0)
+}
+
+fn shade_row(row: ShadeRow, label: f32) -> View {
     let marked = row.marked;
     view()
         .flex_row()
@@ -1702,7 +1717,7 @@ fn shade_row(row: ShadeRow) -> View {
         .child(
             text(row.label)
                 .flex_none()
-                .w(px(SHADE_LABEL))
+                .w(px(label))
                 .number_of_lines(1)
                 .text_xs()
                 .font_family(numbers)
@@ -2056,12 +2071,13 @@ fn header(columns: &[Column]) -> View {
                 .role(AccessibilityRole::ColumnHeader)
                 .justify_center()
                 .when(column.end, View::items_end)
-                .child(
+                .child(super::explained(
+                    &column.title,
                     text(column.title.clone())
                         .number_of_lines(1)
                         .text_xs()
                         .text_color(move || theme().muted_foreground),
-                )
+                ))
         }))
 }
 

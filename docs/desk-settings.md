@@ -83,8 +83,8 @@ four groups:
 | Appearance | Density (compact, comfortable) | Merge | Appearance: text size | The base look: the text size setting |
 | Appearance | Reduce motion | Cut | Not rebuilt; the desk has no decorative motion | Web front end cut |
 | Ticker | Mode, speed, symbols | Keep | Not built yet: the desk has no ticker strip. It comes with the strip | The base look: the top bar with its clock and ticker |
-| Keyboard | Shortcut list | Merge | Shortcuts, read only, from the one table that binds the keys | Every trading screen: hotkeys |
-| Keyboard | Remap keys, conflicts, reset | Keep | Not built yet | Every trading screen: hotkeys |
+| Keyboard | Shortcut list | Merge | Shortcuts, from the one table that binds the keys | Every trading screen: hotkeys |
+| Keyboard | Remap keys, conflicts, reset | Keep | Shortcuts: Change beside each one, a refusal when the keys are in use, and a button for the usual keys | Every trading screen: hotkeys |
 | Brokers | Broker connect, accounts | Keep | Brokers, read from the engine: accounts, sign-in state, brokers and rate limits (see [Desk Brokers](desk-brokers.md)); connecting and signing in stay in the terminal for now | Broker adapters, rate limits, credential rotation: kept |
 | Trading | Default exchange, product, order type, quantity | Cut | Not rebuilt | Order Pad, Order Ladder: cut, use the Scalper's order panel |
 | Risk | Kill switch | Keep | The Safety widget (already built) | Safety chain, kill switch: kept |

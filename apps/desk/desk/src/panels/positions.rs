@@ -3,7 +3,8 @@
 //! at the broker Live orders go to ([`live_sheet::positions`]); with no mode
 //! in effect it says where positions come from. A row's Close button hands
 //! the order that closes it to the order gate ([`close_position`]); nothing
-//! here sends anything itself. Its screen is NSH's
+//! here sends anything itself. The net Greeks of what is held are at the
+//! foot ([`position_greeks`]). Its screen is NSH's
 //! ([`crate::screen_host`]).
 
 use std::collections::BTreeSet;
@@ -12,6 +13,7 @@ use flinttrade_desk_core::{
     close_position::{self, Closer, Held},
     kept_stops, live_sheet,
     portfolio_view::{self, CloseCell, RowEnds},
+    position_greeks,
 };
 use flinttrade_screens::tracking::{
     Action, Art, Screen,
@@ -50,6 +52,8 @@ pub struct PositionsPanel {
     /// Each open position's Close cell as last drawn, so that a tick which
     /// changes none draws nothing.
     closes: Vec<(&'static str, Option<String>)>,
+    /// The net Greeks as last drawn.
+    greeks: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -75,6 +79,7 @@ impl PositionsPanel {
             mount: None,
             focus: cx.focus_handle(),
             closes: Vec::new(),
+            greeks: None,
             _subs: vec![
                 cx.observe(&h.appearance, |_, _, cx| cx.notify()),
                 cx.observe(&h.practice, |this: &mut Self, _, cx| {
@@ -105,12 +110,14 @@ impl PositionsPanel {
             })
             .collect();
         let closes: Vec<_> = held.iter().map(|held| closer.cell(Some(held))).collect();
+        let greeks = position_greeks::words(&held, &self.h.market.read(cx).live);
         let id = cx.entity_id().as_u64();
         self.h.links.update(cx, |l, cx| {
             l.chain_shows(id, Some(shown).filter(|s| !s.is_empty()), cx);
         });
-        if closes != self.closes {
+        if closes != self.closes || greeks != self.greeks {
             self.closes = closes;
+            self.greeks = greeks;
             cx.notify();
         }
     }
@@ -313,9 +320,13 @@ fn positions_board(practice: &PracticeDesk) -> Board {
 }
 
 impl ScreenPanel for PositionsPanel {
+    fn shows_amounts(&self) -> bool {
+        true
+    }
+
     fn screen(&self, cx: &App) -> Screen {
         let practice = self.h.practice.read(cx);
-        Screen::Board(if practice.in_practice() {
+        let mut board = if practice.in_practice() {
             with_closes(practice_board(practice), practice, &closer(&self.h, cx))
         } else if practice.in_live() {
             let closer = closer(&self.h, cx);
@@ -341,7 +352,11 @@ impl ScreenPanel for PositionsPanel {
             )
         } else {
             screen_host::empty_board(Art::Positions, desk::NO_MODE, desk::NO_POSITIONS_DETAIL)
-        })
+        };
+        if let Some(greeks) = &self.greeks {
+            board.foot = Some(greeks.clone());
+        }
+        Screen::Board(board)
     }
 
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<'_, Self>) {

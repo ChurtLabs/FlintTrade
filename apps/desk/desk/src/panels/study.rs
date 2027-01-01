@@ -74,6 +74,10 @@ const NEAR: usize = 3;
 const WEEKS: u16 = 12;
 /// The market the sectors are held against.
 const MARKET: &str = "NIFTY";
+/// The most of a watchlist held against each other.
+const LISTED: usize = 8;
+/// The most watchlists offered.
+const LISTS: usize = 4;
 
 /// Which of them it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -273,6 +277,8 @@ pub enum Studied {
     Swings(Vec<Swings>),
     /// A pair.
     Pair(Pair),
+    /// A watchlist's shares beside each other.
+    Together(pages::Together),
     /// Every sector.
     Sectors(Vec<Sector>),
 }
@@ -287,6 +293,8 @@ pub struct StudyPanel {
     followed: Option<Instrument>,
     one: Option<Subject>,
     other: Option<Subject>,
+    /// A watchlist whose shares stand beside each other, in place of a pair.
+    list: Option<u32>,
     one_box: CodeBox,
     other_box: CodeBox,
     /// By weekday, and the month or weekday looked at.
@@ -386,6 +394,49 @@ fn study(kind: Kind, wanted: &[Subject], days: &BTreeMap<String, Days>, today: D
     }
 }
 
+/// The `wanted` of a watchlist beside each other, those without closes left
+/// out.
+fn together(wanted: &[Subject], days: &BTreeMap<String, Days>) -> Studied {
+    let (mut read, mut without, mut later) = (Vec::new(), Vec::new(), false);
+    for subject in wanted {
+        match days.get(&subject.key()) {
+            None => return Studied::Reading,
+            Some(Days::Read(closes)) => read.push((subject.code(), closes.as_slice())),
+            Some(kept) => {
+                later |= matches!(kept, Days::Later);
+                without.push(subject.code().to_owned());
+            }
+        }
+    }
+    let agree = |one: &str, a: &[Close], other: &str, b: &[Close]| {
+        (one != other).then(|| pair::agree(a, b)).flatten()
+    };
+    let (kept, short): (Vec<_>, Vec<_>) = read.iter().partition(|(code, closes)| {
+        read.iter()
+            .any(|(other, others)| agree(code, closes, other, others).is_some())
+    });
+    without.extend(short.iter().map(|(code, _)| (*code).to_owned()));
+    if kept.is_empty() {
+        return if later {
+            Studied::Later
+        } else {
+            Studied::TooNew
+        };
+    }
+    Studied::Together(pages::Together {
+        codes: kept.iter().map(|(code, _)| (*code).to_owned()).collect(),
+        agree: kept
+            .iter()
+            .map(|(code, closes)| {
+                kept.iter()
+                    .map(|(other, others)| agree(code, closes, other, others))
+                    .collect()
+            })
+            .collect(),
+        without,
+    })
+}
+
 /// Every sector against the market, those not read left without weeks.
 fn sectors(days: &BTreeMap<String, Days>) -> Studied {
     let closes = |code: &str| {
@@ -453,6 +504,10 @@ impl StudyPanel {
             followed: None,
             one: subject("one"),
             other: subject("other"),
+            list: saved
+                .and_then(|saved| saved.get("list")?.as_u64())
+                .and_then(|id| u32::try_from(id).ok())
+                .filter(|_| kind == Kind::Pairs),
             one_box: CodeBox::default(),
             other_box: CodeBox::default(),
             by_day: false,
@@ -476,6 +531,11 @@ impl StudyPanel {
             _subs: vec![
                 cx.observe(&h.links, |this, _, cx| this.follow(cx)),
                 cx.observe(&h.appearance, |_, _, cx| cx.notify()),
+                cx.observe(&h.watch, |this, _, cx| {
+                    if this.kind == Kind::Pairs {
+                        this.follow(cx);
+                    }
+                }),
                 cx.observe(&h.market, |this, _, cx| {
                     if this.kind == Kind::Volatility {
                         // Its contracts may have just been named.
@@ -499,7 +559,11 @@ impl StudyPanel {
     }
 
     /// What the page is of, when all of it is chosen.
-    fn wanted(&self) -> Option<Vec<Subject>> {
+    fn wanted(&self, cx: &App) -> Option<Vec<Subject>> {
+        if let Some((_, mut listed)) = self.listed(cx) {
+            listed.truncate(LISTED);
+            return (listed.len() > 1).then_some(listed);
+        }
         match self.kind {
             Kind::Seasonality | Kind::Volatility => Some(vec![self.one?]),
             Kind::Pairs => {
@@ -516,6 +580,20 @@ impl StudyPanel {
         }
     }
 
+    /// The id of the watchlist shown and the shares and indices in it, each
+    /// once; `None` while a pair is shown, or once the list is gone.
+    fn listed(&self, cx: &App) -> Option<(u32, Vec<Subject>)> {
+        let id = self.list?;
+        let list = self.h.watch.read(cx).lists.list(id)?;
+        let mut listed: Vec<Subject> = Vec::new();
+        for subject in list.items.iter().copied().filter_map(Subject::of) {
+            if !listed.contains(&subject) {
+                listed.push(subject);
+            }
+        }
+        Some((id, listed))
+    }
+
     /// Follows the colour and the engine: another price, or a new sign-in,
     /// forgets what was read and asks again.
     fn follow(&mut self, cx: &mut Context<'_, Self>) {
@@ -530,7 +608,7 @@ impl StudyPanel {
         }
         let generation = self.engine.read(cx).reader().map(|r| r.generation);
         let keys: Vec<String> = self
-            .wanted()
+            .wanted(cx)
             .unwrap_or_default()
             .into_iter()
             .map(Subject::key)
@@ -618,14 +696,19 @@ impl StudyPanel {
                         this.days.insert(key, days);
                     }
                 }
-                this.work_out();
+                this.work_out(cx);
                 cx.notify();
             });
         }));
     }
 
-    fn work_out(&mut self) {
-        if let Some(wanted) = self.wanted() {
+    fn work_out(&mut self, cx: &App) {
+        let Some(wanted) = self.wanted(cx) else {
+            return;
+        };
+        if self.listed(cx).is_some() {
+            self.studied = together(&wanted, &self.days);
+        } else {
             self.studied = study(self.kind, &wanted, &self.days, now_ist().date());
         }
     }
@@ -737,13 +820,37 @@ impl StudyPanel {
             b.empty("nothing", w::NEEDS_ENGINE, w::NEEDS_ENGINE_DETAIL);
             return b.finish();
         }
-        let boxes = self.boxes();
+        let listed = self.listed(cx);
+        if self.kind == Kind::Pairs {
+            let lists: Vec<(u32, String)> = self
+                .h
+                .watch
+                .read(cx)
+                .lists
+                .lists
+                .iter()
+                .filter(|list| list.scan.is_none())
+                .take(LISTS)
+                .map(|list| (list.id, list.name.clone()))
+                .collect();
+            pages::pair_tabs(&mut b, &lists, listed.as_ref().map(|(id, _)| *id));
+        }
+        let boxes = if listed.is_some() {
+            Vec::new()
+        } else {
+            self.boxes()
+        };
         if !boxes.is_empty() {
             b.pair("boxes", boxes);
         }
         b.place(format!("{:?}{:?}", self.read_for, self.sector));
         let heading = match (self.kind, self.one, self.other) {
             (Kind::Rotation, ..) => None,
+            _ if listed.as_ref().is_some_and(|(_, all)| all.len() < 2) => {
+                b.empty("nothing", w::LIST_SHORT, w::LIST_SHORT_DETAIL);
+                return b.finish();
+            }
+            _ if listed.is_some() => None,
             (_, None, _) => {
                 b.empty("nothing", w::PICK, w::PICK_DETAIL);
                 return b.finish();
@@ -800,6 +907,9 @@ impl StudyPanel {
                     pages::pair(&mut b, one.code(), other.code(), of);
                 }
             }
+            Studied::Together(of) => {
+                pages::together(&mut b, of, listed.map_or(0, |(_, all)| all.len()));
+            }
             Studied::Sectors(of) => pages::rotation(&mut b, of, self.sector.as_deref()),
         }
         b.finish()
@@ -833,10 +943,13 @@ impl StudyPanel {
                 self.at = Some((self.at() + 1).min(last));
             }
             press::SECTORS => self.sector = None,
+            press::TWO => self.list = None,
             press::PAST | press::SURFACE => self.by_strike = id == press::SURFACE,
             _ => {
                 if let Some(code) = id.strip_prefix(press::SECTOR) {
                     self.sector = Some(code.to_owned());
+                } else if let Some(id) = id.strip_prefix(press::LIST) {
+                    self.list = id.parse().ok();
                 }
             }
         }
@@ -864,6 +977,9 @@ impl ScreenPanel for StudyPanel {
             if matches!(id.as_str(), press::PAST | press::SURFACE) {
                 self.stream(cx);
                 self.h.save.update(cx, |_, cx| cx.notify());
+            } else if id == press::TWO || id.starts_with(press::LIST) {
+                self.h.save.update(cx, |_, cx| cx.notify());
+                self.follow(cx);
             }
         }
         cx.notify();
@@ -895,6 +1011,9 @@ impl BasePanel for StudyPanel {
         });
         if self.by_strike {
             saved["by_strike"] = true.into();
+        }
+        if let Some(list) = self.list {
+            saved["list"] = list.into();
         }
         state.info = PanelInfo::panel(super::with_link(saved, self.link));
         state
@@ -1059,5 +1178,30 @@ mod tests {
         let with_weeks: Vec<_> = all.iter().filter(|s| !s.weeks.is_empty()).collect();
         assert_eq!(with_weeks.len(), 1);
         assert_eq!(with_weeks[0].name, "IT");
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_list_shows_who_moves_together_and_names_who_is_left_out() {
+        let wanted = ["TCS", "INFY", "ITC", "NEWCO", "GONE"].map(subject);
+        let mut read = BTreeMap::new();
+        assert_eq!(together(&wanted, &read), Studied::Reading);
+        read.insert(wanted[0].key(), days(400, 0.3));
+        read.insert(wanted[1].key(), days(400, 0.3));
+        read.insert(wanted[2].key(), days(400, 0.9));
+        read.insert(wanted[3].key(), days(20, 0.3));
+        read.insert(wanted[4].key(), Days::Never);
+        let Studied::Together(all) = together(&wanted, &read) else {
+            panic!("no table");
+        };
+        assert_eq!(all.codes, ["TCS", "INFY", "ITC"]);
+        assert_eq!(all.without, ["GONE", "NEWCO"]);
+        let same = all.agree[0][1].expect("same moves");
+        assert!((same - 1.0).abs() < 1e-9);
+        assert_eq!(all.agree[0][0], None, "not with itself");
+        assert_eq!(all.agree[0][2], all.agree[2][0]);
+        assert!(all.agree[0][2].expect("other moves") < 0.5);
+        // None of them read is a failure, not an empty table.
+        let later = wanted.iter().map(|s| (s.key(), Days::Later)).collect();
+        assert_eq!(together(&wanted, &later), Studied::Later);
     }
 }

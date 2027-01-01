@@ -88,7 +88,7 @@ One window holds, inside a dock layout:
 - **Positions, Orders, Watchlists, Heatmap and News:** the Practice
   account's positions and orders, today's desk orders with the gate's
   reasons, watchlists and scan views, a heatmap of the change from the
-  previous close, and an empty news frame (there is no news source yet).
+  previous close, and news of the shares held and watched.
   See [Tracking widgets](#tracking-widgets).
 
 In Practice with a broker account connected, every widget that needs prices
@@ -115,8 +115,9 @@ A **Journal** window (Tools menu, profile menu, Ctrl+Shift+J or Cmd+Shift+J)
 shows the engine's trade journal once the desk is signed in to the engine,
 and says so plainly when it is not. See [Journal](#journal). An **Automation**
 window (Tools menu, profile menu, the Automation widget, Ctrl+Shift+A or
-Cmd+Shift+A) shows the engine's strategies, scheduled jobs, scan alerts and
-order audit once signed in, read only. See [Automation](#automation).
+Cmd+Shift+A) puts saved strategies on a schedule in Practice, keeps scan
+alerts, and shows how the day went, what FlintTrade told and the order audit.
+See [Automation](#automation).
 A **Strategies** window (Tools menu, profile menu, Ctrl+Shift+S or
 Cmd+Shift+S) turns a script from another platform into a FlintTrade strategy,
 says what became of every line, and lists the saved ones. See
@@ -292,9 +293,15 @@ changes how or whether an order is sent.
   **Interface text** is Barlow or the system font; **Numbers and tables** is
   Barlow, Geist Mono or the system monospace font. The default link colour is the
   one a new widget takes; each widget's own colour is set from its tab menu
-  (see [Link colours](#link-colours)).
-- **Shortcuts:** every shortcut, read only, and the **Scalper hotkeys**
-  switch (off by default). The list comes from one table in
+  (see [Link colours](#link-colours)). **Rises and falls** are green and red,
+  or blue and orange for anyone who finds those two hard to tell apart; every
+  chart and figure follows. **Amounts** hides your money figures, such as
+  profit, funds and positions, behind dots until you show them again.
+- **Shortcuts:** every shortcut, and the **Scalper hotkeys** switch (off by
+  default). **Change** waits for new keys; keys that another shortcut or
+  typing uses are refused, and **Use the usual keys** puts them all back. Your
+  own keys are saved in `desk-settings.json`. The Scalper's keys and the ones
+  that close a window are fixed. The list comes from one table in
   `desk/src/shortcuts.rs`, which also binds the keys; a test fails if an
   action has a key but is missing from the table, or the other way round.
 - **Sounds:** sound effects on or off (on by default), and a button to play
@@ -302,7 +309,11 @@ changes how or whether an order is sent.
   reads aloud (off by default), see [Read aloud](#read-aloud).
 - **Window:** when the main window is closed, **Keep running in the tray**
   (the default) or **Ask to quit**. With no tray icon on the system, closing
-  always asks, and the section says so.
+  always asks, and the section says so. **Keep this computer awake** (the
+  default) holds off sleep while you have a position in a market that is open;
+  closing a laptop's lid can still put it to sleep. The quit question says how
+  many Practice positions nobody will watch, beside the Live ones with no stop
+  at the broker.
 
 **Trading**
 
@@ -374,7 +385,8 @@ input open, so it ends with the desk (`core/src/engine/launch.rs`). Its log is
   password and six-digit PIN), how you trade, your broker, the limits that are
   on from the start, and what is ready. How you trade only picks the layouts
   put on the desk. Setup opens the engine's credential vault with a secret made
-  at random, which the engine keeps; the desk forgets it, and wipes the
+  at random, which the engine keeps in the system keychain, or in a file only
+  you can read where there is none; the desk forgets it, and wipes the
   password and PIN once the account is made. Setup stopped half way carries on
   after the account's password.
 - **What it shows.** The engine's health (overall, broker sessions, storage,
@@ -499,7 +511,8 @@ changes or cancels an order.
 - **Delete everything** (`/v1/erase`): the folders that go with their sizes,
   the ones the user chose that stay, and that positions and orders at a broker
   stay open there. It takes the account's PIN and a second press. The desk
-  then closes, and the engine's helper deletes the files.
+  then closes, and the engine's helper deletes the files and the vault's
+  password in the system keychain.
 - **Registered internet address** (`/v1/address`), under Brokers: the address
   and spare the user registered with each broker, beside this computer's own.
   That is looked up only on **Check this computer**. A difference warns, and
@@ -593,36 +606,55 @@ Automate page and its Strategy Monitor widget, which are frozen with the
 Conditional Triggers and Alerts widgets and take fixes only.
 [Desk Automation](../../docs/desk-automation.md) lists every React feature as
 kept, merged, cut or left for later, and why webhooks, Telegram and anything
-that uses AI are cut.
+that uses AI are cut. What it shows depends on the engine: one without Python
+has the schedules, the day's report and the notices; one with Python has the
+uploaded strategies and the ones it runs inside instead.
 
 - **Where it reads.** The engine on this computer, through the same link and
-  session as Settings > System: `GET /api/v1/strategies`,
-  `/api/v1/backtest/strategies/running`, `/api/v1/cron/jobs` and
-  `/v1/scan-alerts` every 30 seconds while the window is open and on
-  **Refresh**; a strategy's log from `/api/v1/strategies/<id>/logs` on **Show
-  log**; and a day's order audit from `/v1/audit/events`, 50 events a page.
-  Each request is sent once and never retried.
-- **What it writes.** Nothing. It starts, stops, pauses, resumes, arms or
-  changes no strategy, job, trigger or alert, and sends, changes or cancels
-  no order.
-- **Strategies:** the uploaded strategies, each with its process (Running,
+  session as Settings > System: `GET /api/v1/cron/jobs` and
+  `/v1/scan-alerts`, with `/api/v1/automation/schedules` and
+  `/api/v1/automation/notices` (without Python) or `/api/v1/strategies` and
+  `/api/v1/backtest/strategies/running` (with it), every 30 seconds while the
+  window is open and on **Refresh**; a day's report from
+  `/api/v1/automation/report`; a strategy's log from
+  `/api/v1/strategies/<id>/logs` on **Show log**; and a day's order audit from
+  `/v1/audit/events`, 50 events a page.
+- **What it writes.** A schedule, a scan alert, and whether a job is paused,
+  each on a press and sent once. When the answer is lost it says so and reads
+  the list again; it never sends a change twice. Nothing here places a real
+  order: a schedule's strategy trades the Practice account, and a scan alert
+  only tells.
+- **Schedules:** each saved strategy on a schedule, with its contract, its
+  times and days, whether it is on, running or waiting for prices, and what
+  became of its last start. **Add a schedule** and **Change** open a form:
+  the strategy, what it trades, how it holds it, its money, when it starts
+  and stops, its days, whether it closes what it holds as it stops, and which
+  warnings are accepted beforehand. Under them, each job by name, with its
+  description, its state, last run in IST, runs and failures, and **Pause**
+  or **Resume**; the housekeeping jobs are behind **Show system jobs**.
+- **Scan alerts:** each alert, On or Off, what it scans (Nifty 50 · NSE ·
+  Daily bars), each condition (RSI (period 14) above 70), how often it runs,
+  how long it stays quiet after a match, its last run in IST and what that
+  found or could not read. **Add a scan alert** and **Change** open its form.
+- **Day report:** one IST day, a part for Practice and one for each broker,
+  never added together: the result after and before charges, the charges, the
+  trades closed, the best and the worst, and the result by strategy. Charges
+  are estimates; when one is not known, no result after charges is shown.
+- **Notices:** what was told, the newest first: scan matches, what each
+  schedule did or why it did not start, the day's report and warnings. Each
+  also shows once at the top right and stays behind the bell, and the widget
+  shows the newest three.
+- **Strategies** (with Python)**:** the uploaded strategies, each with its process (Running,
   Stopped, Crashed, Not readable) and why, its memory and time up, and its log
   split into time, level and message; then the strategies running inside the
   engine, with their lifecycle, exchange, ticks processed and a warning when
   one was set aside after a fault.
-- **Schedules:** each job by the terminal's name for it, its description, On
-  schedule, Paused or Off, its kind of schedule, last run in IST, runs and
-  failures, with the engine's housekeeping jobs behind **Show system jobs**.
-- **Scan alerts:** each alert, On or Off, what it scans (Nifty 50 · NSE ·
-  Daily bars), each condition (RSI (period 14) above 70), how often it runs,
-  how long it stays quiet after a match, and its last run in IST.
 - **Execution log:** one IST day's order and safety audit, newest first, as
   System words it, with Previous day, Next day, Today and **Load more**.
-- **What stays in the terminal.** Uploading, starting, stopping and deleting a
-  strategy; stopping a strategy running inside the engine; pausing and
-  resuming a job; making and changing scan alerts; conditional triggers; price
-  alerts; the post-market report; and strategy schedules. The window lists them
-  so nobody looks for them here. The overnight tests have a page of their own
+- **What stays in the terminal** (with Python)**.** Uploading, starting,
+  stopping and deleting a strategy; stopping a strategy running inside the
+  engine; and conditional triggers. The window lists them so nobody looks for
+  them here. The overnight tests have a page of their own
   in the Strategies window.
 - **Without the engine.** Signed out, with the engine stopped or the
   session ended, it says so and offers **Open System settings**. It shows
@@ -1482,9 +1514,11 @@ its link colour and its own settings in the saved layout.
   much of each day's trading was delivered, and how far it moves when results
   come: the next results day NSE named, what the call and the put at the money
   price in by the first expiry after it, and the moves on the last four
-  quarters' results days. Over them stand its price band,
-  its price step and any surveillance it is under. Results come from Upstox
-  and need an account signed in; the rest comes from NSE's daily files, whose
+  quarters' results days. **Owners** has who owns the company by quarter:
+  promoters, foreign funds, mutual funds, other Indian funds and the public.
+  Over them stand its price band,
+  its price step and any surveillance it is under. Results and owners come
+  from Upstox and need an account signed in; the rest comes from NSE's daily files, whose
   first download can take most of a minute. A figure that was not given is
   said so and never shown as zero.
 - **Morning brief.** What an AI model on the person's own computer makes of
@@ -1555,6 +1589,20 @@ its link colour and its own settings in the saved layout.
   no desk was open is told when one opens. Crypto alerts work at any
   hour and are set in the Crypto widget. An alert whose price can't be had now
   says so. Alerts place no orders.
+- **Market.** How the whole market stands: how many of NSE's shares rise and
+  fall, how many are at a year's high or low, the indices, the sectors with
+  the strongest first, and India VIX. With an Upstox account signed in the
+  figures are live; without one they are the last close from NSE's daily
+  file, and the widget says so. **Funds** has what foreign and Indian funds
+  bought and sold of shares each day, from Upstox. **Futures and options
+  held** has which kind of trader holds the open contracts on indices and on
+  shares, and how that moved on the day, from NSE's daily file. Shares split
+  that day, or that did not trade, are left out of the count.
+- **News.** Stories about the shares held and the NSE shares on the
+  watchlists, or about the share on the widget's link colour. They come from
+  Upstox and need an account signed in. A press opens the article in the
+  browser; only `https` addresses open. At most 120 shares are read, those
+  held first, and the widget says when there are more.
 - **Dates.** What is coming: ex-days of dividends, splits, bonuses and
   rights with the last day to buy the share for them, results days, and IPOs.
   The first two are from NSE's daily files, for the shares held and watched or
@@ -1583,11 +1631,13 @@ its link colour and its own settings in the saved layout.
   the past. By strike and expiry shows what every strike of up to six expiries
   is priced for, as a grid that is stronger where options are dearer, says
   whether near or later expiries and puts or calls cost more, and draws the
-  money by expiry and the nearest expiry beside the last.
+  money by expiry and, by strike, the nearest expiry beside the last.
 - **Pairs.** Two shares or indices over two years: how closely their daily
   moves agree, the gap between them now in its own usual sizes, how soon half
   of a gap closes, and the rupees of the second that balance the first. When
-  they hardly agree it says the gap means little.
+  they hardly agree it says the gap means little. Or one of the first four
+  watchlists: a table of how closely its first eight shares and indices move
+  together, each with each, naming the two most alike.
 - **Sector rotation.** Thirteen of NSE's sector indices against the Nifty 50,
   grouped as leading, improving, weakening and lagging by their strength and
   its pace, each with where it stood four weeks before. A press shows a

@@ -51,10 +51,14 @@ pub fn write(file: &StrategyFile) -> String {
             } else {
                 ""
             };
-            value = format!(
-                "larger({}, {value}{previous})",
-                text(&larger.candle.to_string())
-            );
+            let size = text(&larger.candle.to_string());
+            value = match &larger.of {
+                Some(of) => {
+                    let of = text(&of.to_string());
+                    format!("other({of}, {size}, {value}{previous})")
+                }
+                None => format!("larger({size}, {value}{previous})"),
+            };
         }
         line(&mut out, 0, &format!("{} = {value}", item.name));
     }
@@ -356,6 +360,14 @@ fn enter(entry: &Entry) -> String {
     }
     if let Some(trigger) = &entry.trigger {
         args.push(format!("trigger={}", expr(trigger, 0)));
+    }
+    if let Some(option) = &entry.option {
+        args.push(format!(
+            "option={}({}, {})",
+            option.right.code(),
+            expr(&option.strikes, 0),
+            text(option.expiry.code())
+        ));
     }
     protection(&mut args, &entry.protection);
     if let Some(id) = &entry.id {

@@ -12,12 +12,14 @@
 //! A file that cannot be read is ignored and the default used.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io,
     path::{Path, PathBuf},
 };
 
-use flinttrade_view::theme::{InterfaceFace, LinkColour, NumbersFace, TextSize, ThemeId};
+use flinttrade_view::theme::{
+    InterfaceFace, LinkColour, MoveColours, NumbersFace, TextSize, ThemeId,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// The layout file's name.
@@ -54,6 +56,14 @@ pub struct Look {
     /// read as the default, Barlow.
     #[serde(default)]
     pub numbers_face: NumbersFace,
+    /// The colours of a rise and a fall. Looks saved before it was added
+    /// read as green and red.
+    #[serde(default)]
+    pub move_colours: MoveColours,
+    /// Whether the account's amounts show as dots. Looks saved before it
+    /// was added show them.
+    #[serde(default)]
+    pub hide_amounts: bool,
 }
 
 /// The idle lock's default length, in minutes.
@@ -107,6 +117,10 @@ pub struct Prefs {
     /// did; settings saved before it read as on.
     #[serde(default = "default_close_to_tray")]
     pub close_to_tray: bool,
+    /// Whether the computer is kept from sleeping while a position is open
+    /// in an open market. On; settings saved before it read as on.
+    #[serde(default = "default_keep_awake")]
+    pub keep_awake: bool,
     /// The engine's address on this computer, which the System section
     /// reads. Only a loopback `http://host:port` is used; anything else, or
     /// settings saved before it, reads as [`DEFAULT_ENGINE_URL`].
@@ -125,6 +139,10 @@ pub struct Prefs {
     /// The Learn lessons marked as read, by their ids.
     #[serde(default)]
     pub lessons_read: BTreeSet<String>,
+    /// The user's own keys for the desk's shortcuts, by each shortcut's
+    /// name. One that is not here has its usual keys.
+    #[serde(default)]
+    pub shortcuts: BTreeMap<String, String>,
 }
 
 /// The engine's address until the settings file names another.
@@ -146,6 +164,10 @@ const fn default_close_to_tray() -> bool {
     true
 }
 
+const fn default_keep_awake() -> bool {
+    true
+}
+
 const fn default_idle_minutes() -> u16 {
     IDLE_LOCK_DEFAULT
 }
@@ -161,10 +183,12 @@ impl Default for Prefs {
             ticker: true,
             display_name: String::new(),
             close_to_tray: true,
+            keep_awake: true,
             engine_url: default_engine_url(),
             studio_url: String::new(),
             decision_folder: String::new(),
             lessons_read: BTreeSet::new(),
+            shortcuts: BTreeMap::new(),
         }
     }
 }
@@ -393,6 +417,7 @@ mod tests {
                 link_colour: LinkColour::Green,
                 interface_face: InterfaceFace::Barlow,
                 numbers_face: NumbersFace::Barlow,
+                ..Look::default()
             }
         );
         // One face set and the other missing: the missing one is the default.
@@ -515,10 +540,12 @@ mod tests {
                     aloud: crate::voice::Aloud::Off,
                     display_name: String::new(),
                     close_to_tray: true,
+                    keep_awake: true,
                     engine_url: DEFAULT_ENGINE_URL.to_owned(),
                     studio_url: String::new(),
                     decision_folder: String::new(),
                     lessons_read: BTreeSet::new(),
+                    shortcuts: BTreeMap::new(),
                     ticker: true,
                 },
                 "{text}"

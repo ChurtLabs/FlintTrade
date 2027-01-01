@@ -6,12 +6,12 @@ use flinttrade_strategy::file::{
 };
 
 use super::graph::{Flow, Node};
+use super::options;
 use super::position::{self, Possible, plain};
 use super::{Path, REPEATED, Read, Reader, Runs, Seen, number, seen, word};
 use crate::Mark;
 use crate::pine::value::{above, add, below, call, compare, name, num, sub};
 
-const OPTIONS: &str = "it picks an option by its strike and expiry on every run; a strategy here trades one instrument that you pick";
 const EARLIER: &str = "another order of the same run may come before it: OpenAlgo sees the position after that order, and here the rules see the position as the candle closed";
 
 pub fn is_order(kind: &str) -> bool {
@@ -44,6 +44,12 @@ pub fn instrument(flow: &Flow) -> Option<(String, String)> {
             "placeOrder" | "smartOrder" | "splitOrder"
         )
     });
+    let options = flow.nodes.iter().filter_map(options::underlying);
+    let options = options.filter_map(Result::ok).next();
+    let mut orders = orders.peekable();
+    if orders.peek().is_none() && options.is_some() {
+        return options;
+    }
     orders.chain(&flow.nodes).find_map(named)
 }
 
@@ -121,11 +127,11 @@ impl Does {
 }
 
 /// An order node's own fields.
-struct Order {
-    side: Side,
-    units: Expr,
-    limit: Option<Expr>,
-    trigger: Option<Expr>,
+pub(super) struct Order {
+    pub side: Side,
+    pub units: Expr,
+    pub limit: Option<Expr>,
+    pub trigger: Option<Expr>,
 }
 
 impl Reader<'_> {
@@ -134,7 +140,8 @@ impl Reader<'_> {
         let usual = if matches!(
             exchange.as_str(),
             "NFO" | "BFO" | "CDS" | "BCD" | "MCX" | "NCDEX" | "NCO"
-        ) {
+        ) || options::trades(self.flow)
+        {
             "NRML"
         } else {
             "MIS"
@@ -170,7 +177,11 @@ impl Reader<'_> {
     /// Whether a node asks about the position this strategy holds.
     pub fn check_position(&mut self, node: &Node) -> Read<()> {
         self.check_symbol(node)?;
-        self.check_product(node)
+        self.check_product(node)?;
+        if options::trades(self.flow) {
+            self.asks_about_options(node)?;
+        }
+        Ok(())
     }
 
     /// Whether the position a node reads is still the one the candle closed
@@ -332,7 +343,7 @@ impl Reader<'_> {
                 }
                 vec![Action::Cancel { id: None }.into()]
             }
-            "optionsOrder" | "optionsMultiOrder" => return Err(OPTIONS.to_owned()),
+            "optionsOrder" | "optionsMultiOrder" => self.choose(at)?,
             "basketOrder" => return Err("it trades several instruments; make one strategy here for each".to_owned()),
             _ => return Err("it changes an order by its number; here a new order of the same name replaces the one that waits".to_owned()),
         };
@@ -348,7 +359,11 @@ impl Reader<'_> {
     }
 
     /// Notes an order, and what it makes of every position it can meet.
-    fn note_sent(&mut self, at: usize, after: impl Fn(&Possible) -> Option<Possible>) -> Read<()> {
+    pub(super) fn note_sent(
+        &mut self,
+        at: usize,
+        after: impl Fn(&Possible) -> Option<Possible>,
+    ) -> Read<()> {
         let (now, _) = self.position_now(at)?;
         let after = after(&now);
         if let Some(after) = &after {
@@ -358,7 +373,7 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn order_fields(&mut self, node: &Node) -> Read<Order> {
+    pub(super) fn order_fields(&mut self, node: &Node) -> Read<Order> {
         let side = match word(node, "action")
             .unwrap_or_default()
             .to_uppercase()
@@ -503,6 +518,7 @@ impl Reader<'_> {
         self.entries
             .push((self.path.clone(), own.clone(), side, units.clone()));
         Action::Enter(Box::new(Entry {
+            option: None,
             side,
             size: Size::Units(units),
             limit,

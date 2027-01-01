@@ -30,6 +30,9 @@ env:
   # download is exactly this one.
   PYTHON_WHEEL: https://files.pythonhosted.org/packages/c1/5b/bc2fb6fdb892246978eb3e6888a4d2ba44f8e49141cb45171b4f6cfacf49/wasi_python-0.1.8-py3-none-any.whl
   PYTHON_WHEEL_SHA256: dad25093f24572339bf2250dccc825987fcf84d8d28e1d7a50f253f24f87c300
+  # openalgo 2.4.1 (MIT), for its indicators. Only its Python files are used.
+  INDICATORS_WHEEL: https://files.pythonhosted.org/packages/1d/a8/951071bfdea38d1984a9827d0e7cf15aba3beb1df2e6cde02ebee5fa6fee/openalgo-2.4.1-cp39-abi3-manylinux_2_28_x86_64.whl
+  INDICATORS_WHEEL_SHA256: 4be036e9215f6ebffc619fa1230c7e31949b0c91adadcabaa76993424134e740
 
 jobs:
   escape:
@@ -55,21 +58,26 @@ jobs:
       - name: Fetch Python for WebAssembly and check it
         run: |
           curl --fail --silent --show-error --location --retry 3 --output wheel.zip "$PYTHON_WHEEL"
+          curl --fail --silent --show-error --location --retry 3 --output indicators.zip "$INDICATORS_WHEEL"
           python - <<'EOF'
           import hashlib, os, pathlib, zipfile
-          data = pathlib.Path("wheel.zip").read_bytes()
-          found = hashlib.sha256(data).hexdigest()
-          if found != os.environ["PYTHON_WHEEL_SHA256"]:
-              raise SystemExit(f"the download is not the expected one: {found}")
+          for file, name in (("wheel.zip", "PYTHON"), ("indicators.zip", "INDICATORS")):
+              found = hashlib.sha256(pathlib.Path(file).read_bytes()).hexdigest()
+              if found != os.environ[f"{name}_WHEEL_SHA256"]:
+                  raise SystemExit(f"{file} is not the expected one: {found}")
           box = pathlib.Path("sandbox-python")
           (box / "library").mkdir(parents=True)
           with zipfile.ZipFile("wheel.zip") as wheel:
               for name, to in (("python.wasm", "python.wasm"), ("python-stdlib.zip", "library/python315.zip")):
                   (box / to).write_bytes(wheel.read(f"wasi_python/artifacts/{name}"))
+          with zipfile.ZipFile("indicators.zip") as wheel:
+              for name in wheel.namelist():
+                  if name == "openalgo/numba_shim.py" or name.startswith("openalgo/indicators/"):
+                      wheel.extract(name, box / "library")
           EOF
       - name: Small hostile programs
         run: cargo test --release --locked -p flinttrade-sandbox
       - name: Python
         run: FLINTTRADE_SANDBOX_PYTHON="$PWD/sandbox-python" cargo test --release --locked -p flinttrade-sandbox --test python -- --ignored --nocapture
       - name: Trading scripts
-        run: FLINTTRADE_SANDBOX_WHEEL="$PWD/wheel.zip" FLINTTRADE_SANDBOX_PYTHON="$PWD/sandbox-python" cargo test --release --locked -p flinttrade-script --test python -- --ignored --nocapture
+        run: FLINTTRADE_SANDBOX_WHEEL="$PWD/wheel.zip" FLINTTRADE_SANDBOX_INDICATORS="$PWD/indicators.zip" FLINTTRADE_SANDBOX_PYTHON="$PWD/sandbox-python" cargo test --release --locked -p flinttrade-script --test python -- --ignored --nocapture

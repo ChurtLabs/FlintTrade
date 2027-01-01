@@ -1,5 +1,6 @@
 //! AmiBroker's own functions and words.
 
+use super::eval::Frame;
 use flinttrade_strategy::file::{CandleSize, Clock, CompareOp, Expr, Larger, Setting, SettingKind};
 use flinttrade_strategy::words::Kind;
 
@@ -180,6 +181,7 @@ fn candle(seconds: f64) -> Read<CandleSize> {
     match seconds {
         86_400.0 => Ok(CandleSize::Day),
         432_001.0 => Ok(CandleSize::Week),
+        2_160_001.0 => Ok(CandleSize::Months(1)),
         _ if (60.0..86_400.0).contains(&seconds) && seconds % 60.0 == 0.0 => {
             Ok(CandleSize::Minutes((seconds / 60.0) as u16))
         }
@@ -299,6 +301,9 @@ impl<'a> Reader<'a> {
             };
             return Ok(pick(&when, a, b).into());
         }
+        if matches!(key, "foreign" | "setforeign" | "restorepricearrays") {
+            return self.foreign(key, inputs, naming.as_deref()).map(What::Expr);
+        }
         if key.starts_with("timeframe") {
             return self
                 .time_frame(key, inputs, naming.as_deref())
@@ -325,7 +330,7 @@ impl<'a> Reader<'a> {
             | "beginvalue"
             | "highestvisiblevalue"
             | "lowestvisiblevalue" => FUTURE.to_owned(),
-            "foreign" | "setforeign" | "relstrength" | "plotforeign" => {
+            "relstrength" | "plotforeign" => {
                 "it reads another instrument, which isn't read yet".to_owned()
             }
             "createobject"
@@ -596,21 +601,90 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
+    /// Prices of another instrument: `Foreign` for one of them, and
+    /// `SetForeign` for everything up to `RestorePriceArrays`.
+    fn foreign(&mut self, key: &str, inputs: &'a [Node], naming: Option<&str>) -> Read<Expr> {
+        let at = self.at;
+        if key == "restorepricearrays" {
+            if self.frame.as_ref().is_some_and(|frame| frame.of.is_some()) {
+                self.fates[at].is_used = true;
+            }
+            self.frame = None;
+            return Ok(Expr::Missing);
+        }
+        if self.is_inside() {
+            return Err(super::loops::WHOLE.to_owned());
+        }
+        let own = self.file.prices.candle;
+        let symbol = inputs.first().ok_or("it does not say which instrument")?;
+        let of = match self.value(symbol)? {
+            What::Text(symbol) => crate::symbols::named(&symbol),
+            _ => Err("which instrument it reads can't be told".to_owned()),
+        };
+        if key == "setforeign" {
+            self.fates[at].is_used = true;
+            let is_inside = self.frame.is_some();
+            // What is read until the prices come back is lost if this is.
+            self.frame = Some(Frame {
+                size: own,
+                of: of.as_ref().ok().cloned(),
+            });
+            if is_inside {
+                return Err("it reads another instrument on larger candles; put TimeFrameSet after SetForeign".to_owned());
+            }
+            return of.map(|of| {
+                self.changed(&format!("it reads {of} here"));
+                Expr::Missing
+            });
+        }
+        let of = of?;
+        if self.frame.is_some() {
+            return Err("it reads another instrument inside other candles".to_owned());
+        }
+        let field = match inputs.get(1) {
+            Some(Node::Text(field)) => match field.to_lowercase().as_str() {
+                "o" => "open",
+                "h" => "high",
+                "l" => "low",
+                "c" => "close",
+                "v" => "volume",
+                _ => return Err("FlintTrade's candles have no open interest".to_owned()),
+            },
+            _ => return Err("which price it reads can't be told".to_owned()),
+        };
+        self.changed(&format!("it reads {of} here"));
+        let short = crate::symbols::short(&of);
+        let base = naming.map_or_else(|| format!("{short}_{field}"), str::to_owned);
+        let larger = Larger {
+            candle: own,
+            of: Some(of),
+            previous: false,
+        };
+        Ok(self.larger(&base, name(field), larger))
+    }
+
     fn time_frame(&mut self, key: &str, inputs: &'a [Node], naming: Option<&str>) -> Read<Expr> {
         let base = naming.unwrap_or("larger_candle").to_owned();
         let at = self.at;
         self.fates[at].is_used |= matches!(key, "timeframeset" | "timeframerestore");
+        let of = self.frame.as_ref().and_then(|frame| frame.of.clone());
         match key {
             "timeframerestore" => {
-                self.frame = None;
+                self.frame = of.map(|of| Frame {
+                    size: self.file.prices.candle,
+                    of: Some(of),
+                });
                 return Ok(Expr::Missing);
             }
             "timeframeset" => {
                 // What is read until the prices come back is lost if this is.
                 let size = self.plain_number(inputs.first(), 0.0).and_then(candle);
-                self.frame = Some(*size.as_ref().unwrap_or(&CandleSize::Week));
+                self.frame = Some(Frame {
+                    size: *size.as_ref().unwrap_or(&CandleSize::Week),
+                    of: of.clone(),
+                });
                 let own = self.file.prices.candle;
-                if size.as_ref() == Ok(&own) {
+                if size.as_ref() == Ok(&own) && of.is_none() {
                     self.frame = None;
                 }
                 return size.map(|_| Expr::Missing);
@@ -626,7 +700,8 @@ impl<'a> Reader<'a> {
         if size != own {
             let fits = match (own, size) {
                 (CandleSize::Minutes(own), CandleSize::Minutes(size)) => size % own == 0,
-                (CandleSize::Minutes(_), _) | (CandleSize::Day, CandleSize::Week) => true,
+                (CandleSize::Minutes(_), _)
+                | (CandleSize::Day, CandleSize::Week | CandleSize::Months(_)) => true,
                 _ => false,
             };
             if !fits {
@@ -655,19 +730,26 @@ impl<'a> Reader<'a> {
             (ago(name(field), num(-shift)), mode)
         } else {
             let mode = self.plain_number(inputs.get(2), 0.0)?;
-            let frame = std::mem::replace(&mut self.frame, (size != own).then_some(size));
+            let frame = std::mem::replace(
+                &mut self.frame,
+                (size != own || of.is_some()).then(|| Frame {
+                    size,
+                    of: of.clone(),
+                }),
+            );
             let value = self.input(inputs, 0);
             self.frame = frame;
             (value?, mode)
         };
-        if size == own {
+        if size == own && of.is_none() {
             return Ok(value);
         }
-        if self.frame.is_some() {
+        if self.frame.as_ref().is_some_and(|frame| frame.size != own) {
             return Err("it reads one larger candle inside another".to_owned());
         }
         let larger = |previous| Larger {
             candle: size,
+            of: of.clone(),
             previous,
         };
         match (mode, value) {
@@ -993,6 +1075,7 @@ impl<'a> Reader<'a> {
                 CandleSize::Minutes(minutes) => f64::from(minutes) * 60.0,
                 CandleSize::Day => 86_400.0,
                 CandleSize::Week => 432_001.0,
+                CandleSize::Months(months) => 2_160_000.0 * f64::from(months) + 1.0,
             }),
             _ => return Ok(None),
         }))

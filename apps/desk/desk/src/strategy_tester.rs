@@ -654,9 +654,13 @@ fn figures(title: &str, width: f32) -> Column {
 }
 
 fn side(trade: &TestTrade) -> Cell {
-    match trade.side {
-        TestSide::Buy => Cell::toned(w::LONG, Tone::Good),
-        TestSide::Sell => Cell::toned(w::SHORT, Tone::Bad),
+    let (way, tone) = match trade.side {
+        TestSide::Buy => (w::LONG, Tone::Good),
+        TestSide::Sell => (w::SHORT, Tone::Bad),
+    };
+    match &trade.symbol {
+        Some(symbol) => Cell::toned(format!("{symbol} · {way}"), tone),
+        None => Cell::toned(way, tone),
     }
 }
 
@@ -835,7 +839,15 @@ fn compared(b: &mut Builder, found: &TestComparison) {
 fn trades(trades: &[TestTrade]) -> Table {
     Table {
         columns: vec![
-            column(w::COL_SIDE, 60.0, false),
+            column(
+                w::COL_SIDE,
+                if trades.iter().any(|t| t.symbol.is_some()) {
+                    230.0
+                } else {
+                    60.0
+                },
+                false,
+            ),
             figures(w::COL_UNITS, 80.0),
             Column {
                 grow: true,
@@ -919,6 +931,19 @@ mod tests {
         quiet.trades[0].without_trading = true;
         assert!(text(&quiet).contains(w::NOBODY_TRADED));
         assert!(!text(&result("")).contains("nobody traded"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_trade_says_its_symbol_when_a_script_traded_several() {
+        let text = |result: &TestResult| {
+            let mut b = Builder::window();
+            found(&mut b, result);
+            serde_json::to_string(&b.finish()).expect("json")
+        };
+        let mut several = result("");
+        assert!(!text(&several).contains("TCS"));
+        several.trades[0].symbol = Some("TCS".to_owned());
+        assert!(text(&several).contains(&format!("TCS · {}", w::SHORT)));
     }
 
     #[::core::prelude::v1::test]

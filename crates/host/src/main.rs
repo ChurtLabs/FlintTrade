@@ -23,10 +23,12 @@ use flinttrade_brokers::kotakneo::KotakNeoAccount;
 use flinttrade_brokers::tradesmart::TradeSmartAccount;
 use flinttrade_brokers::upstox::UpstoxAccount;
 use flinttrade_brokers::zerodha::ZerodhaAccount;
+use flinttrade_engine::market::LoadedMarket;
 use flinttrade_host::address::{self, AddressRoutes};
 use flinttrade_host::agent_runs::AgentRuns;
 use flinttrade_host::ai_models::AiModels;
 use flinttrade_host::arbitrage::ArbitrageRoutes;
+use flinttrade_host::automation::{self, Automation};
 use flinttrade_host::backups::{self, BackupRoutes};
 use flinttrade_host::brief::BriefRoutes;
 use flinttrade_host::broker_charges::BrokerChargesRoutes;
@@ -44,8 +46,10 @@ use flinttrade_host::flow::FlowRoutes;
 use flinttrade_host::history::{History, HistoryRoutes, UPSTOX_API};
 use flinttrade_host::holidays::Holidays;
 use flinttrade_host::journal::JournalRoutes;
+use flinttrade_host::keychain::SystemKeychain;
 use flinttrade_host::link::{EngineLink, FlaskLink, LinkSecret, NoFlask};
 use flinttrade_host::listed::{ListedBook, ListedRoutes};
+use flinttrade_host::market::MarketRoutes;
 use flinttrade_host::nse_days::{BSE_FILES, DailyRoutes};
 use flinttrade_host::nse_lists::{NSE_ARCHIVES, NseLists};
 use flinttrade_host::overnight::Overnight;
@@ -98,6 +102,17 @@ struct Args {
     /// Off by default. Both sides share the account's files.
     #[arg(long, env = "FLINTTRADE_RUST_SIGN_IN", default_value_t = false)]
     rust_sign_in: bool,
+    /// Keep the broker vault's password in the system keychain, where there is
+    /// one, when Setup makes a new vault. Used only with no Python backend,
+    /// which cannot read it there. A password already in the workspace stays.
+    #[arg(
+        long,
+        env = "FLINTTRADE_SYSTEM_KEYCHAIN",
+        action = clap::ArgAction::Set,
+        value_parser = clap::builder::BoolishValueParser::new(),
+        default_value_t = true,
+    )]
+    system_keychain: bool,
     /// Seconds the backend gets to stop before it is ended.
     #[arg(long, default_value_t = 30)]
     stop_grace: u64,
@@ -198,6 +213,9 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     let daily_backup = DailyBackup::of(&workspace);
     daily_backup.before_start().await;
     let alone = args.command.is_empty();
+    if alone && args.system_keychain {
+        flinttrade_store::account::use_keychain(Box::new(SystemKeychain::default()));
+    }
     let rust_order_routes = args.rust_order_routes();
     let rust_sign_in = args.rust_sign_in || alone;
     if rust_sign_in {
@@ -327,7 +345,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         (Arc::clone(&listed), daily.clone()),
         workspace.root(),
         script_program()?,
-        Python::DOWNLOAD,
+        Python::DOWNLOADS,
     )?);
     let overnight = Overnight::new(
         Arc::clone(&history),
@@ -337,12 +355,20 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     host = host.with_overnight(overnight.clone());
     tokio::spawn(overnight.keep());
     host = host.with_history(HistoryRoutes::new(Arc::clone(&history), workspace.root()));
-    host = host.with_scan(ScanRoutes::new(
+    let scan = ScanRoutes::new(
         (UPSTOX_API, NSE_ARCHIVES),
         (Arc::clone(&listed), Arc::clone(&prices), daily.clone()),
         Arc::new(SystemClock),
         workspace.root(),
+    )?;
+    host = host.with_market(MarketRoutes::new(
+        UPSTOX_API,
+        (scan.clone(), daily.clone()),
+        (Arc::clone(&listed), Arc::clone(&prices)),
+        Arc::new(SystemClock),
+        workspace.root(),
     )?);
+    host = host.with_scan(scan);
     host = host.with_arbitrage(ArbitrageRoutes::new(
         UPSTOX_API,
         (Arc::clone(&listed), Arc::clone(&prices)),
@@ -386,7 +412,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         workspace.root(),
     )?);
     let listed_routes = ListedRoutes::new(
-        listed,
+        Arc::clone(&listed),
         Arc::clone(&nse_lists),
         Arc::new(SystemClock),
         workspace.root(),
@@ -418,7 +444,10 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         host = host.with_sign_in(routes);
         println!("FLINTTRADE_HOST_RUST_SIGN_IN on");
     }
+    let mut automating = None;
     if rust_order_routes {
+        let (prices_too, holidays_too) = (Arc::clone(&prices), Arc::clone(&holidays));
+        let accounts = signed_in.clone();
         let clock_check = Arc::new(HostClockCheck::default());
         tokio::spawn(Arc::clone(&clock_check).keep(clock_check::SERVICE.to_owned()));
         status = status.map(|status| status.with_clock_check(Arc::clone(&clock_check)));
@@ -465,12 +494,35 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
                 Arc::new(SystemClock),
             )?);
         }
-        host = host.with_strategy_runs(StrategyRuns::new(
+        let runs = StrategyRuns::new(
             Arc::clone(routes.engine()),
-            history,
+            Arc::clone(&history),
             workspace.root(),
             Arc::new(SystemClock),
-        ));
+        );
+        host = host.with_strategy_runs(runs.clone());
+        if alone {
+            // With Python running, its own scheduler answers.
+            let market = Arc::new(LoadedMarket::new());
+            tokio::spawn(engine::calendar::keep_loaded(
+                holidays_too,
+                Arc::clone(&market),
+                Arc::new(SystemClock),
+            ));
+            let parts = automation::Parts {
+                engine: Arc::clone(routes.engine()),
+                runs,
+                history,
+                book: listed,
+                prices: prices_too,
+                market,
+                accounts,
+                clock: Arc::new(SystemClock),
+            };
+            let found = Automation::open(workspace.root(), parts, (UPSTOX_API, NSE_ARCHIVES))?;
+            host = host.with_automation(found.clone());
+            automating = Some(tokio::spawn(found.keep()));
+        }
         status = status.map(|status| status.with_decision_model(routes.decision_model()));
         host = host.with_engine(routes);
         println!("FLINTTRADE_HOST_RUST_ORDER_ROUTES on");
@@ -536,6 +588,9 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         0
     };
     backing_up.abort();
+    if let Some(automating) = automating {
+        automating.abort();
+    }
     if let Some(reporting) = reporting {
         reporting.abort();
     }

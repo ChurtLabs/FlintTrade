@@ -18,6 +18,8 @@
 //!   orders that open or close one.
 //! - [`live_check`]: the Live orders that need the person: no clear answer,
 //!   or no stop at the exchange.
+//! - [`automate`]: scan alerts, strategy schedules and jobs, as the
+//!   Automation window changes them.
 //! - [`practice_order`]: a Practice order as the engine's place route
 //!   reads it.
 //! - [`pin`]: FlintTrade's PIN lock, read from the workspace.
@@ -42,6 +44,7 @@
 pub mod ai_models;
 pub mod analytics;
 pub mod arbitrage;
+pub mod automate;
 pub mod basket;
 pub mod basket_margin;
 pub mod broker_works;
@@ -84,9 +87,10 @@ pub mod live_sheet;
 pub mod logbook;
 pub mod loss_exit;
 pub mod market;
-pub mod news_view;
 pub mod oi_book;
+pub mod oi_readings;
 pub mod oi_view;
+pub mod open_now;
 pub mod order_gate;
 pub mod orders_view;
 pub mod overnight;
@@ -100,6 +104,7 @@ pub mod pnl_words;
 pub mod pomodoro;
 pub mod portfolio_view;
 pub mod position_exits;
+pub mod position_greeks;
 pub mod practice_order;
 pub mod practice_sheet;
 pub mod quotes;

@@ -67,6 +67,8 @@ pub enum WidgetKind {
     PriceAlerts,
     /// NSE's currency futures and what a lot is worth.
     Currency,
+    /// How the whole market stands, and what funds do.
+    Market,
     /// Ex-days, results days and IPOs to come.
     Dates,
     /// How far a share can jump overnight, and the size that bears it.
@@ -154,6 +156,7 @@ impl WidgetGroup {
                 WidgetKind::Orders,
                 WidgetKind::Watchlists,
                 WidgetKind::PriceAlerts,
+                WidgetKind::Market,
                 WidgetKind::News,
                 WidgetKind::Company,
                 WidgetKind::Brief,
@@ -255,6 +258,7 @@ impl WidgetKind {
             Self::Arbitrage => desk::WIDGET_ARBITRAGE,
             Self::Crypto => desk::WIDGET_CRYPTO,
             Self::PriceAlerts => desk::WIDGET_PRICE_ALERTS,
+            Self::Market => desk::WIDGET_MARKET,
             Self::Dates => desk::WIDGET_DATES,
             Self::OvernightRisk => desk::WIDGET_OVERNIGHT,
             Self::Seasonality => desk::WIDGET_SEASONALITY,
@@ -319,6 +323,7 @@ impl WidgetKind {
                 | Self::Arbitrage
                 | Self::Crypto
                 | Self::PriceAlerts
+                | Self::Market
                 | Self::Dates
                 | Self::OvernightRisk
                 | Self::Seasonality
@@ -351,6 +356,7 @@ impl WidgetKind {
         !matches!(
             self,
             Self::Portfolio
+                | Self::Market
                 | Self::Crypto
                 | Self::Rotation
                 | Self::GroupStop
@@ -396,6 +402,7 @@ impl WidgetKind {
             Self::Arbitrage => crate::panels::arbitrage::NAME,
             Self::Crypto => crate::panels::crypto::NAME,
             Self::PriceAlerts => crate::panels::price_alerts::NAME,
+            Self::Market => crate::panels::market_view::NAME,
             Self::Dates => crate::panels::dates::NAME,
             Self::OvernightRisk => crate::panels::overnight_risk::NAME,
             Self::Seasonality => crate::panels::study::SEASONALITY,
@@ -435,7 +442,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn every_widget_is_in_exactly_one_group() {
         let listed = all();
-        assert_eq!(listed.len(), 45);
+        assert_eq!(listed.len(), 46);
         assert!(
             listed
                 .iter()
@@ -462,7 +469,7 @@ mod tests {
             ]
         );
         assert_eq!(WidgetGroup::ALL[0].1.len(), 10);
-        assert_eq!(WidgetGroup::ALL[1].1.len(), 16);
+        assert_eq!(WidgetGroup::ALL[1].1.len(), 17);
         assert_eq!(WidgetGroup::ALL[2].1.len(), 5);
         assert_eq!(WidgetGroup::ALL[3].1.len(), 4);
         assert_eq!(WidgetGroup::ALL[4].1.len(), 4);
@@ -492,6 +499,7 @@ mod tests {
             unlinked,
             vec![
                 WidgetKind::Portfolio,
+                WidgetKind::Market,
                 WidgetKind::Crypto,
                 WidgetKind::Rotation,
                 WidgetKind::Pomodoro,

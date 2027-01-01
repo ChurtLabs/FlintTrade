@@ -20,6 +20,7 @@
 
 mod crypto;
 pub(crate) mod expired;
+mod options;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -49,6 +50,8 @@ use crate::prices::hub::Clock;
 use crate::prices::{PriceService, query};
 use crate::proxy::Body;
 use crate::upstox::Upstox;
+
+pub(crate) use self::options::{Chains, order_code};
 
 /// The candles' path.
 pub const HISTORY_PATH: &str = "/api/v1/prices/history";
@@ -194,6 +197,10 @@ impl History {
     /// # Errors
     ///
     /// When the secure connection cannot be set up on this computer.
+    pub(crate) fn book(&self) -> &ListedBook {
+        &self.book
+    }
+
     pub fn new(
         base: &str,
         book: Arc<ListedBook>,

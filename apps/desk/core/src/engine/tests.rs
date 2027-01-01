@@ -16,8 +16,8 @@ use flinttrade_view::engine::{Ai, Condition, DecisionLink, Traded};
 use serde_json::Value;
 
 use super::client::{
-    AccountId, Change, Client, KillAnswer, LimitsChange, LinkError, Listed, Lookup, NewAccount,
-    Part, Session, SetupError, SignInError,
+    AccountId, Change, Client, Kept, KillAnswer, LimitsChange, LinkError, Listed, Lookup,
+    NewAccount, Part, Session, SetupError, SignInError,
 };
 use super::http::{Address, Limits};
 use super::mode_step::StepError;
@@ -1045,11 +1045,11 @@ fn the_automation_window_reads_four_routes_and_writes_nothing() {
     let client = fake.client();
     let session = recorded_session();
     let snapshot = client.automation(&session, now_ist()).expect("automation");
-    let Part::Read(strategies) = &snapshot.strategies else {
+    let Some(Part::Read(strategies)) = &snapshot.strategies else {
         panic!("strategies: {:?}", snapshot.strategies);
     };
     assert_eq!(strategies.strategies.len(), 4);
-    let Part::Read(runners) = &snapshot.runners else {
+    let Some(Part::Read(runners)) = &snapshot.runners else {
         panic!("runners");
     };
     assert_eq!(runners.strategies.len(), 3);
@@ -1099,6 +1099,116 @@ fn the_automation_window_reads_four_routes_and_writes_nothing() {
 }
 
 #[test]
+fn without_python_the_window_reads_the_schedules_and_notices_instead() {
+    use flinttrade_view::engine::NOT_IN_THIS_VERSION;
+    let told = |data: &str| Reply::Sized(200, format!(r#"{{"status":"success","data":{data}}}"#));
+    let absent = format!(r#"{{"message":"{NOT_IN_THIS_VERSION}","status":"error"}}"#);
+    let fake = Fake::start(vec![
+        Reply::Sized(503, absent),
+        told(r#"{"jobs":[]}"#),
+        told(r#"{"alerts":[]}"#),
+        told(
+            r#"{"schedules":[{"id":1,"enabled":true,"since":"2026-12-31T09:00:00+05:30","strategy":7,
+            "exchange":"NSE","symbol":"ITC","product":null,"settings":{},"money":"100000","understood":[],
+            "start":"09:20","stop":"15:15","close":true,"days":["mon"],"last":null,"name":"Cross","run":null,
+            "waits_for":null}]}"#,
+        ),
+        told(
+            r#"{"notices":[{"id":1,"at":"2026-12-31T15:45:00+05:30","about":"report","warning":false,
+            "title":"The report is ready","body":"Practice: 1 trade closed."}]}"#,
+        ),
+        told(r#"{"day":"2026-12-31","sides":[]}"#),
+        // An engine with Python has no such path.
+        Reply::Sized(
+            404,
+            r#"{"status":"error","message":"Not found"}"#.to_owned(),
+        ),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let snapshot = client.automation(&session, now_ist()).expect("automation");
+    assert_eq!((snapshot.strategies, snapshot.runners), (None, None));
+    let Some(Part::Read(list)) = snapshot.schedules else {
+        panic!("schedules");
+    };
+    assert_eq!(list.schedules[0].name.as_deref(), Some("Cross"));
+    let Some(Part::Read(list)) = snapshot.notices else {
+        panic!("notices");
+    };
+    assert_eq!(list.notices.len(), 1);
+    let day = time::Date::from_calendar_date(2026, time::Month::December, 31).expect("day");
+    assert!(matches!(
+        client.day_report(&session, day),
+        Ok(Some(Part::Read(_)))
+    ));
+    assert_eq!(client.day_report(&session, day), Ok(None));
+    let (seen, _) = fake.finish();
+    assert!(seen[3].starts_with("GET /api/v1/automation/schedules "));
+    assert!(seen[4].starts_with("GET /api/v1/automation/notices "));
+    assert!(seen[5].starts_with("GET /api/v1/automation/report?day=2026-12-31 "));
+}
+
+#[test]
+fn a_change_to_automation_is_sent_once_and_its_refusal_is_told_in_words() {
+    use crate::automate::Change;
+    let error = |status: u16, words: &str| {
+        Reply::Sized(
+            status,
+            format!(r#"{{"status":"error","message":"{words}"}}"#),
+        )
+    };
+    let done = || Reply::Sized(200, r#"{"status":"success","data":{}}"#.to_owned());
+    let fake = Fake::start(vec![
+        Reply::Sized(201, r#"{"status":"success","data":{}}"#.to_owned()),
+        done(),
+        done(),
+        done(),
+        done(),
+        error(409, "Its strategy is running. Stop it first."),
+        error(404, "There is no such schedule."),
+        error(404, "Not found"),
+        Reply::Sized(500, "{}".to_owned()),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let ask = |change| client.automate(&session, &change);
+    let body = serde_json::json!({"name": "Gap"});
+    assert_eq!(ask(Change::AddAlert(body.clone())), Ok(Kept::Done(())));
+    assert_eq!(ask(Change::Alert(4, body.clone())), Ok(Kept::Done(())));
+    assert_eq!(ask(Change::AlertOn(4, false)), Ok(Kept::Done(())));
+    assert_eq!(ask(Change::ScheduleOn(2, true)), Ok(Kept::Done(())));
+    let job = "scan_alert_job".to_owned();
+    assert_eq!(ask(Change::JobOn(job, false)), Ok(Kept::Done(())));
+    let refused = |words: &str| Ok(Kept::Refused(Some(words.to_owned())));
+    assert_eq!(
+        ask(Change::RemoveSchedule(2)),
+        refused("Its strategy is running. Stop it first.")
+    );
+    assert_eq!(
+        ask(Change::Schedule(2, body.clone())),
+        refused("There is no such schedule.")
+    );
+    assert_eq!(ask(Change::AddSchedule(body)), Ok(Kept::NotKept));
+    assert_eq!(ask(Change::RemoveAlert(4)), Ok(Kept::Unknown));
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 9, "nothing is sent twice");
+    let firsts = [
+        "POST /v1/scan-alerts ",
+        "PUT /v1/scan-alerts/4 ",
+        "POST /v1/scan-alerts/4/disable ",
+        "POST /api/v1/automation/schedules/2/enable ",
+        "POST /api/v1/cron/jobs/scan_alert_job/pause ",
+        "DELETE /api/v1/automation/schedules/2 ",
+        "PUT /api/v1/automation/schedules/2 ",
+        "POST /api/v1/automation/schedules ",
+        "DELETE /v1/scan-alerts/4 ",
+    ];
+    for (request, first) in seen.iter().zip(firsts) {
+        assert!(request.starts_with(first), "{request}");
+    }
+}
+
+#[test]
 fn automation_refusals_are_told_apart() {
     let fake = Fake::start(vec![
         recorded("automation_strategies_off"),
@@ -1133,7 +1243,6 @@ fn automation_refusals_are_told_apart() {
 
 #[test]
 fn a_group_stop_says_why_the_engine_refused_it() {
-    use super::client::Kept;
     use crate::group_stops::GroupChange;
     use serde_json::json;
 
