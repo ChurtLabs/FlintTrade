@@ -27,15 +27,23 @@
 //! hyper body can stream it with no upgrade or extra crate, and the proxy
 //! already carries Flask's event streams the same way.
 
+pub mod delta;
+pub mod greeks;
 pub mod hub;
+pub mod keys;
+pub mod socket;
 pub mod source;
+pub mod tradesmart;
+pub mod upstox;
 pub mod wire;
+pub mod zerodha;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use bytes::Bytes;
+use flinttrade_core::brokers::Broker;
 use flinttrade_core::session::SpecialSession;
 use flinttrade_feed::model::{Detail, InstrumentId};
 use flinttrade_feed::subscribe::instrument_for;
@@ -49,9 +57,16 @@ use http_body_util::BodyExt as _;
 use http_body_util::channel::Channel;
 use hyper::body::Frame;
 
-use self::hub::{AttachError, Clock, Hub, HubConfig};
-use self::source::SharedConnector;
-use crate::link::{AccountRef, DeskSession, EngineLink, LinkRefusal, decode};
+use self::delta::{DELTA_SOCKET, DeltaFeed};
+use self::greeks::Chains;
+use self::hub::{Clock, Hub, HubConfig};
+use self::socket::Pace;
+use self::source::{Feeds, SharedConnector, Unfit};
+use self::tradesmart::{TRADESMART_SOCKET, TradeSmartFeed};
+use self::upstox::{UpstoxConnector, UpstoxFeed};
+use self::zerodha::ZerodhaFeed;
+use crate::brokers::names::Names;
+use crate::link::{AccessToken, AccountRef, DeskSession, EngineLink, LinkRefusal, decode};
 use crate::proxy::{self, Body};
 use crate::recorder::Recorder;
 
@@ -60,8 +75,6 @@ pub const STREAM_PATH: &str = "/api/v1/prices/stream";
 /// The instruments' path.
 pub const INSTRUMENTS_PATH: &str = "/api/v1/prices/instruments";
 
-/// The only broker whose feed the host runs today.
-const FEED_ADAPTER: &str = "upstox";
 /// How often the recorder looks for an account signed in or renewed.
 const SESSIONS_LOOK: Duration = Duration::from_secs(10);
 
@@ -89,11 +102,12 @@ impl Default for ServiceConfig {
 /// The price routes and one hub per broker account.
 pub struct PriceService {
     link: Arc<dyn EngineLink>,
-    connector: SharedConnector,
+    feeds: Feeds,
     clock: Arc<dyn Clock>,
     config: ServiceConfig,
     hubs: Mutex<BTreeMap<AccountRef, Arc<Hub>>>,
     recorder: OnceLock<Arc<Recorder>>,
+    chains: OnceLock<Chains>,
     announced: Mutex<Vec<SpecialSession>>,
 }
 
@@ -101,6 +115,36 @@ impl std::fmt::Debug for PriceService {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PriceService").finish_non_exhaustive()
     }
+}
+
+/// Every broker FlintTrade takes live prices from, at its own address, each
+/// naming instruments by the day's files in `names`.
+#[must_use]
+pub fn every_feed(names: &Names, clock: &Arc<dyn Clock>) -> Feeds {
+    let named = |broker| keys::feed_names(names.clone(), broker);
+    UpstoxFeed::only(Arc::new(UpstoxConnector::default()))
+        .with(
+            Broker::Zerodha.code(),
+            Arc::new(ZerodhaFeed::new(named(Broker::Zerodha), Arc::clone(clock))),
+        )
+        .with(
+            Broker::TradeSmart.code(),
+            Arc::new(TradeSmartFeed::new(
+                TRADESMART_SOCKET,
+                named(Broker::TradeSmart),
+                Arc::clone(clock),
+                Pace::default(),
+            )),
+        )
+        .with(
+            Broker::Delta.code(),
+            Arc::new(DeltaFeed::new(
+                DELTA_SOCKET,
+                named(Broker::Delta),
+                Arc::clone(clock),
+                Pace::default(),
+            )),
+        )
 }
 
 /// A JSON answer that is never cached.
@@ -235,21 +279,22 @@ impl Drop for Leave {
 
 impl PriceService {
     /// A service that checks sessions over `link` and opens broker
-    /// connections with `connector`.
+    /// connections with `feeds`.
     #[must_use]
     pub fn new(
         link: Arc<dyn EngineLink>,
-        connector: SharedConnector,
+        feeds: Feeds,
         clock: Arc<dyn Clock>,
         config: ServiceConfig,
     ) -> Arc<Self> {
         Arc::new(Self {
             link,
-            connector,
+            feeds,
             clock,
             config,
             hubs: Mutex::new(BTreeMap::new()),
             recorder: OnceLock::new(),
+            chains: OnceLock::new(),
             announced: Mutex::default(),
         })
     }
@@ -258,6 +303,12 @@ impl PriceService {
     /// the first stream.
     pub fn record_with(&self, recorder: Arc<Recorder>) {
         let _ = self.recorder.set(recorder);
+    }
+
+    /// Works out the Greeks of options, found by `chains`, for the brokers
+    /// that give none. Set once, before the first stream.
+    pub fn work_out_greeks(&self, chains: Chains) {
+        let _ = self.chains.set(chains);
     }
 
     /// Keeps the accounts signed in to here on the feed, forever, so that
@@ -348,6 +399,16 @@ impl PriceService {
             .collect()
     }
 
+    /// The token of an account at the broker `adapter` that is signed in, for
+    /// a read-only question to that broker.
+    #[must_use]
+    pub fn token_at(&self, adapter: &str) -> Option<AccessToken> {
+        self.hubs()
+            .into_iter()
+            .filter(|(account, _)| account.adapter == adapter)
+            .find_map(|(_, hub)| hub.usable_token())
+    }
+
     /// Brings in the sign-ins the host keeps, so that its own work (resting
     /// orders, margins, closing prices) has prices with no desk open.
     /// An account that is signed in there no more loses its prices.
@@ -361,25 +422,28 @@ impl PriceService {
             }
         }
         for (account, credential) in kept {
-            if account.adapter == FEED_ADAPTER {
-                self.hub_for(&account).refresh(credential);
+            if let Some(connector) = self.feeds.of(&account.adapter) {
+                self.hub_for(&account, connector).refresh(credential);
             }
         }
     }
 
-    fn hub_for(&self, account: &AccountRef) -> Arc<Hub> {
+    fn hub_for(&self, account: &AccountRef, connector: &SharedConnector) -> Arc<Hub> {
         let mut hubs = self
             .hubs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         Arc::clone(hubs.entry(account.clone()).or_insert_with(|| {
             let hub = Hub::new(
-                Arc::clone(&self.connector),
+                Arc::clone(connector),
                 Arc::clone(&self.clock),
                 self.config.hub.clone(),
             );
             if let Some(recorder) = self.recorder.get() {
                 hub.record(recorder.feed(&account.adapter));
+            }
+            if let Some(chains) = self.chains.get() {
+                hub.work_out_greeks(Arc::clone(chains));
             }
             let announced = self
                 .announced
@@ -400,16 +464,16 @@ impl PriceService {
             Ok(credential) => credential,
             Err(refusal) => return refused(&refusal),
         };
-        if ask.account.adapter != FEED_ADAPTER {
+        let Some(connector) = self.feeds.of(&ask.account.adapter) else {
             return refuse(StatusCode::CONFLICT, "account_read_unsupported");
-        }
-        let hub = self.hub_for(&ask.account);
+        };
+        let hub = self.hub_for(&ask.account, connector);
         let attached = match hub.attach(ask.wants, credential) {
             Ok(attached) => attached,
-            Err(AttachError::OverLimit) => {
+            Err(Unfit::OverLimit) => {
                 return refuse(StatusCode::CONFLICT, "price_stream_over_limit");
             }
-            Err(AttachError::Unsupported(_)) => {
+            Err(Unfit::Unsupported(_)) => {
                 return refuse(StatusCode::BAD_REQUEST, "price_stream_invalid");
             }
         };

@@ -14,3 +14,9 @@ shape = ["cpu", "disk", "memory", "network"]
 route = "GET /api/v1/market/timings"
 ignore = ["open", "close", "pre_open", "expiring_index_close", "order_entry", "phase", "reason"]
 shape = ["special_sessions"]
+
+# The lot line names the sizes of the expiries still to come, so it changes as
+# a month passes. The rows it is made from are compared in full.
+[[rule]]
+route = "GET /api/v1/instrument-lots"
+ignore = ["line"]

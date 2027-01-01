@@ -365,6 +365,17 @@ impl LoadedListings {
             .trading_symbol(key)
             .map(ToOwned::to_owned)
     }
+
+    /// What the broker's price feed calls the instrument under its `key` on
+    /// `exchange`; `None` when the day's file does not say, or the feed takes
+    /// the key itself.
+    #[must_use]
+    pub fn feed_name(&self, exchange: &str, key: &str, at: IstDateTime) -> Option<String> {
+        let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
+        current(&held, exchange, at)?
+            .feed_name(key)
+            .map(ToOwned::to_owned)
+    }
 }
 
 impl ContractListings for LoadedListings {

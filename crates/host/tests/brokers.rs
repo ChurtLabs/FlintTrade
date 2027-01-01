@@ -39,6 +39,7 @@ use flinttrade_engine::kept::{KeptOrder, Stop, WithEntry};
 use flinttrade_engine::kill::{EmergencyRunner as _, Principal};
 use flinttrade_engine::live::{LiveAccounts, OpenOrder, OrderBody, Unread, reduces};
 use flinttrade_engine::live_orders::{LiveOrders, LiveWrite, Settle};
+use flinttrade_engine::margins::Opening;
 use flinttrade_engine::market::{Exchange, LoadedMarket};
 use flinttrade_engine::session::TokenVerifier;
 use flinttrade_engine::{Engine, Response as EngineResponse, Services};
@@ -2939,6 +2940,29 @@ async fn a_zerodha_orders_checks_read_the_account_in_flinttrades_names() {
     })
     .await;
     assert_eq!(margin, Some(number("150000")));
+
+    // Practice asks the same calculator when no Upstox account is there.
+    let sold = |units| Opening {
+        instrument: "NFO:35000".to_owned(),
+        side: Side::Sell,
+        units,
+        product: Product::Mis,
+        price: None,
+    };
+    let opening = sold(65);
+    let margin = ask(&live.reads, move |r| r.margin_anywhere(&opening)).await;
+    assert_eq!(margin, Some(number("150000")));
+    let (_, sent) = live.upstox.sent("/margins/orders").pop().expect("asked");
+    assert!(
+        sent.contains("\"tradingsymbol\":\"NIFTY26DEC24500CE\""),
+        "{sent}"
+    );
+    let unknown = Opening {
+        instrument: "NFO:1".to_owned(),
+        ..sold(65)
+    };
+    let margin = ask(&live.reads, move |r| r.margin_anywhere(&unknown)).await;
+    assert_eq!(margin, None);
 
     // Without the index's price nothing says what the options risk.
     let prices = json!({KITE_CALL: {"last_price": 90, "ohlc": {"close": 95}}});
