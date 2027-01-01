@@ -360,7 +360,9 @@ fn parsed(keys: &str) -> Option<Keystroke> {
     } else {
         OperatingSystem::Linux
     };
-    Keystroke::parse_with_os(keys, here).ok()
+    Keystroke::parse_with_os(keys, here)
+        .ok()
+        .filter(|stroke| !stroke.key.is_empty())
 }
 
 /// Whether two sets of keys are the same press here.
