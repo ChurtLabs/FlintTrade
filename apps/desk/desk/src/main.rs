@@ -39,6 +39,7 @@ mod first_run_window;
 mod fonts;
 mod go_live_window;
 mod gpu;
+mod helper_ask;
 mod hidden_amounts;
 mod hotkeys;
 mod instrument;

@@ -1,0 +1,21 @@
+# How it works: a price that comes back to the day's average price on heavy
+# trading and leaves it again the same way. It follows that way with a close
+# stop.
+# When it loses: Most days: the moves are small, and the charges of a trade
+# each way are paid every day.
+strategy("VWAP bounce", candle="5m", holding="intraday")
+
+busy = setting(1.5, min=1, max=5, step=0.25, label="Volume, in usual candles")
+
+line = vwap()
+usual = sma(volume, 20)
+span = atr(14)
+
+exits(square_off="15:15", last_entry="14:30", entries_per_day=2)
+
+def on_candle():
+    if position == 0 and time >= "09:45" and volume > busy * usual[1]:
+        if low <= line and close > line and close[1] > line[1]:
+            buy(equity_percent=95, stop=2 * span, target=4 * span)
+        elif high >= line and close < line and close[1] < line[1]:
+            sell(equity_percent=95, stop=2 * span, target=4 * span)

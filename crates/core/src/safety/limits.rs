@@ -36,6 +36,9 @@ pub struct OrderLimits {
     /// A day's loss in rupees that closes everything, when it is less than
     /// [`Self::loss_close_pct`]; 0 never does.
     pub loss_close_rupees: Decimal,
+    /// A day's loss in rupees over every Live account together that holds
+    /// new Live orders in all of them; 0 never does.
+    pub loss_all_rupees: Decimal,
     /// Positions open at once, counting each leg; 0 is no limit.
     pub open_positions: u32,
     /// Margin in use, in percent of the money; 0 is no limit.
@@ -87,12 +90,13 @@ const fn amount(name: &'static str, most: u32) -> Field {
 }
 
 /// Every limit, in the order a screen lists them.
-pub const FIELDS: [Field; 13] = [
+pub const FIELDS: [Field; 14] = [
     count("lots_per_order", 0, 500),
     count("ai_lots_per_order", 1, 500),
     amount("loss_pause_pct", 50),
     amount("loss_close_pct", 50),
     amount("loss_close_rupees", 1_000_000_000),
+    amount("loss_all_rupees", 1_000_000_000),
     count("open_positions", 0, 100),
     amount("margin_pct", 100),
     count("entry_wait_seconds", 0, 3_600),
@@ -159,6 +163,7 @@ impl OrderLimits {
         loss_pause_pct: Decimal::from_parts(3, 0, 0, false, 0),
         loss_close_pct: Decimal::from_parts(5, 0, 0, false, 0),
         loss_close_rupees: Decimal::from_parts(50_000, 0, 0, false, 0),
+        loss_all_rupees: Decimal::ZERO,
         open_positions: 10,
         margin_pct: Decimal::from_parts(60, 0, 0, false, 0),
         entry_wait_seconds: 60,
@@ -176,6 +181,7 @@ impl OrderLimits {
             "loss_pause_pct" => self.loss_pause_pct,
             "loss_close_pct" => self.loss_close_pct,
             "loss_close_rupees" => self.loss_close_rupees,
+            "loss_all_rupees" => self.loss_all_rupees,
             "open_positions" => self.open_positions.into(),
             "margin_pct" => self.margin_pct,
             "entry_wait_seconds" => self.entry_wait_seconds.into(),
@@ -196,6 +202,7 @@ impl OrderLimits {
             "loss_pause_pct" => self.loss_pause_pct = value,
             "loss_close_pct" => self.loss_close_pct = value,
             "loss_close_rupees" => self.loss_close_rupees = value,
+            "loss_all_rupees" => self.loss_all_rupees = value,
             "open_positions" => self.open_positions = whole,
             "margin_pct" => self.margin_pct = value,
             "entry_wait_seconds" => self.entry_wait_seconds = whole,
@@ -371,6 +378,7 @@ mod tests {
             json!({
                 "lots_per_order": 5, "ai_lots_per_order": 1,
                 "loss_pause_pct": "3", "loss_close_pct": "5", "loss_close_rupees": "50000",
+                "loss_all_rupees": "0",
                 "open_positions": 10, "margin_pct": "60",
                 "entry_wait_seconds": 60, "entries_per_contract": 10,
                 "losses_in_a_row": 3, "losses_pause_seconds": 300,

@@ -18,10 +18,11 @@ use std::time::Duration;
 use flinttrade_screens::tracking::{
     Action, Screen, Tone,
     board::{Cell, Table},
-    page::{Field, Look, NotedField, Page, Part as Block, StoryEntry, Tile},
+    page::{Control, Field, Look, NotedField, Page, Part as Block, StoryEntry, Tile},
 };
 use flinttrade_view::agent::{
-    AgentEvent, AgentRun, AgentState, Deed, Stage, StartBox, StartForm, deeds, fault, refusal,
+    AgentEvent, AgentRun, AgentState, Deed, INDICES, Stage, StartBox, StartForm, Trades, deeds,
+    fault, refusal,
 };
 use flinttrade_view::engine::route::AGENT_EVENTS_PAGE;
 use flinttrade_view::system::engine_time;
@@ -61,6 +62,11 @@ mod press {
     pub const CANCEL: &str = "cancel";
     pub const STOP: &str = "stop";
     pub const SAFETY: &str = "open-safety";
+    pub const CHOOSE_AI: &str = "choose-ai";
+    /// Before what it is to trade, by code.
+    pub const TRADE: &str = "trade:";
+    /// Before an index's name.
+    pub const INDEX: &str = "index:";
     /// Before a run's id.
     pub const RUN: &str = "run:";
 }
@@ -762,6 +768,8 @@ fn start_form(b: &mut Builder, form: &Form, asked: Option<Asked>, note: Option<&
         readonly: busy,
         lines: (one == StartBox::Plan).then_some(3),
         submit: (one != StartBox::Plan).then(|| press::START.to_owned()),
+        // The usual stop-loss and target change with what it trades.
+        reset: u64::from(form.boxes.trades() == Trades::IndexOptions),
         ..Field::default()
     };
     let pair = |list: &[StartBox]| -> Vec<NotedField> {
@@ -774,14 +782,45 @@ fn start_form(b: &mut Builder, form: &Form, asked: Option<Asked>, note: Option<&
             .collect()
     };
     b.title("form-title", w::START_TITLE)
-        .quiet("form-detail", w::START_DETAIL);
-    b.field(StartBox::Symbols.id(), make(StartBox::Symbols));
-    let fault = form.tried && form.boxes.fault(StartBox::Symbols).is_some();
-    if let Some(note) = StartBox::Symbols.note().filter(|_| !fault) {
-        b.small("symbols-note", note, Tone::Muted);
+        .quiet("form-detail", w::START_DETAIL)
+        .controls(
+            "form-ai",
+            vec![button(press::CHOOSE_AI, w::CHOOSE_AI, Look::Outline, busy)],
+        );
+    let trades = form.boxes.trades();
+    b.controls(
+        "form-trades",
+        Trades::ALL
+            .map(|one| {
+                let id = format!("{}{}", press::TRADE, one.code());
+                tab(&id, one.words(), one == trades)
+            })
+            .to_vec(),
+    );
+    match trades {
+        Trades::Shares => {
+            b.field(StartBox::Symbols.id(), make(StartBox::Symbols));
+            let fault = form.tried && form.boxes.fault(StartBox::Symbols).is_some();
+            if let Some(note) = StartBox::Symbols.note().filter(|_| !fault) {
+                b.small("symbols-note", note, Tone::Muted);
+            }
+            b.pair("size", pair(&[StartBox::Units, StartBox::Entries]));
+        }
+        Trades::IndexOptions => {
+            let switches = INDICES.map(|index| Control::Switch {
+                id: format!("{}{index}", press::INDEX),
+                label: index.to_owned(),
+                on: form.boxes.is_picked(index),
+            });
+            b.controls("form-indices", switches.to_vec());
+            if form.tried && form.boxes.needs_index() {
+                b.small("indices-fault", w::FAULT_INDICES, Tone::Bad);
+            }
+            b.small("options-note", w::NOTE_OPTIONS, Tone::Muted)
+                .field(StartBox::Entries.id(), make(StartBox::Entries));
+        }
     }
-    b.pair("size", pair(&[StartBox::Units, StartBox::Entries]))
-        .pair("exits", pair(&[StartBox::Stop, StartBox::Target]));
+    b.pair("exits", pair(&[StartBox::Stop, StartBox::Target]));
     b.field(StartBox::DayLoss.id(), make(StartBox::DayLoss));
     b.field(StartBox::Plan.id(), make(StartBox::Plan));
     if let Some(note) = StartBox::Plan.note() {
@@ -830,6 +869,13 @@ impl ScreenPanel for AgentPanel {
                     }
                 }
             }
+            Action::Check { id, .. } => {
+                if let (Some(form), Some(index)) = (&mut self.form, id.strip_prefix(press::INDEX)) {
+                    form.boxes.pick(index);
+                    self.note = None;
+                    cx.notify();
+                }
+            }
             Action::Press { id } => match id.as_str() {
                 press::NOW => self.show(Tab::Now, cx),
                 press::MAY => self.show(Tab::May, cx),
@@ -849,8 +895,19 @@ impl ScreenPanel for AgentPanel {
                 press::SAFETY => {
                     Desk::global(cx).update(cx, |d, cx| d.open_settings_at(Section::Risk, cx));
                 }
+                press::CHOOSE_AI => {
+                    Desk::global(cx).update(cx, |d, cx| d.open_settings_at(Section::Models, cx));
+                }
                 other => {
-                    if let Some(run) = other.strip_prefix(press::RUN) {
+                    let trades = other.strip_prefix(press::TRADE);
+                    if let Some(code) = trades {
+                        let picked = Trades::ALL.into_iter().find(|one| one.code() == code);
+                        if let (Some(form), Some(trades)) = (&mut self.form, picked) {
+                            form.boxes.trade(trades);
+                            self.note = None;
+                            cx.notify();
+                        }
+                    } else if let Some(run) = other.strip_prefix(press::RUN) {
                         self.picked = Some(run.to_owned());
                         self.refresh(cx);
                         cx.notify();
@@ -882,7 +939,6 @@ impl Render for AgentPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flinttrade_screens::tracking::page::Control;
     use serde_json::json;
 
     fn state(status: &str) -> AgentState {
@@ -1042,5 +1098,33 @@ mod tests {
         };
         assert!(faults(false).is_empty());
         assert_eq!(faults(true), [w::FAULT_SYMBOLS]);
+    }
+
+    #[::core::prelude::v1::test]
+    fn for_index_options_it_asks_which_index_and_no_symbols() {
+        let shown = |boxes: StartForm| {
+            let form = Form { boxes, tried: true };
+            page(
+                &read_with(state("idle")),
+                Tab::Now,
+                None,
+                Some(&form),
+                None,
+                None,
+            )
+        };
+        let has = |page: &Page, id: &str| page.blocks.iter().any(|block| block.id == id);
+        let shares = shown(StartForm::default());
+        assert!(has(&shares, StartBox::Symbols.id()) && !has(&shares, "form-indices"));
+
+        let mut boxes = StartForm::default();
+        boxes.trade(Trades::IndexOptions);
+        let options = shown(boxes.clone());
+        assert!(!has(&options, StartBox::Symbols.id()) && has(&options, "form-indices"));
+        assert!(!has(&options, "indices-fault"));
+        for index in INDICES {
+            boxes.pick(index);
+        }
+        assert!(has(&shown(boxes), "indices-fault"));
     }
 }

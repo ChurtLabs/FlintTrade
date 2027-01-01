@@ -16,7 +16,7 @@ use flinttrade_view::{
     practice::{self as practice_view, Blocked},
     words::{
         self, arbitrage as pair_words, cancel as cancel_words, crypto as crypto_words, desk,
-        live_order as live_words, practice as practice_words,
+        live_order as live_words, position as roll_words, practice as practice_words,
     },
 };
 use gpui_kit::component::notification::Notification;
@@ -29,7 +29,7 @@ use crate::{
     logbook,
     notices::{self, Event, Tone},
     practice::PracticeDesk,
-    practice_order::Ticket,
+    practice_order::{Roll, Ticket},
     widgets::WidgetKind,
 };
 
@@ -248,7 +248,7 @@ pub fn sent_event(ticket: &Ticket) -> Event {
             words::side(ticket.side),
             en_in::quantity(i64::try_from(ticket.quantity()).unwrap_or(i64::MAX)),
             ticket.symbol,
-            price_words(ticket.price),
+            price_words(ticket.trigger.unwrap_or(ticket.price)),
             detail
         ),
     )
@@ -407,6 +407,7 @@ pub fn send(
         Source::Basket => "basket",
         Source::Pair => "pair",
         Source::Ladder => "ladder",
+        Source::Chart => "chart",
         Source::Parts => "part",
     };
     let mode_word = mode.map_or(words::top_bar::NO_MODE, words::mode);
@@ -737,6 +738,113 @@ pub fn submit_pair(orders: &[DeskOrder; 2], window: &mut Window, cx: &mut App) {
         });
     })
     .detach();
+}
+
+/// What the desk says once the engine has answered for `roll`.
+#[must_use]
+pub fn roll_event(roll: &Roll, outcomes: &[Outcome; 2]) -> Event {
+    let refused = outcomes.iter().find_map(|outcome| match outcome {
+        Outcome::EngineRefused(why) if why != pair_words::OTHER_REFUSED => {
+            Some(outcome.words(Some(Mode::Practice)))
+        }
+        Outcome::Refused(refusal) => Some(refusal.words().to_owned()),
+        _ => None,
+    });
+    let (tone, title, text) = match (outcomes, refused) {
+        (
+            [
+                Outcome::Filled { warning: one, .. },
+                Outcome::Filled { warning: other, .. },
+            ],
+            _,
+        ) => {
+            let warning = and_warning(one, other);
+            let text = roll_words::rolled(&roll.symbol, &roll.to);
+            (
+                placed_tone(warning.trim()),
+                roll_words::ROLLED,
+                and_warning(&text, warning.trim()),
+            )
+        }
+        (_, Some(why)) => (
+            Tone::Error,
+            roll_words::NOT_ROLLED,
+            format!("{}: {why}", roll.symbol),
+        ),
+        (_, None) => (
+            Tone::Warning,
+            roll_words::ROLL_UNKNOWN,
+            format!("{}: {}", roll.symbol, roll_words::ROLL_UNKNOWN_DETAIL),
+        ),
+    };
+    Event::new(Category::Orders, tone, title, text).link(WidgetKind::Orders)
+}
+
+/// Hands `roll` to [`roll_gate`], and sends it to the engine's Practice
+/// account once when it passes. What became of it is said as any order's is,
+/// and `done` runs after that. Answers whether it was sent.
+pub fn submit_roll(
+    roll: Roll,
+    done: impl FnOnce(&mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let desk = Desk::global(cx);
+    let (account, practice, engine) = {
+        let d = desk.read(cx);
+        (d.account.clone(), d.practice.clone(), d.engine.clone())
+    };
+    watch_breaker(Some(window), cx);
+    let mode = practice.read(cx).mode();
+    let check = practice.read(cx).check_mode(crate::engine::now_ist(), cx);
+    let gated = roll_gate(mode, check, account.read(cx)).and_then(|()| {
+        let reader = engine.read(cx).reader();
+        reader.ok_or(Refusal::Practice(Blocked::SignedOut))
+    });
+    let Reader {
+        client,
+        session,
+        generation,
+    } = match gated {
+        Ok(reader) => reader,
+        Err(refusal) => {
+            logbook::note(&format!("order: roll refused: {refusal:?}; nothing sent"));
+            notices::announce(&refusal_event(mode, &refusal), Some(window), cx);
+            return false;
+        }
+    };
+    logbook::note(&format!(
+        "order: roll sent: {} to {}, {}",
+        roll.symbol,
+        roll.to,
+        roll.units
+            .map_or_else(|| "all".to_owned(), |units| units.to_string())
+    ));
+    let job = cx.background_executor().spawn({
+        let roll = roll.clone();
+        async move { client.roll(&session, &roll) }
+    });
+    cx.spawn(async move |cx| {
+        let result = job.await;
+        cx.update(|cx| {
+            let outcomes = match &result {
+                Ok(answers) => answers.clone().map(Outcome::of),
+                Err(error) => {
+                    engine.update(cx, |link, cx| link.read_failed(generation, error, cx));
+                    let outcome = sent_outcome(&Err(error.clone()));
+                    let signed_out = Refusal::Practice(Blocked::SignedOut);
+                    let outcome = outcome.unwrap_or(Outcome::Refused(signed_out));
+                    [outcome.clone(), outcome]
+                }
+            };
+            logbook::note(&format!("order: roll answer: {outcomes:?}"));
+            crate::app::say_in_main(roll_event(&roll, &outcomes), cx);
+            practice.update(cx, |p, cx| p.read_again(cx));
+            done(cx);
+        });
+    })
+    .detach();
+    true
 }
 
 /// What the desk says about the cancel of an order for `symbol`.
@@ -1297,10 +1405,18 @@ mod tests {
         assert_eq!(client.matches("Method::Post").count(), 24);
         // A share and its future at once: the engine places both or neither,
         // in Practice alone, and the gate alone sends them.
-        assert_eq!(client.matches("path: route::ORDER_PAIR,").count(), 1);
+        assert_eq!(client.matches("route::ORDER_PAIR,").count(), 1);
         assert_eq!(
             include_str!("order_gate.rs")
                 .matches(concat!(".place", "_pair("))
+                .count(),
+            1
+        );
+        // A position moved to a later expiry goes the same way.
+        assert_eq!(client.matches("self.place_both(").count(), 2);
+        assert_eq!(
+            include_str!("order_gate.rs")
+                .matches(concat!("client", ".roll("))
                 .count(),
             1
         );
@@ -1360,7 +1476,19 @@ mod tests {
         assert_eq!(client.matches("path: route::RECORDER").count(), 1);
         assert_eq!(client.matches("Method::Put, &path").count(), 1);
         assert_eq!(client.matches("path: route::AI_PERMISSION").count(), 1);
-        assert_eq!(client.matches("path: route::ORDER_LIMITS").count(), 1);
+        // The limits, and pausing one account, which only holds orders back.
+        assert_eq!(
+            client
+                .matches("self.change_limits(session, route::ORDER_LIMITS,")
+                .count(),
+            1
+        );
+        assert_eq!(
+            client
+                .matches("self.change_limits(session, route::ACCOUNT_PAUSES,")
+                .count(),
+            1
+        );
         // One stop for a group, set, changed or taken off: marked Practice,
         // which is all the engine takes it for, and asked for from its
         // widget alone.
@@ -1404,6 +1532,8 @@ mod tests {
         for one in [
             "place",
             "pair",
+            "roll",
+            "roll-expiries",
             "cancel",
             "unclear",
             "settle",
@@ -1417,7 +1547,7 @@ mod tests {
             let one = format!("\"/api/v1/orders/{one}\"");
             assert_eq!(routes.matches(&one).count(), 1, "{one}");
         }
-        assert_eq!(routes.matches("/api/v1/orders").count(), 11);
+        assert_eq!(routes.matches("/api/v1/orders").count(), 13);
         for (name, text) in [("routes", routes), ("client", client), ("order", order)] {
             for route in [
                 "placeorder",
@@ -1470,6 +1600,37 @@ mod tests {
             assert!(!text.contains("engine::client"));
         }
         assert_eq!(ticket.matches("order_gate::submit(").count(), 1);
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_roll_has_one_notice() {
+        let roll = Roll {
+            exchange: "NFO".to_owned(),
+            symbol: "NIFTY29DEC26FUT".to_owned(),
+            to: "NIFTY26JAN27FUT".to_owned(),
+            units: None,
+        };
+        let refused = |why: &str| Outcome::EngineRefused(why.to_owned());
+        let filled = || Outcome::Filled {
+            order_id: "1".to_owned(),
+            warning: String::new(),
+        };
+        let said = |outcomes: [Outcome; 2]| {
+            let event = roll_event(&roll, &outcomes);
+            (event.tone, event.title.clone(), event.body.clone())
+        };
+        let (_, title, text) = said([filled(), filled()]);
+        assert_eq!(title, roll_words::ROLLED);
+        assert!(text.contains("NIFTY26JAN27FUT"), "{text}");
+        let other = pair_words::OTHER_REFUSED;
+        let (tone, title, text) = said([refused(other), refused("No margin.")]);
+        assert_eq!(
+            (tone, title.as_str()),
+            (Tone::Error, roll_words::NOT_ROLLED)
+        );
+        assert!(text.contains("No margin."), "{text}");
+        let (_, title, _) = said([Outcome::Unknown, Outcome::Unknown]);
+        assert_eq!(title, roll_words::ROLL_UNKNOWN);
     }
 
     #[::core::prelude::v1::test]

@@ -26,11 +26,14 @@ use crate::underlying::{Strike, Underlying};
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum Instrument {
     /// The nearest future on an index or a share, which also stands in for
-    /// its spot.
+    /// its spot, or a later one.
     Future {
         /// What it is written on. An older desk saved none: NIFTY.
         #[serde(default, skip_serializing_if = "Underlying::is_nifty")]
         underlying: Underlying,
+        /// The day it expires; `None` for whichever is the nearest.
+        #[serde(default, skip_serializing_if = "Option::is_none", with = "iso_day")]
+        expiry: Option<Date>,
     },
     /// A call of the nearest expiry, or of a later one.
     Call {
@@ -87,7 +90,14 @@ impl Instrument {
     /// The nearest future on `underlying`.
     #[must_use]
     pub const fn future(underlying: Underlying) -> Self {
-        Self::Future { underlying }
+        Self::future_on(underlying, None)
+    }
+
+    /// The future on `underlying` that expires on `expiry`, or the nearest
+    /// one where that is `None`.
+    #[must_use]
+    pub const fn future_on(underlying: Underlying, expiry: Option<Date>) -> Self {
+        Self::Future { underlying, expiry }
     }
 
     /// An option of `kind` on `underlying` at `strike`, of the nearest
@@ -120,17 +130,19 @@ impl Instrument {
         }
     }
 
-    /// The day an option names as its expiry; `None` for one of the nearest
-    /// and for a future and a share.
+    /// The day a future or an option names as its expiry; `None` for one of
+    /// the nearest and for a share.
     #[must_use]
     pub const fn expiry(self) -> Option<Date> {
         match self {
-            Self::Call { expiry, .. } | Self::Put { expiry, .. } => expiry,
-            Self::Future { .. } | Self::Share(_) => None,
+            Self::Future { expiry, .. } | Self::Call { expiry, .. } | Self::Put { expiry, .. } => {
+                expiry
+            }
+            Self::Share(_) => None,
         }
     }
 
-    /// The same option of the nearest expiry; any other instrument as it is.
+    /// The same future or option of the nearest expiry; a share as it is.
     #[must_use]
     pub const fn nearest(self) -> Self {
         match self {
@@ -140,7 +152,8 @@ impl Instrument {
             Self::Put {
                 underlying, strike, ..
             } => Self::option(underlying, OptionKind::Put, strike),
-            Self::Future { .. } | Self::Share(_) => self,
+            Self::Future { underlying, .. } => Self::future(underlying),
+            Self::Share(_) => self,
         }
     }
 
@@ -185,7 +198,7 @@ impl Instrument {
     #[must_use]
     pub const fn written_on(self) -> Option<Underlying> {
         match self {
-            Self::Future { underlying }
+            Self::Future { underlying, .. }
             | Self::Call { underlying, .. }
             | Self::Put { underlying, .. } => Some(underlying),
             Self::Share(_) => None,
@@ -259,12 +272,13 @@ impl Instrument {
     }
 
     /// A future's or an option's name without its underlying: `FUT`,
-    /// `24,000 CE`, `29 Dec 24,000 CE` for an expiry it names.
+    /// `24,000 CE`, `29 Dec 24,000 CE` and `29 Dec FUT` for an expiry it
+    /// names.
     fn leg(self) -> String {
-        let Some((kind, strike)) = self.as_option() else {
-            return desk::FUTURE.to_owned();
+        let name = match self.as_option() {
+            Some((kind, strike)) => format!("{} {}", strike.label(), words::option_kind(kind)),
+            None => desk::FUTURE.to_owned(),
         };
-        let name = format!("{} {}", strike.label(), words::option_kind(kind));
         match self.expiry() {
             Some(day) => format!("{} {name}", en_in::day_month(day)),
             None => name,
@@ -436,6 +450,14 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<Instrument>(saved).ok(),
             Some(later)
+        );
+        let future = Instrument::future_on(Underlying::NIFTY, Some(day));
+        assert_eq!(future.nearest(), Instrument::NIFTY_FUT);
+        assert_eq!(future.symbol(), "NIFTY 29 Dec FUT");
+        let saved = serde_json::to_value(future).expect("saved");
+        assert_eq!(
+            serde_json::from_value::<Instrument>(saved).ok(),
+            Some(future)
         );
         // An older desk saved no expiry.
         let saved = serde_json::to_value(near).expect("saved");

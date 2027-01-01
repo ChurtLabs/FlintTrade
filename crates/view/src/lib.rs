@@ -66,6 +66,7 @@
 //! WebAssembly, because the web client runs it in the browser.
 
 pub mod agent;
+pub mod ai_models;
 pub mod arbitrage;
 pub mod assistant;
 pub mod automation;
@@ -87,6 +88,7 @@ pub mod engine;
 pub mod evaluation;
 pub mod flow;
 pub mod group_stops;
+pub mod helper;
 pub mod journal;
 pub mod live_orders;
 pub mod market;

@@ -194,20 +194,27 @@ fn float(value: Decimal) -> f64 {
 #[must_use]
 pub fn candles_of(history: &PriceHistory) -> Vec<Candle> {
     let mut out: Vec<Candle> = Vec::with_capacity(history.candles.len());
-    for PastCandle(time, open, high, low, close, volume, _) in &history.candles {
-        if *low <= Decimal::ZERO || out.last().is_some_and(|last| last.time >= *time) {
+    for candle in &history.candles {
+        if candle.3 <= Decimal::ZERO || out.last().is_some_and(|last| last.time >= candle.0) {
             continue;
         }
-        out.push(Candle {
+        out.push(Candle::from(candle));
+    }
+    out
+}
+
+impl From<&PastCandle> for Candle {
+    fn from(candle: &PastCandle) -> Self {
+        let PastCandle(time, open, high, low, close, volume, _) = candle;
+        Self {
             time: *time,
             open: float(*open),
             high: float(*high),
             low: float(*low),
             close: float(*close),
             volume: volume.to_u64().unwrap_or_default(),
-        });
+        }
     }
-    out
 }
 
 #[cfg(test)]

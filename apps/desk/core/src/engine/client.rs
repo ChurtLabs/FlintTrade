@@ -59,7 +59,7 @@ use crate::group_stops::GroupChange;
 use crate::kept_stops::{self, CancelKept, KeptAccount, KeptCheck, Leave, LeaveAnswer};
 use crate::live_check::{Checked, LiveCheck, Word};
 use crate::loss_exit::{self, Told, Turn};
-use crate::practice_order::{self, Answer as OrderAnswer, Ticket};
+use crate::practice_order::{self, Answer as OrderAnswer, Roll, Ticket};
 use crate::selling::{Selling, ToApprove, page_address};
 
 /// The session the engine gave the desk: the same kind the React terminal
@@ -1347,13 +1347,45 @@ impl Client {
             http::json_string(&mut body, value.as_bytes());
         }
         body.extend_from_slice(b"}}");
+        self.change_limits(session, route::ORDER_LIMITS, &body)
+    }
+
+    /// Pauses new Live orders on `account`, or with the account's `pin` lets
+    /// them in again. The PIN is not kept. Not an order.
+    pub fn pause_account(
+        &self,
+        session: &Session,
+        account: &str,
+        pin: Option<&[u8]>,
+    ) -> Result<LimitsChange, LinkError> {
+        let room = 6 * (account.len() + pin.map_or(0, <[u8]>::len)) + 48;
+        let mut body = Zeroizing::new(Vec::with_capacity(room));
+        body.extend_from_slice(b"{\"account\":");
+        http::json_string(&mut body, account.as_bytes());
+        match pin {
+            None => body.extend_from_slice(b",\"paused\":true}"),
+            Some(pin) => {
+                body.extend_from_slice(b",\"paused\":false,\"pin\":");
+                http::json_string(&mut body, pin);
+                body.push(b'}');
+            }
+        }
+        self.change_limits(session, route::ACCOUNT_PAUSES, &body)
+    }
+
+    fn change_limits(
+        &self,
+        session: &Session,
+        path: &str,
+        body: &[u8],
+    ) -> Result<LimitsChange, LinkError> {
         let answer = http::send(
             self.address,
             &Request {
                 method: Method::Put,
-                path: route::ORDER_LIMITS,
+                path,
                 bearer: Some(session.bearer.as_str()),
-                json: Some(&body),
+                json: Some(body),
                 content_type: None,
                 mode: None,
                 once: None,
@@ -2328,14 +2360,37 @@ impl Client {
         session: &Session,
         tickets: &[Ticket; 2],
     ) -> Result<[OrderAnswer; 2], LinkError> {
-        let body = practice_order::pair_body(tickets);
+        self.place_both(
+            session,
+            route::ORDER_PAIR,
+            &practice_order::pair_body(tickets),
+        )
+    }
+
+    /// Asks the engine to move a Practice position to a later expiry: it
+    /// closes the one and opens the other, or does neither.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::place_order`]'s: nothing was placed.
+    pub fn roll(&self, session: &Session, roll: &Roll) -> Result<[OrderAnswer; 2], LinkError> {
+        self.place_both(session, route::ORDER_ROLL, &roll.body())
+    }
+
+    /// Sends `body`, two Practice orders that go as one, to `path`.
+    fn place_both(
+        &self,
+        session: &Session,
+        path: &str,
+        body: &[u8],
+    ) -> Result<[OrderAnswer; 2], LinkError> {
         let sent = http::send(
             self.address,
             &Request {
                 method: Method::Post,
-                path: route::ORDER_PAIR,
+                path,
                 bearer: Some(session.bearer.as_str()),
-                json: Some(&body),
+                json: Some(body),
                 content_type: None,
                 mode: Some(Mode::Practice),
                 once: None,

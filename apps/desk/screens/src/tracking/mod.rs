@@ -6,7 +6,8 @@
 //! ([`depth`]), open interest ([`open_interest`]), the basket
 //! ([`basket`]) and the straddle ([`straddle`]), with their small plots
 //! ([`plot`]) and the parts they share ([`options`]); the candle chart
-//! ([`candles`]), the Scalper ([`scalper`]), the option chain
+//! ([`candles`]), a past day replayed ([`replay`]), the Scalper
+//! ([`scalper`]), the option chain
 //! ([`chain`]), the Assistant ([`assistant`]), the order ticket
 //! ([`ticket`]), and pages of blocks ([`page`]): the automation and video
 //! widgets, the placeholder for a widget this desk does not know, and the
@@ -56,6 +57,7 @@ pub mod payoff;
 pub mod plot;
 pub mod pomodoro;
 pub mod prose;
+pub mod replay;
 pub mod safety;
 pub mod scalper;
 pub mod script;
@@ -86,6 +88,7 @@ pub use options::{
 pub use page::Page;
 pub use payoff::{Payoff, Strategy};
 pub use pomodoro::Pomodoro;
+pub use replay::Replay;
 pub use safety::Safety;
 pub use scalper::Scalper;
 pub use straddle::Straddle;
@@ -153,6 +156,8 @@ pub enum Screen {
     Straddle(Box<Straddle>),
     /// The chart widget.
     Candles(Box<CandleWidget>),
+    /// A past day's chart beside its controls.
+    Replay(Box<Replay>),
     /// The Scalper.
     Scalper(Box<Scalper>),
     /// The option chain.
@@ -184,6 +189,7 @@ enum Kind {
     Basket,
     Straddle,
     Candles,
+    Replay,
     Scalper,
     Chain,
     Assistant,
@@ -209,6 +215,7 @@ impl Screen {
             Self::Basket(_) => Kind::Basket,
             Self::Straddle(_) => Kind::Straddle,
             Self::Candles(_) => Kind::Candles,
+            Self::Replay(_) => Kind::Replay,
             Self::Scalper(_) => Kind::Scalper,
             Self::Chain(_) => Kind::Chain,
             Self::Assistant(_) => Kind::Assistant,
@@ -731,6 +738,13 @@ pub fn draw(key: String, screen: Memo<Option<Screen>>) -> AnyElement {
                     }),
                 )
             }
+            Some(Kind::Replay) => replay::draw(
+                key,
+                computed(move || match screen.with(Clone::clone) {
+                    Some(Screen::Replay(r)) => *r,
+                    _ => Replay::default(),
+                }),
+            ),
             Some(Kind::Scalper) => {
                 let first = screen.with_untracked(Clone::clone);
                 let Some(Screen::Scalper(first)) = first else {

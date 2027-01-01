@@ -244,19 +244,32 @@ pub fn saved(
     StrategiesDb::open(&workspace.join(DB_NAME))
         .and_then(|db| db.load(id, version))
         .map(Box::new)
-        .map_err(|error| match error {
-            StrategiesError::NotFound => {
-                Box::new(refuse(StatusCode::NOT_FOUND, "strategy_not_found"))
-            }
-            StrategiesError::Problems(problems) => mistakes(&problems),
-            error => {
-                eprintln!("flinttrade-host: saved strategy not read: {error}");
-                Box::new(refuse(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "strategies_unavailable",
-                ))
-            }
+        .map_err(unread)
+}
+
+/// The number of a saved strategy's latest version.
+pub fn latest(workspace: &Path, id: i64) -> Result<i64, Refused> {
+    StrategiesDb::open(&workspace.join(DB_NAME))
+        .and_then(|db| db.versions(id))
+        .and_then(|versions| {
+            let numbers = versions.iter().map(|version| version.number);
+            numbers.max().ok_or(StrategiesError::NotFound)
         })
+        .map_err(unread)
+}
+
+fn unread(error: StrategiesError) -> Refused {
+    match error {
+        StrategiesError::NotFound => Box::new(refuse(StatusCode::NOT_FOUND, "strategy_not_found")),
+        StrategiesError::Problems(problems) => mistakes(&problems),
+        error => {
+            eprintln!("flinttrade-host: saved strategy not read: {error}");
+            Box::new(refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "strategies_unavailable",
+            ))
+        }
+    }
 }
 
 pub fn with_settings(

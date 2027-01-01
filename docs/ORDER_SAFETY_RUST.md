@@ -134,6 +134,15 @@ is by default on Linux and macOS:
   overtrading guard counts them as one entry. A pair that closes goes on as any
   exit does. No broker takes two orders as one, so in Live it is refused
   (`pair_practice_only`).
+- **Rolling to a later expiry is one order, in Practice only.** `orders/roll`
+  (`engine::roll`) closes some or all of a carried-forward future or option and
+  opens as many units of a later expiry of the same contract, on the same side,
+  or does neither. The closing side is a proven exit. The opening side passes
+  every check of an entry, with the limits and the margin read as the closing
+  one leaves the account, and counts as one entry for the overtrading guard.
+  Where it is refused nothing moves, and closing the position on its own is not
+  held up. Exits set on the old contract end with it. No broker takes two orders
+  as one, so in Live it is refused (`roll_practice_only`).
 - **An order sent in parts counts once in Practice.** The first part says how
   large the whole order is and the later ones name it (`engine::parts`), so the
   overtrading guard's wait and daily count see one entry. Its pause after losing
@@ -368,6 +377,14 @@ is by default on Linux and macOS:
   Practice is not held. A clock that could not be compared, or was changed
   since, holds nothing.
 
+  A safety notice can hold new Live orders at one broker, for a version that
+  reads that broker wrongly (`holds_live` in
+  `crates/update/data/safety-notices.json`). `new_order_hold` refuses with
+  `held_by_safety_notice` and the notice's own words, and lets the same orders
+  go as a wrong clock does. A notice counts only with GitHub's proof that
+  FlintTrade's own workflow made it, and only for the versions it names: one
+  that is missing, changed or not proved holds nothing.
+
   The first Live, and the first after its words change, needs the risk notice
   (`flinttrade_core::risk_notice`). Without Python, `POST /v1/auth/live`
   answers `risk_notice_needed` until the PIN comes with the notice's date and
@@ -379,12 +396,39 @@ is by default on Linux and macOS:
   computer's internet address with the one registered there; a different
   address warns and stops nothing. No lawyer has read the notice.
 
-  Before `LIVE_ORDERS_OPEN` may be true: the desk's screens for the two routes
-  that settle an order, for a bracket whose units are unprotected and for the
-  stops and targets the broker keeps; the
-  desk's own way into Live (the switch with the PIN and authenticator, and its
-  ticket, scalper and basket sending Live orders), which `LIVE_OPEN` in
-  `apps/desk/core` keeps shut too; and the owner's yes.
+  **Limits across accounts.** Each Live account has its own limits and its own
+  day. Two more hold what opens a position, in `new_order_hold`. A person can
+  pause one account (`engine::account_pauses`): it takes no new order until
+  they let them in again with the PIN, through a restart too. And
+  `loss_all_rupees`, off until it is set, is a day's loss over every Live
+  account together: once reached, no account takes a new order until the next
+  day. It adds up what the daily loss watch measured last, every 30 seconds,
+  so an account that could not be measured today is not in it, nor is one
+  whose money is not rupees. Neither closes anything, and an exit, a cancel
+  and a smaller order always go.
+
+  **A basket.** In Live the desk sends the legs bought first and looks at the
+  account's orders every 2 seconds, for up to 30, until each has filled. Only
+  then do the legs to sell go (`desk-core::basket::look_again`). A leg that
+  has not filled by then rests at the broker, and the legs to sell stay in the
+  basket. A share and its future at once stays in Practice, as a broker can
+  fill one and not the other.
+
+  The code this needs is built: the desk's Go Live window, its ticket,
+  scalper, ladder and basket, and its screens for orders to settle, brackets
+  without their stop and the stops a broker keeps. Before `LIVE_ORDERS_OPEN`
+  and the desk's own `LIVE_OPEN` may be true:
+
+  - each broker's orders tried once with a real account and real money: place,
+    change, cancel, exit, a stop that triggers, and everything its documents
+    leave open below;
+  - for commodity and currency orders, which are refused until then, one lot
+    placed and read back at each broker;
+  - the owner's yes.
+
+  Left out of the first Live version: one stop for a group of Live positions
+  (each position has its own, and the day's loss limit closes the account),
+  and Live orders with an API key.
 - **What TradeSmart's documents leave open.** Not tried with a real account:
   how a market order's price protection is counted, so none is sent; how
   long an order's tag may be; how the used part of a margin-funded holding

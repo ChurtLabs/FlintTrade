@@ -68,6 +68,8 @@ _DATABASES = frozenset(
         "ditto_accounts.sqlite",
         "shortcuts.duckdb",
         "strategies.db",
+        "backtest_tries.db",
+        "strategy_record.db",
     }
 )
 _SECURITY_MEMBERS = frozenset(
@@ -94,6 +96,9 @@ _WORKSPACE_MEMBERS = frozenset(
         "workspace.brokers.bak.json",
         "recorder.json",
         "price-alerts.json",
+        "ai-models.json",
+        "ai-memory.json",
+        "ai-documents",
         ".migration.lock",
         ".lmstudio-retirement.transaction.json",
         *(f"workspace.{version}.bak.json" for version in MIGRATIONS),

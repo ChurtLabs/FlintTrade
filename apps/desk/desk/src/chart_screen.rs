@@ -18,23 +18,33 @@
 //! The model reads the future's candles, so on an option's chart the
 //! switch says so and shows none; with no adopted model it shows why and
 //! cannot be turned on.
+//!
+//! Pivots, gaps, candle patterns and the reading over several candle lengths
+//! ([`flinttrade_desk_core::chart_tools`]) are worked out when a candle
+//! closes, not on a tick, and drawn with the indicators. A chart can also be
+//! compared with a second instrument ([`LiveChart::compare_with`]): both
+//! lines start from the first candle in view they share.
 
+use flinttrade_core::indicators::{Direction, FoundPattern, FrameReading, agreement};
+use flinttrade_desk_core::chart_tools::{self, FRAMES, Gap, Pivots};
 use flinttrade_desk_core::chart_view::{
     self, ChartState, DAY, INTERVALS, Pointed, Shape, Span, Study, Style, Tool,
 };
 use flinttrade_desk_core::signals::{Adopted, BarSignals, Signal};
 use flinttrade_screens::tracking::Choice;
 use flinttrade_screens::tracking::candles::{
-    Bar, Call, CandleChart, ChartInput, Frame, Legend, Menu, Press, Quotes, Readout, SignalMark,
-    SignalSwitch, StudyLine, Style as ScreenStyle, Switch, Tag, Tool as ScreenTool, Toolbar,
+    Bar, Call, CandleChart, ChartInput, Frame, Legend, Menu, PatternMark, Press, Quotes, Readout,
+    SignalMark, SignalSwitch, StudyLine, Style as ScreenStyle, Switch, Tag, Tool as ScreenTool,
+    Toolbar, Zone,
 };
+use flinttrade_view::en_in;
 use flinttrade_view::words::{desk as words, signals as signal_words};
 use serde_json::Value;
 
 use crate::{
     feed::OptionCandles, instrument::Instrument, market::Market, panels::chart::series_for,
 };
-use flinttrade_desk_core::candles::{Candle, Series};
+use flinttrade_desk_core::candles::{Candle, Series, decimal};
 
 /// One chart fed from the desk's market: its zoom, pan, tool and
 /// drawings, and the candles it shows.
@@ -57,6 +67,65 @@ pub struct LiveChart {
     offer: Option<Offer>,
     /// The model's calls on the closed candles.
     calls: BarSignals,
+    /// The instrument it is compared with.
+    compared: Option<Compared>,
+    /// What is drawn over the candles, and what it was worked out from.
+    tools: Tools,
+    worked_from: Option<WorkedFrom>,
+}
+
+/// A second instrument on a chart.
+#[derive(Default)]
+struct Compared {
+    instrument: Instrument,
+    name: String,
+    cache: OptionCandles,
+}
+
+/// The colour's step of a compared instrument's line.
+const COMPARED_COLOUR: usize = 3;
+
+/// What is drawn over the candles besides the indicators' lines, for those
+/// turned on.
+#[derive(Default)]
+struct Tools {
+    pivots: Vec<(Study, Vec<Pivots>)>,
+    patterns: Vec<FoundPattern>,
+    gaps: Vec<Gap>,
+    frames: Option<[Option<FrameReading>; FRAMES.len()]>,
+}
+
+/// What [`Tools`] are worked out from: they change only when this does.
+#[derive(Clone, PartialEq)]
+struct WorkedFrom {
+    studies: Vec<Study>,
+    bar_seconds: i64,
+    name: String,
+    spans: [Reach; 3],
+}
+
+/// What tells a series' closed candles from another's: how many there are,
+/// when the first and the newest opened, and the prices of the last closed.
+#[derive(Clone, PartialEq)]
+struct Reach {
+    count: usize,
+    first: i64,
+    newest: i64,
+    closed: Option<[f64; 4]>,
+}
+
+impl Reach {
+    fn of(series: &Series) -> Self {
+        let candles = &series.candles;
+        let opened = |c: Option<&Candle>| c.map_or(0, Candle::seconds);
+        let closed = candles.len().checked_sub(2).map(|k| &candles[k]);
+        Self {
+            count: candles.len(),
+            first: opened(candles.first()),
+            newest: opened(candles.last()),
+            closed: closed.map(|c| [c.open, c.high, c.low, c.close]),
+        }
+    }
 }
 
 /// What a chart's model signals' switch can do.
@@ -138,6 +207,60 @@ impl LiveChart {
             signals_on: false,
             offer: None,
             calls: BarSignals::default(),
+            compared: None,
+            tools: Tools::default(),
+            worked_from: None,
+        }
+    }
+
+    /// Compares what the chart shows with `instrument`, or with nothing. It
+    /// shows from the next [`Self::show`].
+    pub fn compare_with(&mut self, instrument: Option<Instrument>) {
+        self.compared = instrument.map(|instrument| Compared {
+            instrument,
+            name: instrument.symbol(),
+            cache: OptionCandles::default(),
+        });
+    }
+
+    /// The instrument it is compared with.
+    #[must_use]
+    pub fn compared(&self) -> Option<Instrument> {
+        self.compared.as_ref().map(|c| c.instrument)
+    }
+
+    /// Works out what is drawn over the candles, when a candle closed or
+    /// something was turned on or off.
+    fn work_out(&mut self) {
+        let studies = &self.state.setup().studies;
+        let from = WorkedFrom {
+            studies: studies.clone(),
+            bar_seconds: self.series.bar_seconds,
+            name: self.name.clone(),
+            spans: [&self.series, &self.minutes, &self.days].map(Reach::of),
+        };
+        if self.worked_from.as_ref() != Some(&from) {
+            let (series, days) = (&self.series, &self.days);
+            self.tools = Tools {
+                pivots: studies
+                    .iter()
+                    .filter_map(|&s| Some((s, chart_tools::pivots(series, days, s.pivots()?))))
+                    .collect(),
+                patterns: if studies.contains(&Study::Patterns) {
+                    chart_tools::patterns(series)
+                } else {
+                    Vec::new()
+                },
+                gaps: Vec::new(),
+                frames: studies
+                    .contains(&Study::Frames)
+                    .then(|| chart_tools::frames(&self.minutes, days)),
+            };
+            self.worked_from = Some(from);
+        }
+        // The newest candle may close a gap before it ends.
+        if studies.contains(&Study::Gaps) {
+            self.tools.gaps = chart_tools::gaps(&self.series, &self.minutes, &self.days);
         }
     }
 
@@ -206,6 +329,38 @@ impl LiveChart {
         self.minutes = series;
         self.priced = priced;
         self.name = instrument.symbol();
+        let minutes = self.state.setup().minutes;
+        let beside = self.compared.as_mut().map(|other| {
+            let (series, priced) = series_for(market, other.instrument, &mut other.cache);
+            let series = match minutes {
+                DAY if priced => market.day_series(other.instrument, &series),
+                DAY => Series::default(),
+                minutes => series.grouped(minutes),
+            };
+            chart_tools::beside(&self.series, &series)
+        });
+        self.state.set_beside(beside.unwrap_or_default());
+        self.work_out();
+    }
+
+    /// Shows `candles`, one-minute ones of a past day and those before it,
+    /// the last price being `last`: what a replay has played so far.
+    pub fn show_past(&mut self, name: &str, candles: &[Candle], last: f64) {
+        let series = Series {
+            candles: std::rc::Rc::new(candles.to_vec()),
+            first_index: 0,
+            last,
+            bar_seconds: 60,
+        };
+        self.days = series.days(&[]);
+        self.series = match self.state.setup().minutes {
+            DAY => self.days.clone(),
+            minutes => series.grouped(minutes),
+        };
+        self.minutes = series;
+        self.priced = true;
+        name.clone_into(&mut self.name);
+        self.work_out();
     }
 
     /// Whether the market had prices for what it shows.
@@ -243,6 +398,16 @@ impl LiveChart {
     #[must_use]
     pub fn pointed(&self) -> Option<Pointed> {
         self.state.pointed(&self.series)
+    }
+
+    /// The price at `(x, y)` of the chart's area, for a right click there:
+    /// none off the plot, with no price, or while a drawing is half made,
+    /// which a right click drops instead.
+    #[must_use]
+    pub fn price_at(&self, at: (f32, f32)) -> Option<f64> {
+        let view = self.state.frame(&self.series).view;
+        (self.priced && self.state.pending().is_none() && view.contains(at))
+            .then(|| view.price(at.1))
     }
 
     /// What the pointer did on the chart's screen.
@@ -286,7 +451,7 @@ impl LiveChart {
                     saved: false,
                 }
             }
-            ChartInput::Cancel => {
+            ChartInput::Menu { .. } => {
                 state.cancel();
                 Changed {
                     shown: true,
@@ -310,6 +475,10 @@ impl LiveChart {
                 } else {
                     self.minutes.grouped(minutes)
                 };
+                // The widget shows the market again, with the second
+                // instrument's candles of this length.
+                self.state.set_beside(Vec::new());
+                self.work_out();
                 Changed::BOTH
             }
             ChartInput::Style { index } => {
@@ -324,6 +493,7 @@ impl LiveChart {
                     return Changed::default();
                 };
                 state.toggle_study(study);
+                self.work_out();
                 Changed::BOTH
             }
             ChartInput::Span { index } => {
@@ -358,7 +528,10 @@ impl LiveChart {
                 saved: state.redo(),
             },
             // The widget's own: the chart only shows the prices.
-            ChartInput::Quote { .. } => Changed::default(),
+            ChartInput::Quote { .. }
+            | ChartInput::Compare { .. }
+            | ChartInput::Order { .. }
+            | ChartInput::Lots { .. } => Changed::default(),
             ChartInput::Clear => Changed {
                 shown: true,
                 saved: state.clear(),
@@ -396,11 +569,217 @@ impl LiveChart {
                 words::minutes_short(self.state.setup().minutes)
             );
             shown.quotes = quotes;
+            self.overlays(&mut shown);
             if self.signals_on && self.offer == Some(Offer::Ready) {
                 shown.signals = marks(&shown.bars, &self.calls);
             }
             shown
         })
+    }
+
+    /// Adds to `shown` the second instrument's line, the pivots, the gaps,
+    /// the patterns and the reading over several lengths, each with its
+    /// words in the corner.
+    fn overlays(&self, shown: &mut CandleChart) {
+        let (state, series) = (&self.state, &self.series);
+        let candles = series.candles.as_slice();
+        let Some(newest) = candles.len().checked_sub(1) else {
+            return;
+        };
+        let frame = state.frame(series);
+        let range = (frame.from, frame.to);
+        let places = series.price_places();
+        let price = |value: f64| chart_view::price_label(value, places);
+        let percent = |value: f64| format!("{}%", en_in::signed(decimal(value), 2));
+        #[allow(clippy::cast_precision_loss)]
+        let index = |k: usize| series.first_index as f64 + k as f64;
+        let pointed = state
+            .hovered(series)
+            .or_else(|| state.linked(series).map(|(place, _)| place));
+        let at = pointed.unwrap_or(newest);
+        let mut say = |colour: usize, name: &str, value: String| {
+            shown.legend.studies.push((colour, name.to_owned(), value));
+        };
+
+        if let Some(other) = &self.compared {
+            let mut points: Vec<(f64, f64)> = state
+                .compared(series, range)
+                .into_iter()
+                .map(|(k, price)| (index(k), price))
+                .collect();
+            let start = state.compared_from(range);
+            let moved = start.zip(state.beside(at)).and_then(|(start, now)| {
+                let before = state.beside(start)?;
+                let own = candles[at].close / candles[start].close - 1.0;
+                Some(format!(
+                    "{} \u{b7} {} {}",
+                    percent((now / before - 1.0) * 100.0),
+                    self.name,
+                    percent(own * 100.0),
+                ))
+            });
+            say(
+                COMPARED_COLOUR,
+                &other.name,
+                moved.unwrap_or_else(|| words::COMPARE_WAITING.to_owned()),
+            );
+            let live = shown
+                .live
+                .as_ref()
+                .and_then(|live| points.pop_if(|(k, _)| *k >= live.at));
+            shown.studies.push(StudyLine {
+                colour: COMPARED_COLOUR,
+                faint: false,
+                points,
+                live,
+            });
+        }
+
+        for (study, days) in &self.tools.pivots {
+            let (colour, name) = (study.colour(), words::STUDIES[study.index()]);
+            let of = days.iter().find(|d| (d.from..d.to).contains(&at));
+            say(
+                colour,
+                name,
+                of.and_then(|d| d.levels.first())
+                    .map_or_else(|| words::NO_PIVOTS.to_owned(), |(_, pivot)| price(*pivot)),
+            );
+            let in_view = days
+                .iter()
+                .filter(|d| d.from < frame.to && d.to > frame.from);
+            let last = in_view.clone().next_back().map(|d| d.from);
+            for day in in_view {
+                let ends = (index(day.from) - 0.5, index(day.to - 1) + 0.5);
+                for (place, &(level, at)) in day.levels.iter().enumerate() {
+                    shown.studies.push(StudyLine {
+                        colour,
+                        faint: place > 0,
+                        points: vec![(ends.0, at), (ends.1, at)],
+                        live: None,
+                    });
+                    if last == Some(day.from) {
+                        // Over its line, from the left of what is in view.
+                        let view = &frame.view;
+                        let over = view.price(view.y(at) - state.label_px() * 0.75);
+                        let left = ends.0.max(view.first - 0.4);
+                        shown
+                            .notes
+                            .push(((left, over), format!("{level} {}", price(at))));
+                    }
+                }
+            }
+        }
+
+        let on = |study: Study| state.setup().studies.contains(&study);
+        if on(Study::Patterns) {
+            let study = Study::Patterns;
+            let found = &self.tools.patterns;
+            let names = |at: usize| {
+                let here = found.iter().filter(|p| p.at == at);
+                let names: Vec<_> = here.map(|p| words::pattern(p.kind)).collect();
+                (!names.is_empty()).then(|| names.join(", "))
+            };
+            let value = match pointed {
+                Some(at) => names(at).unwrap_or_else(|| words::NO_PATTERN_HERE.to_owned()),
+                None => found
+                    .last()
+                    .and_then(|p| Some(format!("{}, {}", names(p.at)?, self.when(p.at))))
+                    .unwrap_or_else(|| words::NO_PATTERN.to_owned()),
+            };
+            say(study.colour(), words::STUDIES[study.index()], value);
+            for p in found.iter().filter(|p| (range.0..range.1).contains(&p.at)) {
+                let (at, up) = (index(p.at), p.kind.rises());
+                // One mark a candle and side, however many patterns it ends.
+                if shown.patterns.iter().any(|m| {
+                    m.at.total_cmp(&at).is_eq() && (m.up == Some(true)) == (up == Some(true))
+                }) {
+                    continue;
+                }
+                shown.patterns.push(PatternMark {
+                    at,
+                    up,
+                    anchor: if up == Some(true) {
+                        candles[p.at].low
+                    } else {
+                        candles[p.at].high
+                    },
+                });
+            }
+        }
+
+        if on(Study::Gaps) {
+            let study = Study::Gaps;
+            let gaps = &self.tools.gaps;
+            let day = candles[at].time.date();
+            let here = gaps.iter().find(|g| candles[g.from].time.date() == day);
+            let mut value = here.map_or_else(
+                || words::NO_GAP.to_owned(),
+                |g| {
+                    let size = format!("{}%", en_in::number(decimal(g.percent().abs()), 2));
+                    let filled = g.filled.map(|when| {
+                        if series.is_daily() {
+                            en_in::date(when.date())
+                        } else if when.date() == day {
+                            en_in::time_hm(when.time())
+                        } else {
+                            en_in::date_time(when)
+                        }
+                    });
+                    words::gap(g.open > g.close, &size, filled.as_deref())
+                },
+            );
+            let (closed, all) = chart_tools::closed_same_day(series, gaps);
+            if all > 0 {
+                let count = |n: usize| en_in::quantity(i64::try_from(n).unwrap_or(i64::MAX));
+                value = format!(
+                    "{value} \u{b7} {}",
+                    words::gaps_closed(&count(closed), &count(all))
+                );
+            }
+            say(study.colour(), words::STUDIES[study.index()], value);
+            let in_view = gaps
+                .iter()
+                .filter(|g| g.from < frame.to && g.to >= frame.from);
+            shown.zones.extend(in_view.map(|g| Zone {
+                from: index(g.from) - 0.5,
+                to: index(g.to),
+                low: g.open.min(g.close),
+                high: g.open.max(g.close),
+                up: g.open > g.close,
+            }));
+        }
+
+        if let Some(frames) = &self.tools.frames {
+            let study = Study::Frames;
+            let read: Vec<FrameReading> = frames.iter().flatten().copied().collect();
+            let whole = agreement(&read).map_or_else(
+                || words::FRAME_NO_TREND.to_owned(),
+                |(way, count, all)| match way {
+                    Direction::Rising => words::frames_agree(count, all, words::FRAME_RISING),
+                    Direction::Falling => words::frames_agree(count, all, words::FRAME_FALLING),
+                    Direction::Flat => words::FRAMES_SPLIT.to_owned(),
+                },
+            );
+            say(study.colour(), words::STUDIES[study.index()], whole);
+            for (minutes, read) in FRAMES.into_iter().zip(frames) {
+                say(
+                    study.colour(),
+                    &words::minutes_short(minutes),
+                    read.as_ref()
+                        .map_or_else(|| words::FRAME_TOO_FEW.to_owned(), frame_words),
+                );
+            }
+        }
+    }
+
+    /// When candle `k` opened, in short.
+    fn when(&self, k: usize) -> String {
+        let time = self.series.candles[k].time;
+        if self.series.is_daily() {
+            en_in::date(time.date())
+        } else {
+            en_in::date_time(time)
+        }
     }
 
     /// What the strips around the chart offer, with `overlay` among them.
@@ -446,6 +825,7 @@ impl LiveChart {
                 label: words::INDICATORS.to_owned(),
                 rows: rows(&words::STUDIES, &|k| setup.studies.contains(&Study::ALL[k])),
             },
+            compare: None,
             tool: TOOLS
                 .into_iter()
                 .map(|(tool, _)| tool)
@@ -475,6 +855,40 @@ impl LiveChart {
             overlay,
         }
     }
+}
+
+/// What one candle length says, in words.
+fn frame_words(read: &FrameReading) -> String {
+    let mut said = vec![
+        match read.trend {
+            Some(Direction::Rising) => words::FRAME_RISING,
+            Some(Direction::Falling) => words::FRAME_FALLING,
+            Some(Direction::Flat) => words::FRAME_FLAT,
+            None => words::FRAME_NO_TREND,
+        }
+        .to_owned(),
+    ];
+    said.extend(
+        read.rsi
+            .map(|rsi| format!("{} {}", words::RSI, en_in::number(decimal(rsi), 1))),
+    );
+    said.extend(read.macd.map(|macd| {
+        if macd < 0.0 {
+            words::MACD_DOWN
+        } else {
+            words::MACD_UP
+        }
+        .to_owned()
+    }));
+    said.extend(read.over_average.map(|over| {
+        if over {
+            words::OVER_AVERAGE
+        } else {
+            words::UNDER_AVERAGE
+        }
+        .to_owned()
+    }));
+    said.join(" \u{b7} ")
 }
 
 /// The model signals' switch for `offer`, drawn on as `on` says.
@@ -656,12 +1070,12 @@ fn legend(
     let index = |k: usize| series.first_index as f64 + k as f64;
     let live = shown.live.is_some();
     for &study in &state.setup().studies {
-        let colour = study.index();
+        let colour = study.colour();
         let lines = study.lines(candles);
         if let Some(value) = lines.first().map(|l| l[at]).filter(|v| v.is_finite()) {
             shown.legend.studies.push((
                 colour,
-                words::STUDIES[colour].to_owned(),
+                words::STUDIES[study.index()].to_owned(),
                 chart_view::price_label(value, places),
             ));
         }
@@ -971,5 +1385,159 @@ mod tests {
         chart.follow_model(&testing::adopted(), true);
         assert_eq!(chart.offer(), Some(Offer::MinuteOnly));
         assert!(chart.screen(0, None).expect("a chart").signals.is_empty());
+    }
+
+    /// A chart of two days of five-minute moves: the second opens 1% up and
+    /// trades back to the first's close.
+    fn two_day_chart() -> LiveChart {
+        use flinttrade_core::ist::IstDateTime;
+        let day =
+            |n: u8| time::Date::from_calendar_date(2026, time::Month::December, n).expect("date");
+        let candle = |n: u8, minute: u8, open: f64, close: f64| Candle {
+            time: IstDateTime::new(
+                day(n),
+                time::Time::from_hms(9, 15 + minute, 0).expect("time"),
+            ),
+            open,
+            high: open.max(close) + 0.5,
+            low: open.min(close) - 0.5,
+            close,
+            volume: 10,
+        };
+        let candles = vec![
+            candle(14, 0, 95.0, 105.0),
+            candle(14, 1, 105.0, 100.0),
+            candle(15, 0, 101.0, 102.0),
+            candle(15, 1, 102.0, 100.0),
+            candle(15, 2, 100.0, 103.0),
+        ];
+        let mut chart = LiveChart::new(None, 1.0);
+        chart.minutes = Series {
+            last: 103.0,
+            candles: std::rc::Rc::new(candles),
+            first_index: 0,
+            bar_seconds: 60,
+        };
+        chart.days = chart.minutes.days(&[]);
+        chart.series = chart.minutes.clone();
+        chart.priced = true;
+        "NIFTY FUT".clone_into(&mut chart.name);
+        chart
+    }
+
+    fn turn_on(chart: &mut LiveChart, study: Study) {
+        let index = study.index();
+        assert!(chart.input(ChartInput::Study { index }).saved);
+    }
+
+    fn said(shown: &CandleChart, name: &str) -> String {
+        let row = shown.legend.studies.iter().find(|(_, n, _)| n == name);
+        row.unwrap_or_else(|| panic!("no {name}")).2.clone()
+    }
+
+    #[::core::prelude::v1::test]
+    fn pivots_are_drawn_across_their_day_and_named_once() {
+        let mut chart = two_day_chart();
+        turn_on(&mut chart, Study::Pivots);
+        let shown = chart.screen(0, None).expect("a chart");
+        // (105.5 + 94.5 + 100) / 3, over the second day alone.
+        assert_eq!(said(&shown, "Pivots, classic"), "100.00");
+        assert_eq!(shown.studies.len(), 7);
+        let pivot = &shown.studies[0];
+        assert!(!pivot.faint && pivot.live.is_none());
+        assert_eq!(pivot.points, [(1.5, 100.0), (4.5, 100.0)]);
+        assert_eq!(shown.notes.len(), 7);
+        assert_eq!(shown.notes[0].1, "P 100.00");
+        turn_on(&mut chart, Study::Pivots);
+        assert!(chart.screen(0, None).expect("a chart").studies.is_empty());
+    }
+
+    #[::core::prelude::v1::test]
+    fn another_instruments_levels_are_its_own() {
+        let mut chart = two_day_chart();
+        turn_on(&mut chart, Study::Pivots);
+        // The same minutes, at twice the price.
+        let mut candles = chart.minutes.candles.to_vec();
+        for c in &mut candles {
+            (c.open, c.high) = (c.open * 2.0, c.high * 2.0);
+            (c.low, c.close) = (c.low * 2.0, c.close * 2.0);
+        }
+        chart.minutes.candles = std::rc::Rc::new(candles);
+        chart.days = chart.minutes.days(&[]);
+        chart.series = chart.minutes.clone();
+        chart.work_out();
+        let shown = chart.screen(0, None).expect("a chart");
+        assert_eq!(said(&shown, "Pivots, classic"), "200.00");
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_gap_is_shaded_until_it_closes_and_put_in_words() {
+        let mut chart = two_day_chart();
+        turn_on(&mut chart, Study::Gaps);
+        let shown = chart.screen(0, None).expect("a chart");
+        assert_eq!(
+            shown.zones,
+            [Zone {
+                from: 1.5,
+                to: 3.0,
+                low: 100.0,
+                high: 101.0,
+                up: true
+            }]
+        );
+        assert_eq!(said(&shown, "Opening gaps"), "up 1.00%, closed 09:16");
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_pattern_is_marked_and_the_newest_is_named() {
+        let mut chart = two_day_chart();
+        turn_on(&mut chart, Study::Patterns);
+        let shown = chart.screen(0, None).expect("a chart");
+        // The fall at 09:16 covers the rise before it.
+        let mark = shown.patterns.last().expect("a mark");
+        assert_eq!((mark.at, mark.up, mark.anchor), (3.0, Some(false), 102.5));
+        assert!(said(&shown, "Candle patterns").starts_with("Bearish engulfing, 15 Dec"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn too_few_candles_for_a_length_are_said_and_not_guessed() {
+        let mut chart = two_day_chart();
+        turn_on(&mut chart, Study::Frames);
+        let shown = chart.screen(0, None).expect("a chart");
+        assert_eq!(said(&shown, "Several time frames"), words::FRAME_NO_TREND);
+        assert_eq!(said(&shown, "5m"), words::FRAME_TOO_FEW);
+        assert_eq!(said(&shown, "1D"), words::FRAME_TOO_FEW);
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_second_instrument_starts_from_the_same_price_and_stays_in_view() {
+        let mut chart = two_day_chart();
+        chart.compare_with(Some(Instrument::nifty_call(24_000)));
+        chart.state.set_beside(vec![50.0, 50.0, 55.0, 60.0, 75.0]);
+        let shown = chart.screen(0, None).expect("a chart");
+        let line = shown.studies.last().expect("a line");
+        assert_eq!(line.points[0], (0.0, 105.0));
+        // Up half, on this chart's prices.
+        let (_, newest) = line.live.expect("the newest");
+        assert!((newest - 157.5).abs() < 1e-9);
+        assert!(shown.frame.hi > 157.5);
+        assert_eq!(
+            said(&shown, "NIFTY 24,000 CE"),
+            "+50.00% \u{b7} NIFTY FUT -1.90%"
+        );
+        // Before its prices come, that is said and nothing is drawn.
+        chart.state.set_beside(Vec::new());
+        let shown = chart.screen(0, None).expect("a chart");
+        assert_eq!(said(&shown, "NIFTY 24,000 CE"), words::COMPARE_WAITING);
+        assert!(shown.studies.iter().all(|l| l.points.is_empty()));
+    }
+
+    #[::core::prelude::v1::test]
+    fn every_indicator_has_its_name() {
+        let chart = chart();
+        let rows = chart.toolbar(None).studies.rows;
+        assert_eq!(rows.len(), Study::ALL.len());
+        assert_eq!(rows[Study::Frames.index()].label, "Several time frames");
+        assert_eq!(rows[Study::PivotsDemark.index()].label, "Pivots, DeMark");
     }
 }

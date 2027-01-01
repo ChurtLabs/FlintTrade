@@ -1,0 +1,16 @@
+# How it works: a band of average ranges around an average price. It buys a
+# close above the band and sells a close below its middle.
+# When it loses: Short bursts that fall back into the band the next day.
+strategy("Keltner breakout", candle="1d", holding="overnight")
+
+days = setting(20, min=5, max=200, step=5, label="Days in the average")
+width = setting(2.0, min=0.5, max=5, step=0.5, label="Band, in ranges")
+
+middle = ema(close, days)
+upper = middle + width * atr(14)
+
+def on_candle():
+    if position == 0 and close > upper:
+        buy(equity_percent=95)
+    elif position > 0 and close < middle:
+        close_position()

@@ -1,0 +1,16 @@
+# How it works: the choppiness index, which tells a trend from a sideways
+# market. It buys above the average while the market trends and sells when it
+# turns choppy or falls below the average.
+# When it loses: Trends that are easiest to see just before they end.
+strategy("Choppiness filter", candle="1d", holding="overnight")
+
+most = setting(45, min=20, max=60, step=1, label="Most choppiness")
+
+average = sma(close, 20)
+choppiness = 100 * log(total(atr(1), 14) / (highest(high, 14) - lowest(low, 14))) / log(14)
+
+def on_candle():
+    if position == 0 and choppiness < most and close > average:
+        buy(equity_percent=95)
+    elif position > 0 and choppiness > 61.8 or close < average:
+        close_position()

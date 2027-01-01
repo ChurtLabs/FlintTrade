@@ -1,0 +1,16 @@
+# How it works: a day whose range is much larger than usual and that closes
+# near its top. It buys the next morning and holds for some days.
+# When it loses: Large days at the end of a rise, which are often the last
+# ones.
+strategy("Wide day", candle="1d", holding="overnight")
+
+size = setting(2.0, min=1, max=5, step=0.5, label="Range, in usual ranges")
+hold = setting(5, min=1, max=60, step=1, label="Days to hold")
+
+usual = atr(14)
+
+def on_candle():
+    if position == 0 and high - low > size * usual[1] and close > high - (high - low) / 4:
+        buy(equity_percent=95, stop=2 * usual)
+    elif position > 0 and candles_in_trade >= hold:
+        close_position()

@@ -4,9 +4,10 @@
 //! The engine resolves the ids (`GET /api/v1/prices/instruments`, see
 //! [`flinttrade_view::engine::PriceInstruments`]) for one underlying at a
 //! time: the index or the share itself (for a commodity, the future its
-//! options turn into), its nearest future, and every
+//! options turn into), its nearest future and the later ones, and every
 //! strike's call and put on the nearest option expiry, each as FlintTrade
-//! names it (`NFO:49229`). The desk's [`Instrument::Future`] is that future, and [`Instrument::Call`] and
+//! names it (`NFO:49229`). The desk's [`Instrument::Future`] is that future, or
+//! the later one whose day it names, and [`Instrument::Call`] and
 //! [`Instrument::Put`] at a strike are that expiry's contracts. A share's id
 //! and company come from `GET /api/v1/prices/shares`
 //! ([`IdBook::take_shares`]). No broker's own key reaches the desk.
@@ -38,8 +39,8 @@ use crate::underlying::{Strike, Underlying};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Target {
     /// An index itself (NIFTY 50), which the desk has no instrument for, or
-    /// the future a commodity's options turn into when that is not its
-    /// nearest.
+    /// the future a commodity's options turn into when the engine names it
+    /// as nothing else.
     Index(Underlying),
     /// One of the desk's instruments.
     Instrument(Instrument),
@@ -133,8 +134,15 @@ struct Later {
     options: Options,
 }
 
-/// One underlying's contracts for one day: its spot, its nearest future,
-/// its nearest option expiry, and the later ones the desk asked for.
+/// A future as the engine named it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Future {
+    id: InstrumentId,
+    lot: Option<u32>,
+    step: Option<Decimal>,
+}
+
+/// One underlying's contracts for one day: its spot, its futures, its nearest option expiry, and the later ones the desk asked for.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Chain {
     spot: Option<InstrumentId>,
@@ -149,6 +157,8 @@ pub struct Chain {
     pub option_lot: Option<u32>,
     /// The step the future's prices move in.
     future_step: Option<Decimal>,
+    /// The futures after the nearest, by the day each expires.
+    later_futures: BTreeMap<Date, Future>,
     options: Options,
     /// Every option expiry listed, nearest first. Empty from an engine that
     /// names only the nearest.
@@ -254,6 +264,19 @@ impl IdBook {
             future_lot: Some(read.future.lot_size).filter(|&lot| lot > 0),
             option_lot: Some(read.options.lot_size).filter(|&lot| lot > 0),
             future_step: step_of(read.future.price_step.as_deref()),
+            later_futures: read
+                .later_futures
+                .iter()
+                .filter(|later| later.expiry > read.future.expiry)
+                .filter_map(|later| {
+                    let future = Future {
+                        id: id(&later.instrument)?,
+                        lot: Some(later.lot_size).filter(|&lot| lot > 0),
+                        step: step_of(later.price_step.as_deref()),
+                    };
+                    Some((later.expiry, future))
+                })
+                .collect(),
             options: BTreeMap::new(),
             expiries: read.options.expiries.iter().map(|day| day.0).collect(),
             later: BTreeMap::new(),
@@ -276,6 +299,12 @@ impl IdBook {
             self.targets.insert(
                 future.clone(),
                 Target::Instrument(Instrument::future(underlying)),
+            );
+        }
+        for (day, future) in &chain.later_futures {
+            self.targets.insert(
+                future.id.clone(),
+                Target::Instrument(Instrument::future_on(underlying, Some(*day))),
             );
         }
         chain.options = self.take_options(underlying, read, None);
@@ -334,13 +363,16 @@ impl IdBook {
         options
     }
 
-    /// `instrument` as this book names it: an option whose day is the
-    /// nearest expiry's is that expiry's, so that one contract has one name.
+    /// `instrument` as this book names it: a future or an option whose day
+    /// is the nearest one's is that one, so that one contract has one name.
     #[must_use]
     pub fn named(&self, instrument: Instrument) -> Instrument {
         let nearest = instrument.expiry().is_some_and(|day| {
             let on = instrument.written_on().and_then(|on| self.chain(on));
-            on.is_some_and(|chain| chain.named(day).is_none())
+            on.is_some_and(|chain| match instrument {
+                Instrument::Future { .. } => chain.future_expiry == Some(day),
+                _ => chain.named(day).is_none(),
+            })
         });
         if nearest {
             instrument.nearest()
@@ -395,7 +427,13 @@ impl IdBook {
     #[must_use]
     pub fn id(&self, instrument: Instrument) -> Option<&InstrumentId> {
         match instrument {
-            Instrument::Future { underlying } => self.chain(underlying)?.future.as_ref(),
+            Instrument::Future { underlying, .. } => {
+                let chain = self.chain(underlying)?;
+                match self.named(instrument).expiry() {
+                    None => chain.future.as_ref(),
+                    Some(day) => chain.later_futures.get(&day).map(|future| &future.id),
+                }
+            }
             Instrument::Call { underlying, .. } | Instrument::Put { underlying, .. } => self
                 .chain(underlying)?
                 .on(instrument.expiry())?
@@ -406,10 +444,8 @@ impl IdBook {
         }
     }
 
-    /// The contract `instrument` stands for: an underlying's nearest
-    /// future, an option listed on its nearest expiry or on the later one
-    /// it names, or a share. `None`
-    /// for an instrument with no id, or a lot or expiry the engine did not
+    /// The contract `instrument` stands for: an underlying's nearest future
+    /// or option expiry, the later one it names, or a share. `None` for an instrument with no id, or a lot or expiry the engine did not
     /// give.
     #[must_use]
     pub fn contract(&self, instrument: Instrument) -> Option<Contract> {
@@ -420,13 +456,20 @@ impl IdBook {
                 1,
                 self.shares.get(&share)?.price_step,
             ),
-            Instrument::Future { underlying } => {
+            Instrument::Future { underlying, .. } => {
                 let chain = self.chain(underlying)?;
-                let expiry = format_day_month_year(chain.future_expiry?);
+                let (day, lot, step) = match self.named(instrument).expiry() {
+                    None => (chain.future_expiry?, chain.future_lot, chain.future_step),
+                    Some(day) => {
+                        let future = chain.later_futures.get(&day)?;
+                        (day, future.lot, future.step)
+                    }
+                };
+                let expiry = format_day_month_year(day);
                 (
                     format_future_symbol(underlying.as_str(), &expiry),
-                    chain.future_lot?,
-                    chain.future_step,
+                    lot?,
+                    step,
                 )
             }
             Instrument::Call {
@@ -497,9 +540,11 @@ impl IdBook {
         let fixed = shown.underlyings().into_iter().flat_map(|underlying| {
             let chain = self.chain(underlying);
             let spot = chain.and_then(|c| c.spot.as_ref());
-            let at = underlying
-                .share()
-                .map_or(Detail::Last, |share| detail(&Instrument::Share(share)));
+            // A share's own id, or a commodity's later future.
+            let at = match spot.and_then(|id| self.target(id)) {
+                Some(Target::Instrument(instrument)) => detail(&instrument),
+                _ => Detail::Last,
+            };
             let future = chain.and_then(|c| c.future.as_ref());
             spot.map(|id| (id, at))
                 .into_iter()
@@ -588,6 +633,19 @@ pub mod testing {
         later
     }
 
+    /// [`engine_answer`]'s book with NIFTY's future of 26 January too.
+    #[must_use]
+    pub fn later_futures_book() -> super::IdBook {
+        let mut answer = engine_answer();
+        answer.later_futures = vec![PriceFuture {
+            instrument: "NFO:49300".to_owned(),
+            expiry: Date::from_calendar_date(2027, time::Month::January, 26).expect("day"),
+            lot_size: 65,
+            price_step: Some("0.10".to_owned()),
+        }];
+        super::IdBook::from_engine(&answer)
+    }
+
     /// The engine's answer for crude oil: its nearest future, and options
     /// that turn into the one after.
     #[must_use]
@@ -624,6 +682,7 @@ pub mod testing {
                 lot_size: 65,
                 price_step: Some("0.10".to_owned()),
             },
+            later_futures: Vec::new(),
             options: PriceOptions {
                 expiry: Date::from_calendar_date(2026, Month::December, 22).expect("day"),
                 lot_size: 65,
@@ -644,12 +703,67 @@ pub mod testing {
 
 #[cfg(test)]
 mod tests {
-    use super::testing::{answer_for, engine_answer, later_answer, later_book};
+    use super::testing::{
+        answer_for, crude_answer, engine_answer, later_answer, later_book, later_futures_book,
+    };
     use super::*;
-    use flinttrade_view::engine::PriceContract;
+    use flinttrade_view::engine::{PriceContract, PriceFuture};
 
     fn id(text: &str) -> InstrumentId {
         text.parse().expect("id")
+    }
+
+    #[test]
+    fn a_later_future_is_another_contract() {
+        let book = later_futures_book();
+        let on = |day| Instrument::future_on(Underlying::NIFTY, Some(day));
+        let january = on(Date::from_calendar_date(2027, time::Month::January, 26).expect("day"));
+        let contract = book.contract(january).expect("contract");
+        assert_eq!(contract.symbol, "NIFTY26JAN27FUT");
+        assert_eq!((contract.exchange, contract.lot_size), ("NFO", 65));
+        assert_eq!(contract.price_step, Some(Decimal::new(1, 1)));
+        assert_eq!(
+            book.target(&contract.instrument),
+            Some(Target::Instrument(january))
+        );
+        // The nearest has one name, with its day or without.
+        assert_eq!(book.named(on(day(29))), Instrument::NIFTY_FUT);
+        assert_eq!(
+            book.contract(on(day(29))),
+            book.contract(Instrument::NIFTY_FUT)
+        );
+        assert_eq!(book.contract(on(day(30))), None);
+        // Streamed only while it is shown.
+        let wanted = |shown: &[Instrument]| {
+            let shown = shown.iter().copied().collect();
+            book.wanted(&shown).contains_key(&contract.instrument)
+        };
+        assert!(wanted(&[january]) && !wanted(&[Instrument::NIFTY_FUT]));
+    }
+
+    #[test]
+    fn the_future_a_commoditys_options_turn_into_is_one_of_its_later_ones() {
+        let mut answer = crude_answer();
+        answer.later_futures = vec![PriceFuture {
+            instrument: "MCX:71".to_owned(),
+            expiry: Date::from_calendar_date(2027, time::Month::January, 19).expect("day"),
+            lot_size: 100,
+            price_step: None,
+        }];
+        let book = IdBook::from_engine(&answer);
+        let crude = Underlying::new("CRUDEOIL").expect("crude oil");
+        let january = Instrument::future_on(crude, Some(answer.later_futures[0].expiry));
+        assert_eq!(
+            book.target(&id("MCX:71")),
+            Some(Target::Instrument(january))
+        );
+        assert_eq!(book.id_of(Target::Index(crude)), Some(&id("MCX:71")));
+        let shown = Shown {
+            depth: BTreeSet::from([january]),
+            all: BTreeSet::from([january]),
+            ..Shown::default()
+        };
+        assert_eq!(book.wanted(&shown).get(&id("MCX:71")), Some(&Detail::Depth));
     }
 
     #[test]

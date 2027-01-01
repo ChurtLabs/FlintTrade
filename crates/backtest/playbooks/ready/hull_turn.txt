@@ -1,0 +1,15 @@
+# How it works: the Hull average, a smooth line that follows the price
+# closely. It buys when the line rises and sells when it falls.
+# When it loses: Prices that turn every few days: the line turns with them,
+# always a little late.
+strategy("Hull average turn", candle="1d", holding="overnight")
+
+days = setting(20, min=4, max=200, step=2, label="Days in the average")
+
+hull = wma(2 * wma(close, days / 2) - wma(close, days), 5)
+
+def on_candle():
+    if position == 0 and hull > hull[1]:
+        buy(equity_percent=95)
+    elif position > 0 and hull < hull[1]:
+        close_position()

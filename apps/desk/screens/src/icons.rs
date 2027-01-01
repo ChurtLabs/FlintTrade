@@ -107,6 +107,8 @@ glyphs! {
     Rect => r#"<path d="M7.8 6.5h8.7M17.8 7.8v8.4M16.2 17.5H7.8M6.2 16.2V7.8"/><circle cx="6.2" cy="6.5" r="1.6"/><circle cx="17.8" cy="17.5" r="1.6"/>"#,
     /// Four level lines, two of them dotted at an end.
     Levels => r#"<path d="M3.5 6h14M3.5 10h17M3.5 14h17M6.5 18h14"/><circle cx="19" cy="6" r="1.6"/><circle cx="5" cy="18" r="1.6"/>"#,
+    /// Two lines that cross.
+    Compare => r#"<path d="M3.5 16.5L9 9l4.5 4L20.5 5"/><path d="M3.5 8l5.5 6.5 5-3 6.5 6.5" stroke-opacity=".55"/>"#,
     /// A ruler.
     Ruler => r#"<path d="M15.5 3.8l4.7 4.7L8.5 20.2l-4.7-4.7z"/><path d="M12.6 6.7l2 2M9.7 9.6l2.6 2.6M6.8 12.5l2 2"/>"#,
     /// A magnet.

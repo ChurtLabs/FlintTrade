@@ -12,14 +12,65 @@ fn local(model: &str) -> Seat {
 
 #[test]
 fn a_provider_opens_only_once_its_rules_are_read() {
-    for provider in [Provider::Grok, Provider::Copilot] {
-        for way_in in [WayIn::Key, WayIn::Subscription] {
-            assert_eq!(
-                Seat::new(provider, way_in, "m"),
-                Err(SeatError::Closed(Closed::RulesNotRead))
-            );
-        }
+    for (provider, way_in) in [
+        (Provider::Grok, WayIn::Subscription),
+        (Provider::Copilot, WayIn::Key),
+        (Provider::Copilot, WayIn::Subscription),
+    ] {
+        assert_eq!(
+            Seat::new(provider, way_in, "m"),
+            Err(SeatError::Closed(Closed::RulesNotRead))
+        );
     }
+    for provider in [Provider::Grok, Provider::OpenRouter] {
+        assert!(Seat::new(provider, WayIn::Key, "m").is_ok());
+    }
+}
+
+#[test]
+fn only_a_server_the_user_names_has_an_address() {
+    let own = |address| Seat::at(Provider::OwnServer, WayIn::None, "m", address);
+    assert!(own(Some("http://127.0.0.1:11434/v1")).is_ok());
+    assert!(
+        Seat::at(
+            Provider::Other,
+            WayIn::Key,
+            "m",
+            Some("https://a.example/v1")
+        )
+        .is_ok()
+    );
+    for refused in [
+        own(None),
+        own(Some("")),
+        own(Some("http://a\n")),
+        Seat::at(Provider::Other, WayIn::Key, "m", None),
+        Seat::at(Provider::OpenAi, WayIn::Key, "m", Some("https://a.example")),
+    ] {
+        assert_eq!(refused, Err(SeatError::Address));
+    }
+    assert_eq!(
+        Seat::at(Provider::Other, WayIn::None, "m", Some("https://a.example")),
+        Err(SeatError::WayIn)
+    );
+}
+
+#[test]
+fn another_address_is_another_ai() {
+    let other = |address| {
+        let seat = Seat::at(Provider::Other, WayIn::Key, "m", Some(address)).expect("seat");
+        let mut seats = Seats::default();
+        seats.set(Job::Chooser, Some(seat));
+        seats
+    };
+    let mut seats = other("https://a.example/v1");
+    let warning = Provider::Other.warning().expect("warning");
+    assert!(seats.accept(warning));
+    assert_eq!(seats.trading(), Trading::Alone);
+    let moved = other("https://b.example/v1");
+    assert_ne!(seats.version(), moved.version());
+    seats.set(Job::Chooser, moved.get(Job::Chooser).cloned());
+    assert!(matches!(seats.trading(), Trading::WarnFirst(_)));
 }
 
 #[test]
@@ -65,7 +116,13 @@ fn a_local_chooser_trades_and_a_cloud_one_waits_for_the_user() {
     // The other seats don't choose, so a cloud reader changes nothing.
     seats.set(Job::Reader, Some(seat(Provider::OpenAi, WayIn::Key, "m")));
     assert_eq!(seats.trading(), Trading::Alone);
-    for provider in [Provider::OpenAi, Provider::Claude, Provider::Gemini] {
+    for provider in [
+        Provider::OpenAi,
+        Provider::Claude,
+        Provider::Gemini,
+        Provider::Grok,
+        Provider::OpenRouter,
+    ] {
         seats.set(Job::Chooser, Some(seat(provider, WayIn::Key, "m")));
         let Trading::WarnFirst(warning) = seats.trading() else {
             panic!("{provider:?} must warn first");
@@ -151,4 +208,23 @@ fn saved_seats_are_checked_again_when_read() {
     assert!(serde_json::from_str::<Seats>(&edited).is_err());
     let with_key = text.replace("\"model\"", "\"api_key\":\"x\",\"model\"");
     assert!(serde_json::from_str::<Seats>(&with_key).is_err());
+}
+
+#[test]
+fn a_helper_may_be_anyones_and_older_seats_keep_their_name() {
+    let mut seats = Seats::default();
+    seats.set(Job::Reader, Some(local("a")));
+    let before = (
+        seats.version(),
+        serde_json::to_string(&seats).expect("json"),
+    );
+    assert!(!before.1.contains("helper"));
+    seats.set(Job::Helper, Some(seat(Provider::OpenAi, WayIn::Key, "m")));
+    assert_ne!(seats.version(), before.0);
+    let text = serde_json::to_string(&seats).expect("json");
+    assert_eq!(serde_json::from_str::<Seats>(&text).expect("seats"), seats);
+    seats.set(Job::Helper, None);
+    assert_eq!(seats.version(), before.0);
+    // It trades nothing, so there is no warning to accept for it.
+    assert_eq!(seats.trading(), Seats::default().trading());
 }

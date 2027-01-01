@@ -39,6 +39,7 @@
 //! paths and keeps the GPUI glue: its models, tasks and windows. See
 //! README.md for what is still to move.
 
+pub mod ai_models;
 pub mod analytics;
 pub mod arbitrage;
 pub mod basket;
@@ -50,6 +51,8 @@ pub mod candles;
 pub mod chain_rows;
 pub mod chain_view;
 pub mod charges;
+pub mod chart_orders;
+pub mod chart_tools;
 pub mod chart_view;
 pub mod clock;
 pub mod close_position;
@@ -68,6 +71,7 @@ pub mod first_run;
 pub mod group_stops;
 pub mod heatmap_view;
 pub mod held_since;
+pub mod helper;
 pub mod import_view;
 pub mod instrument;
 pub mod kept_stops;
@@ -102,6 +106,7 @@ pub mod practice_order;
 pub mod practice_sheet;
 pub mod quotes;
 pub mod rebalance;
+pub mod replay;
 pub mod results_moves;
 pub mod risk_limits;
 pub mod safety_view;

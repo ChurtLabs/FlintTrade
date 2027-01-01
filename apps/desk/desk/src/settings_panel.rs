@@ -111,6 +111,8 @@ pub enum Section {
     Practice,
     /// Broker accounts (the engine's).
     Brokers,
+    /// AI providers, the AI of each job and what this computer can run.
+    Models,
     /// The desk's files and the engine's stores.
     Data,
     /// The graphics check and the engine's health.
@@ -132,7 +134,7 @@ pub enum Section {
 impl Section {
     /// Every section, in list order: grouped, the groups in [`Group::ALL`]
     /// order.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Profile,
         Self::PinLock,
         Self::Security,
@@ -143,6 +145,7 @@ impl Section {
         Self::Risk,
         Self::Practice,
         Self::Brokers,
+        Self::Models,
         Self::Data,
         Self::System,
         Self::Backup,
@@ -170,6 +173,7 @@ impl Section {
             Self::Risk => w::RISK,
             Self::Practice => w::PRACTICE,
             Self::Brokers => w::BROKERS,
+            Self::Models => words::ai_models::TITLE,
             Self::Data => w::DATA,
             Self::System => w::SYSTEM,
             Self::Backup => words::upkeep::BACKUP,
@@ -187,7 +191,7 @@ impl Section {
         match self {
             Self::Profile | Self::PinLock | Self::Security => Group::Account,
             Self::Appearance | Self::Shortcuts | Self::Sounds | Self::Window => Group::Preferences,
-            Self::Risk | Self::Practice | Self::Brokers => Group::Trading,
+            Self::Risk | Self::Practice | Self::Brokers | Self::Models => Group::Trading,
             Self::Data
             | Self::System
             | Self::Backup
@@ -209,6 +213,7 @@ impl Section {
             | Self::Risk
             | Self::Practice
             | Self::Brokers
+            | Self::Models
             | Self::Data
             | Self::System
             | Self::Backup
@@ -269,6 +274,7 @@ impl Section {
             | Self::Shortcuts
             | Self::Sounds
             | Self::Window
+            | Self::Models
             | Self::Backup
             | Self::Updates
             | Self::Reports
@@ -525,7 +531,11 @@ mod tests {
                 Owner::Engine
                     if matches!(
                         section,
-                        Section::Backup | Section::Updates | Section::Reports | Section::Erase
+                        Section::Models
+                            | Section::Backup
+                            | Section::Updates
+                            | Section::Reports
+                            | Section::Erase
                     ) =>
                 {
                     assert!(section.engine_settings().is_empty(), "{section:?}");

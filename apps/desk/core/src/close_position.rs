@@ -101,7 +101,8 @@ impl Held {
             return Some(Instrument::option_on(on, kind, strike, Some(expiry)));
         }
         let future = parse_future_symbol(&self.symbol)?;
-        Underlying::new(&future.underlying).map(Instrument::future)
+        let expiry = parse_expiry(&future.expiry, &[ExpiryFormat::DayMonthYear]).ok()?;
+        Underlying::new(&future.underlying).map(|on| Instrument::future_on(on, Some(expiry)))
     }
 
     /// The instrument the live prices must stream to close it. `None` when
@@ -117,7 +118,9 @@ impl Held {
             return Some(named);
         };
         let to_read = named.expiry().is_some_and(|day| {
-            chain.expiries().contains(&day) && chain.strikes_on(Some(day)).is_empty()
+            named.as_option().is_some()
+                && chain.expiries().contains(&day)
+                && chain.strikes_on(Some(day)).is_empty()
         });
         (to_read || self.order(book).is_some()).then(|| book.named(named))
     }
@@ -226,7 +229,9 @@ impl Closer<'_> {
 mod tests {
     use super::*;
     use crate::{
-        live::book::testing::{answer_for, crude_answer, engine_answer, later_book},
+        live::book::testing::{
+            answer_for, crude_answer, engine_answer, later_book, later_futures_book,
+        },
         order_gate::{Decision, Outcome, order_gate},
         practice_order::Ticket,
     };
@@ -339,6 +344,26 @@ mod tests {
     }
 
     #[test]
+    fn a_future_of_a_later_month_is_closed_as_itself() {
+        let position = held("NIFTY26JAN27FUT", "NFO", "NRML", 130);
+        // Not the nearest future, which is another contract.
+        assert_eq!(position.order(&book()), None);
+        assert_eq!(position.watched(Some(&book())), None);
+        let book = later_futures_book();
+        let order = position.order(&book).expect("an order");
+        let Intent::Trade {
+            instrument,
+            side,
+            lots,
+        } = order.intent;
+        assert_eq!((side, lots), (Side::Sell, 2));
+        assert_eq!(instrument.symbol(), "NIFTY 26 Jan FUT");
+        assert_eq!(position.watched(Some(&book)), Some(instrument));
+        let near = held("NIFTY29DEC26FUT", "NFO", "NRML", 65);
+        assert_eq!(near.watched(Some(&book)), Some(Instrument::NIFTY_FUT));
+    }
+
+    #[test]
     fn a_contract_the_desk_does_not_know_has_no_order() {
         for (symbol, exchange, units) in [
             // Another expiry of a strike the desk lists.
@@ -379,7 +404,7 @@ mod tests {
         assert_eq!(later.contract(shown).expect("contract").symbol, symbol);
         // Asked for first: showing it is what has its contracts read.
         let bank = watched("BANKNIFTY29DEC26FUT", Some(&book()));
-        assert_eq!(bank, Underlying::new("BANKNIFTY").map(Instrument::future));
+        assert_eq!(bank.expect("asked for").symbol(), "BANKNIFTY 29 Dec FUT");
         // With nothing read yet, the day in its symbol is all there is.
         let unread = watched(CALL, None).expect("asked for");
         assert_eq!(unread.symbol(), "NIFTY 22 Dec 26,000 CE");

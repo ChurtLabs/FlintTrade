@@ -30,7 +30,11 @@ use rust_decimal::RoundingStrategy;
 use serde_json::{Map, Value, json};
 use time::{Date, Time};
 
-const REGISTERS: [&str; 2] = ["practice-exact-money", "practice-expiry-settlement"];
+const REGISTERS: [&str; 3] = [
+    "practice-exact-money",
+    "practice-expiry-settlement",
+    "practice-stop-at-market",
+];
 const ANY: &str = "<not compared>";
 
 fn vectors() -> Value {
@@ -689,13 +693,13 @@ fn practice_book_matches_the_sandbox() {
         }
     }
     assert_eq!(sequences.len(), 25);
-    assert_eq!(steps, 177);
-    assert_eq!(registered, 3);
+    assert_eq!(steps, 175);
+    assert_eq!(registered, 4);
     eprintln!(
         "{} values compared, {} amounts differ in float noise",
         tally.values, tally.float_noise
     );
     assert!(tally.values > 15_000, "{} values", tally.values);
     // Float noise only: the averages and sums that floats round.
-    assert_eq!(tally.float_noise, 195, "amounts that differ in float noise");
+    assert_eq!(tally.float_noise, 189, "amounts that differ in float noise");
 }

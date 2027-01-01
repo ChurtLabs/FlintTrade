@@ -1,0 +1,22 @@
+# How it works: the Japanese cloud chart. It buys when the fast line is above
+# the slow line and the close is above the cloud, and sells when the close
+# falls below the slow line.
+# When it loses: Sideways prices inside or near the cloud, and quick falls
+# from far above it.
+strategy("Ichimoku cloud", candle="1d", holding="overnight")
+
+fast = setting(9, min=3, max=60, step=1, label="Fast line, in days")
+slow = setting(26, min=5, max=120, step=1, label="Slow line, in days")
+
+fast_line = (highest(high, fast) + lowest(low, fast)) / 2
+slow_line = (highest(high, slow) + lowest(low, slow)) / 2
+# The cloud under today's price was drawn from the prices of 26 days ago.
+first_edge = (fast_line + slow_line) / 2
+second_edge = (highest(high, 52) + lowest(low, 52)) / 2
+cloud_top = max(first_edge[26], second_edge[26])
+
+def on_candle():
+    if position == 0 and fast_line > slow_line and close > cloud_top:
+        buy(equity_percent=95)
+    elif position > 0 and close < slow_line:
+        close_position()

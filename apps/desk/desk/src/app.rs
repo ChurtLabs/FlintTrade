@@ -1323,7 +1323,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         _ => None,
     };
     {
-        let (m, a, st, sv, ln, sg, bk) = (
+        let (m, a, st, sv, ln, sg, bk, wa, pr) = (
             m.clone(),
             a.clone(),
             st.clone(),
@@ -1331,11 +1331,13 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
             ln.clone(),
             signals.clone(),
             basket.clone(),
+            watch.clone(),
+            practice.clone(),
         );
         register_panel(cx, chart::NAME, move |bcx, _, cx| {
             let saved = saved_of(&bcx.state().info);
             let link = a.read(cx).look.link_colour;
-            let (m, a, st, sv, ln, sg, bk) = (
+            let (m, a, st, sv, ln, sg, bk, wa, pr) = (
                 m.clone(),
                 a.clone(),
                 st.clone(),
@@ -1343,10 +1345,12 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
                 ln.clone(),
                 sg.clone(),
                 bk.clone(),
+                wa.clone(),
+                pr.clone(),
             );
-            panel_handle(
-                cx.new(|cx| ChartPanel::new(m, a, ln, sv, st, sg, bk, saved.as_ref(), link, cx)),
-            )
+            panel_handle(cx.new(|cx| {
+                ChartPanel::new(m, a, ln, sv, st, sg, bk, wa, pr, saved.as_ref(), link, cx)
+            }))
         });
     }
     // The scalper, and the order panel it replaced, which a layout saved
@@ -1405,6 +1409,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         WidgetKind::Volatility,
         WidgetKind::Pairs,
         WidgetKind::Rotation,
+        WidgetKind::Replay,
         WidgetKind::CoveredCalls,
         WidgetKind::Rebalance,
         WidgetKind::GroupStop,

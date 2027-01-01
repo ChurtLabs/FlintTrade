@@ -1,0 +1,15 @@
+# How it works: an average and MACD's bars. It buys when both rise and sells
+# when both fall.
+# When it loses: Choppy weeks, when the two turn together every few days.
+strategy("Elder impulse", candle="1d", holding="overnight")
+
+days = setting(13, min=3, max=100, step=1, label="Days in the average")
+
+average = ema(close, days)
+bars = macd_histogram(close, 12, 26, 9)
+
+def on_candle():
+    if position == 0 and average > average[1] and bars > bars[1]:
+        buy(equity_percent=95)
+    elif position > 0 and average < average[1] and bars < bars[1]:
+        close_position()

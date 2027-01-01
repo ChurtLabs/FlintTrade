@@ -241,7 +241,7 @@ pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
         agent, arbitrage, assistant, automation, basket, brief, calculator, chain, chart, coming,
         commodities, company, covered_calls, crypto, dates, depth, flow, group_stop, heatmap,
         ladder, market_view, news, open_interest, orders, overnight_risk, parts, payoff, pnl,
-        pomodoro, portfolio, positions, price_alerts, rebalance, safety, scalper, scanner,
+        pomodoro, portfolio, positions, price_alerts, rebalance, replay, safety, scalper, scanner,
         straddle, strategy, study, ticket, video, watchlists,
     };
     macro_rules! first_of {
@@ -271,6 +271,7 @@ pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
         crypto::CryptoPanel,
         price_alerts::PriceAlertsPanel,
         rebalance::RebalancePanel,
+        replay::ReplayPanel,
         group_stop::GroupStopPanel,
         dates::DatesPanel,
         depth::DepthPanel,
