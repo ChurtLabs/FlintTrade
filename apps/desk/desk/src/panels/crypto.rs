@@ -393,13 +393,17 @@ pub fn page(known: Option<&Known>, view: &View<'_>, now: IstDateTime) -> Page {
         return b.finish();
     };
     if let Some(options) = &view.options {
-        b.place(format!("options {:?}", options.on));
+        b.place(format!(
+            "options {:?} {}",
+            options.on,
+            options.surface.is_some()
+        ));
         if options.on.is_none() {
             options::sides(&mut b, true);
         }
         match options.known {
             Some(CompanyRead::Read(table)) => {
-                options::shown(&mut b, table, options.on, view, now);
+                options::shown(&mut b, table, options, view, now);
             }
             other => unread(&mut b, other.as_ref()),
         }

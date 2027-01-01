@@ -7,6 +7,9 @@
 //! the one that trades; both, averaged, at the money; and the other where
 //! one has none. Between two strikes of an expiry it is on the line between
 //! them. Beyond its strikes it is not guessed.
+//!
+//! A coin's options ([`of_coin`]) are read the same way from Delta
+//! Exchange's mark prices, each turned into a volatility here.
 
 use std::collections::BTreeSet;
 
@@ -15,6 +18,8 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::options::RiskFreeRate;
 use flinttrade_core::options::expiry::years_to_expiry;
 use flinttrade_core::options::forward::{self, ParityQuote};
+use flinttrade_view::crypto_options::{OptionRow, OptionTable};
+use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive as _;
 use time::Date;
 
@@ -31,6 +36,11 @@ pub const EACH_SIDE: usize = 6;
 const REACH: f64 = 0.05;
 /// How far below and above the money puts are held against calls.
 pub const LEAN_AT: f64 = 0.03;
+/// The same for a coin, which moves more.
+const COIN_REACH: f64 = 0.15;
+/// The least price, in price steps, a coin's option is read at: one cheaper
+/// is mostly rounding, and a small error in it a large one in volatility.
+const LEAST_STEPS: i64 = 10;
 /// The steps between strikes shown, in the listed ones.
 const STEPS: [u32; 8] = [1, 2, 4, 5, 10, 20, 40, 50];
 
@@ -257,11 +267,89 @@ fn slice(
     Slice { day, money, points }
 }
 
+/// The surface of one coin from the prices of each of its days, `tables`;
+/// none until a day has two volatilities. The days list different strikes, so
+/// those shown are round ones and each day is read between its own.
+#[must_use]
+pub fn of_coin(tables: &[OptionTable]) -> Option<Surface> {
+    let index = tables.iter().find_map(|table| table.index)?.to_f64()?;
+    let step = round_step(index * COIN_REACH / f64::from(u32::try_from(EACH_SIDE).ok()?))?;
+    let centre = (index / step).round() * step;
+    let each = i32::try_from(EACH_SIDE).ok()?;
+    let strikes: Vec<f64> = (-each..=each)
+        .map(|away| centre + f64::from(away) * step)
+        .collect();
+    let (low, high) = (*strikes.first()?, *strikes.last()?);
+    let mut slices: Vec<Slice> = tables
+        .iter()
+        .filter_map(|table| coin_slice(table, low, high))
+        .collect();
+    slices.sort_by_key(|slice| slice.day);
+    (!slices.is_empty()).then_some(Surface {
+        strikes,
+        centre,
+        slices,
+    })
+}
+
+/// The one of 1, 2, 2.5, 5 and 10 times a power of ten nearest `target`.
+fn round_step(target: f64) -> Option<f64> {
+    if !(target.is_finite() && target > 0.0) {
+        return None;
+    }
+    let ten = 10.0_f64.powf(target.log10().floor());
+    [1.0, 2.0, 2.5, 5.0, 10.0]
+        .into_iter()
+        .map(|times| times * ten)
+        .min_by(|a, b| (a - target).abs().total_cmp(&(b - target).abs()))
+}
+
+/// One day of a coin's options between the strikes `low` and `high`; none
+/// with fewer than two volatilities there.
+fn coin_slice(table: &OptionTable, low: f64, high: f64) -> Option<Slice> {
+    let day = table.expiry?.0;
+    let forward = table.forward()?;
+    let strikes = table.strikes();
+    let middle = strikes
+        .iter()
+        .map(|one| one.strike)
+        .min_by_key(|strike| (strike - forward).abs())?;
+    let read = |row: Option<&OptionRow>| {
+        let row = row?;
+        let least = row.price_step.unwrap_or_default() * Decimal::from(LEAST_STEPS);
+        (row.mark >= least)
+            .then(|| table.volatility(row, forward))
+            .flatten()
+    };
+    let mut slice = Slice {
+        day,
+        money: forward.to_f64()?,
+        points: strikes
+            .iter()
+            .filter_map(|one| {
+                let iv = match (read(one.call), read(one.put)) {
+                    (Some(call), Some(put)) if one.strike == middle => (call + put) / 2.0,
+                    (call, put) if one.strike > forward => call.or(put)?,
+                    (call, put) => put.or(call)?,
+                };
+                Some((one.strike.to_f64()?, iv))
+            })
+            .collect(),
+    };
+    // Only what is shown counts, so that a far strike does not take the
+    // colours; what it says of the outermost ones is kept.
+    let ends = [low, high].map(|at| Some((at, slice.at(at)?)));
+    slice.points.retain(|(at, _)| *at > low && *at < high);
+    let [first, last] = ends;
+    slice.points.splice(0..0, first);
+    slice.points.extend(last);
+    (slice.points.len() > 1).then_some(slice)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::live::book::{IdBook, testing::answer_for};
-    use flinttrade_core::Decimal;
     use flinttrade_view::engine::{ListedDay, PriceGreeks, PriceQuote};
     use time::macros::{date, time};
 
@@ -425,5 +513,98 @@ mod tests {
         assert_eq!(at(&mut live, "26140", &first), first);
         let moved = at(&mut live, "26190", &first);
         assert_eq!(moved[EACH_SIDE], Strike::rupees(26_200));
+    }
+
+    /// Bitcoin at $90,000 with calls and puts at `strikes` priced at 50% a
+    /// year for the days from `settles`, the puts below $85,000 at 60%.
+    fn coin_day(expiry: &str, days: u32, strikes: &[u32]) -> OptionTable {
+        use flinttrade_core::options::black76::Black76;
+        let years = f64::from(days) / 365.0;
+        let none = RiskFreeRate::new(0.0, date!(2026 - 12 - 31)).expect("rate");
+        let settles = date!(2026 - 12 - 31) + time::Duration::days(days.into());
+        let contracts: Vec<_> = strikes
+            .iter()
+            .flat_map(|&strike| [(strike, true), (strike, false)])
+            .map(|(strike, call)| {
+                let (kind, letter) = if call {
+                    (OptionKind::Call, "C")
+                } else {
+                    (OptionKind::Put, "P")
+                };
+                let iv = if strike < 85_000 { 0.6 } else { 0.5 };
+                let option = Black76::new(kind, 90_000.0, f64::from(strike), years, none);
+                let price = option.expect("option").price(iv).expect("price");
+                serde_json::json!({
+                    "symbol": format!("{letter}-BTC-{strike}-010127"), "call": call,
+                    "strike": strike.to_string(), "coins": "0.001",
+                    "mark": format!("{price:.1}"), "bid": null, "ask": null,
+                    "price_step": "0.1", "initial_pct": "5", "maintenance_pct": "2.5",
+                    "delta": null, "turnover": null, "open_interest": null,
+                })
+            })
+            .collect();
+        serde_json::from_value(serde_json::json!({
+            "as_of": "2026-12-31T17:30:00+05:30", "coins": ["BTC"], "coin": "BTC",
+            "expiries": [expiry], "expiry": expiry,
+            "settles_at": format!("{settles}T17:30:00+05:30"), "index": "90000",
+            "contracts": contracts,
+        }))
+        .expect("table")
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_coins_days_are_read_between_their_own_strikes() {
+        let near = coin_day("2027-01-01", 1, &[88_000, 89_000, 90_000, 91_000, 92_000]);
+        let far = coin_day("2027-01-29", 29, &[50_000, 70_000, 80_000, 90_000, 110_000]);
+        let surface = of_coin(&[far, near]).expect("surface");
+        assert_eq!(surface.strikes.len(), 2 * EACH_SIDE + 1);
+        // A round step that reaches about 15% either way.
+        assert!((surface.strikes[1] - surface.strikes[0] - 2_000.0).abs() < 1e-9);
+        assert!((surface.centre - 90_000.0).abs() < 1e-9);
+        let [near, far] = surface.slices.as_slice() else {
+            panic!("{surface:?}");
+        };
+        assert_eq!(near.day, date!(2027 - 01 - 01));
+        let close = |found: Option<f64>, to: f64| (found.expect("read") - to).abs() < 0.2;
+        assert!(close(near.at_money(), 50.0) && close(far.at_money(), 50.0));
+        // The near day lists nothing so far out; the far one does.
+        assert_eq!(near.at(80_000.0), None);
+        assert!(close(far.at(80_000.0), 60.0) && close(far.at(85_000.0), 55.0));
+        // What lies beyond those shown is left out.
+        assert!(
+            far.points
+                .iter()
+                .all(|(at, _)| (78_000.0..=102_000.0).contains(at))
+        );
+        assert!(close(far.at(78_000.0), 60.0));
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_price_that_is_mostly_rounding_says_no_volatility() {
+        let mut day = coin_day("2027-01-01", 1, &[88_000, 90_000, 92_000]);
+        for row in &mut day.contracts {
+            if row.strike == Decimal::from(92_000) {
+                row.mark = Decimal::new(5, 1);
+            }
+        }
+        let surface = of_coin(&[day]).expect("surface");
+        assert_eq!(surface.slices[0].at(92_000.0), None);
+        assert_eq!(surface.slices[0].at(91_000.0), None);
+        assert_eq!(of_coin(&[]), None);
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_step_is_round_at_any_price() {
+        for (target, step) in [
+            (2_375.0, 2_500.0),
+            (2_250.0, 2_000.0),
+            (60.0, 50.0),
+            (0.05, 0.05),
+            (9.0, 10.0),
+        ] {
+            let found = round_step(target).expect("step");
+            assert!((found - step).abs() < 1e-9, "{target}: {found}");
+        }
+        assert_eq!((round_step(0.0), round_step(f64::NAN)), (None, None));
     }
 }

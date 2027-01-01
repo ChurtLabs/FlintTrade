@@ -217,11 +217,17 @@ pub fn step_along(listed: &[Strike], from: Strike, steps: i64) -> Strike {
     next.copied().unwrap_or(from)
 }
 
-/// A strike held as a float, as the desk writes it: `24,000`, `262.50`.
+/// A strike held as a float, as the desk writes it: `24,000`, `262.50`, and
+/// a small coin's `0.0825`.
 #[must_use]
 pub fn strike_label(strike: f64) -> String {
-    let price = Decimal::try_from(strike).unwrap_or_default().round_dp(2);
-    en_in::number(price, if price.is_integer() { 0 } else { 2 })
+    let price = Decimal::try_from(strike).unwrap_or_default().round_dp(4);
+    let places = match price.normalize().scale() {
+        0 => 0,
+        3.. if price.abs() < Decimal::ONE => 4,
+        _ => 2,
+    };
+    en_in::number(price.round_dp(places), places)
 }
 
 /// The underlyings a widget showing `shown` offers: the indices, after the
@@ -306,6 +312,8 @@ mod tests {
         assert_eq!(nearest(&[], d("266")), None);
         assert_eq!(strike_label(262.5), "262.50");
         assert_eq!(strike_label(24_000.0), "24,000");
+        assert_eq!(strike_label(0.0825), "0.0825");
+        assert_eq!(strike_label(0.1 + 0.2), "0.30");
     }
 
     #[test]

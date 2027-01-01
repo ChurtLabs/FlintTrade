@@ -7333,6 +7333,17 @@ pub mod crypto_options {
     /// Why.
     pub const GONE_DETAIL: &str = "It may have expired. One you hold is settled as soon as Delta \
         Exchange says what it paid.";
+    /// The page of one day's prices.
+    pub const ONE_DAY: &str = "One day";
+    /// Where a coin's surface comes from.
+    pub const SURFACE_NOTE: &str = "Worked out from Delta Exchange's mark prices. Each expiry \
+        lists its own strikes, so a round one is read between the two beside it. One that is \
+        beyond them, or whose option costs next to nothing, is left empty.";
+    /// No day has two prices.
+    pub const NO_SURFACE: &str = "Too few prices for a surface";
+    /// Why.
+    pub const NO_SURFACE_DETAIL: &str = "It needs an expiry with prices at two strikes or more \
+        near the coin's price.";
     /// The column of calls.
     pub const CALL: &str = "Call";
     /// The column of strikes.
