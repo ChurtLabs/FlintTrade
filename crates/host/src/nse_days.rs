@@ -24,6 +24,8 @@ use flinttrade_core::Decimal;
 use flinttrade_core::codes::Exchange;
 use flinttrade_core::data::nse_delivery::{self, Delivery, ShareCloses};
 use flinttrade_core::data::nse_events::{self, Event, EventKind, Term, Terms};
+use flinttrade_core::data::nse_market_day::{self, MarketDay};
+use flinttrade_core::data::nse_participants::{self, Held};
 use flinttrade_core::data::nse_settlement::{self, Settlement};
 use flinttrade_core::instrument::symbol::normalise_symbol;
 use flinttrade_core::ist::IstDateTime;
@@ -247,17 +249,20 @@ impl Daily for Events {
 /// or `Bc140624.csv` as they were named until 2025.
 fn dated(name: &str) -> Option<(&'static str, Date)> {
     const NAMED: [(&str, &str); 3] = [("bc", ".csv"), ("bm", ".txt"), ("an", ".txt")];
+    NAMED
+        .into_iter()
+        .find_map(|(kind, ending)| Some((kind, day_of(name, kind, ending)?)))
+}
+
+/// The day of the file `name`, if it is one of this kind.
+fn day_of(name: &str, kind: &str, ending: &str) -> Option<Date> {
     let name = name.to_ascii_lowercase();
-    let (kind, day) = NAMED.into_iter().find_map(|(kind, ending)| {
-        let day = name.strip_prefix(kind)?.strip_suffix(ending)?;
-        Some((kind, day))
-    })?;
+    let day = name.strip_prefix(kind)?.strip_suffix(ending)?;
     let day = match day.len() {
         6 => format!("{}20{}", day.get(..4)?, day.get(4..)?),
         _ => day.to_owned(),
     };
-    let day = Date::parse(&day, format_description!("[day][month][year]")).ok()?;
-    Some((kind, day))
+    Date::parse(&day, format_description!("[day][month][year]")).ok()
 }
 
 const PACKED: &str = "it does not unpack";
@@ -556,6 +561,42 @@ impl DailyRoutes {
         let read = read.map_err(|error| eprintln!("flinttrade-host: {path}: {}", unread(error)));
         let (made, closes) = read.ok()?;
         (made == day).then_some(closes)
+    }
+
+    /// How `day` went for every share and index; `Ok(None)` when NSE has no
+    /// file of it.
+    pub(crate) async fn market_day(&self, day: Date) -> Result<Option<MarketDay>, String> {
+        let path = Events::path(day);
+        let Some(file) = self.events.archive.download(&path).await? else {
+            return Ok(None);
+        };
+        let read = move || {
+            let is_prices = |name: &str| day_of(name, "pd", ".csv") == Some(day);
+            let files = unpack(file, is_prices).ok_or(PACKED)?;
+            // A file of another day under this day's name is none of its.
+            let Some((_, text)) = files.first() else {
+                return Ok(None);
+            };
+            nse_market_day::from_nse(text).map(Some).map_err(unread)
+        };
+        tokio::task::spawn_blocking(read)
+            .await
+            .unwrap_or_else(|error| Err(error.to_string()))
+            .map_err(|why| format!("{path} could not be read, {why}"))
+    }
+
+    /// Who held NSE's open futures and options at the end of `day`;
+    /// `Ok(None)` when NSE has no file of it.
+    pub(crate) async fn participants(&self, day: Date) -> Result<Option<Vec<Held>>, String> {
+        let (year, month, date) = day.to_calendar_date();
+        let month = u8::from(month);
+        let path = format!("content/nsccl/fao_participant_oi_{date:02}{month:02}{year:04}.csv");
+        let Some(file) = self.events.archive.download(&path).await? else {
+            return Ok(None);
+        };
+        let (made, held) = nse_participants::from_nse(&String::from_utf8_lossy(&file))
+            .map_err(|error| format!("{path} could not be read, {}", unread(error)))?;
+        Ok((made == day).then_some(held))
     }
 
     /// The companies whose shares split, gave a bonus or otherwise changed

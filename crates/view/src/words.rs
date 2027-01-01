@@ -702,6 +702,8 @@ pub mod desk {
     pub const WIDGET_CRYPTO: &str = "Crypto";
     /// Price alerts.
     pub const WIDGET_PRICE_ALERTS: &str = "Price alerts";
+    /// The widget on how the whole market stands.
+    pub const WIDGET_MARKET: &str = "Market";
     /// The dates widget.
     pub const WIDGET_DATES: &str = "Dates";
     /// The overnight risk widget.
@@ -1218,26 +1220,6 @@ pub mod desk {
     pub const BELOW: &str = "below";
     /// The heatmap legend's heading.
     pub const LEGEND: &str = "Change from previous close";
-    /// The news widget's filter on what a story is about.
-    pub const NEWS_TOPIC: &str = "Topic";
-    /// News, for the market as a whole.
-    pub const NEWS_MARKETS: &str = "Markets";
-    /// News on commodities.
-    pub const NEWS_COMMODITIES: &str = "Commodities";
-    /// Other news.
-    pub const NEWS_OTHER: &str = "Other";
-    /// Shows only news on the linked instrument.
-    pub const NEWS_LINKED_ONLY: &str = "Linked instrument only";
-    /// The news widget's empty state.
-    pub const NO_NEWS: &str = "No news source";
-    /// Why there is no news.
-    pub const NO_NEWS_DETAIL: &str = "News comes from a news feed in Practice and Live. \
-        The desk has no news feed yet, so this widget shows no headlines.";
-    /// A feed's stories, none of which pass the filters.
-    pub const NO_NEWS_MATCH: &str = "No news for these filters";
-    /// Why no story shows.
-    pub const NO_NEWS_MATCH_DETAIL: &str = "Pick another topic, or show news on every \
-        instrument.";
 
     // The utility widgets: pomodoro, calculator, video and the assistant;
     // and the desk's own safety and automation widgets.
@@ -8235,6 +8217,287 @@ pub mod arbitrage {
     }
 }
 
+/// The Market widget: how the whole market stands, and what funds do.
+pub mod market {
+    use time::Date;
+
+    use crate::en_in;
+    use crate::market::{Breadth, IndexOf, Who};
+
+    /// The desk is not signed in.
+    pub const NEEDS_ENGINE: &str = "Sign in to see the market";
+    /// Where.
+    pub const NEEDS_ENGINE_DETAIL: &str = "Sign in to the engine in Settings, System.";
+    /// How the shares and the sectors stand.
+    pub const TAB_TODAY: &str = "Market";
+    /// What the funds bought and sold.
+    pub const TAB_FUNDS: &str = "Funds";
+    /// Who holds the open futures and options.
+    pub const TAB_OPEN: &str = "Futures and options held";
+    /// It is being read.
+    pub const READING: &str = "Reading the market";
+    /// How long that takes.
+    pub const READING_DETAIL: &str = "The first time in a day can take some seconds.";
+    /// Not now.
+    pub const LATER: &str = "Can't be read just now";
+    /// What to do.
+    pub const LATER_DETAIL: &str = "Upstox and NSE gave no answer. Try again in a minute.";
+    /// Not by this engine.
+    pub const NEVER: &str = "This engine can't tell";
+    /// What to do.
+    pub const NEVER_DETAIL: &str = "It may be older than this desk. Update FlintTrade, then try \
+        again.";
+    /// Asks again.
+    pub const AGAIN: &str = "Try again";
+
+    /// `Live at 10:32`.
+    #[must_use]
+    pub fn live_at(time: &str) -> String {
+        format!("Live at {time}")
+    }
+    /// Live, and the time is not given.
+    pub const LIVE: &str = "Live";
+    /// `At the close of 29 Dec 2026. Sign in to Upstox for live figures.`
+    #[must_use]
+    pub fn at_close(day: Date, why: Option<&str>) -> String {
+        let why = match why {
+            Some("sign_in") => "Sign in to an Upstox account for live figures.",
+            Some("busy") => "Upstox is busy, so this is not live.",
+            _ => "Upstox gives no live figures now.",
+        };
+        format!("At the close of {}. {why}", en_in::date(day))
+    }
+
+    /// Shares above the close before.
+    pub const UP: &str = "Rising";
+    /// Shares below it.
+    pub const DOWN: &str = "Falling";
+    /// Shares at it.
+    pub const SAME: &str = "Unchanged";
+    /// Shares at the highest of a year.
+    pub const YEAR_HIGHS: &str = "At a year's high";
+    /// Shares at the lowest.
+    pub const YEAR_LOWS: &str = "At a year's low";
+    /// India VIX.
+    pub const VIX: &str = "India VIX";
+    /// Of every share counted.
+    #[must_use]
+    pub fn of_all(breadth: &Breadth) -> String {
+        let all = breadth.up + breadth.down + breadth.same;
+        format!("of {} shares", en_in::quantity(all.into()))
+    }
+    /// What India VIX is.
+    pub const VIX_NOTE: &str = "India VIX is how much NIFTY's options expect it to swing over the \
+        next 30 days, as a yearly percentage.";
+    /// `12 shares are left out: ...`
+    #[must_use]
+    pub fn left_out(count: u32) -> String {
+        let are = if count == 1 {
+            "1 share is"
+        } else {
+            return format!(
+                "{} shares are left out: they did not trade, or were split or the like that day.",
+                en_in::quantity(count.into())
+            );
+        };
+        format!("{are} left out: it did not trade, or was split or the like that day.")
+    }
+    /// The engine's words for what could not be had.
+    #[must_use]
+    pub fn lacks(code: &str) -> Option<&'static str> {
+        match code {
+            "indices" => Some("The indices could not be read just now."),
+            "year_range" => Some("The year's highs and lows could not be read in full."),
+            "corporate_actions" => Some(
+                "NSE's list of splits and bonuses could not be read, so a split share may count \
+                 as falling.",
+            ),
+            _ => None,
+        }
+    }
+    /// The heading over indices of one kind.
+    #[must_use]
+    pub const fn heading(of: IndexOf) -> &'static str {
+        match of {
+            IndexOf::Market => "Indices",
+            IndexOf::Vix => VIX,
+            IndexOf::Sector => "Sectors, the strongest first",
+        }
+    }
+    /// Columns: the index, its level and its change.
+    pub const INDEX: &str = "Index";
+    /// Its level.
+    pub const LEVEL: &str = "Level";
+    /// Its change.
+    pub const CHANGE: &str = "Change";
+
+    /// An index by NSE's `name`, in full words.
+    #[must_use]
+    pub fn index(name: &str) -> &str {
+        match name {
+            "Nifty 50" => "NIFTY 50",
+            "Nifty Next 50" => "NIFTY Next 50",
+            "NIFTY MIDCAP 100" => "Midcap 100",
+            "NIFTY SMLCAP 100" => "Smallcap 100",
+            "Nifty 500" => "NIFTY 500",
+            "Nifty Bank" => "Banks",
+            "Nifty Fin Service" => "Financial services",
+            "Nifty PSU Bank" => "Government banks",
+            "Nifty Pvt Bank" => "Private banks",
+            "Nifty IT" => "IT",
+            "Nifty Auto" => "Cars and vehicles",
+            "Nifty Pharma" => "Medicines",
+            "NIFTY HEALTHCARE" => "Healthcare",
+            "Nifty FMCG" => "Everyday goods",
+            "NIFTY CONSR DURBL" => "Home goods",
+            "Nifty Metal" => "Metals",
+            "NIFTY OIL AND GAS" => "Oil and gas",
+            "Nifty Energy" => "Energy",
+            "Nifty Infra" => "Infrastructure",
+            "Nifty Realty" => "Property",
+            "Nifty Chemicals" => "Chemicals",
+            "Nifty Media" => "Media",
+            other => other,
+        }
+    }
+
+    // The funds.
+    /// Foreign funds.
+    pub const FOREIGN: &str = "Foreign funds";
+    /// Indian funds.
+    pub const INDIAN: &str = "Indian funds";
+    /// A day.
+    pub const DAY: &str = "Day";
+    /// The tile's line: `net on 29 Dec, in ₹ crore`.
+    #[must_use]
+    pub fn net_on(day: Date) -> String {
+        format!("₹ crore net, {}", en_in::day_month(day))
+    }
+    /// `bought 10,000, sold 12,000`.
+    #[must_use]
+    pub fn both_sides(bought: &str, sold: &str) -> String {
+        format!("bought {bought}, sold {sold}")
+    }
+    /// Over the days.
+    pub const FUND_DAYS: &str = "Shares bought less sold, in ₹ crore";
+    /// What they are.
+    pub const FUNDS_NOTE: &str = "Foreign funds are FII and FPI, and Indian funds are DII: mutual \
+        funds, insurers and banks. The figures are each day's first ones, from Upstox.";
+    /// The days need Upstox.
+    pub const FUNDS_SIGN_IN: &str = "What funds bought and sold needs Upstox";
+    /// How to.
+    pub const FUNDS_SIGN_IN_DETAIL: &str = "Sign in to an Upstox account under Settings, Brokers. \
+        Who holds futures and options works without one.";
+    /// Nothing was told.
+    pub const NO_FUND_DAYS: &str = "No days given yet";
+    /// Why.
+    pub const NO_FUND_DAYS_DETAIL: &str = "The figures come in the evening of a trading day.";
+
+    // Who holds what.
+    /// A kind of trader.
+    #[must_use]
+    pub const fn who(who: Who) -> &'static str {
+        match who {
+            Who::Client => "Clients",
+            Who::Indian => INDIAN,
+            Who::Foreign => FOREIGN,
+            Who::Pro => "Brokers themselves",
+        }
+    }
+    /// The kind's column.
+    pub const WHO: &str = "Who";
+    /// On indices.
+    pub const ON_INDICES: &str = "On indices, contracts bought less sold";
+    /// On shares.
+    pub const ON_SHARES: &str = "On shares, contracts bought less sold";
+    /// Futures.
+    pub const FUTURES: &str = "Futures";
+    /// Calls.
+    pub const CALLS: &str = "Calls";
+    /// Puts.
+    pub const PUTS: &str = "Puts";
+    /// The tile: how much of the foreign funds' index futures is bought.
+    pub const FOREIGN_LONG: &str = "Foreign funds' index futures";
+    /// What that figure is.
+    pub const PART_BOUGHT: &str = "of them are bought";
+    /// `+1,200 on the day`.
+    #[must_use]
+    pub fn on_the_day(change: &str) -> String {
+        format!("{change} on the day")
+    }
+    /// `At the end of 29 Dec 2026`.
+    #[must_use]
+    pub fn at_end(day: Date) -> String {
+        format!("At the end of {}", en_in::date(day))
+    }
+    /// How to read it.
+    pub const OPEN_NOTE: &str = "A minus means more contracts are sold than bought. Clients are \
+        people and companies trading through a broker. A fund may hold these against its shares, so \
+        they are not always a view on the market. From NSE's daily file.";
+    /// NSE's file is not in.
+    pub const NO_OPEN: &str = "NSE's file is not in";
+    /// When it comes.
+    pub const NO_OPEN_DETAIL: &str =
+        "NSE makes it in the evening of a trading day. Try again later.";
+}
+
+/// The News widget.
+pub mod news {
+    /// The desk is not signed in.
+    pub const NEEDS_ENGINE: &str = "Sign in to see news";
+    /// Where.
+    pub const NEEDS_ENGINE_DETAIL: &str = "Sign in to the engine in Settings, System.";
+    /// Shares held and watched.
+    pub const MINE: &str = "My shares";
+    /// The share on the link colour.
+    pub const THIS: &str = "This share";
+    /// It is being read.
+    pub const READING: &str = "Reading the news";
+    /// News needs Upstox.
+    pub const SIGN_IN: &str = "News needs Upstox";
+    /// How to.
+    pub const SIGN_IN_DETAIL: &str = "The news comes from Upstox. Sign in to an Upstox account \
+        under Settings, Brokers.";
+    /// Not now.
+    pub const LATER: &str = "Can't be read just now";
+    /// What to do.
+    pub const LATER_DETAIL: &str = "Try again in a minute.";
+    /// Not by this engine.
+    pub const NEVER: &str = "This engine can't tell";
+    /// What to do.
+    pub const NEVER_DETAIL: &str = "It may be older than this desk. Update FlintTrade, then try \
+        again.";
+    /// Asks again.
+    pub const AGAIN: &str = "Try again";
+    /// No share is held or watched.
+    pub const NO_SHARES: &str = "No shares to read news of";
+    /// Where they come from.
+    pub const NO_SHARES_DETAIL: &str = "Shares you hold and NSE shares on your watchlists show \
+        here.";
+    /// The link colour has no share.
+    pub const NO_SHARE: &str = "No NSE share on this colour";
+    /// What to do.
+    pub const NO_SHARE_DETAIL: &str = "Pick a share in a watchlist or a chart of the same colour. \
+        An index has no news here.";
+    /// Upstox has no story.
+    pub const NONE: &str = "No news of these shares";
+    /// Why.
+    pub const NONE_DETAIL: &str = "Upstox gives the stories of the last days only.";
+    /// Whose words they are.
+    #[must_use]
+    pub fn from(source: &str) -> String {
+        format!(
+            "From {source}. FlintTrade does not check the stories. A press opens one in your \
+             browser."
+        )
+    }
+    /// `News of 120 of your 140 shares.`
+    #[must_use]
+    pub fn some_of(read: usize, all: usize) -> String {
+        format!("News of {read} of your {all} shares.")
+    }
+}
+
 /// Words for the Dates widget: ex-days, results days and IPOs.
 pub mod dates {
     use flinttrade_core::Decimal;
@@ -8480,6 +8743,43 @@ pub mod company {
     pub const TAB_DELIVERY: &str = "Delivery";
     /// How far it moves when results come.
     pub const TAB_MOVES: &str = "Moves";
+    /// Who owns it.
+    pub const TAB_OWNERS: &str = "Owners";
+
+    // Who owns it.
+    /// The kinds of owner, as [`crate::company::OwnersQuarter::shares`] is.
+    pub const OWNERS: [&str; 5] = [
+        "Promoters",
+        "Foreign funds",
+        "Mutual funds",
+        "Other Indian funds",
+        "Public",
+    ];
+    /// The newest quarter.
+    #[must_use]
+    pub fn owned_at(period: &str) -> String {
+        format!("At the end of {period}")
+    }
+    /// `+0.4 on the quarter before`, in percentage points.
+    #[must_use]
+    pub fn on_quarter_before(points: Decimal) -> String {
+        format!("{} on the quarter before", en_in::signed(points, 2))
+    }
+    /// Over the quarters.
+    pub const OWNERS_BEFORE: &str = "By quarter, in % of the shares";
+    /// How to read them.
+    pub const OWNERS_NOTE: &str = "Companies report this after each quarter. Promoters are the \
+        people or companies who started or control it. From Upstox.";
+    /// No Upstox account is signed in.
+    pub const OWNERS_SIGN_IN: &str = "Owners need Upstox";
+    /// How to.
+    pub const OWNERS_SIGN_IN_DETAIL: &str = "Who owns a company comes from Upstox. Sign in to an \
+        Upstox account under Settings, Brokers.";
+    /// The source has none.
+    pub const NO_OWNERS: &str = "No owners given for this share";
+    /// Why.
+    pub const NO_OWNERS_DETAIL: &str = "Funds and trusts have none, and Upstox may not have a small \
+        company's.";
 
     // How far it moves when results come.
     /// The day the next results are planned for.
@@ -14503,6 +14803,7 @@ mod tests {
             desk::WIDGET_PAIRS,
             desk::WIDGET_ROTATION,
             desk::GROUP_STUDIES,
+            desk::WIDGET_MARKET,
             desk::WIDGET_DATES,
             desk::WIDGET_COMMODITIES,
             desk::WIDGET_CURRENCY,
@@ -14841,13 +15142,6 @@ mod tests {
             desk::BELOW,
             desk::AND,
             desk::LEGEND,
-            desk::NEWS_TOPIC,
-            desk::NEWS_MARKETS,
-            desk::NEWS_COMMODITIES,
-            desk::NEWS_OTHER,
-            desk::NEWS_LINKED_ONLY,
-            desk::NO_NEWS,
-            desk::NO_NEWS_MATCH,
         ];
         let sentences = [
             desk::NO_POSITIONS_DETAIL,
@@ -14867,8 +15161,6 @@ mod tests {
             desk::SCAN_DETAIL,
             desk::HEATMAP_DETAIL,
             desk::EMPTY_HEATMAP,
-            desk::NO_NEWS_DETAIL,
-            desk::NO_NEWS_MATCH_DETAIL,
         ];
         let indicators: Vec<&str> = Indicator::ALL.iter().map(|&i| scan_indicator(i)).collect();
         let operators: Vec<&str> = Operator::ALL.iter().map(|&o| scan_operator(o)).collect();
@@ -14901,9 +15193,6 @@ mod tests {
                     .all(|(i, a)| !names[i + 1..].contains(a))
             );
         }
-        // The news widget says why it is empty and never reads as Live.
-        assert!(desk::NO_NEWS_DETAIL.contains("Practice and Live"));
-        assert!(desk::NO_NEWS_DETAIL.contains("no headlines"));
         assert!(desk::NO_POSITIONS_DETAIL.contains("connected broker"));
         assert!(desk::ORDERS_DETAIL.contains("Practice account"));
     }

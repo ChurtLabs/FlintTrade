@@ -288,6 +288,15 @@ pub fn column(title: &str, width: f32, grow: bool) -> Column {
     }
 }
 
+/// A column of figures, at the right of its room.
+#[must_use]
+pub fn figure(title: &str, width: f32) -> Column {
+    let mut c = column(title, width, false);
+    c.end = true;
+    c.numbers = true;
+    c
+}
+
 /// A cell with a quiet second line.
 #[must_use]
 pub fn noted(text: impl Into<String>, note: Option<String>, tone: Tone) -> Cell {

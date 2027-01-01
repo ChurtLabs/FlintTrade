@@ -85,7 +85,7 @@ One window holds, inside a dock layout:
 - **Positions, Orders, Watchlists, Heatmap and News:** the Practice
   account's positions and orders, today's desk orders with the gate's
   reasons, watchlists and scan views, a heatmap of the change from the
-  previous close, and an empty news frame (there is no news source yet).
+  previous close, and news of the shares held and watched.
   See [Tracking widgets](#tracking-widgets).
 
 In Practice with an Upstox account connected, every widget that needs prices
@@ -1452,9 +1452,11 @@ its link colour and its own settings in the saved layout.
   much of each day's trading was delivered, and how far it moves when results
   come: the next results day NSE named, what the call and the put at the money
   price in by the first expiry after it, and the moves on the last four
-  quarters' results days. Over them stand its price band,
-  its price step and any surveillance it is under. Results come from Upstox
-  and need an account signed in; the rest comes from NSE's daily files, whose
+  quarters' results days. **Owners** has who owns the company by quarter:
+  promoters, foreign funds, mutual funds, other Indian funds and the public.
+  Over them stand its price band,
+  its price step and any surveillance it is under. Results and owners come
+  from Upstox and need an account signed in; the rest comes from NSE's daily files, whose
   first download can take most of a minute. A figure that was not given is
   said so and never shown as zero.
 - **Morning brief.** What an AI model on the person's own computer makes of
@@ -1524,6 +1526,20 @@ its link colour and its own settings in the saved layout.
   no desk was open is told when one opens. Crypto alerts work at any
   hour and are set in the Crypto widget. An alert whose price can't be had now
   says so. Alerts place no orders.
+- **Market.** How the whole market stands: how many of NSE's shares rise and
+  fall, how many are at a year's high or low, the indices, the sectors with
+  the strongest first, and India VIX. With an Upstox account signed in the
+  figures are live; without one they are the last close from NSE's daily
+  file, and the widget says so. **Funds** has what foreign and Indian funds
+  bought and sold of shares each day, from Upstox. **Futures and options
+  held** has which kind of trader holds the open contracts on indices and on
+  shares, and how that moved on the day, from NSE's daily file. Shares split
+  that day, or that did not trade, are left out of the count.
+- **News.** Stories about the shares held and the NSE shares on the
+  watchlists, or about the share on the widget's link colour. They come from
+  Upstox and need an account signed in. A press opens the article in the
+  browser; only `https` addresses open. At most 120 shares are read, those
+  held first, and the widget says when there are more.
 - **Dates.** What is coming: ex-days of dividends, splits, bonuses and
   rights with the last day to buy the share for them, results days, and IPOs.
   The first two are from NSE's daily files, for the shares held and watched or

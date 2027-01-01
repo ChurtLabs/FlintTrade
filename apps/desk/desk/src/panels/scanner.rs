@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use flinttrade_core::{Decimal, ist::IstDateTime};
 use flinttrade_screens::tracking::{
     Action, Screen, Tone,
-    board::{Cell, Column, Table},
+    board::{Cell, Table},
     page::{Control, Field, Look, NotedField, Page},
 };
 use flinttrade_view::scanner::{
@@ -37,7 +37,7 @@ use super::WidgetHandles;
 use crate::{
     engine::{EngineLink, client::ScanRead, now_ist},
     instrument::Instrument,
-    page::{Builder, button, column, note, noted, tab},
+    page::{Builder, button, column, figure, note, noted, tab},
     screen_host::{self, Mount, OnShow, ScreenPanel},
     share::{Listed, Share},
 };
@@ -390,13 +390,6 @@ impl ScannerPanel {
 /// A kind's part of its tab's id.
 const fn kind_id(kind: Kind) -> &'static str {
     kind.ranking(Way::Up).code()
-}
-
-fn figure(title: &str, width: f32) -> Column {
-    let mut c = column(title, width, false);
-    c.end = true;
-    c.numbers = true;
-    c
 }
 
 fn sign(value: Option<Decimal>) -> Tone {

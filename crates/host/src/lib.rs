@@ -41,6 +41,7 @@ pub mod journal;
 pub mod link;
 pub mod listed;
 mod local;
+pub mod market;
 pub mod nse_days;
 pub mod nse_lists;
 pub mod overnight;
@@ -88,6 +89,7 @@ use crate::history::HistoryRoutes;
 use crate::journal::JournalRoutes;
 use crate::link::{AccountRef, LINK_HEADER, is_private_path};
 use crate::listed::ListedRoutes;
+use crate::market::MarketRoutes;
 use crate::nse_days::DailyRoutes;
 use crate::overnight::Overnight;
 use crate::price_alerts::AlertRoutes;
@@ -125,6 +127,7 @@ pub struct Host {
     results: Option<ResultsRoutes>,
     coming: Option<ComingRoutes>,
     scan: Option<ScanRoutes>,
+    market: Option<MarketRoutes>,
     arbitrage: Option<ArbitrageRoutes>,
     flow: Option<FlowRoutes>,
     crypto: Option<CryptoRoutes>,
@@ -170,6 +173,7 @@ impl Host {
             results: None,
             coming: None,
             scan: None,
+            market: None,
             arbitrage: None,
             flow: None,
             crypto: None,
@@ -307,6 +311,13 @@ impl Host {
     #[must_use]
     pub fn with_scan(mut self, routes: ScanRoutes) -> Self {
         self.scan = Some(routes);
+        self
+    }
+
+    /// Gives how the whole market stands, and news of shares.
+    #[must_use]
+    pub fn with_market(mut self, routes: MarketRoutes) -> Self {
+        self.market = Some(routes);
         self
     }
 
@@ -494,6 +505,11 @@ impl Host {
             && ScanRoutes::serves(request.method(), request.uri().path())
         {
             return scan.handle(request, peer).await;
+        }
+        if let Some(market) = &self.market
+            && MarketRoutes::serves(request.method(), request.uri().path())
+        {
+            return market.handle(request, peer).await;
         }
         if let Some(arbitrage) = &self.arbitrage
             && ArbitrageRoutes::serves(request.method(), request.uri().path())

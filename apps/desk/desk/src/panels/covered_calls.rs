@@ -24,7 +24,7 @@ use flinttrade_desk_core::{
 };
 use flinttrade_screens::tracking::{
     Action, Screen, Tone,
-    board::{Cell, Column, Table},
+    board::{Cell, Table},
     page::Page,
 };
 use flinttrade_view::words::{covered as w, portfolio as pw};
@@ -45,7 +45,7 @@ use crate::{
     covered_call::{Call, Owned, calls, lots, owned, sold_calls},
     engine::{EngineLink, now_ist},
     instrument::Instrument,
-    page::{Builder, column, noted, tab},
+    page::{Builder, column, figure, noted, tab},
     screen_host::{self, Mount, OnShow, ScreenPanel},
     underlying::{Strike, Underlying},
 };
@@ -449,13 +449,6 @@ fn waiting(basket: &Basket, on: Underlying) -> u32 {
 
 fn whole(value: u64) -> String {
     en_in::number(Decimal::from(value), 0)
-}
-
-fn figure(title: &str, width: f32) -> Column {
-    let mut c = column(title, width, false);
-    c.end = true;
-    c.numbers = true;
-    c
 }
 
 /// The widget's page.

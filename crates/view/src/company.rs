@@ -135,17 +135,22 @@ impl PeriodResult {
     /// read as one.
     #[must_use]
     pub fn period(&self) -> String {
-        month(&self.ended)
-            .and_then(|(year, month)| Date::from_calendar_date(year, month, 1).ok())
-            .map_or_else(
-                || self.ended.clone(),
-                |day| {
-                    let text = en_in::date(day);
-                    text.split_once(' ')
-                        .map_or(text.clone(), |(_, rest)| rest.to_owned())
-                },
-            )
+        period(&self.ended)
     }
+}
+
+/// `Sep 2026` for `2026-09`, or `ended` itself.
+fn period(ended: &str) -> String {
+    month(ended)
+        .and_then(|(year, month)| Date::from_calendar_date(year, month, 1).ok())
+        .map_or_else(
+            || ended.to_owned(),
+            |day| {
+                let text = en_in::date(day);
+                text.split_once(' ')
+                    .map_or(text.clone(), |(_, rest)| rest.to_owned())
+            },
+        )
 }
 
 impl CompanyResults {
@@ -396,6 +401,52 @@ pub fn missing_line(missing: &[String]) -> Option<String> {
             Some(w::missing_days(&names.join(", ")))
         }
         many => Some(w::missing_count(many)),
+    }
+}
+
+/// [`crate::engine::route::PRICE_HOLDERS`]'s answer, inside an
+/// [`Answer`](crate::engine::Answer): who owns a company.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Owners {
+    /// The quarters, the oldest first.
+    pub quarters: Vec<OwnersQuarter>,
+}
+
+/// Who owned a company at a quarter's end, in percent of its shares.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct OwnersQuarter {
+    /// The month it ended in, `2026-09`.
+    pub ended: String,
+    /// Those who started or control it.
+    pub promoters: Option<Decimal>,
+    /// Foreign funds.
+    pub foreign_funds: Option<Decimal>,
+    /// Indian mutual funds.
+    pub mutual_funds: Option<Decimal>,
+    /// Insurers, banks and other Indian funds.
+    pub other_indian_funds: Option<Decimal>,
+    /// Everyone else.
+    pub public: Option<Decimal>,
+}
+
+impl OwnersQuarter {
+    /// The month it ended in, as [`PeriodResult::period`].
+    #[must_use]
+    pub fn period(&self) -> String {
+        period(&self.ended)
+    }
+
+    /// Each kind of owner, in the order of [`Self`]'s fields.
+    #[must_use]
+    pub const fn shares(&self) -> [Option<Decimal>; 5] {
+        [
+            self.promoters,
+            self.foreign_funds,
+            self.mutual_funds,
+            self.other_indian_funds,
+            self.public,
+        ]
     }
 }
 

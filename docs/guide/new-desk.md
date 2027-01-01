@@ -48,6 +48,8 @@ The volatility table shows how much movement each strike and expiry is priced fo
 
 The app also has a scanner for shares, a calendar of results and dividends, a journal, and a window that turns a script from another platform into a strategy you can test on past prices.
 
+The Market widget shows how many shares rose and fell, every index with India VIX, what foreign funds (FII) and Indian funds (DII) bought and sold, and who holds the open futures and options. The News widget shows news on the shares you hold and watch, and each story opens in your browser. The Company widget has a page on who owns the company.
+
 ## The agent
 
 In Practice, an AI agent can trade NSE shares with pretend money by itself. You choose the shares, the most it may hold, its stop-loss and target, and the day's loss that stops it. The app shows each trade with the model's reason, and you can stop the agent at any time, which closes what it holds.

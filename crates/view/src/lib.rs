@@ -89,6 +89,7 @@ pub mod flow;
 pub mod group_stops;
 pub mod journal;
 pub mod live_orders;
+pub mod market;
 pub mod media;
 pub mod model;
 pub mod models;

@@ -1318,6 +1318,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         WidgetKind::Portfolio,
         WidgetKind::Orders,
         WidgetKind::Watchlists,
+        WidgetKind::Market,
         WidgetKind::News,
         WidgetKind::Company,
         WidgetKind::Brief,

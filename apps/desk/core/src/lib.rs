@@ -80,7 +80,6 @@ pub mod live_sheet;
 pub mod logbook;
 pub mod loss_exit;
 pub mod market;
-pub mod news_view;
 pub mod oi_book;
 pub mod oi_view;
 pub mod order_gate;

@@ -1,5 +1,5 @@
 //! The tracking and utility widgets on NSH: positions, orders and the P&L
-//! dashboard ([`board`]), safety ([`safety`]), news ([`news`]), the
+//! dashboard ([`board`]), safety ([`safety`]), the
 //! calculator ([`calculator`]), the pomodoro timer ([`pomodoro`]), the
 //! watchlists ([`watchlists`]), the heatmap ([`heatmap`]), and the options
 //! widgets: payoff and the strategy builder ([`payoff`]), depth
@@ -15,7 +15,7 @@
 //! The host keeps each widget's state and works out what it shows, worded
 //! and formatted, as a [`Screen`]; it sends it in event [`SCREEN_EVENT`]
 //! ([`Shown`], keyed by the widget) each time it changes. A press the host
-//! acts on (the kill switch, a news topic, a calculator key, the timer's
+//! acts on (the kill switch, a calculator key, the timer's
 //! buttons, a watchlist's menus and rows, a heatmap's tiles, an options
 //! widget's views, steppers and basket legs, what the pointer does on a
 //! chart, the Scalper's orders, strikes and lots, the chain's controls and
@@ -48,7 +48,6 @@ pub mod charges;
 pub mod depth;
 pub mod heatmap;
 pub mod ladder;
-pub mod news;
 pub mod open_interest;
 pub mod options;
 pub mod order_note;
@@ -80,7 +79,6 @@ pub use chain::Chain;
 pub use depth::Depth;
 pub use heatmap::Heatmap;
 pub use ladder::Ladder;
-pub use news::News;
 pub use open_interest::OpenInterest;
 pub use options::{
     Chart, Choice, Choices, Dial, Figure, Group, Key, LegEdit, Notice, Stepper, Swatch,
@@ -128,8 +126,6 @@ pub enum Screen {
     Board(Board),
     /// The kill switch, the MTM breaker and the limits.
     Safety(Safety),
-    /// The news.
-    News(News),
     /// The calculator.
     Calculator(Calculator),
     /// The pomodoro timer (boxed: the largest).
@@ -175,7 +171,6 @@ pub enum Screen {
 enum Kind {
     Board,
     Safety,
-    News,
     Calculator,
     Pomodoro,
     Watchlists,
@@ -201,7 +196,6 @@ impl Screen {
         match self {
             Self::Board(_) => Kind::Board,
             Self::Safety(_) => Kind::Safety,
-            Self::News(_) => Kind::News,
             Self::Calculator(_) => Kind::Calculator,
             Self::Pomodoro(_) => Kind::Pomodoro,
             Self::Watchlists(_) => Kind::Watchlists,
@@ -241,16 +235,6 @@ pub enum Action {
     KillSwitch {
         /// What it asks for.
         press: safety::KillPress,
-    },
-    /// News: a topic tab, by its index in [`News::topics`].
-    Topic {
-        /// The index.
-        index: usize,
-    },
-    /// News: the linked-instrument-only box.
-    LinkedOnly {
-        /// Ticked.
-        on: bool,
     },
     /// Calculator: a key of the pad, by its index in [`Calculator::keys`].
     Key {
@@ -609,13 +593,6 @@ pub fn draw(key: String, screen: Memo<Option<Screen>>) -> AnyElement {
                 computed(move || match screen.with(Clone::clone) {
                     Some(Screen::Safety(s)) => s,
                     _ => Safety::default(),
-                }),
-            ),
-            Some(Kind::News) => news::draw(
-                key,
-                computed(move || match screen.with(Clone::clone) {
-                    Some(Screen::News(n)) => n,
-                    _ => News::default(),
                 }),
             ),
             Some(Kind::Calculator) => calculator::draw(

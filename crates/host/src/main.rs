@@ -41,6 +41,7 @@ use flinttrade_host::holidays::Holidays;
 use flinttrade_host::journal::JournalRoutes;
 use flinttrade_host::link::{EngineLink, FlaskLink, LinkSecret, NoFlask};
 use flinttrade_host::listed::{ListedBook, ListedRoutes};
+use flinttrade_host::market::MarketRoutes;
 use flinttrade_host::nse_days::{BSE_FILES, DailyRoutes};
 use flinttrade_host::nse_lists::{NSE_ARCHIVES, NseLists};
 use flinttrade_host::overnight::Overnight;
@@ -324,12 +325,20 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     host = host.with_overnight(overnight.clone());
     tokio::spawn(overnight.keep());
     host = host.with_history(HistoryRoutes::new(Arc::clone(&history), workspace.root()));
-    host = host.with_scan(ScanRoutes::new(
+    let scan = ScanRoutes::new(
         (UPSTOX_API, NSE_ARCHIVES),
         (Arc::clone(&listed), Arc::clone(&prices), daily.clone()),
         Arc::new(SystemClock),
         workspace.root(),
+    )?;
+    host = host.with_market(MarketRoutes::new(
+        UPSTOX_API,
+        (scan.clone(), daily.clone()),
+        (Arc::clone(&listed), Arc::clone(&prices)),
+        Arc::new(SystemClock),
+        workspace.root(),
     )?);
+    host = host.with_scan(scan);
     host = host.with_arbitrage(ArbitrageRoutes::new(
         UPSTOX_API,
         (Arc::clone(&listed), Arc::clone(&prices)),

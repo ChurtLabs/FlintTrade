@@ -213,6 +213,21 @@ pub mod route {
     /// fresh as [`PRICE_SCAN`]. Answers with
     /// [`ArbitrageTable`](crate::arbitrage::ArbitrageTable).
     pub const PRICE_ARBITRAGE: &str = "/api/v1/prices/arbitrage";
+    /// How the whole market stands: live from an Upstox account that is
+    /// signed in, or else NSE's last close. As fresh as [`PRICE_SCAN`]. The
+    /// same session as [`PRICE_STREAM`], as for the next three. Answers with
+    /// [`MarketNow`](crate::market::MarketNow).
+    pub const PRICE_MARKET: &str = "/api/v1/prices/market";
+    /// What the funds did with shares, and who holds the open futures and
+    /// options. Answers with [`Funds`](crate::market::Funds).
+    pub const PRICE_FUNDS: &str = "/api/v1/prices/funds";
+    /// News of NSE shares ([`price_news`]), from an Upstox account that is
+    /// signed in. Answers with [`News`](crate::market::News).
+    pub const PRICE_NEWS: &str = "/api/v1/prices/news";
+    /// Who owns a company by quarter ([`price_holders`]), from an Upstox
+    /// account that is signed in. Answers with
+    /// [`Owners`](crate::company::Owners).
+    pub const PRICE_HOLDERS: &str = "/api/v1/prices/holders";
     /// What was bought and sold at each price today ([`price_flow`]), counted
     /// while the instrument's five levels stream: a full session; 404
     /// `no_flow_yet` before that. Answers with
@@ -692,6 +707,22 @@ pub mod route {
             every.code()
         )
     }
+
+    /// [`PRICE_HOLDERS`] for the company of `share` (`NSE:RELIANCE`).
+    #[must_use]
+    pub fn price_holders(share: &str) -> String {
+        format!("{PRICE_HOLDERS}?share={}", query_text(share))
+    }
+
+    /// [`PRICE_NEWS`] for NSE's `symbols`, at most
+    /// [`NEWS_SHARES`] of them.
+    #[must_use]
+    pub fn price_news(symbols: &[String]) -> String {
+        format!("{PRICE_NEWS}?shares={}", query_text(&symbols.join(",")))
+    }
+
+    /// The most shares [`price_news`] may name.
+    pub const NEWS_SHARES: usize = 30;
 
     /// [`PRICE_EVENTS`] for the company of NSE's `symbol`, both days
     /// included.

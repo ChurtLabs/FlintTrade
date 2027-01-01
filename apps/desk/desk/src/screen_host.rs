@@ -222,9 +222,9 @@ pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
     use crate::panels::{
         agent, arbitrage, assistant, automation, basket, brief, calculator, chain, chart, coming,
         commodities, company, covered_calls, crypto, dates, depth, flow, group_stop, heatmap,
-        ladder, news, open_interest, orders, overnight_risk, parts, payoff, pnl, pomodoro,
-        portfolio, positions, price_alerts, rebalance, safety, scalper, scanner, straddle,
-        strategy, study, ticket, video, watchlists,
+        ladder, market_view, news, open_interest, orders, overnight_risk, parts, payoff, pnl,
+        pomodoro, portfolio, positions, price_alerts, rebalance, safety, scalper, scanner,
+        straddle, strategy, study, ticket, video, watchlists,
     };
     macro_rules! first_of {
         ($view:expr; $($panel:ty),+ $(,)?) => {{
@@ -259,6 +259,7 @@ pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
         heatmap::HeatmapPanel,
         ladder::LadderPanel,
         flow::FlowPanel,
+        market_view::MarketPanel,
         news::NewsPanel,
         open_interest::OpenInterestPanel,
         orders::OrdersPanel,

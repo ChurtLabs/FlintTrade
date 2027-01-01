@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use flinttrade_core::Decimal;
+use flinttrade_core::data::nse_market_day::Breadth;
 use flinttrade_core::data::nse_year_range::{self, YearRange};
 use flinttrade_core::instrument::InstrumentId as RulesInstrument;
 use flinttrade_core::ist::IstDateTime;
@@ -277,6 +278,64 @@ impl ScanRoutes {
             Shared::answer(&self.0, &ask).await
         } else {
             refuse(StatusCode::BAD_REQUEST, "scan_invalid")
+        })
+    }
+}
+
+/// How NSE's shares stand now.
+pub(crate) struct Standing {
+    /// When their prices were read.
+    pub(crate) at: IstDateTime,
+    /// The day they are of: the last one any share traded on.
+    pub(crate) day: Date,
+    pub(crate) breadth: Breadth,
+    /// The shares not counted: not traded that day, or with a new price
+    /// after a split.
+    pub(crate) left_out: usize,
+    /// What could not be had.
+    pub(crate) missing: Vec<&'static str>,
+}
+
+impl ScanRoutes {
+    /// Counts the shares by their prices now.
+    pub(crate) async fn standing(&self) -> Result<Standing, Fault> {
+        let shared = &self.0;
+        let listed = shared.book.list(Exchange::Nse).ok_or(Fault::Unavailable)?;
+        let taken = shared.take(&listed).await?;
+        let day = taken.day.ok_or(Fault::Unavailable)?;
+        let (changed, ranges) = (shared.changed_on(day).await, shared.ranges(day).await);
+        let mut missing = Vec::new();
+        if changed.is_none() {
+            missing.push("corporate_actions");
+        }
+        if ranges.is_none() {
+            missing.push("year_range");
+        }
+        let changed = changed.unwrap_or_default();
+        let (mut breadth, mut left_out) = (Breadth::default(), 0);
+        for share in listed.shares() {
+            let key = key_for(&share.instrument).ok();
+            let traded = key
+                .and_then(|key| taken.days.get(&key))
+                .filter(|of| of.traded == day && !changed.contains(&share.symbol));
+            let Some((of, close)) = traded.and_then(|of| Some((of, of.close?))) else {
+                left_out += 1;
+                continue;
+            };
+            breadth.count(close, of.last);
+            // NSE's range is of the days before.
+            let range = ranges.as_ref().and_then(|(_, of)| of.get(&share.symbol));
+            if let Some(range) = range {
+                breadth.year_highs += usize::from(of.high.is_some_and(|high| high >= range.high));
+                breadth.year_lows += usize::from(of.low.is_some_and(|low| low <= range.low));
+            }
+        }
+        Ok(Standing {
+            at: taken.at,
+            day,
+            breadth,
+            left_out,
+            missing,
         })
     }
 }
