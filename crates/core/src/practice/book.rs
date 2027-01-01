@@ -808,13 +808,28 @@ impl PracticeBook {
                         resting.stop_triggered = true;
                         resting.updated_at = now;
                     }
-                    let triggered = order.stop_triggered || triggered_now;
-                    let crosses = if buy {
-                        ltp <= order.price
+                    if order.stop_triggered {
+                        // Set off earlier, it rests as a limit order.
+                        let crosses = if buy {
+                            ltp <= order.price
+                        } else {
+                            ltp >= order.price
+                        };
+                        crosses.then_some(order.price)
+                    } else if triggered_now {
+                        // Set off now, it meets the market: its limit, which
+                        // may lie far past the trigger, is only the worst
+                        // price it takes.
+                        self.crossing_fill(
+                            &order.exchange,
+                            &order.symbol,
+                            order.side,
+                            order.price,
+                            ltp,
+                        )
                     } else {
-                        ltp >= order.price
-                    };
-                    (triggered && crosses).then_some(order.price)
+                        None
+                    }
                 }
                 OrderType::StopMarket => {
                     let reached = if buy {
