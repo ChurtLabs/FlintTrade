@@ -1,0 +1,26 @@
+Converted | [0] 5 minute close > [=1] 15 minute high
+Converted | [0] 5 minute low > [=2] 15 minute low
+Converted | [0] 5 minute volume > [=1] 15 minute volume
+Converted | [=1] 15 minute open < [=-2] 15 minute close
+Converted | ( ( [0] 5 minute close - [=1] 5 minute open ) * 100 ) / [=1] 5 minute open > 1
+Converted | [=1] 1 hour high > [=-1] 1 hour high
+Converted | latest vwap > 1 day ago vwap
+Changed | [0] 15 minute close > [0] 15 minute vwap
+    -> Chartink reads this larger candle while it is still being formed; here it is the last finished one
+Converted | not latest close < 20
+NotConverted | when to get out
+    -> a scan does not say when to get out; add a stop, a target or a rule of your own, and then take this line away
+* Chartink looks for shares that pass; here you pick the instrument, and the strategy buys one unit when it passes. Change the size to suit you.
+* Chartink publishes no full description of its formulas, so this was read from its examples. Compare a few days with the scan before you rely on it.
+
+strategy("Scan", candle="5m", holding="overnight")
+
+minutes_15_vwap = larger("15m", vwap())
+passes = close > value_when(new_day[2], highest(high, 3)) and low > value_when(new_day[5], lowest(low, 3)) and volume > value_when(new_day[2], total(volume, 3)) and value_when(new_day[2], open[2]) < value_when(new_day, close[4]) and (close - value_when(new_day, open)) * 100 / value_when(new_day, open) > 1 and value_when(new_day[11], highest(high, 12)) > value_when(new_day, highest(high, 3)[1]) and vwap() > value_when(new_day, vwap()[1]) and close > minutes_15_vwap and not close < 20
+
+def on_candle():
+    if position == 0:
+        if passes:
+            buy(units=1)
+    else:
+        not_converted("when to get out", reason="a scan does not say when to get out; add a stop, a target or a rule of your own, and then take this line away")

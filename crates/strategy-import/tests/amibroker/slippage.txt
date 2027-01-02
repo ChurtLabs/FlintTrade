@@ -1,0 +1,30 @@
+Blank | // Trades at the next open, a little worse than it.
+Converted | SetTradeDelays(1, 1, 1, 1);
+LeftOut | _N(Title = StrFormat("%g", C));
+Converted | slip = 0.01;
+Changed | BuyPrice = Open + (Open * slip);
+    -> the slippage it adds to the price is left out; set it where you test the strategy
+Changed | SellPrice = Open * (1 - slip);
+    -> the slippage it adds to the price is left out; set it where you test the strategy
+Converted | Buy = Cross(MFI(10), 60);
+Converted | Sell = Cross(40, MFI(10));
+* The formula does not say how much to buy; AmiBroker's own settings do. Here it buys one unit. Change the size to suit you.
+* This was read from AmiBroker's guide, and AmiBroker itself has not been run beside it. Compare its trades with AmiBroker's own list before you rely on it; the first candles, while averages still start, can differ.
+
+strategy("AmiBroker formula", candle="15m", holding="overnight")
+
+typical_price = (high + low + close) / 3
+mfi_up = total(typical_price * volume if change(typical_price) > 0 else 0, 10)
+mfi_down = total(typical_price * volume if change(typical_price) < 0 else 0, 10)
+buy_signal = crosses_above(100 * mfi_up / (mfi_up + mfi_down), 60)
+sell_signal = crosses_above(40, 100 * mfi_up / (mfi_up + mfi_down))
+
+test(fill="next_open", path="worst_first", ema_start="average", tick=0.05)
+
+def on_candle():
+    if position == 0:
+        if buy_signal:
+            buy(units=1)
+    elif position > 0:
+        if sell_signal:
+            close_position()

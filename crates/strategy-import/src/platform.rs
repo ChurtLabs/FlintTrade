@@ -17,6 +17,10 @@ pub enum Platform {
     AmiBroker,
     /// A Chartink scan.
     Chartink,
+    /// A strategy exported from Tradetron.
+    Tradetron,
+    /// A strategy of AlgoTest.
+    AlgoTest,
 }
 
 impl Platform {
@@ -24,6 +28,8 @@ impl Platform {
     /// the user picks it. Comments don't count.
     #[must_use]
     pub fn guess(source: &str) -> Option<Self> {
+        let code = crate::fence::code(source);
+        let source = code.as_deref().unwrap_or(source);
         let source = source.trim_start_matches('\u{feff}').trim_start();
         if source.starts_with(['{', '[']) {
             return from_json(source);
@@ -55,12 +61,21 @@ impl Platform {
     /// Converts `source` with this platform's reader.
     #[must_use]
     pub fn convert(self, source: &str, options: &Options) -> Import {
+        match crate::fence::code(source) {
+            Some(code) => crate::fence::restore(source, self.read(&code, options)),
+            None => self.read(source, options),
+        }
+    }
+
+    fn read(self, source: &str, options: &Options) -> Import {
         match self {
             Self::Pine => crate::pine::convert(source, options),
             Self::Python => crate::python::convert(source, options),
             Self::OpenAlgoFlow => crate::flow::convert(source, options),
             Self::AmiBroker => crate::amibroker::convert(source, options),
             Self::Chartink => crate::chartink::convert(source),
+            Self::Tradetron => crate::tradetron::convert(source),
+            Self::AlgoTest => crate::algotest::convert(source),
         }
     }
 }
@@ -74,6 +89,10 @@ fn from_json(source: &str) -> Option<Platform> {
         .all(|part| value.get(part).is_some_and(Value::is_array))
     {
         Some(Platform::OpenAlgoFlow)
+    } else if crate::tradetron::is_own(&value) {
+        Some(Platform::Tradetron)
+    } else if crate::algotest::is_own(&value) {
+        Some(Platform::AlgoTest)
     } else {
         None
     }

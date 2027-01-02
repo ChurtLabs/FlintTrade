@@ -94,6 +94,10 @@ pub fn modern(word: &str, version: u32) -> String {
     if version >= 5 || word.contains('.') {
         return word.to_owned();
     }
+    let named = format!("color.{word}");
+    if version < 4 && colour(&named).is_some() {
+        return named;
+    }
     let same = match word {
         "security" => "request.security",
         "n" => "bar_index",
@@ -109,6 +113,41 @@ pub fn modern(word: &str, version: u32) -> String {
         _ => word,
     };
     same.to_owned()
+}
+
+/// One of Pine's named colours, as TradingView shows it.
+pub fn colour(word: &str) -> Option<f64> {
+    let rgb = match word.strip_prefix("color.")? {
+        "aqua" => 0x00_BC_D4,
+        "black" => 0x36_3A_45,
+        "blue" => 0x21_96_F3,
+        "fuchsia" => 0xE0_40_FB,
+        "gray" => 0x78_7B_86,
+        "green" => 0x4C_AF_50,
+        "lime" => 0x00_E6_76,
+        "maroon" => 0x88_0E_4F,
+        "navy" => 0x31_1B_92,
+        "olive" => 0x80_80_00,
+        "orange" => 0xFF_98_00,
+        "purple" => 0x9C_27_B0,
+        "red" => 0xF2_36_45,
+        "silver" => 0xB2_B5_BE,
+        "teal" => 0x08_99_81,
+        "white" => 0xFF_FF_FF,
+        "yellow" => 0xFD_D8_35,
+        _ => return None,
+    };
+    Some(f64::from(rgb))
+}
+
+/// Whether a word is a choice of how something is drawn.
+pub fn is_style(word: &str) -> bool {
+    const FAMILIES: &[&str] = &[
+        "shape", "location", "size", "plot", "extend", "label", "line", "box", "table", "position",
+        "text", "display", "format", "hline", "xloc", "yloc", "font", "linefill", "polyline",
+    ];
+    word.split_once('.')
+        .is_some_and(|(family, _)| FAMILIES.contains(&family))
 }
 
 /// Whether a call only draws, alerts or writes, and gives back nothing an

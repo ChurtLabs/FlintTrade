@@ -3,8 +3,8 @@
 use std::fmt::Write as _;
 
 use crate::file::{
-    Action, Change, Entry, Exits, Expr, Level, Loss, Part, Protection, Setting, SettingKind, Size,
-    Step, StrategyFile, TestRules,
+    Action, Change, Entry, Exits, Expr, Level, Loss, Part, Protection, Reversal, Setting,
+    SettingKind, Size, Step, StrategyFile, TestRules,
 };
 
 /// The strategy as code.
@@ -202,6 +202,12 @@ fn test(test: &TestRules) -> String {
     ];
     if let Some(tick) = test.tick {
         args.push(format!("tick={tick}"));
+    }
+    if let Some(steps) = test.slippage {
+        args.push(format!("slippage={steps}"));
+    }
+    if test.reversal != Reversal::WhenFilled {
+        args.push(format!("reversal=\"{}\"", test.reversal.code()));
     }
     format!("test({})", args.join(", "))
 }

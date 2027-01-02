@@ -46,7 +46,7 @@ the other way.
 | Engine rules | `engine` | Sign-in, modes, order routes, Practice, the kill switch, limits, timed exits |
 | Brokers | `brokers`, `feed` | Sign-in, reads and writes at eight brokers, and their live prices in one form |
 | Automation | `automation`, `agent`, `lab` | Schedules and alerts, the trading agent, and tests on kept prices |
-| Strategies | `strategy`, `strategy-import`, `backtest`, `sandbox`, `pinewasm-*` | The strategy file and its runner, imports, tests, the sealed box, the Pine parser |
+| Strategies | `strategy`, `strategy-import`, `backtest`, `sandbox`, `pinewasm-*` | The strategy file and its runner, imports, tests, the sealed box, the Pine parser ([Strategies](STRATEGIES.md)) |
 | Models | `models`, `datasets`, `providers`, `studio` | Signal models, training data, and asking an AI |
 | Keeping | `store`, `recordings`, `report`, `update`, `learn` | Files and the vault, recorded prices, problem reports, updates, the lessons |
 | Shared | `view` | Every word the app shows, and how numbers and times are written |

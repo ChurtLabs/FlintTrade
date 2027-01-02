@@ -127,6 +127,19 @@ impl Reader<'_> {
                 }
                 let value = self.value(value)?;
                 let value = self.expr(value)?;
+                // Until now it stayed the same.
+                if self.is_top()
+                    && self.steady.contains(&name.name)
+                    && let Some(Bound::Value(_)) = self.look_up(&name.name)
+                {
+                    if self.is_fixed(&value) {
+                        self.put(&name.name, Bound::Value(value.into()));
+                        return Ok(());
+                    }
+                    let target = self.fresh(&name.name);
+                    self.remember_name(&target, self.kind(&value), Place::Rules);
+                    self.put(&name.name, Bound::Changing(target));
+                }
                 let Some(Bound::Changing(target)) = self.look_up(&name.name).cloned() else {
                     return Err(match self.look_up(&name.name) {
                         Some(Bound::Lost) => lost(&name.name),
@@ -263,6 +276,10 @@ impl Reader<'_> {
         }
         if changes {
             let value = self.expr(value)?;
+            if self.is_top() && self.steady.contains(&name.name) && self.is_fixed(&value) {
+                self.put(&name.name, Bound::Value(value.into()));
+                return Ok(());
+            }
             let target = self.fresh(&name.name);
             self.remember_name(&target, self.kind(&value), Place::Rules);
             self.put(&name.name, Bound::Changing(target.clone()));
@@ -342,8 +359,8 @@ impl Reader<'_> {
         };
         let fixed = self.is_fixed(&value) || value == Expr::Missing;
         // Where it starts is known only for a line that every candle reaches,
-        // or that a function reaches with a value that stays the same.
-        if self.conditions > 0 && !(self.calls > 0 && fixed) {
+        // or with a value that stays the same.
+        if self.conditions > 0 && !fixed {
             return Err("a value kept from candle to candle starts inside a block".to_owned());
         }
         let target = self.fresh(&name.name);

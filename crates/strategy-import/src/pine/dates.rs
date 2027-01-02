@@ -1,6 +1,7 @@
-//! Dates, sessions and the hours of the day. FlintTrade's times are in IST.
+//! Dates, sessions and the hours of the day. FlintTrade's times are in IST,
+//! and another city's are worked out from them.
 
-use flinttrade_strategy::file::{CompareOp, Expr};
+use flinttrade_strategy::file::{CompareOp, Expr, MathOp, Setting, SettingKind};
 use pinewasm_syntax::ast::CallArg;
 use time::{Date, Month, PrimitiveDateTime, Time};
 
@@ -14,6 +15,7 @@ const IST: i64 = 330;
 impl Reader<'_> {
     /// `timestamp(...)`.
     pub fn timestamp(&mut self, args: &[CallArg]) -> Read<Moment> {
+        let mut zone = INDIA;
         let mut values = Vec::new();
         for arg in args {
             let value = self.value(&arg.value)?;
@@ -25,11 +27,23 @@ impl Reader<'_> {
             return moment(minutes).ok_or_else(|| format!("{text:?} is out of range"));
         }
         if let Some(Expr::Text(_)) = values.first() {
-            let zone = Val::Expr(values.remove(0));
-            self.ist(Some(&zone))?;
+            let named = Val::Expr(values.remove(0));
+            zone = self.zone(Some(named))?;
         }
         if !(3..=6).contains(&values.len()) || !values.iter().all(|value| self.is_fixed(value)) {
             return Err("it works out a date that changes from candle to candle".to_owned());
+        }
+        if zone != INDIA {
+            let mut plain = [0_i64; 6];
+            for (value, plain) in values.iter().zip(&mut plain) {
+                let Expr::Number(value) = value else {
+                    return Err("it sets a date in another city's time from settings".to_owned());
+                };
+                #[allow(clippy::cast_possible_truncation)] // parts of a date
+                let whole = *value as i64;
+                *plain = whole;
+            }
+            return moment_in(zone, plain).ok_or_else(|| "its date is out of range".to_owned());
         }
         let mut parts = values.into_iter();
         let mut part = || parts.next().unwrap_or(num(0.0));
@@ -69,7 +83,8 @@ impl Reader<'_> {
     /// `time(timeframe, session, timezone)`.
     pub fn time_call(&mut self, args: &[CallArg]) -> Read<Val> {
         let mut given = self.given("time", args, &["timeframe", "session", "timezone"])?;
-        self.ist(given.take("timezone").as_ref())?;
+        let zone = given.take("timezone");
+        let zone = self.zone(zone)?;
         let frame = given
             .take("timeframe")
             .ok_or("time is missing its timeframe")?;
@@ -83,7 +98,11 @@ impl Reader<'_> {
                     Val::Expr(Expr::Text(text)) => read_session(&text)?,
                     _ => return Err("it uses a session that changes".to_owned()),
                 };
-                Ok(Val::Session(in_session(from, to)))
+                Ok(Val::Session(if zone == INDIA {
+                    in_session(from, to)
+                } else {
+                    self.in_session_there(zone, &from, &to)?
+                }))
             }
             (None, _) if own => Ok(Val::Moment(Moment::Open)),
             (None, Some(unit)) => Ok(Val::Start(unit, false)),
@@ -104,34 +123,160 @@ impl Reader<'_> {
         }
     }
 
-    /// Refuses a time zone other than India's.
-    pub fn ist(&self, zone: Option<&Val>) -> Read<()> {
-        match zone {
-            None => Ok(()),
-            Some(Val::Expr(Expr::Text(zone))) => {
-                let known = [
-                    "",
-                    "Asia/Kolkata",
-                    "Asia/Calcutta",
-                    "GMT+5:30",
-                    "GMT+05:30",
-                    "GMT+0530",
-                    "GMT+530",
-                    "UTC+5:30",
-                    "UTC+05:30",
-                    "UTC+0530",
-                    "UTC+530",
-                ];
-                if known.contains(&zone.as_str()) {
-                    Ok(())
-                } else {
-                    Err(format!(
-                        "it uses the time in {zone}; FlintTrade's times are in IST"
-                    ))
-                }
+    /// The time zone a call names; India's when it names none.
+    pub fn zone(&mut self, zone: Option<Val>) -> Read<Zone> {
+        let text = match zone {
+            None => return Ok(INDIA),
+            Some(Val::Expr(Expr::Text(text))) => text,
+            Some(Val::Expr(Expr::Name(setting))) => {
+                let choice = |s: &&Setting| s.name == *setting;
+                let found = self.file.settings.iter().find(choice).map(|s| &s.kind);
+                let Some(SettingKind::Choice { value, .. }) = found else {
+                    return Err("it uses a time zone that changes".to_owned());
+                };
+                let text = value.clone();
+                self.spent.insert(setting);
+                self.note(format!(
+                    "its time zone stays {text}; it can be changed in the code, not as a setting"
+                ));
+                text
             }
-            Some(_) => Err("it uses a time zone that changes".to_owned()),
+            Some(_) => return Err("it uses a time zone that changes".to_owned()),
+        };
+        zone_named(&text)
+            .ok_or_else(|| format!("it uses the time in {text}, which FlintTrade does not know"))
+    }
+
+    /// Minutes since midnight in `zone` when the candle opened.
+    pub fn minute_of_day(&mut self, zone: Zone) -> Expr {
+        let here = add(mul(name("hour"), num(60.0)), name("minute"));
+        if zone == INDIA {
+            return here;
         }
+        #[allow(clippy::cast_precision_loss)] // less than a day
+        let mut ahead = num((zone.ahead - IST) as f64);
+        if let Some(summer) = zone.summer {
+            self.note("on the day a city's clocks change, it changes at midnight in India");
+            // The day of the month of the last Sunday up to today.
+            let back = value::math(MathOp::Remainder, name("weekday"), num(7.0));
+            let sunday = value::sub(name("day_of_month"), back);
+            let is = |op, month| value::compare(op, name("month"), num(month));
+            let [(from, first), (to, last)] = summer;
+            let is_on = value::either(
+                value::both(is(CompareOp::Above, from), is(CompareOp::Below, to)),
+                value::either(
+                    value::both(
+                        is(CompareOp::Equal, from),
+                        value::compare(CompareOp::AtLeast, sunday.clone(), num(first)),
+                    ),
+                    value::both(is(CompareOp::Equal, to), value::below(sunday, num(last))),
+                ),
+            );
+            ahead = add(ahead, value::choose(is_on, num(60.0), num(0.0)));
+        }
+        let there = value::math(MathOp::Remainder, add(here, ahead), num(1440.0));
+        self.helper("minute_there", there)
+    }
+
+    /// Whether the candle opened between two clock times of another zone.
+    fn in_session_there(&mut self, zone: Zone, from: &Expr, to: &Expr) -> Read<Expr> {
+        let mut minutes = |clock: &Expr| match clock {
+            Expr::Clock(clock) => Ok(f64::from(clock.minutes())),
+            Expr::Name(setting) => {
+                let same = |s: &&Setting| s.name == *setting;
+                let found = self.file.settings.iter().find(same).map(|s| &s.kind);
+                let Some(SettingKind::Clock { value }) = found else {
+                    return Err("it uses a session that changes".to_owned());
+                };
+                let minutes = f64::from(value.minutes());
+                self.spent.insert(setting.clone());
+                Ok(minutes)
+            }
+            _ => Err("it uses a session that changes".to_owned()),
+        };
+        let (start, end) = (minutes(from)?, minutes(to)?);
+        if matches!(from, Expr::Name(_)) {
+            self.note("its hours can be changed in the code, not as a setting");
+        }
+        let now = self.minute_of_day(zone);
+        let after = value::compare(CompareOp::AtLeast, now.clone(), num(start));
+        let until = value::below(now, num(end));
+        Ok(if start == end {
+            Expr::Truth(true)
+        } else if start > end {
+            value::either(after, until)
+        } else {
+            value::both(after, until)
+        })
+    }
+}
+
+/// A place's time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Zone {
+    /// Minutes ahead of UTC in winter.
+    ahead: i64,
+    /// When its clocks are an hour ahead: from the first month's Sunday on or
+    /// after this day to the second's.
+    summer: Option<[(f64, f64); 2]>,
+}
+
+pub const INDIA: Zone = Zone {
+    ahead: IST,
+    summer: None,
+};
+
+fn zone_named(text: &str) -> Option<Zone> {
+    const AMERICA: Option<[(f64, f64); 2]> = Some([(3.0, 8.0), (11.0, 1.0)]);
+    const EUROPE: Option<[(f64, f64); 2]> = Some([(3.0, 25.0), (10.0, 25.0)]);
+    let (ahead, summer) = match text {
+        "" | "Asia/Kolkata" | "Asia/Calcutta" => return Some(INDIA),
+        "UTC" | "GMT" | "Etc/UTC" | "Etc/GMT" => (0, None),
+        "America/New_York" | "US/Eastern" | "America/Toronto" => (-300, AMERICA),
+        "America/Chicago" | "US/Central" => (-360, AMERICA),
+        "America/Denver" | "US/Mountain" => (-420, AMERICA),
+        "America/Los_Angeles" | "US/Pacific" | "America/Vancouver" => (-480, AMERICA),
+        "America/Sao_Paulo" => (-180, None),
+        "Europe/London" | "Europe/Lisbon" | "Europe/Dublin" => (0, EUROPE),
+        "Europe/Berlin" | "Europe/Paris" | "Europe/Amsterdam" | "Europe/Madrid" | "Europe/Rome"
+        | "Europe/Zurich" | "Europe/Vienna" | "Europe/Brussels" | "Europe/Stockholm"
+        | "Europe/Oslo" | "Europe/Copenhagen" | "Europe/Warsaw" | "Europe/Prague"
+        | "Europe/Budapest" => (60, EUROPE),
+        "Europe/Athens" | "Europe/Helsinki" | "Europe/Bucharest" | "Europe/Kiev" => (120, EUROPE),
+        "Europe/Moscow" | "Europe/Istanbul" | "Asia/Riyadh" => (180, None),
+        "Asia/Dubai" => (240, None),
+        "Asia/Karachi" => (300, None),
+        "Asia/Dhaka" => (360, None),
+        "Asia/Bangkok" | "Asia/Jakarta" | "Asia/Ho_Chi_Minh" => (420, None),
+        "Asia/Singapore" | "Asia/Hong_Kong" | "Asia/Shanghai" | "Asia/Taipei"
+        | "Asia/Kuala_Lumpur" | "Asia/Manila" | "Australia/Perth" => (480, None),
+        "Asia/Tokyo" | "Asia/Seoul" => (540, None),
+        text => {
+            let offset = text
+                .strip_prefix("GMT")
+                .or_else(|| text.strip_prefix("UTC"))?;
+            if !offset.starts_with(['+', '-']) {
+                return None;
+            }
+            (read_offset(offset)?, None)
+        }
+    };
+    Some(Zone { ahead, summer })
+}
+
+impl Zone {
+    /// Minutes ahead of UTC on a written date.
+    fn ahead_on(self, date: Date) -> i64 {
+        let Some([(from, first), (to, last)]) = self.summer else {
+            return self.ahead;
+        };
+        let month = f64::from(u8::from(date.month()));
+        let back = f64::from(date.weekday().number_days_from_sunday());
+        let sunday = f64::from(date.day()) - back;
+        let is_summer = month > from && month < to
+            || month == from && sunday >= first
+            || month == to && sunday < last;
+        self.ahead + if is_summer { 60 } else { 0 }
     }
 }
 
@@ -176,6 +321,33 @@ pub fn read_session(text: &str) -> Read<(Expr, Expr)> {
     read(from).zip(read(to)).ok_or_else(refused)
 }
 
+/// A moment in IST from a date and time in another zone.
+fn moment_in(zone: Zone, [year, month, day, hour, minute, _]: [i64; 6]) -> Option<Moment> {
+    let month = Month::try_from(u8::try_from(month).ok()?).ok()?;
+    let year = i32::try_from(year).ok()?;
+    let date = Date::from_calendar_date(year, month, u8::try_from(day).ok()?).ok()?;
+    let days = PrimitiveDateTime::new(date, Time::MIDNIGHT)
+        .assume_utc()
+        .unix_timestamp()
+        / 60;
+    moment(days + hour * 60 + minute - zone.ahead_on(date))
+}
+
+/// Milliseconds since 1970 in UTC of a moment in IST, as Pine counts.
+pub fn millis(date: f64, time: f64) -> Option<Expr> {
+    #[allow(clippy::cast_possible_truncation)] // eight digits and four
+    let (date, time) = (date as i64, time as i64);
+    let month = Month::try_from(u8::try_from(date / 100 % 100).ok()?).ok()?;
+    let year = i32::try_from(date / 10_000).ok()?;
+    let day = Date::from_calendar_date(year, month, u8::try_from(date % 100).ok()?).ok()?;
+    let start = PrimitiveDateTime::new(day, Time::MIDNIGHT)
+        .assume_utc()
+        .unix_timestamp();
+    let seconds = start + (time / 100 * 60 + time % 100 - IST) * 60;
+    #[allow(clippy::cast_precision_loss)] // far below 2^53
+    Some(num((seconds * 1000) as f64))
+}
+
 /// A moment in IST from minutes since 1970 in UTC.
 fn moment(minutes: i64) -> Option<Moment> {
     let local = minutes.checked_add(IST)?;
@@ -195,7 +367,18 @@ fn moment(minutes: i64) -> Option<Moment> {
 /// `01 Jan 2020 09:15 +0530`, `2020-01-01T09:15` and the like. Without a zone
 /// Pine takes UTC.
 fn read_date(text: &str) -> Option<i64> {
-    let spaced = text.replace(['T', ','], " ").replace("GM ", "GMT");
+    // A T stands between a date and its time, where one may also stand a colon.
+    let bytes = text.as_bytes();
+    let digit = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_digit);
+    let spaced: String = text
+        .char_indices()
+        .map(|(at, c)| match c {
+            ',' => ' ',
+            'T' if at > 0 && digit(at - 1) && digit(at + 1) => ' ',
+            ':' if at == 10 && text[..at].matches('-').count() == 2 => ' ',
+            c => c,
+        })
+        .collect();
     let (mut year, mut month, mut day) = (None, None, None);
     let mut clock = Time::MIDNIGHT;
     let mut ahead = 0_i64;
@@ -222,13 +405,32 @@ fn read_date(text: &str) -> Option<i64> {
             clock = Time::from_hms(hour, minute, 0).ok()?;
         } else if part.matches('-').count() == 2 {
             let mut pieces = part.split('-');
-            year = pieces.next()?.parse::<i32>().ok();
-            month = Month::try_from(two(pieces.next()?)?).ok();
-            day = Some(two(pieces.next()?)?);
+            let parts = [pieces.next()?, pieces.next()?, pieces.next()?];
+            let [written, middle, last] = if parts[2].len() == 4 {
+                // Day and month, or the other way round: only known when
+                // they are the same.
+                if parts[0] != parts[1] {
+                    return None;
+                }
+                [parts[2], parts[1], parts[0]]
+            } else {
+                parts
+            };
+            year = written.parse::<i32>().ok();
+            month = Month::try_from(two(middle)?).ok();
+            day = Some(two(last)?);
         } else if let Some(named) = month_named(part) {
             month = Some(named);
         } else if part.len() == 4 {
             year = part.parse::<i32>().ok();
+        } else if day.is_some() && month.is_none() {
+            // Day and month, or the other way round: only the same when
+            // they are.
+            let second = two(part)?;
+            if day != Some(second) {
+                return None;
+            }
+            month = Month::try_from(second).ok();
         } else {
             day = Some(two(part)?);
         }

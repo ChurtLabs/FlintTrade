@@ -86,18 +86,7 @@ impl Reader<'_> {
     /// An input a calculation over several candles reads on each of them.
     fn source(&mut self, given: &mut Given, input: &str) -> Read<Expr> {
         let value = given.need(input)?;
-        let value = self.expr(value)?;
-        self.prices(value, &given.of)
-    }
-
-    fn prices(&self, value: Expr, of: &str) -> Read<Expr> {
-        if self.is_prices(&value) {
-            Ok(value)
-        } else {
-            Err(format!(
-                "{of} reads a value the rules change, and FlintTrade works it out from prices only"
-            ))
-        }
+        self.expr(value)
     }
 
     /// An input that must stay the same on every candle.
@@ -109,9 +98,15 @@ impl Reader<'_> {
         };
         if self.is_fixed(&value) {
             let is_period = input.to_lowercase().ends_with("length") || input == "atrPeriod";
-            if is_period && self.version < 6 && !self.is_whole(&value) {
+            if is_period
+                && !self.is_whole(&value)
+                && (self.version < 6 || matches!(value, Expr::Number(_)))
+            {
                 self.note(format!("its {input} is cut to a whole number, as in Pine"));
-                return Ok(call("floor", [value]));
+                return Ok(match value {
+                    Expr::Number(value) => num(value.trunc()),
+                    value => call("floor", [value]),
+                });
             }
             Ok(value)
         } else {
@@ -203,10 +198,12 @@ impl Reader<'_> {
         }
         let word = names::modern(callee, self.version);
         if let Some(calculation) = word.strip_prefix("ta.") {
-            return self.ta(&word, calculation, args);
+            let value = self.ta(&word, calculation, args)?;
+            return self.keep_all(value, &word);
         }
         if let Some(function) = word.strip_prefix("math.") {
-            return self.math_call(&word, function, args).map(Val::Expr);
+            let value = self.math_call(&word, function, args)?;
+            return self.keep_all(value.into(), &word);
         }
         let expr = match word.as_str() {
             "na" => {
@@ -234,7 +231,8 @@ impl Reader<'_> {
                 let mut given = self.given(&word, args, &["source"])?;
                 let source = self.source(&mut given, "source")?;
                 let known = value::not(call("is_missing", [source.clone()]));
-                call("value_when", [known, source])
+                let value = call("value_when", [known, source]);
+                return self.keep_all(value.into(), &word);
             }
             "iff" => {
                 let mut given = self.given(&word, args, &["condition", "then", "_else"])?;
@@ -294,13 +292,44 @@ impl Reader<'_> {
                 };
             }
             "hour" | "minute" | "dayofmonth" | "month" | "year" | "dayofweek" => {
+                // Of an earlier candle: the same question, asked then.
+                if let Some(first) = args.first()
+                    && let Pine::History {
+                        target,
+                        offset,
+                        span,
+                    } = &first.value
+                    && matches!(&**target, Pine::Ident(of) if of.name == "time")
+                {
+                    let mut now = args.to_vec();
+                    now[0].value = (**target).clone();
+                    let call = Pine::Call {
+                        callee: Ident {
+                            name: callee.to_owned(),
+                            span: *span,
+                        },
+                        type_args: Vec::new(),
+                        args: now,
+                        span: *span,
+                    };
+                    return self.history(&call, offset);
+                }
                 let mut given = self.given(&word, args, &["time", "timezone"])?;
                 if given.take("time") != Some(Val::Moment(Moment::Open)) {
                     return Err(format!(
                         "it asks for the {word} of another time than the candle's"
                     ));
                 }
-                self.ist(given.take("timezone").as_ref())?;
+                let zone = given.take("timezone");
+                let zone = self.zone(zone)?;
+                if zone != super::dates::INDIA {
+                    let now = self.minute_of_day(zone);
+                    return match word.as_str() {
+                        "minute" => Ok(value::math(MathOp::Remainder, now, num(60.0)).into()),
+                        "hour" => Ok(call("floor", [div(now, num(60.0))]).into()),
+                        word => Err(format!("it asks for the {word} in another city")),
+                    };
+                }
                 return match word.as_str() {
                     "dayofweek" => Ok(Val::Weekday),
                     "dayofmonth" => Ok(name("day_of_month").into()),
@@ -312,9 +341,35 @@ impl Reader<'_> {
                 self.one_trade(args)?;
                 sub(name("candle_number"), name("candles_in_trade"))
             }
+            "strategy.opentrades.size" => {
+                self.one_trade(args)?;
+                name("position")
+            }
+            "timeframe.in_seconds" => {
+                let mut given = self.given(&word, args, &["timeframe"])?;
+                use flinttrade_strategy::file::CandleSize;
+                let candle = match given.take("timeframe") {
+                    None | Some(Val::ChartCandle) => self.options.candle,
+                    Some(Val::Expr(Expr::Text(code))) => {
+                        super::larger::candle(&code, self.options.candle)?
+                    }
+                    Some(_) => return Err("its candle size changes".to_owned()),
+                };
+                num(match candle {
+                    CandleSize::Minutes(minutes) => 60.0 * f64::from(minutes),
+                    CandleSize::Day => 86_400.0,
+                    CandleSize::Week => 604_800.0,
+                    // As long as Pine's own month.
+                    CandleSize::Months(months) => 2_628_003.0 * f64::from(months),
+                })
+            }
             "strategy.opentrades.entry_price" => {
                 self.one_trade(args)?;
                 name("entry_price")
+            }
+            "strategy.opentrades.profit" => {
+                self.one_trade(args)?;
+                name("open_profit")
             }
             "strategy.closedtrades.profit" => {
                 self.last_trade(args)?;
@@ -330,6 +385,16 @@ impl Reader<'_> {
                     Val::ChartInstrument => Ok(Val::HeikinAshi),
                     _ => Err(ANOTHER.to_owned()),
                 };
+            }
+            "color.new" if args.len() == 2 => {
+                let mut given = self.given(&word, args, &["color", "transp"])?;
+                let (of, clear) = (given.need("color")?, given.need("transp")?);
+                return Ok(match (of, clear) {
+                    (Val::Expr(Expr::Number(of)), Val::Expr(Expr::Number(clear))) => {
+                        super::words::colour(of % f64::from(1_u32 << 24), clear).into()
+                    }
+                    _ => Val::Style,
+                });
             }
             word if names::is_drawing(word) || word.starts_with("color.") => {
                 return Ok(Val::Style);
@@ -503,12 +568,17 @@ impl Reader<'_> {
 
     fn math_call(&mut self, word: &str, function: &str, args: &[CallArg]) -> Read<Expr> {
         let same = match function {
-            "abs" | "sign" | "sqrt" | "log" | "exp" | "floor" | "ceil" => Some(function),
+            "abs" | "sign" | "sqrt" | "log" | "exp" | "floor" | "ceil" | "sin" | "cos" | "tan"
+            | "asin" | "acos" | "atan" => Some(function),
             _ => None,
         };
         if let Some(name) = same {
-            let mut given = self.given(word, args, &["number"])?;
-            let number = given.need("number")?;
+            let input = match name {
+                "sin" | "cos" | "tan" | "asin" | "acos" | "atan" => "angle",
+                _ => "number",
+            };
+            let mut given = self.given(word, args, &[input])?;
+            let number = given.need(input)?;
             return Ok(call(name, [self.expr(number)?]));
         }
         match function {
@@ -769,17 +839,13 @@ impl Reader<'_> {
             "supertrend" => {
                 let mut given = self.given(word, args, &["factor", "atrPeriod"])?;
                 let factor = self.fixed(&mut given, "factor", None)?;
-                let all = [self.fixed(&mut given, "atrPeriod", None)?, factor];
-                self.note("Supertrend starts pointing up here and down in Pine, so the first trade can differ");
-                // Pine writes up as -1 and down as 1.
+                let period = self.fixed(&mut given, "atrPeriod", None)?;
+                let all = [period, factor, num(1.0)];
+                // Pine writes up as -1, and down as 1 from the first candle.
                 let way = choose(
                     call("supertrend_up", all.clone()),
                     value::negative(-1.0),
-                    choose(
-                        call("is_missing", [call("supertrend", all.clone())]),
-                        Expr::Missing,
-                        num(1.0),
-                    ),
+                    num(1.0),
                 );
                 let way = self.helper("supertrend_way", way);
                 return Ok(Val::Tuple(vec![call("supertrend", all).into(), way.into()]));
@@ -806,11 +872,9 @@ impl Reader<'_> {
             "sar" => {
                 let mut given = self.given(word, args, &["start", "inc", "max"])?;
                 let start = self.fixed(&mut given, "start", None)?;
-                if self.fixed(&mut given, "inc", None)? != start {
-                    return Err("FlintTrade's SAR starts at its own step".to_owned());
-                }
+                let step = self.fixed(&mut given, "inc", None)?;
                 let max = self.fixed(&mut given, "max", None)?;
-                call("sar", [start, max])
+                call("sar", [step, max, start])
             }
             "vwap" => {
                 let mut given = self.given(word, args, &["source", "anchor", "stdev_mult"])?;
@@ -829,7 +893,6 @@ impl Reader<'_> {
                 match source {
                     Some(source) if source != usual => {
                         let source = self.expr(source)?;
-                        let source = self.prices(source, word)?;
                         let traded = call("total_today", [mul(source, name("volume"))]);
                         div(traded, call("total_today", [name("volume")]))
                     }
@@ -840,13 +903,12 @@ impl Reader<'_> {
                 let mut given = self.given(word, args, &["condition"])?;
                 let when = given.need("condition")?;
                 let when = self.truth(when)?;
-                call("candles_since", [self.prices(when, word)?])
+                call("candles_since", [when])
             }
             "valuewhen" => {
                 let mut given = self.given(word, args, &["condition", "source", "occurrence"])?;
                 let when = given.need("condition")?;
                 let when = self.truth(when)?;
-                let when = self.prices(when, word)?;
                 let source = self.source(&mut given, "source")?;
                 let back = self.fixed(&mut given, "occurrence", Some(0.0))?;
                 let mut found = call("value_when", [when.clone(), source]);

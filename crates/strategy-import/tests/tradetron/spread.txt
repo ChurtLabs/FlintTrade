@@ -1,0 +1,36 @@
+Changed | Entry: ( get_element ( CLOSE ( get_data ( get_instrument (NFO,NIFTY 50,,,,,) , '5m', '100) ) , '0) > get_element ( EMA ( get_data ( get_instrument (NFO,NIFTY 50,,,,,) , '5m', '100) , '20) , '-1) ) and ( get_element ( HIGH ( get_data ( get_instrument (NFO,NIFTY 50,,,,,) , '5m', '100) ) , '-2) < math ( get_element ( CLOSE ( get_data ( get_instrument (NFO,NIFTY 50,,,,,) , '5m', '100) ) , '-1) , Number (5) , '+) )
+    -> Tradetron reads this candle while it is still being formed; here it is the last finished one
+Converted | Buy 1 lot NIFTY 50 Current Week ATM SPOT -4 PE
+Changed | Sell 1 lot NIFTY 50 Current Week ATM SPOT -1 PE
+    -> Tradetron counts this strike from the future's price, and here it is counted from the index's or share's own
+Converted | Exit: ( get_element ( CLOSE ( get_data ( get_instrument (NFO,NIFTY 50,,,,,) , '5m', '100) ) , '-1) < get_element ( EMA ( get_data ( get_instrument (NFO,NIFTY 50,,,,,) , '5m', '100) , '20) , '-1) )
+Converted | Universal exit: ( PNL ( 'strategy_id', 'run_counter' ) <= Number ( '-2000' ) * Multiplier ( 'strategy_id' ) )
+* It trades options on NIFTY 50: pick that instrument when you test or start it.
+* While the question to enter stays yes, the strategy enters again after it has closed everything. Tradetron asks when you deploy a strategy how often it may.
+* Tradetron looks at its questions all the time. Here they are asked when each minute has ended, and a test fills the orders at the next minute's first price.
+can start: true
+
+strategy("Credit spread with the trend", candle="1m", holding="overnight")
+
+close_5m = larger("5m", close)
+ema_5m = larger("5m", ema(close, 20))
+high_5m = larger("5m", high[1])
+
+# The profit before the last universal exit.
+profit_before = remember(0)
+starts_again = remember(False)
+
+def on_candle():
+    if starts_again and position == 0:
+        profit_before = closed_profit
+        starts_again = False
+    if position == 0:
+        if close_5m > ema_5m and high_5m < close_5m + 5:
+            buy(lots=1, option=put(4, "week"), id="buy OTM4 PE")
+            sell(lots=1, option=put(1, "week"), id="sell OTM1 PE")
+    else:
+        if closed_profit + or_else(open_profit, 0) - profit_before <= -(2000):
+            close_position()
+            starts_again = True
+        if close_5m < ema_5m:
+            close_position()

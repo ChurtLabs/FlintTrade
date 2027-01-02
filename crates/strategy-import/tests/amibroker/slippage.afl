@@ -1,0 +1,8 @@
+// Trades at the next open, a little worse than it.
+SetTradeDelays(1, 1, 1, 1);
+_N(Title = StrFormat("%g", C));
+slip = 0.01;
+BuyPrice = Open + (Open * slip);
+SellPrice = Open * (1 - slip);
+Buy = Cross(MFI(10), 60);
+Sell = Cross(40, MFI(10));

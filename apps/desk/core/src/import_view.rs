@@ -24,12 +24,14 @@ pub const MOST_BYTES: usize = 4 * 1024 * 1024;
 
 /// The platforms, as the screen lists them, with the short name each import
 /// is saved under.
-pub const PLATFORMS: [(Platform, &str, &str); 5] = [
+pub const PLATFORMS: [(Platform, &str, &str); 7] = [
     (Platform::Pine, "pine", w::PINE),
     (Platform::Python, "python", w::PYTHON),
     (Platform::AmiBroker, "amibroker", w::AMIBROKER),
     (Platform::Chartink, "chartink", w::CHARTINK),
     (Platform::OpenAlgoFlow, "openalgo_flow", w::OPENALGO_FLOW),
+    (Platform::Tradetron, "tradetron", w::TRADETRON),
+    (Platform::AlgoTest, "algotest", w::ALGOTEST),
 ];
 
 /// The candles offered.

@@ -1,0 +1,29 @@
+//@version=6
+strategy("Slippage Test - Limit Orders (No Slippage)", overlay=true, initial_capital=10000, slippage=20, commission_type=strategy.commission.percent, commission_value=0.1, default_qty_type=strategy.fixed, default_qty_value=1)
+limitOffset = input.float(0.5, "Limit Offset %", minval=0.1, step=0.1)
+stopOffset = input.float(1.0, "Stop Offset %", minval=0.1, step=0.1)
+useMarketOrders = input.bool(false, "Use Market Orders (for comparison)")
+fastMA = ta.sma(close, 10)
+slowMA = ta.sma(close, 20)
+longSignal = ta.crossover(fastMA, slowMA)
+shortSignal = ta.crossunder(fastMA, slowMA)
+if longSignal
+    if useMarketOrders
+        strategy.entry("Long Market", strategy.long, comment="Market Long")
+    else
+        limitPrice = close * (1 - limitOffset / 100)
+        strategy.entry("Long Limit", strategy.long, limit=limitPrice, comment="Limit Long")
+if shortSignal
+    if useMarketOrders
+        strategy.entry("Short Market", strategy.short, comment="Market Short")
+    else
+        limitPrice = close * (1 + limitOffset / 100)
+        strategy.entry("Short Limit", strategy.short, limit=limitPrice, comment="Limit Short")
+if strategy.position_size > 0
+    stopPrice = strategy.position_avg_price * (1 - stopOffset / 100)
+    strategy.exit("Long Stop", from_entry="Long Limit", stop=stopPrice, comment="Stop Exit")
+    strategy.exit("Long Stop Market", from_entry="Long Market", stop=stopPrice, comment="Stop Exit")
+if strategy.position_size < 0
+    stopPrice = strategy.position_avg_price * (1 + stopOffset / 100)
+    strategy.exit("Short Stop", from_entry="Short Limit", stop=stopPrice, comment="Stop Exit")
+    strategy.exit("Short Stop Market", from_entry="Short Market", stop=stopPrice, comment="Stop Exit")

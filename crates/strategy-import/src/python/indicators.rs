@@ -89,6 +89,7 @@ impl Indicator {
 const TOUCH: &str = "when two lines only touch and part again, Backtrader and FlintTrade can count the cross on another candle";
 const SAR: &str = "its parabolic SAR turns a little differently from TradingView's, which FlintTrade uses, so a few turns fall on another candle";
 const TIES: &str = "when two candles share the highest or lowest price, it can count from another one than FlintTrade";
+const FIRST: &str = "OpenAlgo starts it from the first candle and FlintTrade from an average, so its first values differ";
 pub const CROSS: &str = TOUCH;
 
 #[rustfmt::skip]
@@ -227,6 +228,56 @@ pub const VECTORBT: &[Indicator] = &[
     indicator("ATR", "high low close window=14 ewm=True", "tr atr", "tr = or_else(max(high, close[1]) - min(low, close[1]), high - low)\natr_ = ewm(tr, window)"),
 ];
 
+/// OpenAlgo's own, from `openalgo.ta`. `source` is its `data`.
+#[rustfmt::skip]
+pub const OPENALGO: &[Indicator] = &[
+    indicator("sma", "source period", "real", "real = sma(source, period)"),
+    indicator("ema", "source period", "real", "real = ema(source, period)"),
+    indicator("wma", "source period", "real", "real = wma(source, period)"),
+    differs("OpenAlgo gives it its first value later than FlintTrade", indicator("dema", "source period", "real", "once = ema(source, period)\nreal = 2 * once - ema(once, period)")),
+    differs("OpenAlgo gives it its first value later than FlintTrade", indicator("tema", "source period", "real", "once = ema(source, period)\ntwice = ema(once, period)\nreal = 3 * once - 3 * twice + ema(twice, period)")),
+    indicator("hma", "source period", "real", "real = wma(2 * wma(source, floor(period / 2)) - wma(source, period), floor(sqrt(period)))"),
+    indicator("zlema", "source period", "real", "lag = floor((period - 1) / 2)\nreal = ema(or_else(source + (source - source[lag]), source), period)"),
+    indicator("vwma", "source volume period", "real", "real = total(source * volume, period) / total(volume, period)"),
+    indicator("alma", "source period=21 offset=0.85 sigma=6.0", "real", "real = alma(source, period, offset, sigma)"),
+    indicator("trima", "source period=20", "real", "real = sma(sma(source, ceil(period / 2)), floor(period / 2) + 1)"),
+    indicator("rsi", "source period=14", "real", "real = rsi(source, period)"),
+    indicator("macd", "source fast_period=12 slow_period=26 signal_period=9", "macd signal hist", "macd_ = ema(source, fast_period) - ema(source, slow_period)\nsignal = ema(macd_, signal_period)\nhist = macd_ - signal"),
+    indicator("bbands", "source period=20 std_dev=2.0", "upper middle lower", "middle = bollinger_middle(source, period, std_dev)\nupper = bollinger_upper(source, period, std_dev)\nlower = bollinger_lower(source, period, std_dev)"),
+    indicator("bbpercent", "source period=20 std_dev=2.0", "real", "lower = bollinger_lower(source, period, std_dev)\nreal = (source - lower) / (bollinger_upper(source, period, std_dev) - lower)"),
+    differs(FIRST, indicator("atr", "high low close period=14", "real", "true_range = max(high, close[1]) - min(low, close[1])\nreal = rma(true_range, period)")),
+    differs(FIRST, indicator("natr", "high low close period=14", "real", "true_range = max(high, close[1]) - min(low, close[1])\nreal = 100 * rma(true_range, period) / close")),
+    indicator("true_range", "high low close", "real", "real = or_else(max(high, close[1]) - min(low, close[1]), high - low)"),
+    indicator("supertrend", "high low close period=10 multiplier=3.0", "supertrend direction", "supertrend_ = supertrend(period, multiplier, 1)\ndirection = None if is_missing(supertrend_) else -1 if supertrend_up(period, multiplier, 1) else 1"),
+    differs(FIRST, indicator("adx", "high low close period=14", "plus minus adx", "plus = plus_di(period)\nminus = minus_di(period)\nadx_ = adx(period)")),
+    differs(FIRST, indicator("dmi", "high low close period=14", "plus minus", "plus = plus_di(period)\nminus = minus_di(period)")),
+    indicator("donchian", "high low period=20", "upper middle lower", "upper = highest(high, period)\nlower = lowest(low, period)\nmiddle = (upper + lower) / 2"),
+    differs(FIRST, indicator("keltner", "high low close ema_period=20 atr_period=10 multiplier=2.0", "upper middle lower", "middle = ema(close, ema_period)\nspread = multiplier * atr(atr_period)\nupper = middle + spread\nlower = middle - spread")),
+    indicator("stochastic", "high low close k_period=14 smooth_k=3 d_period=3", "k d", "raw = 100 * (close - lowest(low, k_period)) / (highest(high, k_period) - lowest(low, k_period))\nk = sma(raw, smooth_k)\nd = sma(k, d_period)"),
+    indicator("stochf", "high low close fastk_period=5 fastd_period=3", "k d", "k = 100 * (close - lowest(low, fastk_period)) / (highest(high, fastk_period) - lowest(low, fastk_period))\nd = sma(k, fastd_period)"),
+    differs(FIRST, indicator("stochrsi", "source rsi_period=14 stoch_period=14 k_period=3 d_period=3", "k d", "of = rsi(source, rsi_period)\nraw = 100 * (of - lowest(of, stoch_period)) / (highest(of, stoch_period) - lowest(of, stoch_period))\nk = sma(raw, k_period)\nd = sma(k, d_period)")),
+    indicator("cci", "high low close period=20", "real", "typical = (high + low + close) / 3\nreal = (typical - sma(typical, period)) / (0.015 * mean_deviation(typical, period))"),
+    indicator("williams_r", "high low close period=14", "real", "real = -100 * (highest(high, period) - close) / (highest(high, period) - lowest(low, period))"),
+    differs(FIRST, indicator("mfi", "high low close volume period=14", "real", "typical = (high + low + close) / 3\nturn = sign(change(typical, 1))\nup = total(typical * volume * max(turn, 0), period)\ndown = total(typical * volume * max(0 - turn, 0), period)\nreal = 100 * up / (up + down)")),
+    indicator("mom", "source period=10", "real", "real = source - source[period]"),
+    indicator("roc", "source length", "real", "real = 100 * (source - source[length]) / source[length]"),
+    indicator("change", "source length=1", "real", "real = source - source[length]"),
+    indicator("stdev", "source period", "real", "real = bollinger_upper(source, period, 1) - bollinger_middle(source, period, 1)"),
+    indicator("highest", "source period", "real", "real = highest(source, period)"),
+    indicator("lowest", "source period", "real", "real = lowest(source, period)"),
+    indicator("medprice", "high low", "real", "real = (high + low) / 2"),
+    indicator("typprice", "high low close", "real", "real = (high + low + close) / 3"),
+    indicator("wclprice", "high low close", "real", "real = (high + low + 2 * close) / 4"),
+    indicator("avgprice", "open high low close", "real", "real = (open + high + low + close) / 4"),
+    indicator("midpoint", "source period=14", "real", "real = (highest(source, period) + lowest(source, period)) / 2"),
+    indicator("midprice", "high low period=14", "real", "real = (highest(high, period) + lowest(low, period)) / 2"),
+    indicator("linreg", "source period=14", "real", "real = 3 * wma(source, period) - 2 * sma(source, period)"),
+    indicator("awesome_oscillator", "high low fast_period=5 slow_period=34", "real", "real = sma((high + low) / 2, fast_period) - sma((high + low) / 2, slow_period)"),
+    indicator("trix", "source length=18", "real", "thrice = ema(ema(ema(log(source), length), length), length)\nreal = 10000 * (thrice - thrice[1])"),
+    differs(TIES, indicator("aroon", "high low period=25", "up down", "up = 100 * (period - candles_since_highest(high, period + 1)) / period\ndown = 100 * (period - candles_since_lowest(low, period + 1)) / period")),
+    differs(SAR, indicator("psar", "high low acceleration=0.02 maximum=0.2", "real", "real = sar(acceleration, maximum)")),
+];
+
 /// Words of the strategy file that read the whole candle by themselves.
 pub const WHOLE: &[&str] = &[
     "atr",
@@ -249,7 +300,7 @@ mod tests {
 
     use serde_json::Value;
 
-    use super::{BACKTRADER, Indicator, PANDAS_TA, TALIB, VECTORBT};
+    use super::{BACKTRADER, Indicator, OPENALGO, PANDAS_TA, TALIB, VECTORBT};
     use crate::seen::{candles, values};
 
     /// Its code with every input at its default.
@@ -262,7 +313,7 @@ mod tests {
                 (own, _) if own.ends_with("ewm") => {}
                 ("source", _) => code += "source = close\n",
                 // TA-Lib's own default is not the same in every version.
-                (own @ ("timeperiod" | "window"), None) => {
+                (own @ ("timeperiod" | "window" | "period" | "length"), None) => {
                     writeln!(code, "{own} = setting(20)").unwrap()
                 }
                 (_, Some(own)) => writeln!(code, "{input} = setting({own})").unwrap(),
@@ -291,7 +342,12 @@ mod tests {
             (TALIB, "talib"),
             (PANDAS_TA, "pandas_ta"),
             (VECTORBT, "vectorbt"),
+            (OPENALGO, "openalgo"),
         ] {
+            let start = match library {
+                "openalgo" => "first_value",
+                _ => "average",
+            };
             for indicator in table {
                 let own = indicator.names.split(' ').next().unwrap();
                 if let Err(problem) = indicator.steps(&[
@@ -318,7 +374,7 @@ mod tests {
                     } else {
                         line.to_owned()
                     };
-                    let ours = match values(&code, &output, "average", &candles) {
+                    let ours = match values(&code, &output, start, &candles) {
                         Ok(ours) => ours,
                         Err(problem) => {
                             wrong.push(format!("{library} {own} {line}: {problem}"));

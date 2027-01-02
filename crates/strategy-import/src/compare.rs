@@ -125,15 +125,20 @@ pub fn read_trade_list(text: &str, zone_minutes: i32) -> Result<TradeList, ListE
             open.push(number);
             continue;
         }
+        let units = cell(columns.units);
+        let units = match read_number(units) {
+            Some(units) => units.abs(),
+            // An older list gives no size for a trade that is still open.
+            None if units.is_empty() && !is_exit => Decimal::ZERO,
+            None => return Err(wrong(units, "a number")),
+        };
         let leg = Leg {
             side,
             time: read_time(date, zone_minutes)
                 .ok_or_else(|| wrong(date, "a date such as 2026-01-31 09:15"))?,
             price: read_number(cell(columns.price))
                 .ok_or_else(|| wrong(cell(columns.price), "a number"))?,
-            units: read_number(cell(columns.units))
-                .ok_or_else(|| wrong(cell(columns.units), "a number"))?
-                .abs(),
+            units,
         };
         let place = &mut legs.entry(number).or_default()[usize::from(is_exit)];
         if place.replace(leg).is_some() {
@@ -270,7 +275,8 @@ fn read_number(text: &str) -> Option<Decimal> {
 }
 
 /// Reads `2026-01-31`, `2026-01-31 09:15` or `2026-01-31T09:15:00` on a clock
-/// `zone_minutes` ahead of UTC.
+/// `zone_minutes` ahead of UTC, or on the one it names, as `+05:30` or `-0500`
+/// at its end.
 fn read_time(text: &str, zone_minutes: i32) -> Option<IstDateTime> {
     let (date, clock) = text
         .split_once([' ', 'T'])
@@ -287,7 +293,12 @@ fn read_time(text: &str, zone_minutes: i32) -> Option<IstDateTime> {
         // A day has no time zone to change.
         return Some(IstDateTime::new(date, Time::MIDNIGHT));
     };
-    let mut parts = clock.trim().split(':');
+    let clock = clock.trim();
+    let (clock, zone_minutes) = match clock.find(['+', '-', 'Z']) {
+        Some(end) => (&clock[..end], read_zone(&clock[end..])?),
+        None => (clock, zone_minutes),
+    };
+    let mut parts = clock.split(':');
     let hour: u8 = parts.next()?.parse().ok()?;
     let minute: u8 = parts.next()?.parse().ok()?;
     let second: u8 = parts.next().map_or(Some(0), |s| s.parse().ok())?;
@@ -297,6 +308,21 @@ fn read_time(text: &str, zone_minutes: i32) -> Option<IstDateTime> {
     let clock = Time::from_hms(hour, minute, second).ok()?;
     let shift = i64::from(IST_MINUTES - zone_minutes) * 60_000;
     IstDateTime::from_unix_millis(IstDateTime::new(date, clock).unix_millis() + shift)
+}
+
+/// The minutes ahead of UTC that `+05:30`, `-0500` or `Z` stands for.
+fn read_zone(text: &str) -> Option<i32> {
+    if text == "Z" {
+        return Some(0);
+    }
+    let digits: String = text.get(1..)?.replace(':', "");
+    if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (hours, minutes) = digits.split_at(2);
+    let (hours, minutes): (i32, i32) = (hours.parse().ok()?, minutes.parse().ok()?);
+    let ahead = hours * 60 + minutes;
+    (hours <= 14 && minutes < 60).then_some(if text.starts_with('-') { -ahead } else { ahead })
 }
 
 /// The trades of a run, each side at the opening time of its candle, as trade

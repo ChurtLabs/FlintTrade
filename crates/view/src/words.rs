@@ -5771,6 +5771,10 @@ pub mod strategies {
     pub const AMIBROKER: &str = "AmiBroker";
     /// Chartink's scans.
     pub const CHARTINK: &str = "Chartink";
+    /// Tradetron's exported strategies.
+    pub const TRADETRON: &str = "Tradetron";
+    /// AlgoTest's strategies.
+    pub const ALGOTEST: &str = "AlgoTest";
     /// OpenAlgo's workflows.
     pub const OPENALGO_FLOW: &str = "OpenAlgo Flow";
     /// MetaTrader 4 and 5.
@@ -13123,6 +13127,14 @@ pub mod strategy_editor {
     pub const EMA_FIRST: &str = "The first value";
     /// The platform's step.
     pub const TICK: &str = "Price step";
+    /// How much worse a market order and a stop fill.
+    pub const SLIPPAGE: &str = "Market orders and stops fill worse by, in price steps";
+    /// When a waiting entry counts what it turns round.
+    pub const REVERSAL: &str = "An entry waiting for its price turns round";
+    /// As it fills.
+    pub const WHEN_FILLED: &str = "What is held when it fills";
+    /// As it is placed.
+    pub const WHEN_PLACED: &str = "What was held when it was placed";
     /// The line as it was.
     pub const SOURCE: &str = "The line";
     /// Why.

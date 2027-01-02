@@ -47,7 +47,7 @@ moments = list("time")
 # Always out by 15:15.
 exits(stop_percent=1, target=2 * atr(14), trail=atr(14), trail_after_percent=0.5, square_off="15:15", last_entry="14:30", entries_per_day=5, day_loss_percent=2.5, drawdown=5 * width, orders_per_day=20, losing_days=4, open_entries=3)
 
-test(fill="same_close", path="nearest_first", ema_start="first_value", tick=0.05)
+test(fill="same_close", path="nearest_first", ema_start="first_value", tick=0.05, slippage=3, reversal="when_placed")
 
 # The rules.
 def on_candle():

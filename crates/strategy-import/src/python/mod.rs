@@ -35,6 +35,7 @@ use flinttrade_strategy::file::{
 };
 use flinttrade_strategy::words::Kind;
 use ruff_python_ast as py;
+use ruff_python_ast::visitor::{Visitor, walk_stmt};
 use ruff_python_ast::{Stmt, StmtClassDef, StmtFunctionDef};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
@@ -80,6 +81,8 @@ pub struct Learnt {
     adds: bool,
     /// They send a stop or a target for an open position.
     protects: bool,
+    /// Some order takes less than all the money, or borrows some.
+    parts: bool,
 }
 
 /// Converts a Python strategy, from a script or a Jupyter notebook.
@@ -260,6 +263,8 @@ pub struct Reader<'a> {
     starts_at: Vec<Expr>,
     /// Entries and exits made to take turns, with what they were before.
     cleaned: Vec<([Expr; 2], [Expr; 2])>,
+    /// OpenAlgo's `exrem`: what it gives, its signal and the other one.
+    first_only: Vec<(Expr, Expr, Expr)>,
     /// Why the rules being written can't be.
     problem: Option<String>,
     /// How far behind a library's own trailing stop follows.
@@ -344,6 +349,7 @@ impl<'a> Reader<'a> {
             given_twice: HashSet::new(),
             starts_at: Vec::new(),
             cleaned: Vec::new(),
+            first_only: Vec::new(),
             problem: None,
             trail: None,
             atr: None,
@@ -508,6 +514,11 @@ impl<'a> Reader<'a> {
         for statement in script {
             self.import(statement);
         }
+        let mut inner = Imports(Vec::new());
+        inner.visit_body(script);
+        for statement in inner.0 {
+            self.import(statement);
+        }
         let strategies: Vec<(&'a str, Library)> = script
             .iter()
             .filter_map(|statement| match statement {
@@ -580,7 +591,119 @@ impl<'a> Reader<'a> {
             .filter(|own| !matches!(own, Stmt::FunctionDef(_) | Stmt::ClassDef(_)))
             .collect();
         self.run(&main);
+        if self.plans.is_empty() && self.library == Library::Vectorbt {
+            self.uncalled(script);
+        }
         self.column_rules()
+    }
+
+    /// Runs the function that holds the test, when the script leaves that to
+    /// another program.
+    fn uncalled(&mut self, script: &'a [Stmt]) {
+        const TEST: &str = ".from_signals(";
+        let holders: Vec<(Option<&'a StmtClassDef>, &'a StmtFunctionDef)> = script
+            .iter()
+            .flat_map(|statement| match statement {
+                Stmt::FunctionDef(own) => vec![(None, own)],
+                Stmt::ClassDef(class) => functions(&class.body)
+                    .map(|own| (Some(class), own))
+                    .collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        let source = self.source;
+        let text = |own: &StmtFunctionDef| &source[own.range()];
+        let Some(mut found) = holders.iter().rev().find(|own| text(own.1).contains(TEST)) else {
+            return;
+        };
+        // One that is handed its signals is called by the one that finds them.
+        for _ in 0..holders.len() {
+            let is_ready =
+                missing(found.1, found.0.is_some()).all(|own| self.handed(own).is_some());
+            let call = format!("{}(", found.1.name);
+            let caller = holders
+                .iter()
+                .rev()
+                .find(|own| own.1.range() != found.1.range() && text(own.1).contains(&call));
+            match caller {
+                Some(caller) if !is_ready => found = caller,
+                _ => break,
+            }
+        }
+        let (class, function) = *found;
+        if let Some(class) = class {
+            self.methods = functions(&class.body)
+                .map(|own| (own.name.as_str(), own))
+                .collect();
+            if let Some(start) = self.methods.get("__init__").copied()
+                && start.range() != function.range()
+            {
+                self.hand_over(start, true);
+            }
+        }
+        self.hand_over(function, class.is_some());
+        if !self.plans.is_empty() {
+            self.notes.push(format!(
+                "The script leaves it to another program to call {}. It was read as if that gave it the prices.",
+                function.name
+            ));
+        }
+    }
+
+    /// Calls a function with FlintTrade's prices.
+    fn hand_over(&mut self, function: &'a StmtFunctionDef, is_method: bool) {
+        let named = missing(function, is_method)
+            .map(|own| {
+                let name = own.name.as_str().to_owned();
+                let val = self.handed(own).unwrap_or_else(|| {
+                    Val::Unknown(format!("the script never says what {name} is"))
+                });
+                (name, val)
+            })
+            .collect();
+        // What can't be read in it is marked where it stands.
+        let _ = self.run_function(function, is_method, Vec::new(), named);
+    }
+
+    /// The prices that a parameter stands for, by its name and its kind.
+    fn handed(&self, own: &py::Parameter) -> Option<Val<'a>> {
+        const TABLES: &[&str] = &[
+            "df",
+            "data",
+            "ohlc",
+            "ohlcv",
+            "bars",
+            "candles",
+            "history",
+            "hist",
+            "dataframe",
+        ];
+        let given = own.name.as_str();
+        let word = given.to_ascii_lowercase();
+        let kind = own
+            .annotation
+            .as_ref()
+            .map_or("", |own| &self.source[own.range()]);
+        let is_table = kind.ends_with("DataFrame")
+            || word.split('_').any(|part| TABLES.contains(&part))
+            || [
+                format!("{given}["),
+                format!("{given}.close"),
+                format!("{given}.Close"),
+            ]
+            .iter()
+            .any(|use_| self.source.contains(use_.as_str()))
+                && word.starts_with("price");
+        let line = word
+            .split('_')
+            .find_map(|part| eval::field(part.strip_suffix('s').unwrap_or(part)));
+        if let Some(line) = line {
+            return Some(Val::Line(line));
+        }
+        if is_table {
+            return Some(Val::Data);
+        }
+        word.starts_with("price").then(|| Val::Line(name("close")))
     }
 
     /// Names a library's words the way the script does.
@@ -596,8 +719,8 @@ impl<'a> Reader<'a> {
                             (first, first)
                         }
                     };
-                    self.globals
-                        .insert(own.to_owned(), Val::Path(path.to_owned()));
+                    let path = path.replace("vectorbtpro", "vectorbt");
+                    self.globals.insert(own.to_owned(), Val::Path(path));
                 }
             }
             Stmt::ImportFrom(own) => {
@@ -1663,7 +1786,6 @@ fn pairs(value: &py::Expr) -> Vec<(&str, &py::Expr, TextSize)> {
 
 /// Every `self.x = value` in a statement.
 fn values<'a>(statement: &'a Stmt, see: &mut dyn FnMut(&'a str, &'a py::Expr)) {
-    use ruff_python_ast::visitor::{Visitor, walk_stmt};
     struct Find<'a, 'b>(&'b mut dyn FnMut(&'a str, &'a py::Expr));
     impl<'a> Visitor<'a> for Find<'a, '_> {
         fn visit_stmt(&mut self, statement: &'a Stmt) {
@@ -1686,4 +1808,36 @@ fn values<'a>(statement: &'a Stmt, see: &mut dyn FnMut(&'a str, &'a py::Expr)) {
         }
     }
     Find(see).visit_stmt(statement);
+}
+
+/// The functions of a class.
+fn functions(body: &[Stmt]) -> impl Iterator<Item = &StmtFunctionDef> {
+    body.iter().filter_map(|own| match own {
+        Stmt::FunctionDef(own) => Some(own),
+        _ => None,
+    })
+}
+
+/// The parameters that a call has to give.
+fn missing(function: &StmtFunctionDef, is_method: bool) -> impl Iterator<Item = &py::Parameter> {
+    let parameters = &function.parameters;
+    let places = parameters.posonlyargs.iter().chain(&parameters.args);
+    places
+        .skip(usize::from(is_method))
+        .chain(&parameters.kwonlyargs)
+        .filter(|own| own.default.is_none())
+        .map(|own| &own.parameter)
+}
+
+/// The libraries that are asked for inside a `try`, an `if` or a function.
+struct Imports<'a>(Vec<&'a Stmt>);
+
+impl<'a> Visitor<'a> for Imports<'a> {
+    fn visit_stmt(&mut self, own: &'a Stmt) {
+        match own {
+            Stmt::Import(_) | Stmt::ImportFrom(_) => self.0.push(own),
+            own => walk_stmt(self, own),
+        }
+    }
+    fn visit_expr(&mut self, _: &'a py::Expr) {}
 }

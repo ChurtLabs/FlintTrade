@@ -2,7 +2,8 @@
 //!
 //! [`pine`] reads TradingView's Pine Script, [`python`] scripts and notebooks
 //! for Python's trading libraries, [`flow`] OpenAlgo's Flow workflows,
-//! [`amibroker`] AmiBroker's formulas and [`chartink`] Chartink's scans.
+//! [`amibroker`] AmiBroker's formulas, [`chartink`] Chartink's scans, and
+//! [`tradetron`] and [`algotest`] those platforms' option strategies.
 //! [`Platform::guess`] tells them apart by their text.
 //!
 //! An import is a [`StrategyFile`] and a [`Report`] that marks every line of
@@ -27,12 +28,15 @@ use flinttrade_core::Decimal;
 use flinttrade_strategy::StrategyFile;
 use flinttrade_strategy::file::CandleSize;
 
+pub mod algotest;
 pub mod amibroker;
 pub mod chartink;
 pub mod compare;
 pub mod draft;
+mod fence;
 pub mod files;
 pub mod flow;
+mod legs;
 pub mod pine;
 mod platform;
 pub mod python;
@@ -41,6 +45,7 @@ pub mod secrets;
 #[cfg(test)]
 mod seen;
 mod symbols;
+pub mod tradetron;
 
 pub use platform::Platform;
 pub use report::{Line, Mark, Report};

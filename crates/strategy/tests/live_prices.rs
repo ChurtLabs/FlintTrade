@@ -66,6 +66,8 @@ impl Rig {
             tick: None,
             lot_size: Decimal::ONE,
             equity: Some(d("1000")),
+            slippage: None,
+            reversal: flinttrade_strategy::file::Reversal::WhenFilled,
         };
         Self {
             book: Arc::clone(&desk.0),

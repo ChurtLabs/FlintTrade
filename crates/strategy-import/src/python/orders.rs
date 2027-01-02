@@ -135,6 +135,15 @@ impl Reader<'_> {
         let Pos::Held(held, own) = after else {
             return Ok((Does::Open(ask.amount.clone()), vec![opened(&ask.amount)]));
         };
+        // All the money is in the shares it holds.
+        if *held == Side::Buy
+            && matches!(ask.amount, Amount::Percent(_))
+            && !self.is_by_columns()
+            && !self.is_backtrader()
+            && !self.learnt.parts
+        {
+            return Ok((Does::Nothing, vec![after.clone()]));
+        }
         if *held == side {
             let Amount::Units(units) = &ask.amount else {
                 return Err("it adds a part of the money that is left to a position; ask first whether there is a position, or give it a number of units".to_owned());
@@ -183,6 +192,10 @@ impl Reader<'_> {
         if self.state.cases.is_empty() {
             return Ok(());
         }
+        self.found.parts |= match &ask.amount {
+            Amount::Units(_) => true,
+            Amount::Percent(part) => plain(part).is_none_or(|part| part < 99.0),
+        };
         if ask.limit.is_some() || ask.trigger.is_some() || ask.trail.is_some() {
             return self.wait(ask);
         }
@@ -208,6 +221,9 @@ impl Reader<'_> {
                     return Err(reason);
                 }
             }
+        }
+        if answers.iter().any(|(_, does, _)| *does == Does::Nothing) {
+            self.changed("backtesting.py has no money left for another order while it holds shares for all of it; here such an order does nothing");
         }
         let is_plain = cases
             .iter()

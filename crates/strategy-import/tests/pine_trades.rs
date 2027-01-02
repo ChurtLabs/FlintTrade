@@ -5,13 +5,17 @@
 mod common;
 
 use common::{candles, options, our_trades, their_trades};
-use flinttrade_strategy_import::pine;
+use flinttrade_strategy::file::Reversal;
+use flinttrade_strategy_import::{Import, pine};
 
 /// Checks every trade but the first `skip`. PineWASM does not run versions
 /// before 5, so its trades come from the same rules written in version 6, kept beside
 /// them as `.v6`.
 fn same(source: &str, theirs: &str, skip: usize) {
-    let import = pine::convert(source, &options());
+    same_import(&pine::convert(source, &options()), theirs, skip);
+}
+
+fn same_import(import: &Import, theirs: &str, skip: usize) {
     let report = &import.report;
     assert!(report.can_start(), "{report:#?}");
     let candles = candles();
@@ -21,7 +25,7 @@ fn same(source: &str, theirs: &str, skip: usize) {
         trades
     };
     let expected = in_order(their_trades(theirs));
-    let found = in_order(our_trades(&import, &candles));
+    let found = in_order(our_trades(import, &candles));
     let code = flinttrade_strategy::code::write(import.strategy.as_ref().unwrap());
     assert!(expected.len() > skip + 5, "only {} trades", expected.len());
     for (index, (found, expected)) in found.iter().zip(&expected[skip..]).enumerate() {
@@ -47,7 +51,6 @@ macro_rules! same_trades {
 same_trades!(
     averages,
     bracket,
-    breakout_stops,
     chosen_side,
     day_orders,
     drawdown,
@@ -60,7 +63,6 @@ same_trades!(
     limit_adds,
     linked_entries,
     list_changes,
-    list_functions,
     list_levels,
     list_loops,
     lost_days,
@@ -82,6 +84,7 @@ same_trades!(
     same_close,
     sessions,
     statistics,
+    supertrend,
     trail,
     trail_ticks,
     trend_state,
@@ -90,12 +93,22 @@ same_trades!(
     yesterday,
 );
 
-/// TradingView's Supertrend starts pointing down and FlintTrade's points up,
-/// so Pine takes one trade more when it first turns.
+/// Where PineWASM counts what an order turns round otherwise than TradingView,
+/// as its own lists show (`tradingview.rs`): of two stops placed with nothing
+/// held, TradingView's second only closes what the first opened, and a market
+/// order may turn round one of the same candle.
 #[test]
-fn supertrend_after_its_first_trade() {
-    let source = include_str!("pine/supertrend.pine");
-    same(source, "supertrend", 1);
+fn turned_round_as_they_fill() {
+    for (name, source) in [
+        ("breakout_stops", include_str!("pine/breakout_stops.pine")),
+        ("list_functions", include_str!("pine/list_functions.pine")),
+    ] {
+        let mut import = pine::convert(source, &options());
+        let test = &mut import.strategy.as_mut().unwrap().test;
+        assert_eq!(test.reversal, Reversal::WhenPlaced);
+        test.reversal = Reversal::WhenFilled;
+        same_import(&import, name, 0);
+    }
 }
 
 /// PineWASM smooths ADX over the first length; Pine's manual says the second,

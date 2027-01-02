@@ -1,0 +1,5 @@
+( {57960} ( [0] 5 minute close > [=1] 15 minute high and [0] 5 minute low > [=2] 15 minute low
+and [0] 5 minute volume > [=1] 15 minute volume and [=1] 15 minute open < [=-2] 15 minute close
+and ( ( [0] 5 minute close - [=1] 5 minute open ) * 100 ) / [=1] 5 minute open > 1
+and [=1] 1 hour high > [=-1] 1 hour high and latest vwap > 1 day ago vwap
+and [0] 15 minute close > [0] 15 minute vwap and( {cash} not( latest close < 20 ) ) ) )

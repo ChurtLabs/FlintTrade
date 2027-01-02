@@ -1,0 +1,13 @@
+//@version=6
+strategy("Slippage Test - Direction Change", overlay=true, initial_capital=10000, slippage=15, commission_type=strategy.commission.percent, commission_value=0.1, default_qty_type=strategy.fixed, default_qty_value=1)
+flipInterval = input.int(10, "Bars Between Direction Changes", minval=5)
+startBar = input.int(20, "Start Trading at Bar", minval=1)
+barsSinceStart = bar_index - startBar
+shouldTrade = bar_index >= startBar and barsSinceStart % flipInterval == 0
+tradeNumber = barsSinceStart / flipInterval
+isLongTrade = tradeNumber % 2 == 0
+if shouldTrade
+    if isLongTrade
+        strategy.entry("Long", strategy.long, comment="Flip")
+    else
+        strategy.entry("Short", strategy.short, comment="Flip")

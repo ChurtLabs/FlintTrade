@@ -1071,3 +1071,139 @@ fn a_list_that_only_grows_stops_the_strategy() {
     let ran = replay(&mut runner, &mut filler, &prices, &mut |_, _, _| {});
     assert_eq!(ran.unwrap_err(), RunError::TooManyItems);
 }
+
+#[test]
+fn slippage_makes_market_orders_and_stops_worse_but_not_limits() {
+    let filled = |rules: &str, prices: &[Candle]| {
+        let file = strategy("test(tick=0.05, slippage=2)", rules);
+        let filler = PlainRules::of(&file, Decimal::ONE, None);
+        fills(&run_with(&file, filler, prices))
+    };
+    let market = "    if position == 0:\n        buy(units=1)\n    else:\n        close_position()";
+    assert_eq!(
+        filled(market, &flat(&["100", "101", "102", "103"]))[..2],
+        [
+            self::filled(FillReason::Entry, Side::Buy, "101.1"),
+            self::filled(FillReason::Close, Side::Sell, "101.9"),
+        ]
+    );
+    let levels =
+        "    if position == 0:\n        sell(units=1, limit=101, stop_price=104, target_price=98)";
+    assert_eq!(
+        filled(levels, &flat(&["100", "101", "104", "101", "98"]))[..4],
+        [
+            self::filled(FillReason::Entry, Side::Sell, "101"),
+            self::filled(FillReason::Stop, Side::Buy, "104.1"),
+            self::filled(FillReason::Entry, Side::Sell, "101"),
+            self::filled(FillReason::Target, Side::Buy, "98"),
+        ]
+    );
+}
+
+/// Every fill of `rules` with its units, when a waiting entry's size is
+/// settled by `reversal`.
+fn sized(reversal: &str, rules: &str, prices: &[Candle]) -> Vec<(FillReason, Side, String)> {
+    let before = format!("exits(open_entries=1)\ntest(reversal=\"{reversal}\")");
+    run(&strategy(&before, rules), prices)
+        .updates
+        .iter()
+        .filter_map(|update| match &update.state {
+            OrderState::Filled(fill) => Some((fill.reason, fill.side, fill.units.to_string())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_waiting_entry_can_keep_the_size_it_was_placed_with() {
+    // A short is stopped out before the buy that was to turn it round fills.
+    let stopped = "    if candle_number == 0:\n        sell(units=3, stop_price=104)\n    if candle_number == 1:\n        buy(units=2, limit=95, id=\"B\")";
+    let prices = flat(&["100", "100", "104", "95", "95"]);
+    let short = || filled(FillReason::Entry, Side::Sell, "3");
+    let out = || filled(FillReason::Stop, Side::Buy, "3");
+    assert_eq!(
+        sized("when_filled", stopped, &prices),
+        [short(), out(), filled(FillReason::Entry, Side::Buy, "2")]
+    );
+    assert_eq!(
+        sized("when_placed", stopped, &prices),
+        [short(), out(), filled(FillReason::Entry, Side::Buy, "5")]
+    );
+
+    // A sell placed with nothing held only closes what was bought since.
+    let bought = "    if candle_number == 0:\n        buy(units=2, limit=95, id=\"B\")\n        sell(units=2, limit=105, id=\"S\")";
+    let prices = flat(&["100", "100", "95", "105", "105"]);
+    let long = || filled(FillReason::Entry, Side::Buy, "2");
+    let turned = || filled(FillReason::Reverse, Side::Sell, "2");
+    assert_eq!(
+        sized("when_filled", bought, &prices),
+        [long(), turned(), filled(FillReason::Entry, Side::Sell, "2")]
+    );
+    assert_eq!(sized("when_placed", bought, &prices), [long(), turned()]);
+}
+
+#[test]
+fn a_waiting_entry_placed_with_room_fills_without_it() {
+    let two = "    if candle_number == 0:\n        buy(units=1, trigger=101, id=\"A\")\n        buy(units=2, trigger=102, id=\"B\")";
+    let prices = flat(&["100", "101", "102", "103"]);
+    let one = || filled(FillReason::Entry, Side::Buy, "1");
+    assert_eq!(sized("when_filled", two, &prices), [one()]);
+    assert_eq!(
+        sized("when_placed", two, &prices),
+        [one(), filled(FillReason::Entry, Side::Buy, "2")]
+    );
+    // Asked for again once there is none, it is gone.
+    let again = "    if candle_number < 2:\n        buy(units=1, trigger=101, id=\"A\")\n        buy(units=2, trigger=102, id=\"B\")";
+    assert_eq!(sized("when_placed", again, &prices), [one()]);
+}
+
+#[test]
+fn a_market_order_of_the_same_candle_counts_for_a_waiting_entrys_size() {
+    let rules = |last: &str| {
+        format!(
+            "    if candle_number == 0:\n        buy(units=2, id=\"L\")\n    if candle_number == 1:\n{last}"
+        )
+    };
+    let prices = flat(&["100", "100", "100", "105", "105"]);
+    let close = "        close_position()\n";
+    let wait = "        sell(units=1, limit=105, id=\"S\")\n";
+    let end = |found: Vec<(FillReason, Side, String)>| found.last().unwrap().clone();
+    assert_eq!(
+        end(sized(
+            "when_placed",
+            &rules(&format!("{close}{wait}")),
+            &prices
+        )),
+        filled(FillReason::Entry, Side::Sell, "1")
+    );
+    assert_eq!(
+        end(sized(
+            "when_placed",
+            &rules(&format!("{wait}{close}")),
+            &prices
+        )),
+        filled(FillReason::Entry, Side::Sell, "3")
+    );
+}
+
+#[test]
+fn a_close_asked_for_first_makes_room_for_an_entry() {
+    let rules = |last: &str| {
+        format!(
+            "    if candle_number == 0:\n        buy(units=1, id=\"A\")\n    if candle_number == 1:\n{last}"
+        )
+    };
+    let prices = flat(&["100", "100", "100", "100"]);
+    let close = "        close_position()\n";
+    let enter = "        buy(units=2, id=\"B\")\n";
+    let one = || filled(FillReason::Entry, Side::Buy, "1");
+    let out = || filled(FillReason::Close, Side::Sell, "1");
+    assert_eq!(
+        sized("when_placed", &rules(&format!("{close}{enter}")), &prices),
+        [one(), out(), filled(FillReason::Entry, Side::Buy, "2")]
+    );
+    assert_eq!(
+        sized("when_placed", &rules(&format!("{enter}{close}")), &prices),
+        [one(), out()]
+    );
+}

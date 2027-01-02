@@ -1,0 +1,110 @@
+{
+  "access_token": "made-up",
+  "alert_name": "Strangle with wings",
+  "exit_time": "2026-11-10T15:10",
+  "strategy": {
+    "Ticker": "NIFTY",
+    "Legs": [
+      {
+        "PositionConfig": {
+          "PositionType": "PositionType.Sell",
+          "Lots": 2,
+          "LegStopLoss": {
+            "Type": "LegTgtSLType.Percentage",
+            "Value": 40
+          },
+          "LegTarget": {
+            "Type": "None",
+            "Value": 0
+          },
+          "LegTrailSL": {
+            "Type": "None",
+            "Value": {}
+          },
+          "ExpiryKind": "ExpiryType.Weekly",
+          "EntryType": "EntryType.EntryByStrikeType",
+          "StrikeParameter": "StrikeType.OTM2",
+          "InstrumentKind": "LegType.CE"
+        },
+        "ExecutionConfig": {
+          "ProductType": "ProductType.NRML"
+        }
+      },
+      {
+        "PositionConfig": {
+          "PositionType": "PositionType.Sell",
+          "Lots": 2,
+          "LegStopLoss": {
+            "Type": "LegTgtSLType.Points",
+            "Value": 25
+          },
+          "LegTarget": {
+            "Type": "LegTgtTPType.Points",
+            "Value": 30
+          },
+          "LegTrailSL": {
+            "Type": "None",
+            "Value": {}
+          },
+          "ExpiryKind": "ExpiryType.Weekly",
+          "EntryType": "EntryType.EntryByStrikeType",
+          "StrikeParameter": "StrikeType.OTM2",
+          "InstrumentKind": "LegType.PE"
+        },
+        "ExecutionConfig": {
+          "ProductType": "ProductType.NRML"
+        }
+      },
+      {
+        "PositionConfig": {
+          "PositionType": "PositionType.Buy",
+          "Lots": 1,
+          "LegStopLoss": {
+            "Type": "None",
+            "Value": 0
+          },
+          "LegTarget": {
+            "Type": "None",
+            "Value": 0
+          },
+          "LegTrailSL": {
+            "Type": "None",
+            "Value": {}
+          },
+          "ExpiryKind": "ExpiryType.NextWeekly",
+          "EntryType": "EntryType.EntryByStrikeType",
+          "StrikeParameter": "StrikeType.OTM8",
+          "InstrumentKind": "LegType.CE"
+        },
+        "ExecutionConfig": {
+          "ProductType": "ProductType.NRML"
+        }
+      },
+      {
+        "PositionConfig": {
+          "PositionType": "PositionType.Buy",
+          "Lots": 1,
+          "LegStopLoss": {
+            "Type": "None",
+            "Value": 0
+          },
+          "LegTarget": {
+            "Type": "None",
+            "Value": 0
+          },
+          "LegTrailSL": {
+            "Type": "None",
+            "Value": {}
+          },
+          "ExpiryKind": "ExpiryType.Monthly",
+          "EntryType": "EntryType.EntryByStrikeType",
+          "StrikeParameter": "StrikeType.ITM1",
+          "InstrumentKind": "LegType.PE"
+        },
+        "ExecutionConfig": {
+          "ProductType": "ProductType.NRML"
+        }
+      }
+    ]
+  }
+}

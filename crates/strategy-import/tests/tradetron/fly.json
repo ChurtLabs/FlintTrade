@@ -1,0 +1,91 @@
+{
+  "_format": "tt-strategy/v2",
+  "name": "Iron fly in the morning",
+  "description": "Written for FlintTrade's own tests.",
+  "tags": [
+    "test"
+  ],
+  "variables": [],
+  "sets": [
+    {
+      "list": 1,
+      "name": "Set 1",
+      "conditions": [
+        {
+          "type": "Entry",
+          "conditionValue": "( tt_Time ( 'NSE' ) >= tt_Number ( '920' ) ) and ( tt_Time ( 'NSE' ) < tt_Number ( '1400' ) )",
+          "conditionDisplay": "( Time (NSE) >= Number (920) ) and ( Time (NSE) < Number (1400) )",
+          "subType": null,
+          "visible": true,
+          "legs": [
+            {
+              "optionType": "CE",
+              "expiryType": "Current Week",
+              "expiry": "tt_curr_weekexpiry('NIFTY 50')",
+              "strikeType": "ATM",
+              "strike": "( tt_ATM_SPOT ( 'NIFTY 50', '5' ) )",
+              "strikeDisplay": "ATM SPOT 5",
+              "qty": "tt_lots(2,'NIFTY 50','CE')",
+              "qtyType": "Lots",
+              "qtyDisplay": "2 lot",
+              "buySell": "B",
+              "productType": "NRML",
+              "underlyingSymbol": "NIFTY 50",
+              "isOvernightProtectionLeg": false
+            },
+            {
+              "optionType": "PE",
+              "expiryType": "Current Week",
+              "expiry": "tt_curr_weekexpiry('NIFTY 50')",
+              "strikeType": "ATM",
+              "strike": "( tt_ATM_SPOT ( 'NIFTY 50', '-5' ) )",
+              "strikeDisplay": "ATM SPOT -5",
+              "qty": "tt_lots(2,'NIFTY 50','PE')",
+              "qtyType": "Lots",
+              "qtyDisplay": "2 lot",
+              "buySell": "B",
+              "productType": "NRML",
+              "underlyingSymbol": "NIFTY 50",
+              "isOvernightProtectionLeg": false
+            },
+            {
+              "optionType": "CE",
+              "expiryType": "Current Week",
+              "expiry": "tt_curr_weekexpiry('NIFTY 50')",
+              "strikeType": "ATM",
+              "strike": "( tt_ATM_SPOT ( 'NIFTY 50', '0' ) )",
+              "strikeDisplay": "ATM SPOT 0",
+              "qty": "tt_lots(2,'NIFTY 50','CE')",
+              "qtyType": "Lots",
+              "qtyDisplay": "2 lot",
+              "buySell": "S",
+              "productType": "NRML",
+              "underlyingSymbol": "NIFTY 50",
+              "isOvernightProtectionLeg": false
+            },
+            {
+              "optionType": "PE",
+              "expiryType": "Current Week",
+              "expiry": "tt_curr_weekexpiry('NIFTY 50')",
+              "strikeType": "ATM",
+              "strike": "( tt_ATM_SPOT ( 'NIFTY 50', '0' ) )",
+              "strikeDisplay": "ATM SPOT 0",
+              "qty": "tt_lots(2,'NIFTY 50','PE')",
+              "qtyType": "Lots",
+              "qtyDisplay": "2 lot",
+              "buySell": "S",
+              "productType": "NRML",
+              "underlyingSymbol": "NIFTY 50",
+              "isOvernightProtectionLeg": false
+            }
+          ],
+          "extra": null
+        }
+      ]
+    }
+  ],
+  "universalExit": {
+    "conditionValue": "( tt_Time ( 'NSE' ) >= tt_Number ( '1515' ) ) or ( tt_PNL ( 'strategy_id', 'run_counter' ) <= tt_Number ( '-3000' ) * tt_Multiplier ( 'strategy_id' ) ) or ( tt_PNL ( 'strategy_id', 'run_counter' ) >= tt_Number ( '2500' ) * tt_Multiplier ( 'strategy_id' ) ) or ( tt_get_element ( tt_RSI ( tt_get_data ( tt_get_instrument ( 'NSE_IDX,INDIA VIX,,,,,' ) , '15m', '100' ) , '14' ) , '-1' ) >= tt_Number ( '75' ) )",
+    "conditionDisplay": "( Time ( 'NSE' ) >= Number ( '1515' ) ) or ( PNL ( 'strategy_id', 'run_counter' ) <= Number ( '-3000' ) * Multiplier ( 'strategy_id' ) ) or ( PNL ( 'strategy_id', 'run_counter' ) >= Number ( '2500' ) * Multiplier ( 'strategy_id' ) ) or ( get_element ( RSI ( get_data ( get_instrument ( 'NSE_IDX,INDIA VIX,,,,,' ) , '15m', '100' ) , '14' ) , '-1' ) >= Number ( '75' ) )"
+  }
+}

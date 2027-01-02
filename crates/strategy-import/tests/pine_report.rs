@@ -79,7 +79,7 @@ entries = remember(0)
 
 exits(open_entries=2)
 
-test(fill=\"next_open\", path=\"nearest_first\", ema_start=\"average\", tick=0.05)
+test(fill=\"next_open\", path=\"nearest_first\", ema_start=\"average\", tick=0.05, reversal=\"when_placed\")
 
 def on_candle():
     if buy_ and entries < 9:
@@ -254,7 +254,6 @@ fn risky_lines_are_never_guessed() {
             "strategy.entry('L', strategy.long, qty=ta.sma(close, bar_index))",
             "length",
         ),
-        ("strategy.close('Q')", "no entry is called"),
         (
             "strategy.risk.allow_entry_in(strategy.direction.long)",
             "after others",
@@ -798,11 +797,6 @@ fn functions_that_change_what_they_keep_are_not_guessed() {
             "only on some candles",
         ),
         (
-            "var n = 0\n    n += 1\n    n",
-            "strategy.entry('L', strategy.long, qty=ta.sma(f(), 3))",
-            "the rules change",
-        ),
-        (
             "x = 0.0\n    x := nz(x[1]) + 1\n    x",
             "if close > open\n    strategy.entry('L', strategy.long, qty=f())",
             "only on some candles",
@@ -920,14 +914,6 @@ if close > line
 }
 
 #[test]
-fn two_exits_of_one_entry_are_not_merged() {
-    let import = convert(
-        "strategy.entry('L', strategy.long)\nstrategy.exit('T', 'L', limit=high)\nstrategy.exit('S', 'L', stop=low)",
-    );
-    assert_eq!(marks(&import)[1..], [Mark::Converted, Mark::NotConverted]);
-}
-
-#[test]
 fn differences_are_named() {
     let import = pine::convert(
         "//@version=6\nstrategy('T', calc_on_every_tick=true, commission_value=0.1)\nif close > open\n    if ta.crossover(close, ta.sma(close, 3))\n        strategy.entry('L', strategy.long)",
@@ -937,6 +923,16 @@ fn differences_are_named() {
     assert_eq!(import.report.lines[1].reasons.len(), 2);
     assert_eq!(import.report.lines[3].mark, Mark::Changed);
     assert!(import.report.can_start());
+}
+
+#[test]
+fn slippage_is_kept_for_its_tests() {
+    let import = pine::convert(
+        "//@version=6\nstrategy('T', slippage=3)\nif close > open\n    strategy.entry('L', strategy.long)",
+        &options(),
+    );
+    assert_eq!(import.report.lines[1].mark, Mark::Converted);
+    assert!(written(&import).contains("slippage=3"));
 }
 
 #[test]

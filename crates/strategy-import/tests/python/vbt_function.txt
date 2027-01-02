@@ -1,0 +1,43 @@
+LeftOut | """A backtest kept in a function that another part of a program calls."""
+LeftOut | try:
+LeftOut |     import vectorbt as vbt
+LeftOut | except ImportError:
+LeftOut |     vbt = None
+Blank | 
+LeftOut | import talib
+Blank | 
+Blank | 
+Converted | def signals(prices, window=14, low=30, high=70):
+Converted |     rsi = talib.RSI(prices, timeperiod=window)
+Converted |     return rsi < low, rsi > high
+Blank | 
+Blank | 
+Converted | def backtest(df, init_cash=100_000):
+LeftOut |     """Buys when the RSI is low and sells when it is high."""
+LeftOut |     if df.empty:
+LeftOut |         return None
+Converted |     entries, exits = signals(df["Close"])
+Converted |     return run(df["Close"], entries, exits, init_cash)
+Blank | 
+Blank | 
+Converted | def run(close, entries, exits, cash):
+Converted |     return vbt.Portfolio.from_signals(close, entries, exits, init_cash=cash, size=10)
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 100000. vectorbt buys fewer units when its money runs out; here your own limits decide.
+* The script leaves it to another program to call backtest. It was read as if that gave it the prices.
+
+strategy("Strategy", candle="15m", holding="overnight")
+
+rsi_ = rsi(close, 14)
+entries = rsi_ < 30
+exits_ = rsi_ > 70
+
+test(fill="same_close", path="worst_first", ema_start="average")
+
+def on_candle():
+    # vectorbt's own rules for signals.
+    if position == 0:
+        if entries:
+            buy(units=10)
+    elif exits_:
+        close_position()

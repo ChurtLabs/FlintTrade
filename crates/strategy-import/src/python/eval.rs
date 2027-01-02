@@ -39,6 +39,9 @@ fn like<'a>(is_line: bool, expr: Expr) -> Val<'a> {
     }
 }
 
+/// The names of the columns of the prices.
+pub const COLUMNS: &str = "prices.columns";
+
 impl<'a> Reader<'a> {
     pub fn kind(&self, expr: &Expr) -> Kind {
         kind(expr, &self.kinds)
@@ -60,6 +63,8 @@ impl<'a> Reader<'a> {
             Val::None => Expr::Missing,
             Val::Unknown(reason) => return Err(reason.clone()),
             Val::Data => name("close"),
+            // `df.index.time`
+            Val::Part(of, own) if **of == Val::Moment && own == "time" => name("time"),
             Val::TradeCount => pick(&not(is_flat()), num(1.0), num(0.0)),
             Val::Later(..) => return Err("it reads candles that have not come yet".to_owned()),
             _ => return Err("it is not a number here".to_owned()),
@@ -424,6 +429,13 @@ impl<'a> Reader<'a> {
             op => op,
         };
         if let CmpOp::In | CmpOp::NotIn = op {
+            // FlintTrade's own prices have these columns and no others.
+            if let (Val::Path(path), Val::Text(column)) = (right, left)
+                && path == COLUMNS
+            {
+                let has = field(column).is_some() || self.columns.contains_key(column.as_str());
+                return Ok(Expr::Truth(has == (op == CmpOp::In)));
+            }
             let Val::Tuple(parts) = right else {
                 return Err("it looks for a value in something that isn't a plain list".to_owned());
             };
@@ -610,6 +622,8 @@ impl<'a> Reader<'a> {
                 "ta" => Val::Path("prices.ta".to_owned()),
                 "lines" | "l" | "df" | "data" => Val::Data,
                 "datetime" | "index" => Val::Moment,
+                "columns" => Val::Path(COLUMNS.to_owned()),
+                "empty" => Expr::Truth(false).into(),
                 "iloc" | "loc" | "at" | "iat" if self.holds.is_some() => Val::Data,
                 "shape" => Val::Tuple(vec![
                     if self.holds.is_some() {
@@ -726,6 +740,7 @@ impl<'a> Reader<'a> {
                 "hour" | "minute" | "month" | "year" => name(own).into(),
                 "day" => name("day_of_month").into(),
                 "dayofweek" => sub(name("weekday"), num(1.0)).into(),
+                "tz" | "tzinfo" | "name" => Val::None,
                 "values" => of,
                 _ => to_call(of),
             },

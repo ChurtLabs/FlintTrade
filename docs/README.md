@@ -17,6 +17,7 @@
 | [Developer guide](DEVELOPER_GUIDE.md) | Build, test and change the code |
 | [Architecture](ARCHITECTURE.md) | The parts and how they fit |
 | [The desk](../apps/desk/README.md) | The app's windows, and how to add to them |
+| [Strategies](STRATEGIES.md) | The strategy file, imports from other platforms, and the sealed box |
 | [API](API.md) | The engine's HTTP routes on your computer |
 | [Order safety](ORDER_SAFETY.md) | Every check an order passes |
 | [Broker and exchange rules](BROKER_AND_EXCHANGE_RULES.md) | Dated rules from SEBI, the exchanges and the brokers |

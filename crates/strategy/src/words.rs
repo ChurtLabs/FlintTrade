@@ -122,6 +122,11 @@ pub const CANDLE_WORDS: &[ValueWord] = &[
         Kind::Number,
         "how many candles came before this one",
     ),
+    value(
+        "opened_at",
+        Kind::Number,
+        "minutes from the start of 1970 in UTC to the candle's opening",
+    ),
 ];
 
 /// Words read from the account, in the runner's column order.
@@ -287,7 +292,12 @@ const BOLLINGER: &[Input] = &[
     period_or("period", 20.0),
     fixed_or("deviations", 2.0),
 ];
-const SUPERTREND: &[Input] = &[period_or("period", 10.0), fixed_or("multiplier", 3.0)];
+const SUPERTREND: &[Input] = &[
+    period_or("period", 10.0),
+    fixed_or("multiplier", 3.0),
+    // 1 to start pointing down whatever the close, as TradingView's does.
+    fixed_or("starts_down", 0.0),
+];
 const STOCHASTIC: &[Input] = &[period_or("period", 14.0), period_or("smooth", 3.0)];
 const PERCENTILE: &[Input] = &[number("source"), period("period"), fixed("percent")];
 const ALMA: &[Input] = &[
@@ -297,7 +307,13 @@ const ALMA: &[Input] = &[
     fixed_or("sigma", 6.0),
 ];
 const SWING: &[Input] = &[period("left"), period("right")];
-const SAR: &[Input] = &[fixed_or("step", 0.02), fixed_or("max", 0.2)];
+const SAR: &[Input] = &[
+    fixed_or("step", 0.02),
+    fixed_or("max", 0.2),
+    // What it starts with, worked out as TradingView does. 0 for its step,
+    // and Wilder's way.
+    fixed_or("start", 0.0),
+];
 
 use Kind::{Number as N, Truth as T, Unknown as U};
 
@@ -440,6 +456,12 @@ pub const CALL_WORDS: &[CallWord] = &[
     call("log", ONE, N, "natural logarithm"),
     call("exp", ONE, N, "e to this power"),
     call("power", TWO, N, "a to the power b"),
+    call("sin", ONE, N, "sine of an angle in radians"),
+    call("cos", ONE, N, "cosine of an angle in radians"),
+    call("tan", ONE, N, "tangent of an angle in radians"),
+    call("asin", ONE, N, "the angle with this sine, in radians"),
+    call("acos", ONE, N, "the angle with this cosine, in radians"),
+    call("atan", ONE, N, "the angle with this tangent, in radians"),
     call("floor", ONE, N, "down to a whole number"),
     call("ceil", ONE, N, "up to a whole number"),
     call(
