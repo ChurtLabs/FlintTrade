@@ -25,7 +25,7 @@ getrandom = { version = "0.4.4", features = ["std"] }
 http = "1.6.0"
 http-body-util = "0.1.5"
 hyper = { version = "1.13.1", features = ["server", "client", "http1"] }
-hyper-util = { version = "0.1.22", features = ["tokio", "client-legacy", "http1"] }
+hyper-util = { version = "0.1.23", features = ["tokio", "client-legacy", "http1"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "=0.11.3"

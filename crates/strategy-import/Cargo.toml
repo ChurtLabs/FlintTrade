@@ -14,7 +14,7 @@ pinewasm_parse = { workspace = true }
 pinewasm_span = { workspace = true }
 pinewasm_syntax = { workspace = true }
 # Excel's workbooks and NinjaTrader's exports. Zip is already in the lock.
-quick-xml = { version = "0.41.0", default-features = false }
+quick-xml = { version = "0.43.0", default-features = false }
 ruff_python_ast = { workspace = true }
 ruff_python_parser = { workspace = true }
 ruff_text_size = { workspace = true }

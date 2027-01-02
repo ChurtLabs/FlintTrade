@@ -122,7 +122,8 @@ def main() -> int:
         return 0
     output = Path(args.output)
     output.write_text(rendered, encoding="utf-8", newline="\n")
-    print(f"{output}: {rendered.count('"bom-ref"')} packages")
+    packages = rendered.count('"bom-ref"')
+    print(f"{output}: {packages} packages")
     return 0
 
 

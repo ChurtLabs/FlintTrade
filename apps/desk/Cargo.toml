@@ -54,10 +54,11 @@ nsh-base = { version = "=0.11.1", default-features = false, features = ["editor"
 nsh-engine = { version = "=0.11.1", default-features = false }
 nsh-platform-gpui = { version = "=0.11.1", default-features = false }
 nsh-testing = { version = "=0.11.1", default-features = false }
-# GPUI Kit 1.1 on GPUI Fast, Longbridge's GPUI: GPUI Kit's windows with
-# NSH screens inside them. NSH draws inside a GPUI window only on GPUI Fast, so the desk builds GPUI Kit
-# on it instead of Zed's official gpui; every import stays the same.
-gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11"] }
+# GPUI Kit 1.2 on GPUI Fast, Longbridge's GPUI: GPUI Kit's windows with
+# NSH screens inside them. NSH draws inside a GPUI window only on GPUI Fast,
+# so the desk builds GPUI Kit on it instead of Zed's official gpui; every
+# import stays the same.
+gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11"] }
 # The same pins as the root workspace, so the shared crates build the same.
 rust_decimal = { version = "=1.43.0", default-features = false, features = ["serde-with-str", "std"] }
 serde = { version = "=1.0.230", features = ["derive"] }
@@ -92,7 +93,7 @@ log = { version = "=0.4.35", default-features = false, features = ["std"] }
 # Tests only: read the bundled fonts the way GPUI's Linux text system does
 # (fontdb picks the face, skrifa reads its tables for cosmic-text), at the
 # versions it already uses.
-fontdb = { version = "=0.23.0", default-features = false, features = ["std"] }
+fontdb = { version = "=0.24.0", default-features = false, features = ["std"] }
 skrifa = { version = "=0.50.0", default-features = false, features = ["std"] }
 
 # The same lints as the root workspace.

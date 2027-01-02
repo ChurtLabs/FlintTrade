@@ -459,20 +459,15 @@ fn walk(xml: &str, mut each: impl FnMut(Part<'_, '_>)) -> Result<(), FileError> 
             }
             Event::End(tag) => each(Part::End(tag.local_name().as_ref())),
             Event::Text(text) => {
-                each(Part::Text(
-                    &text.decode().map_err(|_| FileError::Unreadable)?,
-                ));
+                each(Part::Text(&text));
             }
             Event::CData(text) => {
-                each(Part::Text(
-                    &text.decode().map_err(|_| FileError::Unreadable)?,
-                ));
+                each(Part::Text(&text));
             }
             Event::GeneralRef(name) => {
                 if let Ok(Some(c)) = name.resolve_char_ref() {
                     each(Part::Text(c.encode_utf8(&mut [0; 4])));
                 } else {
-                    let name = name.decode().map_err(|_| FileError::Unreadable)?;
                     let known = quick_xml::escape::resolve_predefined_entity(&name);
                     each(Part::Text(known.ok_or(FileError::Unreadable)?));
                 }
@@ -485,7 +480,7 @@ fn walk(xml: &str, mut each: impl FnMut(Part<'_, '_>)) -> Result<(), FileError> 
 
 enum Part<'a, 'b> {
     Start(&'a BytesStart<'b>),
-    End(&'a [u8]),
+    End(&'a str),
     Text(&'a str),
 }
 
@@ -493,7 +488,7 @@ fn input(tag: &BytesStart<'_>, name: &str) -> Option<String> {
     let found = tag
         .attributes()
         .flatten()
-        .find(|a| a.key.as_ref() == name.as_bytes())?;
+        .find(|a| a.key.as_ref() == name)?;
     let value = found.normalized_value(quick_xml::XmlVersion::Implicit1_0);
     value.ok().map(Cow::into_owned)
 }
@@ -503,11 +498,11 @@ fn shared_strings(xml: &str) -> Result<Vec<String>, FileError> {
     let mut in_text = false;
     walk(xml, |part| match part {
         Part::Start(tag) => match tag.local_name().as_ref() {
-            b"si" => strings.push(String::new()),
-            b"t" => in_text = true,
+            "si" => strings.push(String::new()),
+            "t" => in_text = true,
             _ => {}
         },
-        Part::End(b"t") => in_text = false,
+        Part::End("t") => in_text = false,
         Part::Text(text) if in_text => {
             if let Some(last) = strings.last_mut() {
                 last.push_str(text);
@@ -538,14 +533,14 @@ fn sheets(xml: &str) -> Result<(Pairs, Pairs), FileError> {
     let mut in_name = false;
     walk(xml, |part| match part {
         Part::Start(tag) => match tag.local_name().as_ref() {
-            b"sheet" => sheets.extend(input(tag, "name").zip(input(tag, "r:id"))),
-            b"definedName" => {
+            "sheet" => sheets.extend(input(tag, "name").zip(input(tag, "r:id"))),
+            "definedName" => {
                 in_name = true;
                 defined.push((input(tag, "name").unwrap_or_default(), String::new()));
             }
             _ => {}
         },
-        Part::End(b"definedName") => in_name = false,
+        Part::End("definedName") => in_name = false,
         Part::Text(text) if in_name => {
             if let Some((_, to)) = defined.last_mut() {
                 to.push_str(text);
@@ -565,7 +560,7 @@ fn cells(xml: &str, strings: &[String]) -> Result<Vec<Cell>, FileError> {
     let (mut in_formula, mut in_value) = (false, false);
     walk(xml, |part| match part {
         Part::Start(tag) => match tag.local_name().as_ref() {
-            b"c" => {
+            "c" => {
                 let place = input(tag, "r").unwrap_or_default();
                 let at = place
                     .find(|c: char| c.is_ascii_digit())
@@ -577,7 +572,7 @@ fn cells(xml: &str, strings: &[String]) -> Result<Vec<Cell>, FileError> {
                     ..Cell::default()
                 });
             }
-            b"f" => {
+            "f" => {
                 in_formula = true;
                 if let Some(cell) = &mut open
                     && input(tag, "t").as_deref() == Some("shared")
@@ -585,12 +580,12 @@ fn cells(xml: &str, strings: &[String]) -> Result<Vec<Cell>, FileError> {
                     cell.shared = input(tag, "si");
                 }
             }
-            b"v" | b"t" => in_value = true,
+            "v" | "t" => in_value = true,
             _ => {}
         },
-        Part::End(b"f") => in_formula = false,
-        Part::End(b"v" | b"t") => in_value = false,
-        Part::End(b"c") => {
+        Part::End("f") => in_formula = false,
+        Part::End("v" | "t") => in_value = false,
+        Part::End("c") => {
             let Some(mut cell) = open.take() else {
                 return;
             };
