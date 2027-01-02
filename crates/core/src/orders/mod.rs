@@ -23,18 +23,13 @@
 //!
 //! The tables are JSON, embedded at build time with `include_str!` and parsed
 //! once on first use; nothing is read from disk at runtime. They all live in
-//! `crates/core/data/orders/`, so nothing here depends on the Python folders.
-//! The Python backend reads `order_rules.json` and `indian_charges.json` from
-//! its Rust extension and the React terminal reads the files, so there is one
-//! copy of each. The freeze, lot and expiry tables equal today's Python
-//! dictionaries.
+//! `crates/core/data/orders/`, one copy of each.
 //!
 //! # Failing closed
 //!
 //! An unknown exchange, order type, product or instrument, a missing table row
 //! or an input that could mean two things is an [`OrderError`] or a refusal,
-//! never a silent default. Where today's Python falls back instead, the
-//! difference is listed in the known-failures register in `docs/RUST.md`.
+//! never a silent default.
 
 pub mod brokerage;
 pub mod charges;

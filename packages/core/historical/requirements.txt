@@ -1,5 +1,0 @@
-# flint-historical dependencies
-duckdb>=1.0
-openchart>=0.1
-yfinance>=0.2
-jugaad-data>=0.1

@@ -97,9 +97,9 @@ that a connected broker serves the exchange.
 ## Where symbols are used
 
 - Order routes take `symbol` and `exchange`. See
-  [Exercise the practice order path](API.md#61-exercise-the-practice-order-path).
+  [Orders](API.md#orders).
 - Expiry fields use the `DDMMMYY` spelling in the API examples, for example
   `28MAY26`.
 - The lot size for an underlying comes from the instrument master. A quantity
   that is not a multiple of the lot is refused. See
-  [Error responses](API.md#7-error-responses).
+  [Orders](API.md#orders).

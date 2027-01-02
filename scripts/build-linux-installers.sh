@@ -2,7 +2,7 @@
 # Build the desk's Linux installers on Ubuntu 22.04, in a container, so that
 # they run on any distribution from 2022 on: a program needs the C library it
 # was built with, or a newer one. The AppImage's libraries come from the
-# container too. Needs Docker and rustup; see docs/INSTALL-DESK.md.
+# container too. Needs Docker and rustup; see docs/INSTALL.md.
 #
 #   scripts/build-linux-installers.sh [output folder, default dist-desk]
 set -euo pipefail

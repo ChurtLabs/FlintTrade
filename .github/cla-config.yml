@@ -1,9 +1,8 @@
-# CLA bot + GPG-fingerprint binding configuration (Identity H8).
+# Who signed the CLA, and with which GPG key.
 #
-# Every PR author must sign before merge. Signing = comment "I agree to the CLA" AND
-# every commit on the PR must be GPG-signed with the fingerprint declared below.
-# CI gate `scripts/check-cla-gpg-binding.py` rejects the PR if commit signatures do not
-# match the declared CLA fingerprint. Sub-spec §9.3; acceptance gate #13.
+# A contributor signs by commenting "I agree to the CLA" on their pull request
+# and signing every commit with the key recorded here.
+# scripts/check-cla-gpg-binding.py checks both, in cla.yml.
 repo_owner: churtlabs
 contributors:
   - github_username: navaneeshnagarajan
@@ -26,7 +25,7 @@ contributors:
 cla_text_url: "https://github.com/churtlabs/FlintTrade/blob/main/CLA.md"
 require_signature_on_first_pr: true
 allow_in_pr_comment: true            # contributors sign by commenting "I agree to the CLA"
-require_gpg_signed_commits: true     # H8: every PR commit must be GPG-signed
+require_gpg_signed_commits: true     # every commit of the pull request
 require_signature_artefact: false    # founder record is auto-attested; external records should include artefacts
 
 # The bot blocks merge by setting a failing required check; branch protection prevents a

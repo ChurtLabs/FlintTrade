@@ -8,9 +8,7 @@
 //! not money, so they are `f64`; prices kept as [`crate::Decimal`] are
 //! converted at the boundary.
 //!
-//! The definitions follow FlintTrade's indicator package
-//! (`packages/core/indicators`), which the indicator route, the screener's
-//! multi-timeframe view and the signal pipeline use today:
+//! The definitions are the conventional ones:
 //!
 //! - A batch result has one value per bar. Bars with too little history are
 //!   NaN, never zero and never carried forward. A state type returns `None`
@@ -18,16 +16,10 @@
 //! - EMA is seeded with the mean of its first `period` values and uses
 //!   `k = 2 / (period + 1)`. RSI, ATR, ADX and DMI use Wilder's smoothing,
 //!   seeded with a simple mean (`rma` is the same smoothing on any series).
-//! - Sums and means add with NumPy's pairwise summation (see `numeric`), so
-//!   results match today's Python to the last bit wherever the Python used
-//!   `np.sum`, `np.mean` or `np.std`.
+//! - Sums and means add with NumPy's pairwise summation (see `numeric`), so a
+//!   long series loses little to rounding.
 //!
-//! Where FlintTrade's other copies (strategy helpers, screener, AI agent,
-//! chart) disagree, these definitions follow the conventional one and the
-//! difference is listed in the known-failures register in `docs/RUST.md`.
-//!
-//! Errors are [`IndicatorError`] codes, raised where today's Python raises:
-//! too few bars for the indicators that refuse a short series, a period below
+//! Errors are [`IndicatorError`] codes, for too few bars for the indicators that refuse a short series, a period below
 //! its minimum, series of different lengths, a non-positive price where the
 //! formula takes a logarithm or ratio, and a parameter out of range.
 

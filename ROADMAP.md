@@ -1,40 +1,34 @@
-# FlintTrade roadmap
+# Roadmap
 
-Open-source self-hosted trading software for manual, automated, algorithmic, and AI-assisted workflows. This page states what works today, what is in progress, and what comes next. No release is out yet. The first one is planned as 0.1.0. Shipped detail lives in [CHANGELOG.md](CHANGELOG.md).
+FlintTrade has not been released. The first release is planned as 0.1.0. The [changelog](CHANGELOG.md) has the details of what was built.
 
-Native adapter code exists for Dhan, Upstox, Kotak Neo, INDmoney, Groww, and Delta Exchange. The terminal broker list offers Dhan and Kotak Neo. It connects Dhan with an access token and Kotak Neo with TOTP and MPIN, for reading only. Upstox adapter code exists but is not offered in the UI. A saved account for a broker that is not offered keeps its row, without Reconnect, and shows `<Broker> can't be reconnected. Disconnect to remove it.` Example runs on sample data without a broker. Practice fills market orders on stocks and futures at the live price from a connected broker. Live order placement stays disabled unless it is explicitly unlocked and every safety layer passes.
+## Built, not yet used for real
 
-## Done
+These work in our own tests, against stand-ins for a broker. Nobody has used them with a real account.
 
-- Server-enforced Practice and Live Modes, plus Example sample data.
-- A five-layer safety check on every reachable live order, then the broker router. There is no separate ungated order path.
-- Operator sign-in, mode-scoped sessions, and a PIN that re-authenticates an existing session.
-- Encrypted broker credential storage, credential replay, and an OAuth connect flow.
-- A trade journal, option-chain analytics, indicators, and the terminal workspace.
-- Broker sessions for Dhan and Kotak Neo that an operator starts, renews and removes from the terminal.
-- An overtrading guard on new entries in Live and Practice, and Practice MIS positions closed at the square-off time.
-- An Electron desktop shell that builds the application from a managed local source checkout. Installers are published only as a complete set with a checksum manifest.
-- When an LLM is configured, Chat may use Practice fills and native live-read feeds for analysis. Suggest stays labelled illustrative. Chat never shows green Connected without a real LLM. Measure later: profitable alphas are not a release criterion. Live order placement stays disabled unless it is explicitly unlocked and every safety layer passes.
+- Sign-in, account reads and live prices for eight [brokers](docs/guide/brokers/README.md).
+- Practice for shares, futures, options, commodities, currencies and crypto.
+- Order safety: limits, price checks, a kill switch and a record of every order.
+- Charts, option tools, scanners, journal, replay and market view.
+- Strategies in code and blocks, imports from other platforms, tests on past prices and overnight runs.
+- AI through Unsloth Studio on your own computer, or a provider with your own key.
+- Backups, updates and installers for Windows, macOS and Linux.
 
-## In progress
+## Before the first release
 
-- One native Rust app in place of the Python backend, the React terminal and the Electron shell. The trading rules, option maths, indicators, journal, scan conditions, history store and backtest engine already run on Rust, behind today's app. See [Rust workspace](docs/RUST.md).
-- The [native desk](apps/desk/README.md): built and run from source only, with Practice and Live as its only Modes, both behind a connected broker. Live is locked on it.
-- The order-safety path in Rust. The rules, the order gate and Upstox order writes are written and tested. They place no order yet; a Rust copy of the safety check runs beside today's check and only records whether the two agree.
-- Live order placement, which stays disabled until it is explicitly unlocked and every safety layer passes.
-- A full Practice-day run of the automated signal, order, journal, and learning loop.
+- Try every part with real broker accounts, in Practice first.
+- Open Live. It stays locked until the list in [Order safety](docs/ORDER_SAFETY.md#before-live-can-open) is done.
+- Publish installers with checksums and proofs of where they were built. They will not be signed at first, so Windows and macOS will warn you.
+- Have a lawyer read the terms, the risk notice and the privacy notice.
 
-## Next
+## Later
 
-- The Rust safety path taking over Practice, and then Live after sign-off.
-- One process: the desk calls the engine directly, and the React terminal, Electron shell and local HTTP API are removed. Example data goes with them.
-- Remote access, a web client and phone apps. Phone apps install directly; there is no app store listing.
-- AI in the Rust app: a local Unsloth Studio that you run, or ChatGPT sign-in. FlintTrade will run no MCP server for outside agents, and the Telegram bot goes.
-- Installers with `SHA256SUMS.txt`. They will be unsigned at first.
-- The Practice-day automation loop, with Live placement still blocked unless explicitly unlocked.
+- Phone apps and a web client that reach your own FlintTrade. The [gateway](docs/REMOTE.md) for them is built.
+- A server without a screen.
+- Models that learn from your own trades, trained on your computer.
 
-## Constraints
+## What stays true
 
-- Development and automated checks use test data and Practice. Live placement is an explicit operator action for that session.
-- New order paths use the same safety gate and broker router as manual orders.
-- FlintTrade ships order rate limits, broker sign-in, daily session refresh, and the AGPL-3.0 licence. It is not a compliance product.
+- Orders by hand, by a strategy and by an AI all pass the same safety path.
+- FlintTrade runs on your computer and sends your data nowhere unless you choose to.
+- A closing order is never blocked by a limit, a model or a failed update.

@@ -1,137 +1,38 @@
-# === SECRETS (NEVER COMMIT) ===
+# Builds
+target/
+dist-desk/
+
+# Python, for the scripts
+__pycache__/
+.pytest_cache/
+.venv/
+
+# Keys and the data FlintTrade keeps; neither belongs in a repository
 .env
 .env.*
-!.env.example
 *.pem
 *.key
-*.crt
-secrets/
-/workspace.json
-
-# === Python ===
-__pycache__/
-*.py[cod]
-*.so
-*.egg-info/
-dist/
-build/
-.venv/
-venv/
-**/.pytest_cache/
-.coverage
-htmlcov/
-.mypy_cache/
-.ruff_cache/
-
-# === Node.js ===
-node_modules/
-yarn.lock
-/packages/apps/desktop/release/
-
-# === IDE ===
-.vscode/
-!.vscode/settings.json
-.idea/
-*.swp
-*~
-
-# === OS ===
-# macOS
-.DS_Store
-.AppleDouble
-.LSOverride
-._*
-.Spotlight-V100
-.fseventsd
-.Trashes
-.DocumentRevisions-V100
-.TemporaryItems
-.apdisk
-.VolumeIcon.icns
-Icon?
-__MACOSX/
-# Windows
-Thumbs.db
-ehthumbs.db
-Desktop.ini
-$RECYCLE.BIN/
-
-# === Data (large files) ===
-*.parquet
 *.duckdb
 *.duckdb.wal
+*.parquet
 *.sqlite
 *.db
-data/raw/
-data/processed/
-!tests/fixtures/*.csv
-
-# === Trading (runtime data) ===
-logs/
 *.log
-audit_logs/
-backtest_results/
-tick_data/
+/workspace.json
 
-# === Tools (local caches and state) ===
-.lmstudio/
-.openclaw/
-chroma_data/
-.gitnexus/
-.superpowers/
-.firecrawl/
-.playwright-mcp/
-.vercel/
+# Editors and systems
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Assistants' own files
+.agents/
 .claude/
 .codex/
 .cursor/
 AGENTS.md
 CLAUDE.md
-templates/agent-context/
-scripts/setup-agent-context.sh
-# Agent Skills (agentskills.io) install artifacts — machine-local agent tooling,
-# installed per-contributor via e.g. `npx skills add dhan-oss/dhanhq-skills --skill dhanhq`.
-.agents/
-skills-lock.json
-
-.local/
-
-# === Internal dev docs (archived, not in active use) ===
-DEVLOG.md
-SOP.md
-REPOS.md
-
-# === Design-system scratch (AI-generated mockup specs, not consumer-facing) ===
-# The actual living design system is the shared package at
-# packages/core/design-system/ (tokens, brand primitives, React UI kit),
-# consumed by apps/terminal and by the website in the FlintTrade-Website repository.
-# The standalone /design-system/ folder is a scratchpad for AI-generated
-# design-rule outputs and should not ship with the public repo.
-/design-system/
-
-# === Planning files (session-specific) ===
-task_plan.md
-findings.md
-progress.md
-
-# === Build ===
-*.zip
-*.tar.gz
-.worktrees/
-qa-*.png
-# Root apps/ holds Rust apps only; anything else there is scratch.
-/apps/*
-!/apps/desk/
-/apps/desk/target/
-!/apps/web-spike/
-/apps/web-spike/target/
-/target/
-
-# === Generated audit/report artefacts (CI regenerates and uploads these; never commit) ===
-pip-audit-report.json
-pnpm-audit-report.json
-supply-chain/transitive-licences.json
-packages/apps/terminal/test-results/
-
-# TypeScript incremental/composite build state (tsc -p tsconfig.node.json etc.)
-*.tsbuildinfo

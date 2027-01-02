@@ -1,8 +1,8 @@
 # Remote access
 
 FlintTrade is self-hosted. A phone, the web client or another computer
-reaches the user's own computer (or, later, a headless server) through one
-gateway, over Tailscale first. The gateway is the Rust crate
+reaches the user's own computer through one gateway, over
+Tailscale. The gateway is the Rust crate
 `crates/remote` (`flinttrade-remote`); the host starts it.
 
 Remote Live trading stays off until an outside security review. From any
@@ -19,22 +19,14 @@ nothing listens for other devices.
 2. Start the host with that address and a port:
 
    ```bash
-   # macOS / Linux
-   export FLINTTRADE_REMOTE_LISTEN=100.101.102.103:5110
-   python scripts/ft.py start
+   cargo run --release -p flinttrade-host -- --remote-listen 100.101.102.103:5110
    ```
 
-   ```powershell
-   # Windows 10/11
-   $env:FLINTTRADE_REMOTE_LISTEN = "100.101.102.103:5110"
-   python scripts/ft.py start
-   ```
-
-   Or pass `--remote-listen 100.101.102.103:5110` to `flinttrade-host`.
+   Or set `FLINTTRADE_REMOTE_LISTEN` to the same address and start FlintTrade as usual.
    Repeat it (or separate with commas) for the IPv6 address too. A MagicDNS
    name devices may use goes in `--remote-name` (`FLINTTRADE_REMOTE_NAME`).
-3. On the computer, make a pairing code: `flinttrade-remote code`. The desk
-   will show the same in a window.
+3. On the computer, make a pairing code:
+   `cargo run --release -p flinttrade-remote -- code`.
 4. On the device, send the code and a name for the device to
    `POST /remote/v1/pair`. It gets a credential once; it sends it on every
    request in `X-FlintTrade-Device`.
@@ -42,11 +34,6 @@ nothing listens for other devices.
 
 `flinttrade-remote devices` lists the paired devices and
 `flinttrade-remote revoke <id>` removes one; it gets 401 from then on.
-
-The older way, binding Flask itself to the tailnet address with
-`FLINTTRADE_BACKEND_HOST`, has none of these checks: no pairing, no Live
-refusal, and the engine's loopback-only routes see a remote address. Use the
-gateway instead.
 
 ## Where it listens
 
@@ -102,7 +89,7 @@ passed on, and passed to the host on loopback marked
 | `POST /api/v1/safety/kill-switch` (stop everything) | Passed on, in any mode: it only lowers risk. |
 | `DELETE /api/v1/safety/kill-switch` (reset) | 403 `remote_live_refused`. |
 | `POST /v1/auth/live`, `POST /v1/auth/mode` other than `{"mode": "practice"}` | 403 `remote_live_refused`. The downgrade to Practice passes. |
-| Every other write under orders, positions, safety, strategies, Ditto, reconciliation, native accounts and the PIN | 403 `remote_live_refused`. |
+| Every other write under orders, positions, safety, strategies, native accounts and the PIN | 403 `remote_live_refused`. |
 | Any other write | 403 `remote_write_refused`. Routes join the allowed list one at a time, after review. |
 | The engine's loopback-only families (model control and evaluation, execution sessions, protection grants, the Practice exit feed, the decision model's connection, the local AI runtime, LLM and Telegram settings, service connections, knowledge and learning, admin, security, broker sign-in callbacks and postbacks, first-run setup with the vault) and the host's private link | 403 `remote_local_only`, for every method. Behind the gateway every request reaches the engine from loopback, so these are never passed on. |
 | Other methods, connection upgrades | 405 `remote_method_refused`, 403 `remote_upgrade_refused`. |
@@ -135,46 +122,11 @@ the vault's setup route is local only.
 - The gateway writes no log, and no credential, pairing code or session token
   is printed or kept beyond the request.
 
-## Later: a headless server, and how its vault unlocks
+## Later: a server without a screen
 
-Not built. The owner picks one of these first.
-
-On the desktop the vault's master key is the machine-generated key the backend
-keeps in `<workspace>/master_password` (owner-only), or one read from a
-descriptor (`FLINTTRADE_MASTER_PASSWORD_FD`) or typed at start. A headless
-server has no screen and no desktop keychain, and it may restart unattended.
-The broker sessions, and with them exits and the kill switch's flatten, need
-the vault open.
-
-1. **The key in an owner-only file (today's model).** A service user owns the
-   workspace; the key file is 0600 on a disk encrypted at rest.
-   - For: restarts unattended; exits and the kill switch work after a crash;
-     no new code.
-   - Against: anyone with root on the server, or a copy of its disk or
-     backups while unlocked, has the vault.
-2. **Unlocked by the owner after each start, from a paired device.** The
-   server starts with the vault shut; the owner signs in on a paired device
-   and sends the passphrase over Tailscale; the key lives in memory only.
-   - For: nothing on disk opens the vault; a stolen disk or backup is
-     useless.
-   - Against: after any restart, broker sessions, exits and the kill
-     switch's flatten wait for the owner; the unlock route becomes the most
-     valuable target on the network side and a new way in to review.
-3. **Sealed to the machine (recommended).** The key is stored as an
-   encrypted credential bound to the server's TPM: `systemd-creds` with
-   `LoadCredentialEncrypted=` on Linux, DPAPI (machine scope) on a Windows
-   server. The service gets it in memory at start; the sealed file opens on
-   that machine only.
-   - For: restarts unattended, so exits and the kill switch keep working; a
-     copied disk or backup cannot open it; nothing new is exposed to the
-     network.
-   - Against: platform-specific; root on the running server can still read
-     it; a TPM reset or new hardware needs the key again from an offline
-     recovery copy; a VPS without a TPM falls back to a host key file, no
-     better than option 1.
-
-Recommendation: option 3, because a trading server must keep its exits and
-kill switch working after an unattended restart, which rules out option 2,
-and it keeps the key off any copy of the disk, which option 1 does not.
-Where the machine has no TPM, use option 1 only with the owner's explicit
-say-so, on an encrypted disk.
+Not built. It needs a way to open the vault of broker keys after a restart with
+nobody there, because closing a position and the kill switch need those keys.
+The plan is to seal the vault's key to the machine (`systemd-creds` with the
+server's TPM on Linux, DPAPI on Windows), so that it opens there by itself and a
+copied disk or backup does not. Where there is no TPM, the key in an owner-only
+file on an encrypted disk is the fallback, and the owner must choose it.

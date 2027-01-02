@@ -2,10 +2,7 @@
 //! source account's position changes are copied to the others, and the
 //! per-account risk and trailing stop-loss rules.
 //!
-//! These are the decision rules of the Python account service
-//! (`packages/services/ditto`), ported with the same inputs, verdicts,
-//! defaults and edge cases and pinned by golden vectors recorded from the
-//! Python (`scripts/record_core_vectors/accounts.py`):
+//! These are the decision rules alone:
 //!
 //! - this module: the account record and which accounts are enabled, in a
 //!   group or the master, and finding one by its broker and account id;
@@ -29,7 +26,7 @@
 //! - [`trailing`]: trailing stop-losses by points, percentage, ATR or
 //!   Supertrend.
 //!
-//! What the Python does around them stays with the caller: the account
+//! What goes on around them stays with the caller: the account
 //! table on disk, the position watcher's thread and poll, the broker reads,
 //! the gated dispatch of each mirrored order, the session's locks, and the
 //! emergency flatten. State arrives as arguments and a change comes back as
@@ -37,17 +34,13 @@
 //!
 //! # Codes, not text
 //!
-//! A refusal is a code with the values it was decided on. The Python's
+//! A refusal is a code with the values it was decided on. The
 //! sentences are worded by the UI.
 //!
 //! # Money
 //!
 //! Weights, multipliers, margins, prices, P&L, limits and stop-loss levels
-//! are exact [`Decimal`]s. Where the Python multiplied or divided floats and
-//! then rounded, the exact answer is used; the few inputs where float
-//! rounding landed the Python on another whole number (or another paisa) are
-//! listed as `accounts-exact` in the known-failures register in
-//! `docs/RUST.md`.
+//! are exact [`Decimal`]s.
 
 pub mod book;
 pub mod loan;

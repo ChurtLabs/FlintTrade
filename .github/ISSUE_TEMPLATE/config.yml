@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Security vulnerability
+  - name: A security problem
     url: https://github.com/churtlabs/FlintTrade/security/advisories/new
-    about: Report security issues privately via GitHub Security Advisories — never in public issues.
-  - name: Usage or development question
-    url: https://github.com/churtlabs/FlintTrade/issues/new?template=question.md
-    about: Ask a focused setup, usage, or contributor question with the question template.
+    about: Report it in private, never in an issue.
+  - name: The user guide
+    url: https://flinttrade.churtlabs.workers.dev/docs/guide
+    about: Set-up, brokers, and what messages mean.

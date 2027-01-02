@@ -1,7 +1,7 @@
 # cargo-packager settings for the desk's installers. Read by
 # scripts/build-desk-installers.py, which adds the release version (from
 # VERSION), the binaries' folder and the output folder, then runs
-# cargo-packager 0.11.8 once per format. See docs/INSTALL-DESK.md.
+# cargo-packager 0.11.8 once per format. See docs/INSTALL.md.
 #
 # Nothing here signs anything: there is no signing identity, certificate or
 # key, so every installer is unsigned.
@@ -18,7 +18,7 @@ copyright = "Copyright FlintTrade contributors. Licensed under AGPL-3.0-only."
 category = "Finance"
 # The desk, the engine it starts from beside it
 # (apps/desk/core/src/engine/launch.rs), and the program the engine tests a
-# Python strategy in, apart from the broker keys (crates/script). No Python.
+# Python strategy in, apart from the broker keys (crates/script).
 binaries = [
   { path = "flinttrade-desk", main = true },
   { path = "flinttrade-host", main = false },
@@ -34,19 +34,17 @@ icons = [
   "apps/desk/packaging/icons/icon.ico",
   "apps/desk/packaging/icons/icon.icns",
 ]
-# The licence texts travel with the app: the AGPL, FlintTrade's notice, the
-# generated third-party notice and the typefaces' licence (the fonts are
-# built into the binary).
+# The licence texts travel with the app. The build script adds THIRD-PARTY.txt,
+# the licences of the Rust packages (scripts/third_party_licences.py).
 resources = [
   { src = "LICENSE", target = "licenses/LICENSE" },
-  { src = "notice", target = "licenses/NOTICE" },
-  { src = "notice.generated", target = "licenses/notice.generated" },
+  { src = "NOTICE", target = "licenses/NOTICE" },
   { src = "apps/desk/desk/assets/fonts/OFL.txt", target = "licenses/fonts-OFL.txt" },
 ]
 
 [deb]
 # The Debian package name, also the binary's name and the one
-# docs/INSTALL-DESK.md removes with apt (cargo-packager would otherwise
+# docs/INSTALL.md removes with apt (cargo-packager would otherwise
 # derive "flint-trade-desk" from the product name).
 package-name = "flinttrade-desk"
 section = "misc"
@@ -65,12 +63,11 @@ depends = [
 ]
 
 [macos]
-# Same floor as the Electron app's DMG.
 minimum-system-version = "13.0"
 
 [windows]
 # Installing an older version over a newer one must work: that is how a
-# roll back is done (docs/INSTALL-DESK.md).
+# roll back is done (docs/INSTALL.md).
 allow-downgrades = true
 
 [nsis]

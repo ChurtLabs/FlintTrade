@@ -347,7 +347,7 @@ impl Updates {
                 let keys = proof::trusted_keys(&self.dir.join("keys")).await?;
                 let source = Source {
                     // Every proof must name this number.
-                    repository: repository::id(),
+                    repository: repository::ID,
                     workflow: WORKFLOW,
                     git_ref: &format!("refs/tags/v{}", files.version),
                 };
@@ -383,7 +383,7 @@ impl Updates {
             // GitHub redirects it after a rename.
             .get(format!(
                 "https://api.github.com/repos/{}/releases{which}",
-                repository::slug()
+                repository::SLUG
             ))
             .header("Accept", "application/vnd.github+json")
             .send()

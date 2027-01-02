@@ -1,10 +1,6 @@
-//! Dhan's binary market feed: golden vectors recorded from the Python
-//! decoder before it moved to this crate.
-//!
-//! `tests/vectors/feed/dhan.json` holds each packet as hex, what Python
-//! answered and what the Rust port answers (`expected`), in the dict shapes
-//! the Python adapter still hands on. They differ only on cases that name a
-//! row of the Known-failures register in docs/RUST.md.
+//! Dhan's binary market feed against recorded answers: each case in
+//! `tests/vectors/feed/dhan.json` holds a packet as hex and what it must decode
+//! to (`expected`).
 
 use std::path::Path;
 
@@ -95,7 +91,6 @@ fn hex(text: &str) -> Vec<u8> {
 #[test]
 fn dhan_feed_replays_its_golden_vectors() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let register = std::fs::read_to_string(root.join("../../docs/RUST.md")).expect("docs/RUST.md");
     let text = std::fs::read_to_string(root.join("tests/vectors/feed/dhan.json")).expect("vectors");
     let data: Value = serde_json::from_str(&text).expect("vector JSON");
     let cases = data["cases"].as_array().expect("cases");
@@ -115,17 +110,6 @@ fn dhan_feed_replays_its_golden_vectors() {
                 "{}: expected {} got {got}",
                 case["note"], case["expected"]
             ));
-        }
-        match case.get("register").and_then(Value::as_str) {
-            Some(key) => assert!(
-                register.contains(&format!("`{key}`")),
-                "register row `{key}` is missing from docs/RUST.md"
-            ),
-            None => assert_eq!(
-                case["python"], case["expected"],
-                "{} differs from Python without a register row",
-                case["note"]
-            ),
         }
     }
     assert!(

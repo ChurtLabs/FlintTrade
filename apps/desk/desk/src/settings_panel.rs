@@ -23,26 +23,8 @@ use flinttrade_view::{
 
 use crate::{gpu::GpuCheck, order_gate, safety_view::SafetyView, settings, video, watchlist};
 
-/// The release this desk was built from, as the repository's `VERSION`
-/// file says it, without its leading `v`.
-pub const RELEASE: &str = {
-    let text = include_str!("../../../../VERSION").as_bytes();
-    // Trim a leading `v` and a trailing new line at compile time.
-    let start = if !text.is_empty() && text[0] == b'v' {
-        1
-    } else {
-        0
-    };
-    let mut end = text.len();
-    while end > start && (text[end - 1] == b'\n' || text[end - 1] == b'\r' || text[end - 1] == b' ')
-    {
-        end -= 1;
-    }
-    match std::str::from_utf8(text.split_at(end).0.split_at(start).1) {
-        Ok(s) => s,
-        Err(_) => "",
-    }
-};
+/// The release this desk was built from.
+pub const RELEASE: &str = include_str!("../../../../VERSION").trim_ascii();
 
 /// The section list's groups, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

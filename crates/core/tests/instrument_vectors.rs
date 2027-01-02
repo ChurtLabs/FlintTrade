@@ -1,10 +1,5 @@
-//! Replays the golden vectors recorded from the Python copies before the
-//! cutover. The Python copies and their recorder are gone; the vectors stay
-//! as committed.
-//!
-//! Each vector expects its `rust` answer where it has one (a difference listed
-//! in the known-failures register in docs/RUST.md) and its `python` answer
-//! otherwise.
+//! Replays recorded vectors. Each expects its `rust` answer where it has one
+//! and its `python` answer otherwise.
 
 use std::path::Path;
 

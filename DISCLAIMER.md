@@ -1,35 +1,27 @@
-# FlintTrade Disclaimer
+# Disclaimer
 
-FlintTrade `v0.0.1` is pre-release software. It is **not production ready**, not a registered investment advisory product, and not a managed trading service.
+FlintTrade has not been released. It is experimental software, not an investment adviser, a broker or a managed trading service, and it is not registered with SEBI.
 
-Use Practice and example data before any live broker workflow. Do not place live orders until you have reviewed the source, configured broker-side safeguards, verified the backend and terminal locally, and accepted the operational risk yourself.
+## No advice
 
-## No Financial Advice
+Nothing in FlintTrade, its documents, its website, its lessons, its AI output, its ready strategies or its pictures is financial, investment, tax or legal advice. A signal, a test result or an AI's opinion is the output of software.
 
-Nothing in this repository, the terminal UI, the public website, generated docs, MCP surfaces, AI outputs, sample strategies, screenshots, or example configuration is financial, investment, tax, legal, or regulatory advice. All signals, strategy templates, analytics, and AI commentary are software outputs, not advice.
+## You can lose money
 
-## Trading Risk
+Trading shares, futures, options, commodities, currencies and crypto can lose you all the money you put in, quickly. With some positions, such as sold options, you can lose more than you put in. SEBI found that 87.7% of individuals who traded equity futures and options lost money in the year to March 2026.
 
-Trading F&O, commodities, crypto, equities, and automated strategies can result in rapid and complete loss of capital. Backtests, paper trades, simulated fills, and demo data do not predict live execution quality or future returns. Broker outages, network delays, API changes, exchange halts, rate limits, incorrect configuration, and software defects can all create unexpected losses.
+Practice fills and tests on past prices do not show what a real order would have done. Broker outages, slow networks, trading halts, changed rules, wrong settings and faults in this software can all cause losses.
 
-## Beta Software
+## What is yours to do
 
-FlintTrade currently changes quickly. Some modules use sample data, some integrations require external services, and live broker support depends on the configured native adapter. Treat every release before `1.0.0` as experimental unless a release note explicitly says otherwise.
+- Practise first, and test every strategy before you let it run.
+- Keep your keys, passwords and codes private.
+- Follow the rules of SEBI, the exchanges, your broker and the tax department.
+- Keep your broker's own app at hand, so you can close a position without FlintTrade.
+- Watch the system while it can place orders.
 
-## User Responsibility
+## No warranty
 
-You are responsible for:
+FlintTrade comes under the [AGPL-3.0 licence](LICENSE), as it is, without any warranty. The people who make it are not liable for trading losses, missed or refused orders, wrong figures, lost data, interruptions, penalties or any other damage from its use.
 
-- using Example data and Practice mode before Live mode,
-- reviewing and testing every strategy before enabling automation,
-- keeping broker credentials, API keys, TOTP secrets, and account data private,
-- complying with SEBI, exchange, broker, tax, and local regulatory requirements,
-- maintaining audit logs where required,
-- configuring broker-side limits, static IP allow-lists, and kill switches,
-- monitoring live systems actively while orders can be placed.
-
-## No Warranty
-
-FlintTrade is provided under the AGPL-3.0 licence on an "as is" basis, without warranty of any kind. The maintainers and contributors are not liable for trading losses, missed orders, rejected orders, incorrect analytics, data loss, service interruptions, regulatory consequences, or any other damages arising from use of the software.
-
-Read [SECURITY.md](SECURITY.md), [docs/ORDER_SAFETY.md](docs/ORDER_SAFETY.md), and [docs/USER_GUIDE.md](docs/USER_GUIDE.md) before connecting a broker account.
+Before you connect a broker, read [Before you go Live](docs/guide/going-live.md) and [Order safety](docs/ORDER_SAFETY.md).

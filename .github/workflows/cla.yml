@@ -1,11 +1,10 @@
 name: CLA
 
-# Identity H8 for pull requests from forks: every commit must be GPG-signed
+# For pull requests from forks: every commit must be GPG-signed
 # with the fingerprint in the contributor's CLA record (.github/cla-config.yml).
 #
 # This runs on `pull_request_target`, so GitHub always uses the copy of this
-# file on the base branch. A fork can't edit the check to skip it, as it could
-# when the job lived in supply-chain.yml under `pull_request`.
+# file on the base branch. A fork can't edit the check to skip it.
 #
 # `pull_request_target` runs with the base repository's token, so this
 # workflow must stay safe for code it doesn't trust:
@@ -16,11 +15,11 @@ name: CLA
 # - the token is read-only and not kept in the checkout, and no secret is used;
 # - pull request text (title, body, branch names) never reaches a shell; the
 #   few values the script needs go through environment variables.
-# tests/test_cla_workflow.py pins all of this.
+# scripts/tests/test_cla_workflow.py pins all of this.
 
 on:
   pull_request_target:
-    branches: [main, dev]
+    branches: [main]
     types: [opened, synchronize, ready_for_review, reopened]
 
 permissions:
@@ -32,7 +31,7 @@ concurrency:
 
 jobs:
   cla-gpg-binding:
-    name: CLA GPG fingerprint binding (Identity H8)
+    name: CLA GPG fingerprint binding
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     # Forks only. Owner and same-repo branches stay auto-attested.
@@ -52,8 +51,8 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: git fetch --no-tags origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr-head"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with: { python-version: "3.14.10" }
-      - run: pip install --require-hashes -r supply-chain/audit-tooling.lock
+        with: { python-version: "3.14" }
+      - run: pip install --require-hashes -r scripts/requirements.txt
       - run: sudo apt-get install -y gnupg
       - run: python scripts/check-cla-gpg-binding.py
         env:

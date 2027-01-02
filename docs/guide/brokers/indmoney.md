@@ -1,12 +1,16 @@
 # INDmoney
 
-INDmoney's trading API is called INDstocks. You can't connect it in FlintTrade yet. A connection is planned, but it may come after the first release.
+INDmoney's trading API is called INDstocks.
 
 ## Get a token
 
 1. Sign in at [indstocks.com](https://www.indstocks.com) and open the [access tokens page](https://www.indstocks.com/app/api-trading/access-tokens).
 2. Generate a token and copy it.
 3. If you like, choose **Setup TOTP** on the same page. The secret is shown only once, and you have 5 minutes to confirm it.
+
+## Connect it
+
+In FlintTrade open **Settings**, **Brokers**, and choose **Connect** beside INDmoney. Choose **Access token** and paste it, or **PIN and one-time code** if you set up TOTP. FlintTrade does not keep the PIN.
 
 ## Costs
 

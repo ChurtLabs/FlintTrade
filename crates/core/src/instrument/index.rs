@@ -3,9 +3,7 @@
 //! Every index FlintTrade knows has one code here: the compact name the
 //! exchanges use for its derivatives and quotes (`NIFTY`, `BANKNIFTY`,
 //! `SENSEX`). Exchange and broker spellings of the same index, such as
-//! `NIFTY 50` or `NIFTY BANK`, are aliases of that code. Before this table,
-//! the backend kept several partial lists that did not agree; they are listed
-//! in the known-failures register in `docs/RUST.md`.
+//! `NIFTY 50` or `NIFTY BANK`, are aliases of that code.
 
 use crate::codes::Exchange;
 

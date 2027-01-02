@@ -1,5 +1,5 @@
 //! The mode guard, the GTT refusal and the kill switch: one test per rule
-//! of `docs/ORDER_SAFETY.md`, named in `docs/ORDER_SAFETY_RUST.md`.
+//! of `docs/ORDER_SAFETY.md`.
 
 mod support;
 

@@ -15,13 +15,10 @@
 //! - **L3** ([`greeks`]): the portfolio's net delta and net vega.
 //!
 //! [`check_order`] runs them in that order and stops at the first refusal,
-//! as the engine's `SafetySystem.check_order` does.
+//! and the caller sends nothing.
 //!
-//! These are the decision rules of `flinttrade_engine.safety`, ported with
-//! the same inputs, verdicts, defaults and edge cases and pinned by golden
-//! vectors recorded from the Python classes
-//! (`scripts/record_core_vectors/safety.py`). What the Python does around
-//! them stays with the caller: the clock, locks, threads, logging, the
+//! These are the decision rules alone. What goes on around them stays with
+//! the caller: the clock, locks, threads, logging, the
 //! durable latch store and the emergency journal and dispatcher. State the
 //! rules need arrives as arguments; a change the rules decide on (a latch to
 //! persist, capital to freeze) comes back as a value for the caller to apply.
@@ -34,12 +31,9 @@
 //! # Money
 //!
 //! P&L, capital, margin, balance and prices are exact
-//! [`Decimal`](crate::Decimal)s. Where the Python divides two floats and
-//! compares the quotient with a percentage limit, the ratio here is compared
-//! exactly, so a loss of exactly the limit trips it and a price exactly at
-//! the band's edge is inside it. The few inputs where float rounding put the
-//! Python on the other side of a limit are listed as `safety-exact-ratio` in
-//! the known-failures register in `docs/RUST.md`. Greeks stay floats.
+//! [`Decimal`](crate::Decimal)s. A ratio is compared with a percentage
+//! limit exactly, so a loss of exactly the limit trips it and a price exactly
+//! at the band's edge is inside it. Greeks stay floats.
 //!
 //! # Guards outside the layers
 //!

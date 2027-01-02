@@ -18,6 +18,8 @@ A mobile hotspot almost never has one. Don't pay for a shared "trading IP" from 
 
 On the computer that will run FlintTrade, open [https://api.ipify.org](https://api.ipify.org). It shows the address your broker will see. Restart the router and look again. If the number is the same after a day or two, it is fixed. Turn off any VPN first.
 
+FlintTrade can do this check too, under **Settings**, **Brokers**, **Registered internet address**. Type in what you registered, and it says whether your address is still the same. It asks that same website, and only when you press the button.
+
 ## Register it
 
 You do this at your broker, on its API page. Your [broker's guide](brokers/README.md) says where. Most brokers let you add a second address as a backup.

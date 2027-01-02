@@ -1,8 +1,7 @@
 //! One test per rule in `docs/ORDER_SAFETY.md` that the golden vectors prove
 //! only among many cases: each states the rule in the doc's words and checks
-//! it on a plain order. The parity table in `docs/ORDER_SAFETY_RUST.md`
-//! names these tests. The vectors stay the proof that the Rust answers as
-//! the Python does; these make each rule easy to find.
+//! it on a plain order. These make
+//! each rule easy to find.
 
 use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;

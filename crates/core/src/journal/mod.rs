@@ -28,7 +28,7 @@
 //! floats: `0.3 - 0.1` is `0.2`, not `0.19999999999999998`. A value that is
 //! not finite, or does not fit a 96-bit decimal with at most 28 places, sends
 //! that answer back to Python's float arithmetic, so NaN and infinity read as
-//! they did. docs/RUST.md lists this as the `journal-money-decimal` row.
+//! they did.
 
 pub mod analytics;
 pub mod csv;

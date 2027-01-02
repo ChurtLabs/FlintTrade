@@ -1,12 +1,10 @@
-//! The engine on `flinttrade-core` against its own copies.
+//! The adapters over `flinttrade-core` against recorded answers.
 //!
-//! `tests/vectors/{session,greeks,ema}.json` were recorded from the engine's
-//! own NSE cash phase, session presets and tracker, Black-Scholes Greeks and
-//! EMA, before those copies were deleted. Every case must come out the same,
-//! within the tolerance stated for it, or as the register row named for it
-//! in docs/RUST.md says.
+//! `tests/vectors/{session,greeks,ema}.json` hold the NSE cash phase, the
+//! session presets and tracker, the Black-Scholes Greeks and the EMA. Every
+//! case must come out the same, within the tolerance stated for it.
 //!
-//! Floats the copies computed are stored by their exact bits, written as
+//! Recorded floats are stored by their exact bits, written as
 //! sixteen letters (`a` for hex 0 to `p` for hex f); inputs are plain JSON
 //! numbers, or `"NaN"`, `"inf"` and `"-inf"`.
 

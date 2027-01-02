@@ -1,5 +1,5 @@
 //! Admission on every submit route, brackets and Live modifies: one test
-//! per rule of `docs/ORDER_SAFETY.md`, named in `docs/ORDER_SAFETY_RUST.md`.
+//! per rule of `docs/ORDER_SAFETY.md`.
 
 mod support;
 

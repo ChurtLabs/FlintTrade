@@ -1,6 +1,6 @@
 # TradeSmart
 
-You can't connect TradeSmart in FlintTrade yet. It is planned for the first release.
+You need a [fixed address](../static-ip.md) before you can make a key at TradeSmart.
 
 ## Make an API key
 
@@ -10,9 +10,13 @@ You can't connect TradeSmart in FlintTrade yet. It is planned for the first rele
 4. Under **Generate New API Key**, enter a name, your primary internet address and a redirect URL. Accept the terms after reading them, and generate the key.
 5. Show the credentials and copy the App ID and secret.
 
-You need a [fixed address](../static-ip.md) before you can make the key, and you must sign in from it. The redirect URL has to match FlintTrade's, so wait until the connection is ready and this page shows it.
+You must sign in from that address. For the redirect URL use `http://127.0.0.1:5100/api/v1/native/oauth/callback`. It has to match exactly.
 
 These steps come from another project's guide, because we found no public page by TradeSmart. The screens may look different.
+
+## Connect it
+
+In FlintTrade open **Settings**, **Brokers**, and choose **Connect** beside TradeSmart. Type the App ID as the API key, and the secret, then sign in on TradeSmart's page.
 
 ## Costs and signing in
 

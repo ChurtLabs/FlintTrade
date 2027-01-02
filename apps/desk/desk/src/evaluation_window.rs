@@ -4,9 +4,7 @@
 //! with the qualification evidence it rested on, the saved models' ONNX
 //! copies and manifests, and signal retraining.
 //!
-//! It replaces the read side of the React terminal's testing evidence and
-//! adoption screens; see `docs/desk-studio.md` for what was kept, merged,
-//! cut and left for later. It is a window of its own, as Automation is,
+//! It is a window of its own, as Automation is,
 //! because it reads the engine and the Studio window's code reaches no
 //! engine route. It reads the engine on this computer through the desk's
 //! engine link, with the session the System section signs in with, and

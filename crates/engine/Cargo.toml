@@ -1,6 +1,6 @@
 [package]
 name = "flinttrade-engine"
-description = "The engine's sign-in, order, mode, kill-switch and Practice routes in Rust, behind the same guards as the Python engine; served by the host only behind switches that are off by default, and Live stays locked"
+description = "The engine's sign-in, order, mode, kill-switch and Practice routes, with every check an order passes; Live stays locked"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

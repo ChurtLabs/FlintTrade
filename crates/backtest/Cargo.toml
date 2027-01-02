@@ -1,6 +1,6 @@
 [package]
 name = "flinttrade-backtest"
-description = "FlintTrade's tick-level backtest engine: bar replay, fill simulation, strategies, metrics and Monte Carlo, with no Python dependency"
+description = "FlintTrade's tick-level backtest engine: bar replay, fill simulation, strategies, metrics and Monte Carlo"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

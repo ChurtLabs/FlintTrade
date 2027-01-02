@@ -1,60 +1,30 @@
-# Dependabot version updates. Security updates are enabled separately in the
-# repository security settings; this file adds scheduled version-bump PRs for the
-# monorepo's four ecosystems. Staggered weekdays and grouped version updates
-# reduce simultaneous CI runs. Security updates remain managed separately.
+# Weekly version updates. Security updates are switched on in the repository's
+# settings and come by themselves.
 version: 2
 updates:
-  # Pinned GitHub Actions (all workflows pin by commit SHA) — keep them current.
-  - package-ecosystem: "github-actions"
-    directory: "/"
+  - package-ecosystem: github-actions
+    directory: /
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: weekly
+      day: monday
     open-pull-requests-limit: 2
     commit-message:
-      prefix: "ci"
+      prefix: ci
     groups:
       github-actions:
         patterns: ["*"]
 
-  # JavaScript/TypeScript pnpm workspace (terminal, desktop, design-system).
-  - package-ecosystem: "npm"
-    directory: "/"
+  # The engine and the desk have a Cargo.lock each. One pull request moves both,
+  # because the desk uses many of the engine's crates.
+  - package-ecosystem: cargo
+    directories: [/, /apps/desk]
     schedule:
-      interval: "weekly"
-      day: "tuesday"
+      interval: weekly
+      day: thursday
     open-pull-requests-limit: 2
     commit-message:
-      prefix: "chore"
-      include: "scope"
-    groups:
-      js-minor-patch:
-        update-types: ["minor", "patch"]
-
-  # Python uv workspace (13 packages via the root uv.lock).
-  - package-ecosystem: "uv"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-      day: "wednesday"
-    open-pull-requests-limit: 2
-    commit-message:
-      prefix: "chore"
-      include: "scope"
-    groups:
-      py-minor-patch:
-        update-types: ["minor", "patch"]
-
-  # The root Cargo workspace (crates/, xtask/), tick engine included.
-  - package-ecosystem: "cargo"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-      day: "thursday"
-    open-pull-requests-limit: 2
-    commit-message:
-      prefix: "chore"
-      include: "scope"
+      prefix: chore
+      include: scope
     groups:
       rust-minor-patch:
-        update-types: ["minor", "patch"]
+        update-types: [minor, patch]

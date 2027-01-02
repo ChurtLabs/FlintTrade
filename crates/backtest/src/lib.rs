@@ -1,7 +1,5 @@
 //! flinttrade-backtest: FlintTrade's tick-level backtest engine.
 //!
-//! Plain Rust with no Python dependency. `flinttrade-backtest-py` wraps it as
-//! the `tick_engine` Python module. Provides:
 //! - Bar-by-bar simulation with configurable slippage, commission, lot size
 //!   and tick size
 //! - Money (prices, fills, charges, P&L, equity) as exact decimals
@@ -21,11 +19,8 @@
 //! - Monte Carlo GBM simulation with Cholesky correlated paths
 //!
 //! The NSE session clock, the Black-Scholes Greeks and the EMA come from
-//! `flinttrade-core` (`session`, `options`, `indicators`); the engine keeps
-//! thin adapters that hold its call signatures and, where the core differs
-//! with no signed-off register row, its old answers (docs/RUST.md, "The tick
-//! engine"). `crates/backtest/tests/core_port.rs` checks every case against
-//! vectors recorded from the engine's own copies before they were deleted.
+//! `flinttrade-core` (`session`, `options`, `indicators`), behind thin adapters
+//! whose answers `crates/backtest/tests/core_port.rs` holds still.
 //!
 //! # Example
 //! ```

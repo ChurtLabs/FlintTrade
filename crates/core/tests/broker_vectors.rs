@@ -1,11 +1,6 @@
-//! Broker field mappings: golden vectors recorded from the Python adapters
-//! before they moved to this crate, and properties that hold for every broker.
-//!
-//! The vectors live in `tests/vectors/brokers/<broker>.json`. Their recorder
-//! ran the Python copies, which are gone, so the files are fixed. Each case
-//! holds what the Python adapter answered and what the Rust port answers
-//! (`expected`); they differ only on cases that name a row of the
-//! Known-failures register in docs/RUST.md.
+//! Broker field mappings against recorded answers, and properties that hold for
+//! every broker. Each case in `tests/vectors/brokers/<broker>.json` names an
+//! operation, its arguments and the answer it must give (`expected`).
 
 use std::path::Path;
 
@@ -38,9 +33,6 @@ fn answer(broker: Broker, op: &str, args: &[&str]) -> Value {
 
 #[test]
 fn every_broker_replays_its_golden_vectors() {
-    let register =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/RUST.md"))
-            .expect("read docs/RUST.md");
     let mut total = 0;
     let mut failures = Vec::new();
     for (broker, data) in vectors() {
@@ -63,20 +55,6 @@ fn every_broker_replays_its_golden_vectors() {
                     case["expected"]
                 ));
             }
-            let python_refused = case["python"].get("refused").is_some();
-            let agrees = case["python"] == case["expected"]
-                || (python_refused && case["expected"].get("error").is_some());
-            match case.get("register").and_then(Value::as_str) {
-                Some(key) => assert!(
-                    register.contains(&format!("`{key}`")),
-                    "register row `{key}` is missing from docs/RUST.md"
-                ),
-                None => assert!(
-                    agrees,
-                    "{} {op} {args:?} differs from Python without a register row",
-                    broker.code()
-                ),
-            }
             total += 1;
         }
     }
@@ -86,8 +64,7 @@ fn every_broker_replays_its_golden_vectors() {
 
 #[test]
 fn every_operation_is_covered_by_a_vector_or_a_property() {
-    // Operations with no Python counterpart to record from are covered by the
-    // properties below instead.
+    // Operations with no recorded answers are covered by the properties below.
     let property_only = [
         "to_quantity",
         "to_instrument",

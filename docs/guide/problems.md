@@ -4,48 +4,42 @@ If you have an open position with real money, use your broker's own app first. F
 
 ## Installing and starting
 
-| You see | What it means | What to do |
+| What you see | What it means | What to do |
 |---|---|---|
-| `The verified Node install carries no Corepack JavaScript` | The one-line installer is broken for everyone | [Run it from source](first-day.md#1-install) |
-| The address opens but there is no page, only text | The screens were not built | Run `pnpm --filter @flinttrade/terminal build`, then start again |
-| The browser can't open 127.0.0.1:5100 | FlintTrade isn't running, or is still building | Look at the terminal window. Wait for `FLINTTRADE_HOST_READY` |
-| "Forgot your password?" sends no email | FlintTrade has no mail service of its own | It works only after you [set up email](../setup/email.md) |
-
-## The decision model
-
-| You see | What it means | What to do |
-|---|---|---|
-| Not placed. Decision model is down. Start it from Status. | The order check isn't running, so orders are refused | Choose the dot at the bottom right, then **Start decision model** |
-| Decision model failed to start | Its tools may not be installed | Run the [install command](first-day.md#4-start-the-decision-model), then start it again |
-| Can't download the model | The 2.4 GB download was cut off | Check your connection and free space, then start it again |
-| Can't verify the model, or Wrong model version | The files don't match what FlintTrade expects | Start it again. If it repeats, report it |
-| Port 8000 in use | Another program uses the same port | Close that program, then start it again |
-| Still loading | It is starting | Wait. Orders are refused until it is ready |
+| `cargo: command not found` | Rust isn't installed, or the terminal was open before you installed it | Install [Rust](https://rustup.rs), then open a new terminal |
+| The build stops and names a library or a compiler | A build tool is missing | See the list for your system in [Your first day](first-day.md#1-install) |
+| "No space left on device" during the build | A build needs about 20 GB free | Free some space and run the same command again |
+| "The engine is not running" | FlintTrade was started without its other half | Quit it and start it with `cargo xtask run` |
+| You closed the window and FlintTrade still runs | It stays in the system tray | Choose **Quit** from its tray icon |
+| You forgot your password | It is only on this computer, so nobody can send you a new one | If you have a [backup](backup.md), it does not hold the password. **Settings**, **Delete everything** starts again, and needs your PIN |
 
 ## Prices and brokers
 
-| You see | What it means | What to do |
+| What you see | What it means | What to do |
 |---|---|---|
-| A dash instead of a price, or Feed unknown | No live price is arriving | Connect a broker. Outside market hours this is normal |
-| No live price for SBIN. Market orders need a live price from a connected broker. | Practice won't guess a price | Connect a broker, and try during market hours |
-| Stale, with a time | The last price is that old | Don't trade on it. Check your internet and your broker sign-in |
-| Broker: Unavailable | No broker is connected, or the sign-in ended | Sign in again under **Settings**, **Broker** |
-| The broker can't be reconnected | FlintTrade doesn't offer that broker yet | Disconnect it, and see the [broker table](brokers/README.md) |
+| A dash instead of a price | No live price is arriving | Connect a broker. Outside market hours this is normal |
+| "No live price for this instrument is streaming. Nothing was sent." | Practice won't guess a price | Try during market hours, with your broker signed in |
+| "The live price is more than 30 seconds old. Nothing was sent." | Prices have stopped | Check your internet and your broker sign-in |
+| "Needs a fresh sign-in" beside an account | Your broker ended the sign-in, as it does each day | **Settings**, **Brokers**, **Sign in again** |
 | Your broker says the address is not allowed | Your internet address changed, or was never registered | [Check your address](static-ip.md#check-it) |
 | Your broker says too many requests | A limit on requests was reached | Wait a minute. Close other apps that use the same key |
 
 ## Orders and modes
 
-| You see | What it means | What to do |
+| What you see | What it means | What to do |
 |---|---|---|
-| A limit or stop order in Practice doesn't fill | No live price has reached it, or FlintTrade is closed | Keep FlintTrade open during market hours, or turn on **Server price feed for Practice** under **Settings**, **Practice Mode** |
-| The app says the market is shut on a trading day | FlintTrade could not read the holiday list | Check your internet connection and start FlintTrade again. If it repeats, report it |
-| Mode: Unavailable | FlintTrade can't confirm which mode you are in | Sign in again. Orders stay blocked until then |
-| Enrol 2FA and connect a broker | A reason why Live is locked | Live is locked for everyone today, even when you have done both |
-| An exit is already pending | You already asked to close this position | Wait for it, or cancel it and try again |
+| "Connect a broker in Brokers to open Practice." | Practice needs your broker's prices | [Connect a broker](first-day.md#3-connect-a-broker) |
+| "No mode is in effect" | You haven't chosen one | Choose **Practice** from the Mode button at the top |
+| A limit or stop order in Practice doesn't fill | No live price has reached it, or FlintTrade is closed | Keep FlintTrade running during market hours |
+| An order is refused and names a limit | One of your own limits stopped it | Read it. Change the limit under **Settings**, **Risk and safety** only if you meant to |
+| "Practice order status unknown" | FlintTrade got no clear answer | Look under **Orders** before you try again |
+| "Live is locked in this version of FlintTrade." | Live is locked for everyone | Nothing. See [before you go Live](going-live.md) |
+| "Decision model is down" | The model that checks an AI's orders doesn't answer | An AI can't open new trades until it does. Your own orders go on with a warning |
 
 ## Still stuck?
 
-Search the [reported problems](https://github.com/churtlabs/FlintTrade/issues), then open a new one. Say what you did, what you expected and what you saw, with the exact words.
+**Settings**, **Problem reports** writes a [short report with nothing about you](problem-reports.md) and sends it only if you agree.
 
-Reports are public. Never include an API key, access token, password, PIN, account number, order number or your internet address, and check your pictures for them too.
+Or search the [reported problems](https://github.com/churtlabs/FlintTrade/issues) and open a new one. Say what you did, what you expected and what you saw, with the exact words.
+
+Issues are public. Never include an API key, access token, password, PIN, account number, order number or your internet address, and check your pictures for them too.
