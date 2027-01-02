@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use flinttrade_core::indicators::swing::Turn;
 use flinttrade_core::indicators::{
     Atr, BollingerBands, Dmi, Ema, EmaSeed, IndicatorError, IndicatorResult, Macd, Obv,
-    ParabolicSar, Rma, Rsi, Sma, Stochastic, Supertrend, Turns, Vwap, Wma,
+    ParabolicSar, Rma, Rsi, Sma, Stochastic, Supertrend, SupertrendStart, Turns, Vwap, Wma,
 };
 
 use crate::file::EmaStart;
@@ -50,6 +50,7 @@ pub enum Engine {
     Supertrend(Supertrend),
     Stochastic(Stochastic),
     Sar(ParabolicSar),
+    StartedSar(StartedSar),
     SwingHigh(Turns),
     SwingLow(Turns),
     Obv(Obv),
@@ -203,9 +204,22 @@ pub fn engine(
     let macd = || Macd::new(period(0), period(1), period(2)).map(Engine::Macd);
     let bollinger = || BollingerBands::new(period(0), number(1)).map(Engine::Bollinger);
     let dmi = || Dmi::new(period(0)).map(Engine::Dmi);
-    let supertrend = || Supertrend::new(period(0), number(1)).map(Engine::Supertrend);
+    let supertrend = || {
+        let start = if number(2) > 0.5 {
+            SupertrendStart::Down
+        } else {
+            SupertrendStart::ByClose
+        };
+        Supertrend::with_start(period(0), number(1), start).map(Engine::Supertrend)
+    };
     let stochastic = || Stochastic::new(period(0), period(1)).map(Engine::Stochastic);
-    let sar = || Ok(Engine::Sar(ParabolicSar::new(number(0), number(1))));
+    let sar = || {
+        Ok(if number(2) == 0.0 {
+            Engine::Sar(ParabolicSar::new(number(0), number(1)))
+        } else {
+            Engine::StartedSar(StartedSar::new(number(2), number(0), number(1)))
+        })
+    };
     let turns = |turn| Turns::new(turn, period(0), period(1));
     Some(match name {
         "sma" => ("sma", 0, Sma::new(period(0)).map(Engine::Sma)),
@@ -362,6 +376,12 @@ impl Engine {
                     out[1] = Value::Truth(sar.uptrend);
                 }
             }
+            Self::StartedSar(e) => {
+                if let Some((sar, up)) = e.update(bar.high, bar.low, bar.close) {
+                    out[0] = some(Some(sar));
+                    out[1] = Value::Truth(up);
+                }
+            }
             Self::SwingHigh(e) => out[0] = some(e.push(bar.high)),
             Self::SwingLow(e) => out[0] = some(e.push(bar.low)),
             Self::Obv(e) => out[0] = some(Some(e.update(bar.close, bar.volume))),
@@ -384,5 +404,93 @@ impl Engine {
             }
         }
         out
+    }
+}
+
+/// The parabolic SAR as Pine's manual writes it, which TradingView's own
+/// follows. It starts on the second candle the way the close went, and turns
+/// before it is held within the last two candles.
+#[derive(Debug, Clone)]
+pub struct StartedSar {
+    start: f64,
+    step: f64,
+    max: f64,
+    now: Option<SarNow>,
+    /// The last candle's high, low and close, then the one's before it.
+    last: [Option<[f64; 3]>; 2],
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SarNow {
+    sar: f64,
+    furthest: f64,
+    speed: f64,
+    up: bool,
+}
+
+impl StartedSar {
+    fn new(start: f64, step: f64, max: f64) -> Self {
+        Self {
+            start,
+            step,
+            max,
+            now: None,
+            last: [None, None],
+        }
+    }
+
+    fn update(&mut self, high: f64, low: f64, close: f64) -> Option<(f64, bool)> {
+        // As wide as Pine's own comparisons.
+        const SAME: f64 = 1e-10;
+        let [last, before] = self.last;
+        self.last = [Some([high, low, close]), last];
+        let [last_high, last_low, last_close] = last?;
+        let mut is_new = self.now.is_none();
+        let mut now = self.now.unwrap_or_else(|| {
+            let up = close - last_close > SAME;
+            SarNow {
+                sar: if up { last_low } else { last_high },
+                furthest: if up { high } else { low },
+                speed: self.start,
+                up,
+            }
+        });
+        now.sar += now.speed * (now.furthest - now.sar);
+        let turns = if now.up {
+            now.sar - low > SAME
+        } else {
+            high - now.sar > SAME
+        };
+        if turns {
+            is_new = true;
+            now.sar = if now.up {
+                high.max(now.furthest)
+            } else {
+                low.min(now.furthest)
+            };
+            now.up = !now.up;
+            now.furthest = if now.up { high } else { low };
+            now.speed = self.start;
+        }
+        let further = if now.up {
+            high > now.furthest
+        } else {
+            low < now.furthest
+        };
+        if !is_new && further {
+            now.furthest = if now.up { high } else { low };
+            now.speed = (now.speed + self.step).min(self.max);
+        }
+        let edge = |[high, low, _]: [f64; 3]| if now.up { low } else { high };
+        let held = [Some([last_high, last_low, last_close]), before];
+        for edge in held.into_iter().flatten().map(edge) {
+            now.sar = if now.up {
+                now.sar.min(edge)
+            } else {
+                now.sar.max(edge)
+            };
+        }
+        self.now = Some(now);
+        Some((now.sar, now.up))
     }
 }

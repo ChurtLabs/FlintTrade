@@ -197,6 +197,8 @@ impl<D: Desk> Legs<D> {
                     fill: FillTime::NextOpen,
                     path: self.rules.path,
                     tick: contract.tick.or(self.rules.tick),
+                    slippage: self.rules.slippage,
+                    reversal: self.rules.reversal,
                     lot_size: contract.lot_size,
                     // So that its money is what it made.
                     equity: Some(Decimal::ZERO),

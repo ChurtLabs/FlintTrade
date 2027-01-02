@@ -1,0 +1,23 @@
+NotConverted | when to enter
+    -> the file does not say when to enter, as a signal does that at AlgoTest; write the time or the question here, and then take this line away
+Converted | Sell CE Weekly OTM2
+Converted | Sell PE Weekly OTM2
+Converted | Buy CE NextWeekly OTM8
+Converted | Buy PE Monthly ITM1
+Changed | exit_time: 2026-11-10T15:10
+    -> it names one day; here it is this time on every day
+* It trades options on NIFTY: pick that instrument when you test or start it.
+can start: false
+
+strategy("AlgoTest strategy", candle="1m", holding="overnight")
+
+def on_candle():
+    if position == 0:
+        not_converted("when to enter", reason="the file does not say when to enter, as a signal does that at AlgoTest; write the time or the question here, and then take this line away")
+        sell(lots=2, option=call(2, "week"), stop_percent=40, id="sell OTM2 CE")
+        sell(lots=2, option=put(2, "week"), stop=25, target=30, id="sell OTM2 PE")
+        buy(lots=1, option=call(8, "next_week"), id="buy OTM8 CE")
+        buy(lots=1, option=put(-1, "month"), id="buy ITM1 PE")
+    else:
+        if close_time >= "15:10":
+            close_position()

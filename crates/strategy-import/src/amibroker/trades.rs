@@ -282,6 +282,16 @@ impl Reader<'_> {
                 }
                 expr => expr,
             };
+            let expr = match without_slippage(&expr) {
+                Some(price) => {
+                    self.fates[last].changed.push(
+                        "the slippage it adds to the price is left out; set it where you test the strategy"
+                            .to_owned(),
+                    );
+                    price
+                }
+                None => expr,
+            };
             let found = match &expr {
                 Expr::Name(word) if word == "open" => "open",
                 Expr::Name(word) if word == "close" => "close",
@@ -1044,4 +1054,39 @@ fn chain(steps: Vec<(Expr, Step)>) -> Vec<Step> {
         }
         .into(),
     ]
+}
+
+/// The open or the close that a price adds a fixed small part of itself to, or
+/// takes it from.
+fn without_slippage(price: &Expr) -> Option<Expr> {
+    use flinttrade_strategy::file::MathOp;
+    let is_price =
+        |expr: &Expr| matches!(expr, Expr::Name(word) if word == "open" || word == "close");
+    let is_small = |expr: &Expr| matches!(expr, Expr::Number(part) if (0.0..0.1).contains(part));
+    let Expr::Math { op, left, right } = price else {
+        return None;
+    };
+    let times = |expr: &Expr, of: &dyn Fn(&Expr) -> bool| match expr {
+        Expr::Math {
+            op: MathOp::Multiply,
+            left,
+            right,
+        } if is_price(left) && of(right) => Some((**left).clone()),
+        Expr::Math {
+            op: MathOp::Multiply,
+            left,
+            right,
+        } if is_price(right) && of(left) => Some((**right).clone()),
+        _ => None,
+    };
+    match op {
+        MathOp::Add | MathOp::Subtract if is_price(left) => {
+            times(right, &is_small).filter(|price| price == &**left)
+        }
+        MathOp::Multiply => times(
+            price,
+            &|by| matches!(by, Expr::Number(by) if (by - 1.0).abs() < 0.1),
+        ),
+        _ => None,
+    }
 }

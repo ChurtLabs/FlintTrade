@@ -27,7 +27,10 @@ use crate::{Import, Mark};
 type Read<T> = Result<T, String>;
 
 const FORMING: &str = "Chartink reads this larger candle while it is still being formed; here it is the last finished one";
+const CLOUD: &str = "the cloud at a candle is taken as worked out as many candles before as its second number says, the usual way; Chartink does not say";
 const NO_EXIT: &str = "a scan does not say when to get out; add a stop, a target or a rule of your own, and then take this line away";
+/// How long a day of NSE is.
+const NSE_MINUTES: u16 = 375;
 const ALONE: &str = "Chartink looks for shares that pass; here you pick the instrument, and the strategy buys one unit when it passes. Change the size to suit you.";
 const UNCHECKED: &str = "Chartink publishes no full description of its formulas, so this was read from its examples. Compare a few days with the scan before you rely on it.";
 
@@ -37,14 +40,14 @@ enum When {
     Back(CandleSize, u32),
     /// So many candles from the day's first, which is 0.
     OfDay(CandleSize, u32),
-    /// The last candle of the day before.
-    DayBefore(CandleSize),
+    /// So many candles before the last one of the day before, which is 0.
+    DayBefore(CandleSize, u32),
 }
 
 impl When {
     const fn candle(self) -> CandleSize {
         match self {
-            Self::Back(candle, _) | Self::OfDay(candle, _) | Self::DayBefore(candle) => candle,
+            Self::Back(candle, _) | Self::OfDay(candle, _) | Self::DayBefore(candle, _) => candle,
         }
     }
 }
@@ -96,6 +99,8 @@ pub fn convert(source: &str) -> Import {
         at: 0,
         conditions: Vec::new(),
         depth: 0,
+        on: None,
+        is_inside: false,
     };
     let node = match parser.whole(joined) {
         Ok(node) => node,
@@ -124,7 +129,7 @@ pub fn convert(source: &str) -> Import {
         CandleSize::Months(months) => 1_000_000 * u32::from(*months),
     };
     candles.sort_by_key(minutes);
-    let base = candles.first().copied().unwrap_or(CandleSize::Day);
+    let base = base(&candles);
     let mut file = StrategyFile::new("Scan", base);
     file.prices.holding = Holding::Overnight;
     let mut writer = Writer {
@@ -241,7 +246,11 @@ fn formula(source: &str) -> Read<(String, Option<bool>)> {
     let headings: Vec<&str> = source.lines().filter(|line| is_heading(line)).collect();
     let [heading] = headings.as_slice() else {
         return if headings.is_empty() {
-            Ok((source.to_owned(), None))
+            // A formula may be spread over lines; only a list has one filter
+            // on each.
+            let is_formula = source.trim_start().starts_with('(');
+            let line = |c| if c == '\n' && is_formula { ' ' } else { c };
+            Ok((source.chars().map(line).collect(), None))
         } else {
             Err("This scan has groups of filters inside each other, and a copied list does not show where a group ends. Copy the scan's formula instead.".to_owned())
         };
@@ -250,6 +259,30 @@ fn formula(source: &str) -> Read<(String, Option<bool>)> {
     let lines = source.lines().filter(|line| !is_heading(line));
     let lines: Vec<&str> = lines.filter(|line| !line.trim().is_empty()).collect();
     Ok((lines.join("\n"), Some(is_any)))
+}
+
+/// The candles to run on: the smallest the scan reads, or smaller ones that
+/// fill each of them exactly.
+fn base(candles: &[CandleSize]) -> CandleSize {
+    let first = candles.first().copied().unwrap_or(CandleSize::Day);
+    let is_month = |own: &CandleSize| matches!(own, CandleSize::Months(_));
+    match first {
+        CandleSize::Week if candles.iter().any(is_month) => CandleSize::Day,
+        CandleSize::Minutes(_) => candles
+            .iter()
+            .filter_map(|own| match own {
+                CandleSize::Minutes(minutes) => Some(*minutes),
+                _ => None,
+            })
+            .reduce(common_part)
+            .map_or(first, CandleSize::Minutes),
+        _ => first,
+    }
+}
+
+/// The largest number that both are a multiple of.
+fn common_part(a: u16, b: u16) -> u16 {
+    if b == 0 { a } else { common_part(b, a % b) }
 }
 
 fn sizes(node: &Node, found: &mut Vec<CandleSize>) {
@@ -275,6 +308,10 @@ struct Parser<'t> {
     at: usize,
     conditions: Vec<String>,
     depth: usize,
+    /// The candle that a formula in quotation marks is asked about.
+    on: Option<When>,
+    /// Whether this is inside a measure's brackets.
+    is_inside: bool,
 }
 
 impl Parser<'_> {
@@ -386,6 +423,9 @@ impl Parser<'_> {
                     return Err("its list of shares has no end".to_owned());
                 }
             }
+            if matches!(self.peek(), Some(Token::Word(word)) if word == "not") {
+                return self.part();
+            }
         }
         if self.is('(') && self.is_group() {
             self.depth += 1;
@@ -408,6 +448,8 @@ impl Parser<'_> {
         let (mut depth, mut in_call) = (0_usize, None);
         for (index, (token, ..)) in self.tokens.iter().enumerate().skip(self.at) {
             match token {
+                // `[=1]` is a candle of the day.
+                Token::Symbol('=') if self.tokens[index - 1].0 == Token::Symbol('[') => {}
                 Token::Symbol('(') => {
                     depth += 1;
                     let is_call = index > self.at
@@ -467,6 +509,7 @@ impl Parser<'_> {
         });
         let node = node.unwrap_or_else(|reason| {
             self.at = start;
+            (self.on, self.is_inside) = (None, false);
             self.pass_over();
             Node::Failed(reason)
         });
@@ -497,7 +540,12 @@ impl Parser<'_> {
     }
 
     fn comparison(&mut self) -> Read<Node> {
-        let left = Box::new(self.sum()?);
+        let left = self.sum()?;
+        self.compared(left)
+    }
+
+    fn compared(&mut self, left: Node) -> Read<Node> {
+        let left = Box::new(left);
         for (own, is_up) in [
             ("crossed above", true),
             ("crosses above", true),
@@ -597,6 +645,11 @@ impl Parser<'_> {
         {
             return Ok(Node::Number(number));
         }
+        self.pass_over_name();
+        if self.take('"') {
+            return self.quoted(when);
+        }
+        let when = when.or(self.on.filter(|_| !self.is_inside));
         let (measure, count) = {
             let words = self.tokens[self.at..]
                 .iter()
@@ -609,11 +662,17 @@ impl Parser<'_> {
         self.at += count;
         let mut inputs = Vec::new();
         if self.take('(') {
+            let was_inside = std::mem::replace(&mut self.is_inside, true);
+            if measure.is_of_numbers() {
+                self.is_inside = was_inside;
+            }
             while !self.take(')') {
                 let input = self.sum()?;
                 // `count( 5, 1 where close > open )`
                 inputs.push(if self.words("where") {
                     self.comparison()?
+                } else if matches!(self.peek(), Some(Token::Symbol('<' | '>' | '=' | '!'))) {
+                    self.compared(input)?
                 } else {
                     input
                 });
@@ -621,8 +680,38 @@ impl Parser<'_> {
                     return Err("what is in its brackets can't be read".to_owned());
                 }
             }
+            self.is_inside = was_inside;
         }
         Ok(Node::Measure(when, measure, inputs))
+    }
+
+    /// `{custom_indicator_117647_start}`, the name of a formula of the user's
+    /// own, before it and after it.
+    fn pass_over_name(&mut self) {
+        let mut next = self.tokens.iter().skip(self.at);
+        let is = matches!(next.next(), Some((Token::Symbol('{'), ..)))
+            && matches!(next.next(), Some((Token::Word(word), ..)) if word == "custom");
+        if is && let Some(length) = next.position(|own| own.0 == Token::Symbol('}')) {
+            self.at += length + 3;
+        }
+    }
+
+    /// A formula of the user's own, in quotation marks: every price in it is
+    /// the price of the candle named before it.
+    fn quoted(&mut self, when: Option<When>) -> Read<Node> {
+        if self.on.is_some() || self.is_inside {
+            return Err("it has a formula inside another".to_owned());
+        }
+        self.on = when;
+        let inner = self.sum();
+        self.on = None;
+        self.is_inside = false;
+        let inner = inner?;
+        if !self.take('"') {
+            return Err("its formula can't be read".to_owned());
+        }
+        self.pass_over_name();
+        Ok(inner)
     }
 
     /// `latest`, `1 day ago`, `[-1] 15 minute` and so on.
@@ -650,13 +739,27 @@ impl Parser<'_> {
             return Ok(Some(match (is_of_day, is_back, count) {
                 (false, true, count) | (false, false, count @ 0) => When::Back(candle, count),
                 (true, false, count @ 1..) => When::OfDay(candle, count - 1),
-                (true, true, 1) => When::DayBefore(candle),
+                (true, true, count @ 1..) => When::DayBefore(candle, count - 1),
                 _ => return Err("which candle it means isn't read yet".to_owned()),
             }));
         }
         // `1 day ago`
         let start = self.at;
         if let Some(count) = self.number() {
+            if let Some(on) = self.on
+                && (self.words("candle ago") || self.words("candles ago"))
+            {
+                let count = whole(count, 5000).ok_or("how far back it looks can't be read")?;
+                return Ok(Some(match on {
+                    _ if self.is_inside => When::Back(on.candle(), count),
+                    When::Back(candle, back) => When::Back(candle, back + count),
+                    When::OfDay(candle, place) if place >= count => {
+                        When::OfDay(candle, place - count)
+                    }
+                    When::OfDay(candle, place) => When::DayBefore(candle, count - place - 1),
+                    When::DayBefore(candle, back) => When::DayBefore(candle, back + count),
+                }));
+            }
             for (word, candle) in [
                 ("day", CandleSize::Day),
                 ("days", CandleSize::Day),
@@ -762,6 +865,7 @@ impl Writer<'_> {
                 ask => not(ask),
             },
             Node::Compare(op, a, b) => {
+                only_changes(a, b)?;
                 let (a, b) = (self.value(a, 0)?, self.value(b, 0)?);
                 compare(*op, a, b)
             }
@@ -772,6 +876,7 @@ impl Writer<'_> {
 
     /// Over on this candle and not on the one before, each on its own size.
     fn cross(&mut self, is_up: bool, a: &Node, b: &Node) -> Read<Expr> {
+        only_changes(a, b)?;
         let mut candles = Vec::new();
         sizes(a, &mut candles);
         sizes(b, &mut candles);
@@ -817,6 +922,26 @@ impl Writer<'_> {
                     let inputs = inputs.iter().map(|input| self.value(input, earlier));
                     let inputs = inputs.collect::<Read<Vec<_>>>()?;
                     return measure.of_numbers(inputs);
+                }
+                if let When::OfDay(candle, _) | When::DayBefore(candle, _) = when
+                    && candle != self.base
+                {
+                    let expr = self.larger_of_day(*measure, candle, when)?;
+                    return Ok(ago(expr, earlier));
+                }
+                if measure.is_since_open()
+                    && matches!(self.base, CandleSize::Minutes(_))
+                    && let When::Back(CandleSize::Day, back) = when
+                {
+                    // Today's so far, or what the day before ended with.
+                    return match back + earlier {
+                        0 => Ok(call("vwap", [])),
+                        1 => Ok(call(
+                            "value_when",
+                            [name("new_day"), ago(call("vwap", []), 1)],
+                        )),
+                        _ => Err("it adds up a day further back, which isn't read yet".to_owned()),
+                    };
                 }
                 let expr = self.measure(measure, inputs, when.candle())?;
                 self.place(expr, measure, when, earlier)
@@ -885,20 +1010,51 @@ impl Writer<'_> {
                 let own = self.calculation(&format!("{size}_{}", measure.own_name()), larger, expr);
                 Ok(ago(own, back.saturating_sub(1)))
             }
-            When::OfDay(..) | When::DayBefore(_) if candle != self.base => {
-                Err("it picks a candle of the day on larger candles than the rest, which isn't read yet".to_owned())
-            }
             When::OfDay(_, 0) => Ok(ago(call("value_when", [name("new_day"), expr]), earlier)),
             When::OfDay(_, back) => {
                 let count = f64::from(back);
                 let when = past(name("new_day"), num(count));
                 Ok(ago(call("value_when", [when, expr]), earlier))
             }
-            When::DayBefore(_) => {
-                let expr = ago(expr, 1);
+            When::DayBefore(_, back) => {
+                let expr = ago(expr, back + 1);
                 Ok(ago(call("value_when", [name("new_day"), expr]), earlier))
             }
         }
+    }
+
+    /// A price of the day's first 15 minutes, say, put together from the
+    /// strategy's own smaller candles.
+    fn larger_of_day(&self, measure: words::Measure, larger: CandleSize, when: When) -> Read<Expr> {
+        let refused = || {
+            "it picks a candle of the day on larger candles than the rest, which is read only for a price and volume".to_owned()
+        };
+        let (CandleSize::Minutes(own), CandleSize::Minutes(size)) = (self.base, larger) else {
+            return Err(refused());
+        };
+        let count = u32::from(size / own);
+        Ok(match when {
+            When::OfDay(_, place) => {
+                let price = measure.of_smaller(count).ok_or_else(refused)?;
+                let last = (place + 1) * count - 1;
+                let is_last = past(name("new_day"), num(f64::from(last)));
+                call("value_when", [is_last, price])
+            }
+            When::DayBefore(_, back) => {
+                // The day's last candle may be shorter than the rest.
+                let end = match u32::from(NSE_MINUTES % size) / u32::from(own) {
+                    0 => count,
+                    short => short,
+                };
+                let (length, after) = match back {
+                    0 => (end, 0),
+                    _ => (count, end + (back - 1) * count),
+                };
+                let price = measure.of_smaller(length).ok_or_else(refused)?;
+                call("value_when", [name("new_day"), ago(price, after + 1)])
+            }
+            When::Back(..) => return Err(refused()),
+        })
     }
 
     fn changed(&mut self, reason: &str) {
@@ -939,8 +1095,14 @@ impl Writer<'_> {
         inputs: &[Node],
         candle: CandleSize,
     ) -> Read<Expr> {
-        if candle != self.base && measure.is_since_open() {
+        if candle != self.base
+            && measure.is_since_open()
+            && !matches!(candle, CandleSize::Minutes(_))
+        {
             return Err("it adds up a day on larger candles, which isn't read yet".to_owned());
+        }
+        if measure.is_cloud() {
+            self.changed(CLOUD);
         }
         let inputs = inputs.iter().map(|input| self.inside(input, candle));
         measure.write(inputs.collect::<Read<Vec<_>>>()?)
@@ -987,6 +1149,31 @@ impl Writer<'_> {
             _ => return Err("what is in its brackets can't be read".to_owned()),
         })
     }
+}
+
+/// Refuses on-balance volume unless it is compared with itself: it counts from
+/// the first candle there is, which differs from one place to another.
+fn only_changes(a: &Node, b: &Node) -> Read<()> {
+    fn counts(node: &Node) -> bool {
+        match node {
+            Node::Measure(_, measure, inputs) => {
+                measure.is_running_count() || inputs.iter().any(counts)
+            }
+            Node::Math(_, a, b) | Node::Compare(_, a, b) | Node::Cross(_, a, b) => {
+                counts(a) || counts(b)
+            }
+            _ => false,
+        }
+    }
+    let size = |node: &Node| match node {
+        Node::Measure(when, ..) => Some(when.map_or(CandleSize::Day, When::candle)),
+        _ => None,
+    };
+    let is_alike = counts(a) == counts(b) && size(a).is_some() && size(a) == size(b);
+    if (counts(a) || counts(b)) && !is_alike {
+        return Err("on-balance volume counts from the first candle there is, so it can only be compared with itself on candles of one size".to_owned());
+    }
+    Ok(())
 }
 
 fn ago(of: Expr, back: u32) -> Expr {

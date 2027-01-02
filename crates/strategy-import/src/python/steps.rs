@@ -582,6 +582,13 @@ impl<'a> Reader<'a> {
                 self.import(statement);
                 Ok(Mark::LeftOut)
             }
+            Stmt::FunctionDef(own) => {
+                let function = Val::Function(own, false);
+                if let Some(frame) = self.state.frames.last_mut() {
+                    frame.insert(own.name.as_str().to_owned(), function);
+                }
+                Ok(Mark::LeftOut)
+            }
             Stmt::Pass(_)
             | Stmt::Global(_)
             | Stmt::Nonlocal(_)
@@ -592,7 +599,7 @@ impl<'a> Reader<'a> {
                     self.changed("what it does when something goes wrong is left out");
                 }
                 let body: Vec<&'a Stmt> = own.body.iter().chain(&own.finalbody).collect();
-                if returns(statement) {
+                if returns(statement) && self.phase == Phase::Rules {
                     return Err("it returns from inside a try".to_owned());
                 }
                 for ExceptHandler::ExceptHandler(handler) in &own.handlers {

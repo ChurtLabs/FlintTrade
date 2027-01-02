@@ -12,7 +12,8 @@ use flinttrade_strategy::code::{self, Lines, Mistake};
 use flinttrade_strategy::file::{
     Action, Branch, Calculation, CandleSize, Change, Clock, CompareOp, EmaStart, Entry, Expiry,
     Expr, FillTime, Holding, InstrumentRef, Item, Larger, Level, List, OptionPick, Part, PricePath,
-    Protection, Remembered, Right, Setting, SettingKind, Side, Size, Step, SymbolRef, Trail,
+    Protection, Remembered, Reversal, Right, Setting, SettingKind, Side, Size, Step, SymbolRef,
+    Trail,
 };
 use flinttrade_strategy::words::{ACCOUNT_WORDS, CALL_WORDS, CANDLE_WORDS};
 use flinttrade_view::words::strategy_editor as w;
@@ -1533,6 +1534,23 @@ fn boxes(file: &StrategyFile, place: &str) -> Vec<Line> {
                     Takes::Text,
                     test.tick.map(|tick| tick.to_string()).unwrap_or_default(),
                 )]),
+                line(vec![slot(
+                    "slippage",
+                    w::SLIPPAGE,
+                    Takes::Text,
+                    test.slippage
+                        .map(|steps| steps.to_string())
+                        .unwrap_or_default(),
+                )]),
+                line(vec![slot(
+                    "reversal",
+                    w::REVERSAL,
+                    Takes::Choice(vec![
+                        (Reversal::WhenFilled.code(), w::WHEN_FILLED),
+                        (Reversal::WhenPlaced.code(), w::WHEN_PLACED),
+                    ]),
+                    test.reversal.code().to_owned(),
+                )]),
                 comment_line(test.comment.as_ref()),
             ];
         }
@@ -2189,6 +2207,10 @@ fn set(file: &mut StrategyFile, place: &str, slot: &str, text: &str) -> Result<(
                 "path" => test.path = PricePath::from_code(text).ok_or_else(gone)?,
                 "ema_start" => test.ema_start = EmaStart::from_code(text).ok_or_else(gone)?,
                 "tick" => test.tick = maybe(text, |text| text.parse().ok(), w::BAD_NUMBER)?,
+                "slippage" => {
+                    test.slippage = maybe(text, |text| text.parse().ok(), w::BAD_NUMBER)?;
+                }
+                "reversal" => test.reversal = Reversal::from_code(text).ok_or_else(gone)?,
                 _ if is_comment => test.comment = maybe_text(text),
                 _ => return Err(gone()),
             }

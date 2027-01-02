@@ -1,0 +1,31 @@
+NotConverted | when to enter
+    -> the file does not say when to enter, as a signal does that at AlgoTest; write the time or the question here, and then take this line away
+Converted | Buy CE Weekly ATM
+NotConverted | Sell CE Weekly
+    -> its strike is not counted from the price; here a strike is so many from the one at the money
+NotConverted | Sell PE Weekly ATM
+    -> its stop follows the price in steps, which isn't read yet
+NotConverted | Sell PE Weekly ATM
+    -> its LegStopLoss is on the index's price; here an option's stop and target are on its own price
+Converted | Sell PE Weekly OTM1
+NotConverted | leg: LegReentrySL: {"Type":"ReentryType.ASAP","Value":2}
+    -> it isn't known here, so its effect on the orders can't be told
+Changed | exit_time: 2026-11-10T15:10
+    -> it names one day; here it is this time on every day
+* It trades options on NIFTY: pick that instrument when you test or start it.
+can start: false
+
+strategy("AlgoTest strategy", candle="1m", holding="overnight")
+
+def on_candle():
+    if position == 0:
+        not_converted("when to enter", reason="the file does not say when to enter, as a signal does that at AlgoTest; write the time or the question here, and then take this line away")
+        buy(lots=1, option=call(0, "week"), id="buy ATM CE")
+        not_converted("Sell CE Weekly", reason="its strike is not counted from the price; here a strike is so many from the one at the money")
+        not_converted("Sell PE Weekly ATM", reason="its stop follows the price in steps, which isn't read yet")
+        not_converted("Sell PE Weekly ATM", reason="its LegStopLoss is on the index's price; here an option's stop and target are on its own price")
+        sell(lots=1, option=put(1, "week"), id="sell OTM1 PE")
+        not_converted("leg: LegReentrySL: {\"Type\":\"ReentryType.ASAP\",\"Value\":2}", reason="it isn't known here, so its effect on the orders can't be told")
+    else:
+        if close_time >= "15:10":
+            close_position()

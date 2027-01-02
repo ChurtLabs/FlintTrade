@@ -753,6 +753,12 @@ pub struct TestRules {
     /// The instrument's price step on the platform it came from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tick: Option<Decimal>,
+    /// How many price steps worse a market order and a stop fill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slippage: Option<u32>,
+    /// When the size of an entry that waits for its price is settled.
+    #[serde(default, skip_serializing_if = "Reversal::is_usual")]
+    pub reversal: Reversal,
 }
 
 impl Default for TestRules {
@@ -763,6 +769,8 @@ impl Default for TestRules {
             path: PricePath::WorstFirst,
             ema_start: EmaStart::Average,
             tick: None,
+            slippage: None,
+            reversal: Reversal::WhenFilled,
         }
     }
 }
@@ -821,6 +829,34 @@ worded! {
         Average => "average",
         /// From the first value.
         FirstValue => "first_value",
+    }
+}
+
+worded! {
+    /// When an entry that waits for its price counts what it has to turn
+    /// round. A market order always does as it fills.
+    Reversal {
+        /// As it fills: it closes what is held the other way, then opens its
+        /// own size.
+        WhenFilled => "when_filled",
+        /// As it is placed, as TradingView does: the order is for its own size
+        /// and what is held the other way then, whatever is held when it
+        /// fills. So too is the room for another entry.
+        WhenPlaced => "when_placed",
+    }
+}
+
+#[allow(clippy::derivable_impls)] // the macro takes no default
+impl Default for Reversal {
+    fn default() -> Self {
+        Self::WhenFilled
+    }
+}
+
+impl Reversal {
+    #[allow(clippy::trivially_copy_pass_by_ref)] // as serde asks
+    fn is_usual(&self) -> bool {
+        *self == Self::WhenFilled
     }
 }
 

@@ -661,6 +661,8 @@ impl StrategyRuns {
             .filter(|money| *money > Decimal::ZERO);
         let mut rules = PlainRules::of(file, Decimal::from(lot), money);
         rules.fill = FillTime::NextOpen;
+        // Practice has its own.
+        rules.slippage = None;
         rules.tick = engine
             .price_step(&contract.exchange, &contract.symbol)
             .or(rules.tick);

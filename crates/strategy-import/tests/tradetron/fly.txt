@@ -1,0 +1,25 @@
+Converted | Entry: ( Time (NSE) >= Number (920) ) and ( Time (NSE) < Number (1400) )
+Converted | Buy 2 lot NIFTY 50 Current Week ATM SPOT 5 CE
+Converted | Buy 2 lot NIFTY 50 Current Week ATM SPOT -5 PE
+Converted | Sell 2 lot NIFTY 50 Current Week ATM SPOT 0 CE
+Converted | Sell 2 lot NIFTY 50 Current Week ATM SPOT 0 PE
+Converted | Universal exit: ( Time ( 'NSE' ) >= Number ( '1515' ) ) or ( PNL ( 'strategy_id', 'run_counter' ) <= Number ( '-3000' ) * Multiplier ( 'strategy_id' ) ) or ( PNL ( 'strategy_id', 'run_counter' ) >= Number ( '2500' ) * Multiplier ( 'strategy_id' ) ) or ( get_element ( RSI ( get_data ( get_instrument ( 'NSE_IDX,INDIA VIX,,,,,' ) , '15m', '100' ) , '14' ) , '-1' ) >= Number ( '75' ) )
+* It trades options on NIFTY 50: pick that instrument when you test or start it.
+* While the question to enter stays yes, the strategy enters again after it has closed everything. Tradetron asks when you deploy a strategy how often it may.
+* Tradetron looks at its questions all the time. Here they are asked when each minute has ended, and a test fills the orders at the next minute's first price.
+can start: true
+
+strategy("Iron fly in the morning", candle="1m", holding="overnight")
+
+indiavix_rsi_15m = other("NSE_INDEX:INDIAVIX", "15m", rsi(close, 14))
+
+def on_candle():
+    if position == 0:
+        if close_time >= "09:20" and close_time < "14:00":
+            buy(lots=2, option=call(5, "week"), id="buy OTM5 CE")
+            buy(lots=2, option=put(5, "week"), id="buy OTM5 PE")
+            sell(lots=2, option=call(0, "week"), id="sell ATM CE")
+            sell(lots=2, option=put(0, "week"), id="sell ATM PE")
+    else:
+        if close_time >= "15:15" or or_else(open_profit, 0) <= -(3000) or or_else(open_profit, 0) >= 2500 or indiavix_rsi_15m >= 75:
+            close_position()

@@ -281,6 +281,12 @@ impl<'a> Reader<'a> {
         if is_drawing(key) {
             return Ok(What::Style);
         }
+        // Only keeps what it is given from being shown.
+        if key == "_n"
+            && let [shown] = inputs
+        {
+            return self.value(shown);
+        }
         if let Some(found) = self.trading(key, inputs)? {
             return Ok(found);
         }
@@ -978,6 +984,20 @@ impl<'a> Reader<'a> {
                 let mean = call("sma", [of.clone(), period.clone()]);
                 let spread = call("mean_deviation", [of.clone(), period]);
                 div(sub(of, mean), mul(num(0.015), spread))
+            }
+            "mfi" => {
+                let period = self.count(inputs, 0, Some(14.0))?;
+                let of = self.part("typical_price", typical());
+                let flow = mul(of.clone(), name("volume"));
+                let change = call("change", [of]);
+                let sum = |op| {
+                    let counts = compare(op, change.clone(), num(0.0));
+                    let part = crate::pine::value::choose(counts, flow.clone(), num(0.0));
+                    call("total", [part, period.clone()])
+                };
+                let rise = self.part("mfi_up", sum(CompareOp::Above));
+                let fall = self.part("mfi_down", sum(CompareOp::Below));
+                div(mul(num(100.0), rise.clone()), add(rise, fall))
             }
             "roc" => {
                 let of = self.input(inputs, 0)?;

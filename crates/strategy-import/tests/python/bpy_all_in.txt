@@ -1,0 +1,39 @@
+LeftOut | """Buys with all its money, without asking whether it has bought already."""
+LeftOut | from backtesting import Backtest, Strategy
+LeftOut | from backtesting.test import GOOG, SMA
+Blank | 
+Blank | 
+Converted | class AllIn(Strategy):
+Converted |     days = 20
+Blank | 
+Converted |     def init(self):
+Converted |         self.average = self.I(SMA, self.data.Close, self.days)
+Blank | 
+Converted |     def next(self):
+Converted |         if self.data.Close[-1] > self.average[-1]:
+Changed |             self.buy()
+    -> backtesting.py sizes a part of the account at the price it fills at, and here it is sized at the candle's close, so the number of units can differ
+    -> backtesting.py has no money left for another order while it holds shares for all of it; here such an order does nothing
+Converted |         elif self.data.Close[-1] < self.average[-1]:
+Converted |             self.position.close()
+Blank | 
+Blank | 
+Converted | bt = Backtest(GOOG, AllIn, cash=10_000_000)
+LeftOut | bt.run()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 10000000. backtesting.py refuses an order that costs more than its money; here your own limits decide.
+
+strategy("AllIn", candle="15m", holding="overnight")
+
+days = setting(20)
+
+average = sma(close, days)
+
+def on_candle():
+    # backtesting.py starts once every indicator has a value.
+    if not is_missing(average[1]):
+        if close > average:
+            if position == 0:
+                buy(equity_percent=99.99)
+        elif close < average:
+            close_position()

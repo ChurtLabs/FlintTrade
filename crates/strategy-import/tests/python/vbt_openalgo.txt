@@ -1,0 +1,102 @@
+LeftOut | """EMA crossover with OpenAlgo's prices and indicators, tested in vectorbt."""
+LeftOut | import os
+LeftOut | from datetime import datetime, timedelta
+Blank | 
+LeftOut | import numpy as np
+LeftOut | import pandas as pd
+LeftOut | import vectorbt as vbt
+LeftOut | from dotenv import find_dotenv, load_dotenv
+LeftOut | from openalgo import api, ta
+Blank | 
+LeftOut | load_dotenv(find_dotenv(), override=False)
+Blank | 
+Converted | SYMBOL = "SBIN"
+Converted | INTERVAL = "15m"
+Converted | FAST_EMA = 10
+Converted | SLOW_EMA = 20
+LeftOut | FEES = 0.00111
+    -> no order depends on it
+Blank | 
+Converted | client = api(
+Converted |     api_key=os.getenv("OPENALGO_API_KEY"),
+Converted |     host=os.getenv("OPENALGO_HOST", "http://127.0.0.1:5000"),
+Converted | )
+LeftOut | end_date = datetime.now().date()
+    -> now isn't read yet
+LeftOut | start_date = end_date - timedelta(days=365 * 3)
+    -> now isn't read yet
+Converted | df = client.history(
+Converted |     symbol=SYMBOL, exchange="NSE", interval=INTERVAL,
+Converted |     start_date=start_date.strftime("%Y-%m-%d"),
+Converted |     end_date=end_date.strftime("%Y-%m-%d"),
+Converted | )
+LeftOut | if "timestamp" in df.columns:
+LeftOut |     df["timestamp"] = pd.to_datetime(df["timestamp"])
+LeftOut |     df = df.set_index("timestamp")
+Converted | else:
+Converted |     df.index = pd.to_datetime(df.index)
+Converted | df = df.sort_index()
+LeftOut | if df.index.tz is not None:
+LeftOut |     df.index = df.index.tz_convert(None)
+Blank | 
+Converted | close = df["close"]
+Converted | ema_fast = ta.ema(close, FAST_EMA)
+Converted | ema_slow = ta.ema(close, SLOW_EMA)
+Converted | buy_raw = pd.Series(ta.crossover(ema_fast, ema_slow), index=df.index).fillna(False)
+Converted | sell_raw = pd.Series(ta.crossunder(ema_fast, ema_slow), index=df.index).fillna(False)
+Converted | entries = ta.exrem(buy_raw, sell_raw)
+Converted | exits = ta.exrem(sell_raw, buy_raw)
+Blank | 
+Converted | pf = vbt.Portfolio.from_signals(
+    -> a test here uses your broker's own charges
+Converted |     close, entries, exits,
+    -> a test here uses your broker's own charges
+Converted |     init_cash=1_000_000,
+    -> a test here uses your broker's own charges
+Converted |     size=5,
+    -> a test here uses your broker's own charges
+Converted |     size_type="amount",
+    -> a test here uses your broker's own charges
+Converted |     fees=FEES,
+    -> a test here uses your broker's own charges
+Converted |     fixed_fees=20,
+    -> a test here uses your broker's own charges
+Converted |     direction="longonly",
+    -> a test here uses your broker's own charges
+Converted |     min_size=1,
+    -> a test here uses your broker's own charges
+Converted |     size_granularity=1,
+    -> a test here uses your broker's own charges
+Converted |     freq="1D",
+    -> a test here uses your broker's own charges
+Converted | )
+    -> a test here uses your broker's own charges
+LeftOut | df_bench = client.history(symbol="NIFTY", exchange="NSE_INDEX", interval=INTERVAL)
+    -> it reads the prices of a second instrument
+LeftOut | bench_close = df_bench["close"].reindex(close.index).ffill().bfill()
+    -> it reads the prices of a second instrument
+LeftOut | pf_bench = vbt.Portfolio.from_holding(bench_close, init_cash=1_000_000, fees=FEES, freq="1D")
+    -> it is another test, to compare with
+LeftOut | print(pf.stats())
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. vectorbt buys fewer units when its money runs out; here your own limits decide.
+
+strategy("Strategy", candle="15m", holding="overnight")
+
+FAST_EMA = setting(10)
+SLOW_EMA = setting(20)
+
+ema_fast = ema(close, FAST_EMA)
+ema_slow = ema(close, SLOW_EMA)
+buy_raw = crosses_above(ema_fast, ema_slow)
+sell_raw = crosses_below(ema_fast, ema_slow)
+
+test(fill="same_close", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    # vectorbt's own rules for signals.
+    if position == 0:
+        if buy_raw:
+            buy(units=5)
+    elif sell_raw:
+        close_position()

@@ -56,10 +56,15 @@ fn show(number: f64) -> String {
 
 /// Everything the import's orders did.
 pub fn our_updates(import: &Import, candles: &[Candle]) -> Vec<OrderUpdate> {
+    updates_in_lots(import, candles, Decimal::ONE)
+}
+
+/// The same for an instrument with lots of `lot` units.
+pub fn updates_in_lots(import: &Import, candles: &[Candle], lot: Decimal) -> Vec<OrderUpdate> {
     let file = import.strategy.as_ref().unwrap();
     let instrument = InstrumentId::new(Exchange::Nse, "2885").unwrap();
     let mut runner = Runner::new(file, instrument).unwrap();
-    let mut filler = PlainFiller::new(PlainRules::of(file, Decimal::ONE, import.start_money));
+    let mut filler = PlainFiller::new(PlainRules::of(file, lot, import.start_money));
     let mut updates = Vec::new();
     let last = replay(&mut runner, &mut filler, candles, &mut |_, news, _| {
         updates.extend_from_slice(news);

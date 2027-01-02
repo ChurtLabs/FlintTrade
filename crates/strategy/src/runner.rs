@@ -11,7 +11,7 @@ use flinttrade_core::ist::IstDateTime;
 use serde::{Deserialize, Serialize};
 use time::Date;
 
-use crate::file::{CandleSize, Problem, Side, StrategyFile, SymbolRef};
+use crate::file::{CandleSize, Problem, Reversal, Side, StrategyFile, SymbolRef};
 use crate::larger::Builder;
 use crate::orders::{
     Account, Ask, Candle, ExitLevel, ExitLevels, FillReason, Filler, Leg, OptionAsk, OrderRequest,
@@ -225,8 +225,9 @@ fn start_row(table: &mut Table, candle: &Candle, number: u64, new_day: bool) -> 
         Value::Number(f64::from(date.weekday().number_from_monday())),
         Value::Truth(new_day),
         Value::Number(number as f64),
+        Value::Number(candle.open_time.unix_millis().div_euclid(60_000) as f64),
     ];
-    const { assert!(ACCOUNT_COLUMN == 15) };
+    const { assert!(ACCOUNT_COLUMN == 16) };
     table.start_row(WORK_PER_CANDLE);
     for (column, value) in words.into_iter().enumerate() {
         table.set(column, value);
@@ -943,7 +944,13 @@ impl Runner {
                 .filter(|position| position.side == entry.side)
                 .map_or(0, |position| position.entries)
         };
-        if same_side >= open_entries {
+        let as_placed = self.program.reversal == Reversal::WhenPlaced;
+        // A close asked for before it makes room, which only filling shows.
+        if same_side >= open_entries && !(as_placed && turn.leaves(entry.side)) {
+            if as_placed && turn.account.waiting.iter().any(|w| w.id == entry.id) {
+                let id = Some(entry.id.clone());
+                self.ask(turn, Ask::Cancel { id });
+            }
             return Err(SkipReason::TooManyOpen);
         }
         if let Some(most) = rules.entries_per_day {
@@ -1198,6 +1205,21 @@ impl Turn<'_> {
         self.asked.requests.iter().filter_map(|r| match &r.ask {
             Ask::Enter { id, .. } => Some(id.as_str()),
             _ => None,
+        })
+    }
+
+    /// Whether the rules have asked for something that closes what is held on
+    /// `side`, at the next price.
+    fn leaves(&self, side: Side) -> bool {
+        self.asked.requests.iter().any(|r| match &r.ask {
+            Ask::Close { .. } => true,
+            Ask::Enter {
+                side: other,
+                limit: None,
+                trigger: None,
+                ..
+            } => *other != side,
+            _ => false,
         })
     }
 

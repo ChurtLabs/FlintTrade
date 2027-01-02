@@ -175,7 +175,13 @@ impl Reader<'_> {
                     .to_owned(),
             );
         }
-        for name in ["commission_type", "commission_value", "slippage"] {
+        if let Some(steps) = args.take("slippage") {
+            let steps = self.plain_number(steps, "slippage")?;
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // held in range
+            let steps = steps.clamp(0.0, 1e6) as u32;
+            self.file.test.slippage = (steps > 0).then_some(steps);
+        }
+        for name in ["commission_type", "commission_value"] {
             if let Some(value) = args.take(name)
                 && !matches!(value, Pine::Int { value: 0, .. })
             {
@@ -291,6 +297,14 @@ impl Reader<'_> {
                 ));
             }
         };
+        if let Some((when, ways)) = self.names_by_choice(args, inputs)? {
+            let [then, otherwise] = ways.map(|args| {
+                let mut block = Block::default();
+                self.order(callee, &args, &mut block).map(|()| block)
+            });
+            self.push_if(vec![(when, None, then?)], otherwise?, out);
+            return Ok(());
+        }
         let mut args = Args::new(callee, args, inputs)?;
         let when = match args.take("when") {
             None => None,
@@ -313,12 +327,16 @@ impl Reader<'_> {
                     self.note("it closes at the next price after the candle, not at its close");
                 }
                 args.done()?;
-                steps.push(self.line, Action::Close { id, part });
+                if self.is_sent(id.as_ref()) {
+                    steps.push(self.line, Action::Close { id, part });
+                }
             }
             _ => {
                 let id = args.take("id").map(|id| self.id(id)).transpose()?;
                 args.done()?;
-                steps.push(self.line, Action::Cancel { id });
+                if self.is_sent(id.as_ref()) {
+                    steps.push(self.line, Action::Cancel { id });
+                }
             }
         }
         match when {
@@ -329,6 +347,48 @@ impl Reader<'_> {
             }
         }
         Ok(())
+    }
+
+    /// The question that chooses an order's name, and the call each way, when
+    /// the script chooses between two names.
+    fn names_by_choice(
+        &mut self,
+        args: &[CallArg],
+        inputs: &[&str],
+    ) -> Read<Option<(Expr, [Vec<CallArg>; 2])>> {
+        for (index, arg) in args.iter().enumerate() {
+            let named = arg.name.as_ref().map(|name| name.name.as_str());
+            let named = named.or_else(|| inputs.get(index).copied());
+            if !matches!(named, Some("id" | "from_entry"))
+                || !matches!(
+                    arg.value,
+                    Pine::Ident(_) | Pine::Ternary { .. } | Pine::Group { .. }
+                )
+            {
+                continue;
+            }
+            let Expr::Choose {
+                when,
+                then,
+                otherwise,
+            } = self.number(&arg.value)?
+            else {
+                continue;
+            };
+            let (Expr::Text(then), Expr::Text(otherwise)) = (*then, *otherwise) else {
+                continue;
+            };
+            let ways = [then, otherwise].map(|value| {
+                let mut args = args.to_vec();
+                args[index].value = Pine::Str {
+                    value,
+                    span: arg.value.span(),
+                };
+                args
+            });
+            return Ok(Some((*when, ways)));
+        }
+        Ok(None)
     }
 
     /// Lets entries take one side only. An entry the other way closes what is
@@ -502,6 +562,16 @@ impl Reader<'_> {
             // Version 2 wrote true for long and false for short.
             Val::Expr(Expr::Truth(true)) => Val::Side(Side::Buy),
             Val::Expr(Expr::Truth(false)) => Val::Side(Side::Sell),
+            Val::Expr(Expr::Number(way)) if self.version < 5 => {
+                Val::Side(if way == 0.0 { Side::Sell } else { Side::Buy })
+            }
+            Val::Expr(way) if self.version < 5 => {
+                let buys = self.truth(way.into())?;
+                if self.kind(&buys) != Kind::Truth {
+                    return Err("it is not clear whether it buys or sells".to_owned());
+                }
+                Val::SideIf(Box::new(buys), Side::Buy, Side::Sell)
+            }
             way => way,
         })
     }
@@ -768,6 +838,22 @@ impl Reader<'_> {
         Ok(())
     }
 
+    /// Whether any line sends the entry called `id`. Where none does, Pine
+    /// does nothing with it.
+    fn is_sent(&mut self, id: Option<&String>) -> bool {
+        let Some(id) = id else {
+            return true;
+        };
+        self.asked.insert(id.clone());
+        let nobody = self.nobody.contains(id);
+        if nobody {
+            self.note(format!(
+                "no entry is called {id:?}, so as in Pine it does nothing"
+            ));
+        }
+        !nobody
+    }
+
     fn exit(&mut self, mut args: Args<'_>, out: &mut Block) -> Read<()> {
         let id = args.need("id")?;
         let id = self.id(id)?;
@@ -784,9 +870,9 @@ impl Reader<'_> {
             .take_while(|e| e.id != id)
             .find(|e| e.takes_all)
         {
-            return Err(format!(
-                "the exit {:?} already closes this entry; put both prices in one exit",
-                first.id
+            let first = first.id.clone();
+            self.note(format!(
+                "the exit {first:?} already closes this entry, so as in Pine this one waits until that is gone; to use both, put both prices in one exit"
             ));
         }
         let part = self.part(&mut args)?;
@@ -809,24 +895,40 @@ impl Reader<'_> {
         let after = ticks(self, &mut args, "trail_points")?;
         let by = ticks(self, &mut args, "trail_offset")?;
         args.done()?;
+        let by = by.filter(|by| *by != Level::Points(num(0.0)));
+        let mut target = limit.or(target);
         let trail = match (by, after_price.or(after)) {
             (Some(by), after @ Some(_)) => Some(Trail { by, after }),
             (None, None) => None,
-            _ => {
-                return Err(
-                    "a trailing stop needs both where it starts and how far behind it follows"
-                        .to_owned(),
-                );
+            (Some(_), None) => {
+                self.note("its trailing stop has no price to start at, so it never does");
+                None
+            }
+            // It sells where the price turns after this point, which is at
+            // the point itself when it follows with no distance.
+            (None, Some(after)) => {
+                if target.is_some() {
+                    return Err(
+                        "it has a target and a trailing stop that follows at no distance"
+                            .to_owned(),
+                    );
+                }
+                self.note("its trailing stop follows at no distance, so it is a target at the price where it starts");
+                target = Some(after);
+                None
             }
         };
         let protection = Protection {
             // Before version 6 a price won over a number of ticks.
             stop: stop.or(loss),
-            target: limit.or(target),
+            target,
             trail,
         };
         if protection.is_empty() {
             return Err("it has no price to exit at".to_owned());
+        }
+        if !self.is_sent(from.as_ref()) {
+            return Ok(());
         }
         if part.is_some() {
             self.note("once it has filled, this exit does not work again for the same entry");

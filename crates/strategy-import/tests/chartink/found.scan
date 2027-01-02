@@ -1,0 +1,11 @@
+( {cash} ( latest slow stochastic %k( 14,3 ) > latest slow stochastic %d( 14,3 ) and
+' 'latest fast stochastic %k( 5,3 ) <= latest fast stochastic %d( 5,3 ) " "and
+latest stochrsi( 14 ) <= 80 and latest mfi( 14 ) <= 80 and
+latest close >= latest parabolic sar( 0.02,0.02,0.2 ) and
+latest ichimoku conversion line( 9,26,52 ) < latest ichimoku base line( 9,26,52 ) and
+latest close > latest ichimoku cloud top( 9,26,52 ) and
+latest obv > 1 day ago obv and latest obv > weekly obv and
+count( 5 , latest close > latest open ) >= 3 and
+latest volume >= latest "sum( close * volume, 20 ) / sum( volume ,20 )" and
+1 day ago {custom_indicator_117647_start}"close - 1 candle ago close / 1 candle ago close * 100"{custom_indicator_117647_end} < 8 and
+market cap > 500 and yearly net profit/reported profit after tax > 0 and ttm eps > 3 ) )

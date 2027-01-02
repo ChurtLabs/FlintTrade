@@ -64,6 +64,29 @@ fn a_trade_list_is_read_in_any_order_and_open_trades_are_left_out() {
 }
 
 #[test]
+fn an_older_lists_open_trade_has_no_price() {
+    let text = "Trade #,Type,Signal,Date/Time,Price,Contracts,Profit
+1,Entry Long,Long,2026-01-01 09:30,995,1,5
+1,Exit Long,Short,2026-01-01 09:45,1000,1,5
+2,Entry Short,Short,2026-01-01 09:45,1000,,
+2,Exit Short,Open,,,,
+";
+    let list = read_trade_list(text, IST_MINUTES).unwrap();
+    assert_eq!((list.trades.len(), list.still_open), (1, 1));
+}
+
+#[test]
+fn a_time_that_names_its_zone_needs_no_other() {
+    let text = NEW
+        .replace("2026-01-01 09:30", "2026-01-01T04:00:00+0000")
+        .replace("2026-01-01 09:45", "2025-12-31T23:15:00-05:00");
+    assert_eq!(
+        read_trade_list(&text, IST_MINUTES).unwrap(),
+        read_trade_list(NEW, IST_MINUTES).unwrap()
+    );
+}
+
+#[test]
 fn a_file_that_is_not_a_trade_list_says_what_is_wrong() {
     for (text, why) in [
         ("", "empty"),

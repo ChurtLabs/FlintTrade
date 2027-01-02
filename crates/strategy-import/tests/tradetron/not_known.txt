@@ -1,0 +1,47 @@
+NotConverted | slippage: 2
+    -> it isn't known here, so its effect on the orders can't be told
+NotConverted | variables: [{"name":"stop","value":"1"}]
+    -> it isn't known here, so its effect on the orders can't be told
+NotConverted | Entry: ( Supertrend (10) > Number (1) )
+    -> Tradetron's Supertrend isn't read here yet
+Changed | Sell 1 lot NIFTY 50 Current Week ATM SPOT 0 CE
+    -> it is an intraday order, so everything is closed at 15:15; your broker may close at another time
+NotConverted | Sell 1 lot NIFTY 50 Current Week ATM SPOT 0 FUT
+    -> it trades FUT, and only options are read from a Tradetron file
+NotConverted | Buy 1 lot NIFTY 50 Current Week ATM SPOT 1 PE
+    -> its strike comes from tt_closest_premium; here a strike is counted from the price
+NotConverted | Buy 1 lot NIFTY 50 Current Week ATM SPOT -2 PE
+    -> its expiry is tt_curr_weekexpiry('NIFTY 50','3')
+NotConverted | Buy 1 lot NIFTY BANK Current Week ATM SPOT -2 PE
+    -> it is on NIFTY BANK and an earlier leg on NIFTY 50; a strategy here trades options on one instrument
+NotConverted | Repair Once: ( Time (NSE) >= Number (1100) )
+    -> it changes an open position, which isn't read yet; here write it with close_position and a new entry
+NotConverted | Buy 1 lot NIFTY 50 Current Week ATM SPOT 3 CE
+    -> it belongs to a question that isn't read yet
+NotConverted | set 2
+    -> it has more than one set, and only the first is read here; import the others on their own
+NotConverted | Universal exit: ( get_element ( CLOSE ( get_data ( get_instrument ( 'NFO,NIFTY 50,26NOV2026,,,,' ) , '5m', '100' ) ) , '-1' ) > Number ( '1' ) )
+    -> it reads the prices of a future or an option; here only those of an index or a share
+* It trades options on NIFTY 50: pick that instrument when you test or start it.
+* While the question to enter stays yes, the strategy enters again after it has closed everything. Tradetron asks when you deploy a strategy how often it may.
+* Tradetron looks at its questions all the time. Here they are asked when each minute has ended, and a test fills the orders at the next minute's first price.
+can start: false
+
+strategy("Things that are not read", candle="1m", holding="intraday")
+
+exits(square_off="15:15")
+
+def on_candle():
+    if position == 0:
+        not_converted("slippage: 2", reason="it isn't known here, so its effect on the orders can't be told")
+        not_converted("variables: [{\"name\":\"stop\",\"value\":\"1\"}]", reason="it isn't known here, so its effect on the orders can't be told")
+        not_converted("Entry: ( Supertrend (10) > Number (1) )", reason="Tradetron's Supertrend isn't read here yet")
+        sell(lots=1, option=call(0, "week"), id="sell ATM CE")
+        not_converted("Sell 1 lot NIFTY 50 Current Week ATM SPOT 0 FUT", reason="it trades FUT, and only options are read from a Tradetron file")
+        not_converted("Buy 1 lot NIFTY 50 Current Week ATM SPOT 1 PE", reason="its strike comes from tt_closest_premium; here a strike is counted from the price")
+        not_converted("Buy 1 lot NIFTY 50 Current Week ATM SPOT -2 PE", reason="its expiry is tt_curr_weekexpiry('NIFTY 50','3')")
+        not_converted("Buy 1 lot NIFTY BANK Current Week ATM SPOT -2 PE", reason="it is on NIFTY BANK and an earlier leg on NIFTY 50; a strategy here trades options on one instrument")
+        not_converted("set 2", reason="it has more than one set, and only the first is read here; import the others on their own")
+    else:
+        not_converted("Universal exit: ( get_element ( CLOSE ( get_data ( get_instrument ( 'NFO,NIFTY 50,26NOV2026,,,,' ) , '5m', '100' ) ) , '-1' ) > Number ( '1' ) )", reason="it reads the prices of a future or an option; here only those of an index or a share")
+        not_converted("Repair Once: ( Time (NSE) >= Number (1100) )", reason="it changes an open position, which isn't read yet; here write it with close_position and a new entry")

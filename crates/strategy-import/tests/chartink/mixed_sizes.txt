@@ -1,0 +1,19 @@
+Converted | weekly close > 1 week ago high
+Converted | monthly close > 2 months ago high
+NotConverted | when to get out
+    -> a scan does not say when to get out; add a stop, a target or a rule of your own, and then take this line away
+* Chartink looks for shares that pass; here you pick the instrument, and the strategy buys one unit when it passes. Change the size to suit you.
+* Chartink publishes no full description of its formulas, so this was read from its examples. Compare a few days with the scan before you rely on it.
+
+strategy("Scan", candle="1d", holding="overnight")
+
+week_high = larger("1w", high, previous=True)
+month_high = larger("1mo", high, previous=True)
+passes = close > week_high and close > month_high[1]
+
+def on_candle():
+    if position == 0:
+        if passes:
+            buy(units=1)
+    else:
+        not_converted("when to get out", reason="a scan does not say when to get out; add a stop, a target or a rule of your own, and then take this line away")

@@ -361,6 +361,27 @@ impl<'a> Reader<'a> {
         Ok(Val::Tuple(clean.map(Val::Line).into()))
     }
 
+    /// OpenAlgo's `exrem`: a signal counts only when the other one has come
+    /// since it last did.
+    pub fn first_only(&mut self, a: Expr, b: Expr) -> Expr {
+        if !never_both(&self.written_out(&a), &self.written_out(&b)) {
+            self.changed("when both signals come on one candle, OpenAlgo takes them by turns and FlintTrade counts neither as the one before");
+        }
+        let before = |of: &Expr| ago(call("candles_since", [of.clone()]), num(1.0));
+        let never = add(name("candle_number"), num(1.0));
+        let other = call("or_else", [before(&b), never]);
+        let value = all([a.clone(), not(below(before(&a), other))]);
+        let turned = self.first_only.iter().find(|(_, x, y)| *x == b && *y == a);
+        if let Some((first, ..)) = turned {
+            self.cleaned
+                .push(([first.clone(), value.clone()], [b.clone(), a.clone()]));
+            self.cleaned
+                .push(([value.clone(), first.clone()], [a.clone(), b.clone()]));
+        }
+        self.first_only.push((value.clone(), a, b));
+        value
+    }
+
     /// The first of several values to try, which is a job for the optimiser.
     fn first_of_each(&mut self, args: &mut [Val<'a>], named: &mut Named<'a>) {
         named.retain(|(own, _)| {

@@ -1,0 +1,142 @@
+{
+  "_format": "tt-strategy/v2",
+  "name": "Things that are not read",
+  "description": "Written for FlintTrade's own tests.",
+  "tags": [
+    "test"
+  ],
+  "variables": [
+    {
+      "name": "stop",
+      "value": "1"
+    }
+  ],
+  "sets": [
+    {
+      "list": 1,
+      "name": "Set 1",
+      "conditions": [
+        {
+          "type": "Entry",
+          "conditionValue": "( tt_Supertrend ( '10' ) > tt_Number ( '1' ) )",
+          "conditionDisplay": "( Supertrend (10) > Number (1) )",
+          "subType": null,
+          "visible": true,
+          "legs": [
+            {
+              "optionType": "CE",
+              "expiryType": "Current Week",
+              "expiry": "tt_curr_weekexpiry('NIFTY 50')",
+              "strikeType": "ATM",
+              "strike": "( tt_ATM_SPOT ( 'NIFTY 50', '0' ) )",
+              "strikeDisplay": "ATM SPOT 0",
+              "qty": "tt_lots(1,'NIFTY 50','CE')",
+              "qtyType": "Lots",
+              "qtyDisplay": "1 lot",
+              "buySell": "S",
+              "productType": "MIS",
+              "underlyingSymbol": "NIFTY 50",
+              "isOvernightProtectionLeg": false
+            },
+            {
+              "optionType": "FUT",
+              "expiryType": "Current Week",
+              "expiry": "tt_curr_weekexpiry('NIFTY 50')",
+              "strikeType": "ATM",
+              "strike": "( tt_ATM_SPOT ( 'NIFTY 50', '0' ) )",
+              "strikeDisplay": "ATM SPOT 0",
+              "qty": "tt_lots(1,'NIFTY 50','FUT')",
+              "qtyType": "Lots",
+              "qtyDisplay": "1 lot",
+              "buySell": "S",
+              "productType": "NRML",
+              "underlyingSymbol": "NIFTY 50",
+              "isOvernightProtectionLeg": false
+            },
+            {
+              "optionType": "PE",
+              "expiryType": "Current Week",
+              "expiry": "tt_curr_weekexpiry('NIFTY 50')",
+              "strikeType": "ATM",
+              "strike": "( tt_closest_premium ( 'NIFTY 50', '1' ) )",
+              "strikeDisplay": "ATM SPOT 1",
+              "qty": "tt_lots(1,'NIFTY 50','PE')",
+              "qtyType": "Lots",
+              "qtyDisplay": "1 lot",
+              "buySell": "B",
+              "productType": "NRML",
+              "underlyingSymbol": "NIFTY 50",
+              "isOvernightProtectionLeg": false
+            },
+            {
+              "optionType": "PE",
+              "expiryType": "Current Week",
+              "expiry": "tt_curr_weekexpiry('NIFTY 50','3')",
+              "strikeType": "ATM",
+              "strike": "( tt_ATM_SPOT ( 'NIFTY 50', '-2' ) )",
+              "strikeDisplay": "ATM SPOT -2",
+              "qty": "tt_lots(1,'NIFTY 50','PE')",
+              "qtyType": "Lots",
+              "qtyDisplay": "1 lot",
+              "buySell": "B",
+              "productType": "NRML",
+              "underlyingSymbol": "NIFTY 50",
+              "isOvernightProtectionLeg": false
+            },
+            {
+              "optionType": "PE",
+              "expiryType": "Current Week",
+              "expiry": "tt_curr_weekexpiry('NIFTY BANK')",
+              "strikeType": "ATM",
+              "strike": "( tt_ATM_SPOT ( 'NIFTY BANK', '-2' ) )",
+              "strikeDisplay": "ATM SPOT -2",
+              "qty": "tt_lots(1,'NIFTY BANK','PE')",
+              "qtyType": "Lots",
+              "qtyDisplay": "1 lot",
+              "buySell": "B",
+              "productType": "NRML",
+              "underlyingSymbol": "NIFTY BANK",
+              "isOvernightProtectionLeg": false
+            }
+          ],
+          "extra": null
+        },
+        {
+          "type": "Repair Once",
+          "conditionValue": "( tt_Time ( 'NSE' ) >= tt_Number ( '1100' ) )",
+          "conditionDisplay": "( Time (NSE) >= Number (1100) )",
+          "subType": null,
+          "visible": true,
+          "legs": [
+            {
+              "optionType": "CE",
+              "expiryType": "Current Week",
+              "expiry": "tt_curr_weekexpiry('NIFTY 50')",
+              "strikeType": "ATM",
+              "strike": "( tt_ATM_SPOT ( 'NIFTY 50', '3' ) )",
+              "strikeDisplay": "ATM SPOT 3",
+              "qty": "tt_lots(1,'NIFTY 50','CE')",
+              "qtyType": "Lots",
+              "qtyDisplay": "1 lot",
+              "buySell": "B",
+              "productType": "NRML",
+              "underlyingSymbol": "NIFTY 50",
+              "isOvernightProtectionLeg": false
+            }
+          ],
+          "extra": null
+        }
+      ]
+    },
+    {
+      "list": 2,
+      "name": "Set 2",
+      "conditions": []
+    }
+  ],
+  "universalExit": {
+    "conditionValue": "( tt_get_element ( tt_CLOSE ( tt_get_data ( tt_get_instrument ( 'NFO,NIFTY 50,26NOV2026,,,,' ) , '5m', '100' ) ) , '-1' ) > tt_Number ( '1' ) )",
+    "conditionDisplay": "( get_element ( CLOSE ( get_data ( get_instrument ( 'NFO,NIFTY 50,26NOV2026,,,,' ) , '5m', '100' ) ) , '-1' ) > Number ( '1' ) )"
+  },
+  "slippage": "2"
+}

@@ -108,7 +108,7 @@ fn scripts_trade_as_in_their_library() {
         }
         // A part of the account buys a different number of units; only its
         // direction is the same.
-        let is_part = name == "bpy_sma_cross";
+        let is_part = matches!(name.as_str(), "bpy_sma_cross" | "bpy_all_in");
         // backtesting.py closes what is left on the last candle.
         let last = candles.len() - 1;
         let shown = |fills: Fills| -> Vec<String> {

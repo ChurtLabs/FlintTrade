@@ -1,0 +1,39 @@
+Converted | latest slow stochastic %k( 14,3 ) > latest slow stochastic %d( 14,3 )
+Converted | latest fast stochastic %k( 5,3 ) <= latest fast stochastic %d( 5,3 )
+Converted | latest stochrsi( 14 ) <= 80
+Converted | latest mfi( 14 ) <= 80
+Converted | latest close >= latest parabolic sar( 0.02,0.02,0.2 )
+Converted | latest ichimoku conversion line( 9,26,52 ) < latest ichimoku base line( 9,26,52 )
+Changed | latest close > latest ichimoku cloud top( 9,26,52 )
+    -> the cloud at a candle is taken as worked out as many candles before as its second number says, the usual way; Chartink does not say
+Converted | latest obv > 1 day ago obv
+NotConverted | latest obv > weekly obv
+    -> on-balance volume counts from the first candle there is, so it can only be compared with itself on candles of one size
+Converted | count( 5 , latest close > latest open ) >= 3
+Converted | latest volume >= latest "sum( close * volume, 20 ) / sum( volume ,20 )"
+Converted | 1 day ago {custom_indicator_117647_start}"close - 1 candle ago close / 1 candle ago close * 100"{custom_indicator_117647_end} < 8
+NotConverted | market cap > 500
+    -> market cap is about the company, and FlintTrade has prices only
+NotConverted | yearly net profit/reported profit after tax > 0
+    -> net profit is about the company, and FlintTrade has prices only
+NotConverted | ttm eps > 3
+    -> ttm eps is about the company, and FlintTrade has prices only
+NotConverted | when to get out
+    -> a scan does not say when to get out; add a stop, a target or a rule of your own, and then take this line away
+* Chartink looks for shares that pass; here you pick the instrument, and the strategy buys one unit when it passes. Change the size to suit you.
+* Chartink publishes no full description of its formulas, so this was read from its examples. Compare a few days with the scan before you rely on it.
+
+strategy("Scan", candle="1d", holding="overnight")
+
+passes = sma(100 * (close - lowest(low, 14)) / (highest(high, 14) - lowest(low, 14)), 3) > sma(sma(100 * (close - lowest(low, 14)) / (highest(high, 14) - lowest(low, 14)), 3), 3) and 100 * (close - lowest(low, 5)) / (highest(high, 5) - lowest(low, 5)) <= sma(100 * (close - lowest(low, 5)) / (highest(high, 5) - lowest(low, 5)), 3) and 100 * (rsi(close, 14) - lowest(rsi(close, 14), 14)) / (highest(rsi(close, 14), 14) - lowest(rsi(close, 14), 14)) <= 80 and 100 * total((high + low + close) / 3 * volume if change((high + low + close) / 3) > 0 else 0, 14) / (total((high + low + close) / 3 * volume if change((high + low + close) / 3) > 0 else 0, 14) + total((high + low + close) / 3 * volume if change((high + low + close) / 3) < 0 else 0, 14)) <= 80 and close >= sar(0.02, 0.2, 0.02) and (highest(high, 9) + lowest(low, 9)) / 2 < (highest(high, 26) + lowest(low, 26)) / 2 and close > max(((highest(high, 9) + lowest(low, 9)) / 2 + (highest(high, 26) + lowest(low, 26)) / 2) / 2, (highest(high, 52) + lowest(low, 52)) / 2)[26] and obv() > obv()[1] and total(1 if close > open else 0, 5) >= 3 and volume >= total(close * volume, 20) / total(volume, 20) and close[1] - close[2] / close[2] * 100 < 8
+
+def on_candle():
+    if position == 0:
+        not_converted("latest obv > weekly obv", reason="on-balance volume counts from the first candle there is, so it can only be compared with itself on candles of one size")
+        not_converted("market cap > 500", reason="market cap is about the company, and FlintTrade has prices only")
+        not_converted("yearly net profit/reported profit after tax > 0", reason="net profit is about the company, and FlintTrade has prices only")
+        not_converted("ttm eps > 3", reason="ttm eps is about the company, and FlintTrade has prices only")
+        if passes:
+            buy(units=1)
+    else:
+        not_converted("when to get out", reason="a scan does not say when to get out; add a stop, a target or a rule of your own, and then take this line away")

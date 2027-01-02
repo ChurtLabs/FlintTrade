@@ -36,6 +36,27 @@ pub fn is_order(own: &str) -> bool {
     )
 }
 
+/// Whether a function of another file loads prices, by its name:
+/// `fetch_backtest_data`, `get_ohlcv`.
+fn loads_prices(own: &str) -> bool {
+    const LOADS: &[&str] = &["get", "load", "fetch", "download", "read", "import"];
+    const PRICES: &[&str] = &[
+        "data",
+        "history",
+        "historical",
+        "ohlc",
+        "ohlcv",
+        "prices",
+        "candles",
+        "bars",
+        "klines",
+    ];
+    let word = own.to_ascii_lowercase();
+    let mut parts = word.split('_').filter(|part| !part.is_empty());
+    parts.next().is_some_and(|first| LOADS.contains(&first))
+        && parts.any(|part| PRICES.contains(&part))
+}
+
 impl<'a> Reader<'a> {
     /// A call of a library's own word.
     pub fn library(&mut self, path: &str, args: Vec<Val<'a>>, named: Named<'a>) -> Read<Val<'a>> {
@@ -112,10 +133,72 @@ impl<'a> Reader<'a> {
             }
             "yfinance" if own == "Ticker" => Ok(Val::Path("ticker".to_owned())),
             "yfinance" if own == "download" => Ok(self.prices()),
+            "prices.columns" | "prices.columns.str" => {
+                Ok(Val::Path(super::eval::COLUMNS.to_owned()))
+            }
             "ticker" if own == "history" => Ok(self.prices()),
+            "openalgo" if matches!(own, "api" | "API") => {
+                Ok(Val::Path("openalgo.client".to_owned()))
+            }
+            "openalgo.client" if own == "history" => Ok(self.prices()),
+            "openalgo.ta" | "openalgo.indicators.ta" => self.openalgo_ta(own, args, named),
             "datetime" if own == "time" => self.time_of_day(&args),
+            _ if loads_prices(own) => Ok(self.prices()),
             _ => Ok(Val::Unknown(format!("{own} isn't read yet"))),
         }
+    }
+
+    /// A word of `openalgo.ta`.
+    fn openalgo_ta(
+        &mut self,
+        own: &str,
+        args: Vec<Val<'a>>,
+        mut named: Named<'a>,
+    ) -> Read<Val<'a>> {
+        if let Some(unknown) = args.iter().find(|arg| matches!(arg, Val::Unknown(_))) {
+            return Ok(unknown.clone());
+        }
+        match (own, args.as_slice()) {
+            ("exrem", [a, b]) => {
+                let (a, b) = (self.truth(a)?, self.truth(b)?);
+                return Ok(Val::Line(self.first_only(a, b)));
+            }
+            ("flip", [a, b]) => {
+                let on = call("candles_since", [self.truth(a)?]);
+                let off = call("candles_since", [self.truth(b)?]);
+                let off = call("or_else", [off, add(name("candle_number"), num(1.0))]);
+                return Ok(Val::Line(compare(CompareOp::AtMost, on, off)));
+            }
+            ("crossover" | "crossunder" | "cross", [a, b]) => {
+                let word = match own {
+                    "crossover" => "crosses_above",
+                    "crossunder" => "crosses_below",
+                    _ => "crosses",
+                };
+                return Ok(Val::Line(call(word, [self.number(a)?, self.number(b)?])));
+            }
+            ("valuewhen", [when, of]) => {
+                let inputs = [self.truth(when)?, self.number(of)?];
+                return Ok(Val::Line(call("value_when", inputs)));
+            }
+            _ => {}
+        }
+        for (input, _) in &mut named {
+            match input.as_str() {
+                "data" => "source".clone_into(input),
+                "open_prices" => "open".clone_into(input),
+                _ => {}
+            }
+        }
+        let indicator = indicators::find(indicators::OPENALGO, own)
+            .ok_or_else(|| format!("OpenAlgo's {own} can't be worked out here yet"))?;
+        let answer = self.indicator(indicator, args, named)?;
+        Ok(match answer {
+            Val::Lines(lines) => {
+                Val::Tuple(lines.into_iter().map(|(_, line)| Val::Line(line)).collect())
+            }
+            one => one,
+        })
     }
 
     fn builtin(&mut self, own: &str, args: Vec<Val<'a>>) -> Read<Val<'a>> {
@@ -182,6 +265,11 @@ impl<'a> Reader<'a> {
                 at += step;
             }
             return Ok(Val::Tuple(parts));
+        }
+        if own == "isinstance"
+            && let [Val::Data, Val::Path(kind)] = args.as_slice()
+        {
+            return Ok(Expr::Truth(kind == "pandas.DataFrame").into());
         }
         let [of] = args.as_slice() else {
             return Err(format!("{own} isn't read in this way yet"));
@@ -413,7 +501,10 @@ impl<'a> Reader<'a> {
             self.changed(note);
         }
         let fades = averages.iter().any(|(_, average)| *average == "ema");
-        if self.library == Library::Vectorbt && fades {
+        let is_openalgo = indicators::OPENALGO
+            .iter()
+            .any(|known| std::ptr::eq(known, indicator));
+        if is_openalgo && reads("ema(") || self.library == Library::Vectorbt && fades {
             self.starts_at_first(true);
         } else if reads("ema(") || reads("macd(") || fades {
             self.starts_at_first(false);
@@ -1403,6 +1494,9 @@ impl<'a> Reader<'a> {
                 "It may hold both sides at once (hedging), and a strategy here holds one position."
                     .to_owned(),
             );
+        }
+        if named.iter().any(|(own, _)| own == "margin") {
+            self.found.parts = true;
         }
         if named.iter().any(|(own, _)| own == "commission") {
             self.reasons

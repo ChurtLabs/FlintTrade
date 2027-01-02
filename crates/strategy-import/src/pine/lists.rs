@@ -519,6 +519,15 @@ impl<'a> Reader<'a> {
         {
             return self.absent(own).map(Val::Object);
         }
+        let is_drawn = own.is_some_and(|own| {
+            matches!(
+                own.as_str(),
+                "line" | "label" | "box" | "table" | "linefill" | "polyline"
+            )
+        });
+        if is_drawn && matches!(given, Pine::Na { .. }) {
+            return Ok(Val::Style);
+        }
         self.value(given)
     }
 

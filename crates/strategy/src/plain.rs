@@ -14,7 +14,7 @@ use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::tick::{TickRounding, round_to_tick};
 
-use crate::file::{FillTime, PricePath, Side, StrategyFile};
+use crate::file::{FillTime, PricePath, Reversal, Side, StrategyFile};
 use crate::orders::{
     Account, Ask, Candle, ExitLevel, ExitLevels, Fill, FillReason, Filler, OrderRequest,
     OrderState, OrderUpdate, PART_TOO_SMALL, Part, Position, Quantity, TOO_MANY_ENTRIES,
@@ -37,6 +37,10 @@ pub struct PlainRules {
     pub path: PricePath,
     /// The price step; prices are left as they are when `None`.
     pub tick: Option<Decimal>,
+    /// How many price steps worse a market order and a stop fill.
+    pub slippage: Option<u32>,
+    /// When a waiting entry counts what it has to turn round.
+    pub reversal: Reversal,
     /// Units in one lot.
     pub lot_size: Decimal,
     /// The money the account starts with.
@@ -52,6 +56,8 @@ impl PlainRules {
             fill: file.test.fill,
             path: file.test.path,
             tick: file.test.tick,
+            slippage: file.test.slippage,
+            reversal: file.test.reversal,
             lot_size,
             equity,
         }
@@ -96,6 +102,25 @@ pub trait Desk {
 /// Trades at the price asked for, as a test does.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OnPaper;
+
+impl PlainRules {
+    /// The price a trade gets on paper: a market order's and a stop's is
+    /// worse by the slippage, a limit's is not.
+    fn slipped(&self, price: Decimal, side: Side) -> Decimal {
+        let worse = self
+            .tick
+            .zip(self.slippage)
+            .and_then(|(tick, steps)| tick.checked_mul(steps.into()))
+            .unwrap_or_default();
+        let moved = match side {
+            Side::Buy => price.checked_add(worse),
+            Side::Sell => price
+                .checked_sub(worse)
+                .filter(|price| *price > Decimal::ZERO),
+        };
+        moved.unwrap_or(price)
+    }
+}
 
 impl Desk for OnPaper {
     fn trade(&mut self, trade: &ToTrade) -> Result<Decimal, NotDone> {
@@ -176,6 +201,9 @@ struct Waiting {
     group: Option<String>,
     exits: Vec<Asked>,
     open_entries: u32,
+    /// What is left of the whole order, when what it turns round was counted
+    /// as it was placed.
+    order: Option<Decimal>,
 }
 
 impl Waiting {
@@ -423,6 +451,8 @@ impl<D: Desk> PlainFiller<D> {
     /// Answers whether nothing of it is left.
     fn fill_market(&mut self, price: Decimal, time: IstDateTime) -> bool {
         let mut is_done = true;
+        let paid = |side: Side| self.rules.slipped(price, opposite(side));
+        let closes_at = [paid(Side::Buy), paid(Side::Sell)];
         let mut numbers: Vec<u64> = self.closing.iter().map(|c| c.number).collect();
         let market = self.waiting.iter().filter(|w| w.is_at_market());
         numbers.extend(market.map(|w| w.number));
@@ -455,6 +485,7 @@ impl<D: Desk> PlainFiller<D> {
                     }
                     refused = None;
                     let is_all = units == open.units;
+                    let price = closes_at[usize::from(open.side == Side::Sell)];
                     if !self.exit(*index, units, Some(number), price, time, FillReason::Close) {
                         // The rest of it is asked for again.
                         if let Some(Part::TotalUnits(left)) = &mut part {
@@ -488,18 +519,38 @@ impl<D: Desk> PlainFiller<D> {
     /// Answers whether the entry at `index` is over, filled or not.
     fn enter(&mut self, index: usize, price: Decimal, time: IstDateTime) -> bool {
         let entry = self.waiting[index].clone();
+        let price = match entry.limit {
+            Some(_) => price,
+            None => self.rules.slipped(price, entry.side),
+        };
+        let mut order = entry.order;
         while let Some(other) = self.open.iter().position(|open| open.side != entry.side) {
-            let units = self.open[other].units;
+            let held = self.open[other].units;
+            let units = order.map_or(held, |order| order.min(held));
+            if units.is_zero() {
+                break;
+            }
             if !self.exit(other, units, None, price, time, FillReason::Reverse) {
                 return false;
             }
+            if let Some(order) = &mut order {
+                *order -= units;
+                self.waiting[index].order = Some(*order);
+            }
         }
-        let filled = if self.open.len() >= entry.open_entries as usize {
+        if order.is_some_and(|order| order.is_zero()) {
+            // All of it went into closing.
+            self.waiting.remove(index);
+            self.say(entry.number, OrderState::Cancelled);
+            return true;
+        }
+        let units = order.unwrap_or(entry.units);
+        let filled = if order.is_none() && self.open.len() >= entry.open_entries as usize {
             Err(NotDone::Refused(TOO_MANY_ENTRIES.to_owned()))
         } else {
             self.desk.trade(&ToTrade {
                 side: entry.side,
-                units: entry.units,
+                units,
                 limit: entry.limit,
                 price,
                 reason: FillReason::Entry,
@@ -525,7 +576,7 @@ impl<D: Desk> PlainFiller<D> {
                 time,
                 side: entry.side,
                 price,
-                units: entry.units,
+                units,
                 reason: FillReason::Entry,
                 entry: entry.number,
                 slippage: Decimal::ZERO,
@@ -536,8 +587,8 @@ impl<D: Desk> PlainFiller<D> {
             number: entry.number,
             id: entry.id,
             side: entry.side,
-            filled: entry.units,
-            units: entry.units,
+            filled: units,
+            units,
             price,
             exits: Vec::new(),
         });
@@ -629,6 +680,10 @@ impl<D: Desk> PlainFiller<D> {
             });
             if let Some((index, which, units, reason)) = exit {
                 self.open[index].exits[which].is_spent = true;
+                let price = match reason {
+                    FillReason::Target => price,
+                    _ => self.rules.slipped(price, opposite(self.open[index].side)),
+                };
                 if !self.exit(index, units, None, price, time, reason) {
                     self.open[index].exits[which].is_spent = false;
                     return;
@@ -827,7 +882,22 @@ impl<D: Desk> Filler for PlainFiller<D> {
                         self.refuse(number, TOO_LARGE);
                         continue;
                     }
-                    if limit.is_some() || trigger.is_some() {
+                    let waits = limit.is_some() || trigger.is_some();
+                    let order = if waits && self.rules.reversal == Reversal::WhenPlaced {
+                        let (held, entries) = self.held_after_market();
+                        let against = match side {
+                            Side::Buy => -held,
+                            Side::Sell => held,
+                        };
+                        if against < Decimal::ZERO && entries >= *open_entries as usize {
+                            self.refuse(number, TOO_MANY_ENTRIES);
+                            continue;
+                        }
+                        Some(units + against.max(Decimal::ZERO))
+                    } else {
+                        None
+                    };
+                    if waits {
                         self.say(number, OrderState::Waiting);
                     }
                     self.waiting.push(Waiting {
@@ -849,6 +919,7 @@ impl<D: Desk> Filler for PlainFiller<D> {
                             }]
                         },
                         open_entries: *open_entries,
+                        order,
                     });
                 }
                 Ask::Protect {
@@ -899,6 +970,47 @@ impl<D: Desk> PlainFiller<D> {
     /// Cancels the waiting entry called `id`, or every one.
     fn cancel(&mut self, id: Option<&String>) {
         self.cancel_where(|waiting| id.is_none_or(|id| *id == waiting.id));
+    }
+
+    /// The units held, below zero when sold, and in how many entries, once the
+    /// market orders that wait for the next price have filled.
+    fn held_after_market(&self) -> (Decimal, usize) {
+        let mut open: Vec<(u64, Side, Decimal)> = self
+            .open
+            .iter()
+            .map(|open| (open.number, open.side, open.units))
+            .collect();
+        let closing = self.closing.iter().map(|closing| closing.number);
+        let market = self.waiting.iter().filter(|w| w.is_at_market());
+        let mut numbers: Vec<u64> = closing.chain(market.map(|w| w.number)).collect();
+        numbers.sort_unstable();
+        for number in numbers {
+            if let Some(closing) = self.closing.iter().find(|c| c.number == number) {
+                let mut part = closing.part;
+                for (entry, _, units) in &mut open {
+                    if !closing.entries.contains(entry) {
+                        continue;
+                    }
+                    let closed =
+                        part.map_or(*units, |part| part.units(*units, self.rules.lot_size));
+                    if let Some(Part::TotalUnits(left)) = &mut part {
+                        *left -= closed;
+                    }
+                    *units -= closed;
+                }
+                open.retain(|(.., units)| !units.is_zero());
+            } else if let Some(entry) = self.waiting.iter().find(|w| w.number == number) {
+                open.retain(|(_, side, _)| *side == entry.side);
+                if open.len() < entry.open_entries as usize {
+                    open.push((number, entry.side, entry.units));
+                }
+            }
+        }
+        let held = open.iter().map(|(_, side, units)| match side {
+            Side::Buy => *units,
+            Side::Sell => -*units,
+        });
+        (held.sum(), open.len())
     }
 
     fn cancel_where(&mut self, wanted: impl Fn(&Waiting) -> bool) {

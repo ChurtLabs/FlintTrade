@@ -42,7 +42,12 @@ impl Reader<'_> {
             Pine::Bool { value, .. } => Ok(Expr::Truth(*value).into()),
             Pine::Na { .. } => Ok(Expr::Missing.into()),
             Pine::Str { value, .. } => Ok(Expr::Text(value.clone()).into()),
-            Pine::Color { .. } => Ok(Val::Style),
+            Pine::Color { r, g, b, t, .. } => {
+                let rgb = [r, g, b]
+                    .into_iter()
+                    .fold(0_u32, |all, part| all << 8 | u32::from(*part));
+                Ok(colour(f64::from(rgb), *t).into())
+            }
             Pine::Ident(word) => self.word(&word.name),
             Pine::Unary { op, operand, .. } => match op {
                 UnaryOp::Not => {
@@ -139,7 +144,15 @@ impl Reader<'_> {
             Val::Flag(_) | Val::Start(..) => {
                 return Err("it uses the start of a day, week or month as a number".to_owned());
             }
-            Val::Moment(_) | Val::Session(_) | Val::Hours(..) => {
+            // Pine counts milliseconds.
+            Val::Moment(Moment::Open) => value::mul(name("opened_at"), num(60_000.0)),
+            Val::Moment(Moment::At(date, time)) => match (*date, *time) {
+                (Expr::Number(date), Expr::Number(time)) => {
+                    dates::millis(date, time).ok_or_else(|| "a date is out of range".to_owned())?
+                }
+                _ => return Err("it works with a date from a setting as a number".to_owned()),
+            },
+            Val::Session(_) | Val::Hours(..) => {
                 return Err("it uses a date or a session as a number".to_owned());
             }
             Val::Side(_) | Val::SideIf(..) | Val::Sides(..) => {
@@ -150,6 +163,9 @@ impl Reader<'_> {
                 return Err("it uses an object of its own type as one value".to_owned());
             }
             Val::Tuple(_) => return Err("it uses several values as one".to_owned()),
+            Val::ChartCandle if let CandleSize::Minutes(minutes) = self.options.candle => {
+                Expr::Text(minutes.to_string())
+            }
             Val::ChartCandle | Val::ChartInstrument | Val::HeikinAshi => {
                 return Err("it uses the chart's own candle or name as a value".to_owned());
             }
@@ -326,6 +342,15 @@ impl Reader<'_> {
                 value::compare(CompareOp::AtLeast, name("close_time"), closes)
             }
             "syminfo.mintick" => self.tick()?,
+            "syminfo.pointvalue" => {
+                self.note("a move of one point is worth one rupee for each unit");
+                num(1.0)
+            }
+            "timeframe.multiplier" => num(f64::from(match self.options.candle {
+                CandleSize::Minutes(minutes) => minutes,
+                CandleSize::Months(months) => months.into(),
+                CandleSize::Day | CandleSize::Week => 1,
+            })),
             "strategy.long" => return Ok(Val::Side(Side::Buy)),
             "strategy.short" => return Ok(Val::Side(Side::Sell)),
             "strategy.direction.all" => return Ok(sides(true, true)),
@@ -353,6 +378,10 @@ impl Reader<'_> {
                 let holds = value::compare(CompareOp::NotEqual, name("position"), num(0.0));
                 value::choose(holds, num(1.0), num(0.0))
             }
+            _ if names::colour(word).is_some() => {
+                colour(names::colour(word).unwrap_or_default(), 0.0)
+            }
+            _ if names::is_style(word) => return Ok(Val::Style),
             _ => return Err(self.unknown(word)),
         };
         Ok(expr.into())
@@ -373,14 +402,8 @@ impl Reader<'_> {
 
     /// Why a word can't be used.
     pub fn unknown(&self, word: &str) -> String {
-        let style = [
-            "color", "shape", "location", "size", "plot", "extend", "label", "line", "box",
-            "table", "position", "text", "display", "format", "hline", "xloc", "yloc", "font",
-        ];
         let family = word.split('.').next().unwrap_or(word);
-        if style.contains(&family) && word.contains('.') {
-            "it uses a drawing or a style as a value".to_owned()
-        } else if matches!(family, "map" | "matrix") {
+        if matches!(family, "map" | "matrix") {
             super::lists::NO_MAPS.to_owned()
         } else if word.contains('.') {
             format!("FlintTrade's strategies have no {word} yet")
@@ -499,7 +522,17 @@ impl Reader<'_> {
             }
             (Val::Side(a), Val::Side(b)) => Expr::Truth((a == b) != differs),
             (left, right) => {
-                let (left, right) = (self.expr(left)?, self.expr(right)?);
+                let (mut left, mut right) = (self.expr(left)?, self.expr(right)?);
+                // Older versions take a yes for 1 and a no for 0.
+                if self.version < 6 {
+                    let kinds = (self.kind(&left), self.kind(&right));
+                    let counted = |yes: Expr| value::choose(yes, num(1.0), num(0.0));
+                    match kinds {
+                        (Kind::Truth, Kind::Number) => left = counted(left),
+                        (Kind::Number, Kind::Truth) => right = counted(right),
+                        _ => {}
+                    }
+                }
                 if let (Expr::Text(a), Expr::Text(b)) = (&left, &right) {
                     Expr::Truth((a == b) != differs)
                 } else {
@@ -547,6 +580,7 @@ impl Reader<'_> {
                 let absent = self.absent_like(&otherwise)?;
                 return self.choose_object(when, absent, otherwise);
             }
+            (Val::Style, _) | (_, Val::Style) => Val::Style,
             (then, otherwise) => {
                 let (then, otherwise) = (self.expr(then)?, self.expr(otherwise)?);
                 value::choose(when.clone(), then, otherwise).into()
@@ -646,9 +680,13 @@ impl Reader<'_> {
         }
     }
 
-    fn history(&mut self, target: &Pine, offset: &Pine) -> Read<Val> {
+    pub fn history(&mut self, target: &Pine, offset: &Pine) -> Read<Val> {
         let target = self.value(target)?;
-        let back = self.number(offset)?;
+        let back = match self.number(offset)? {
+            Expr::Number(back) => num(back.trunc()),
+            back if self.is_fixed(&back) && !self.is_whole(&back) => value::call("floor", [back]),
+            back => back,
+        };
         if back == num(0.0) {
             return Ok(target);
         }
@@ -1011,6 +1049,11 @@ pub fn started(unit: Unit) -> Expr {
 }
 
 /// The day of the week counted from 1 for Sunday.
+/// A colour as one number, so that scripts can compare colours.
+pub fn colour(rgb: f64, transparency: f64) -> Expr {
+    num(rgb + transparency.round() * f64::from(1_u32 << 24))
+}
+
 fn pine_weekday() -> Expr {
     let after = value::math(MathOp::Remainder, name("weekday"), num(7.0));
     value::add(after, num(1.0))

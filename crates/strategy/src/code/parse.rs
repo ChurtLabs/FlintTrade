@@ -8,7 +8,7 @@ use super::lex::{Kind, Token, lex, problem};
 use crate::file::{
     Action, Branch, Calculation, CandleSize, Change, Clock, CompareOp, EmaStart, Entry, Expiry,
     Expr, FillTime, Holding, InstrumentRef, Item, Larger, Level, List, Loss, MAX_FILE_BYTES,
-    MathOp, OptionPick, Part, PricePath, Problem, Protection, Remembered, Right, Setting,
+    MathOp, OptionPick, Part, PricePath, Problem, Protection, Remembered, Reversal, Right, Setting,
     SettingKind, Side, Size, Step, StrategyFile, SymbolRef, Trail,
 };
 use crate::words;
@@ -625,6 +625,11 @@ impl Reader {
                 .map_err(|_| problem(given.line, format!("{number} can't be a price step")))?;
             test.tick = Some(tick);
         }
+        test.slippage = inputs.count("slippage")?;
+        let reversal = "\"when_filled\" or \"when_placed\"";
+        test.reversal = inputs
+            .word("reversal", Reversal::from_code, reversal)?
+            .unwrap_or(test.reversal);
         inputs.done()?;
         self.end_line()?;
         test.comment = self.comment();

@@ -1,0 +1,70 @@
+{
+  "_format": "tt-strategy/v2",
+  "name": "Credit spread with the trend",
+  "description": "Written for FlintTrade's own tests.",
+  "tags": [
+    "test"
+  ],
+  "variables": [],
+  "sets": [
+    {
+      "list": 1,
+      "name": "Set 1",
+      "conditions": [
+        {
+          "type": "Entry",
+          "conditionValue": "( tt_get_element ( tt_CLOSE ( tt_get_data ( tt_get_instrument ( 'NFO,NIFTY 50,,,,,' ) , '5m', '100' ) ) , '0' ) > tt_get_element ( tt_EMA ( tt_get_data ( tt_get_instrument ( 'NFO,NIFTY 50,,,,,' ) , '5m', '100' ) , '20' ) , '-1' ) ) and ( tt_get_element ( tt_HIGH ( tt_get_data ( tt_get_instrument ( 'NFO,NIFTY 50,,,,,' ) , '5m', '100' ) ) , '-2' ) < tt_math ( tt_get_element ( tt_CLOSE ( tt_get_data ( tt_get_instrument ( 'NFO,NIFTY 50,,,,,' ) , '5m', '100' ) ) , '-1' ) , tt_Number ( '5' ) , '+' ) )",
+          "conditionDisplay": "( get_element ( CLOSE ( get_data ( get_instrument (NFO,NIFTY 50,,,,,) , '5m', '100) ) , '0) > get_element ( EMA ( get_data ( get_instrument (NFO,NIFTY 50,,,,,) , '5m', '100) , '20) , '-1) ) and ( get_element ( HIGH ( get_data ( get_instrument (NFO,NIFTY 50,,,,,) , '5m', '100) ) , '-2) < math ( get_element ( CLOSE ( get_data ( get_instrument (NFO,NIFTY 50,,,,,) , '5m', '100) ) , '-1) , Number (5) , '+) )",
+          "subType": null,
+          "visible": true,
+          "legs": [
+            {
+              "optionType": "PE",
+              "expiryType": "Current Week",
+              "expiry": "tt_curr_weekexpiry('NIFTY 50')",
+              "strikeType": "ATM",
+              "strike": "( tt_ATM_SPOT ( 'NIFTY 50', '-4' ) )",
+              "strikeDisplay": "ATM SPOT -4",
+              "qty": "tt_lots(1,'NIFTY 50','PE')",
+              "qtyType": "Lots",
+              "qtyDisplay": "1 lot",
+              "buySell": "B",
+              "productType": "NRML",
+              "underlyingSymbol": "NIFTY 50",
+              "isOvernightProtectionLeg": false
+            },
+            {
+              "optionType": "PE",
+              "expiryType": "Current Week",
+              "expiry": "tt_curr_weekexpiry('NIFTY 50')",
+              "strikeType": "ATM",
+              "strike": "( tt_ATM ( 'NIFTY 50', '-1' ) )",
+              "strikeDisplay": "ATM SPOT -1",
+              "qty": "tt_lots(1,'NIFTY 50','PE')",
+              "qtyType": "Lots",
+              "qtyDisplay": "1 lot",
+              "buySell": "S",
+              "productType": "NRML",
+              "underlyingSymbol": "NIFTY 50",
+              "isOvernightProtectionLeg": false
+            }
+          ],
+          "extra": null
+        },
+        {
+          "type": "Exit",
+          "conditionValue": "( tt_get_element ( tt_CLOSE ( tt_get_data ( tt_get_instrument ( 'NFO,NIFTY 50,,,,,' ) , '5m', '100' ) ) , '-1' ) < tt_get_element ( tt_EMA ( tt_get_data ( tt_get_instrument ( 'NFO,NIFTY 50,,,,,' ) , '5m', '100' ) , '20' ) , '-1' ) )",
+          "conditionDisplay": "( get_element ( CLOSE ( get_data ( get_instrument (NFO,NIFTY 50,,,,,) , '5m', '100) ) , '-1) < get_element ( EMA ( get_data ( get_instrument (NFO,NIFTY 50,,,,,) , '5m', '100) , '20) , '-1) )",
+          "subType": null,
+          "visible": true,
+          "legs": [],
+          "extra": null
+        }
+      ]
+    }
+  ],
+  "universalExit": {
+    "conditionValue": "( tt_PNL ( 'strategy_id', 'run_counter' ) <= tt_Number ( '-2000' ) * tt_Multiplier ( 'strategy_id' ) )",
+    "conditionDisplay": "( PNL ( 'strategy_id', 'run_counter' ) <= Number ( '-2000' ) * Multiplier ( 'strategy_id' ) )"
+  }
+}

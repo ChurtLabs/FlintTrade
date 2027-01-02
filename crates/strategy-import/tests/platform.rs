@@ -3,7 +3,9 @@
 use std::fs;
 use std::path::PathBuf;
 
-use flinttrade_strategy_import::{Platform, amibroker, chartink, flow, pine, python};
+use flinttrade_strategy_import::{
+    Mark, Platform, algotest, amibroker, chartink, flow, pine, python, tradetron,
+};
 
 mod common;
 
@@ -17,6 +19,8 @@ fn scripts() -> Vec<(Platform, String, String)> {
         ("flow", &["json"][..], Platform::OpenAlgoFlow),
         ("amibroker", &["afl"][..], Platform::AmiBroker),
         ("chartink", &["scan"][..], Platform::Chartink),
+        ("tradetron", &["json"][..], Platform::Tradetron),
+        ("algotest", &["json"][..], Platform::AlgoTest),
     ] {
         for entry in fs::read_dir(tests.join(folder)).unwrap() {
             let path = entry.unwrap().path();
@@ -101,7 +105,46 @@ fn a_platform_converts_with_its_own_reader() {
             Platform::OpenAlgoFlow => flow::convert(&source, &options),
             Platform::AmiBroker => amibroker::convert(&source, &options),
             Platform::Chartink => chartink::convert(&source),
+            Platform::Tradetron => tradetron::convert(&source),
+            Platform::AlgoTest => algotest::convert(&source),
         };
         assert!(platform.convert(&source, &options) == expected, "{name}");
     }
+}
+
+const ANSWER: &str = r#"Here is the strategy you asked for:
+
+```bash
+pip install backtesting
+```
+
+```python
+from backtesting import Strategy
+
+class Rise(Strategy):
+    def init(self):
+        pass
+
+    def next(self):
+        if not self.position and self.data.Close[-1] > self.data.Close[-2]:
+            self.buy(size=1)
+```
+
+It buys **when the price rises**. Don't trade it without a test.
+"#;
+
+#[test]
+fn code_is_found_in_the_answer_of_an_ai_chat() {
+    assert_eq!(Platform::guess(ANSWER), Some(Platform::Python));
+    let import = Platform::Python.convert(ANSWER, &common::options());
+    assert!(import.report.can_start(), "{:?}", import.report);
+    let lines = &import.report.lines;
+    assert_eq!(lines[0].source, "Here is the strategy you asked for:");
+    assert_eq!(lines[0].mark, Mark::LeftOut);
+    let buy = lines
+        .iter()
+        .find(|line| line.source.contains("self.buy"))
+        .unwrap();
+    assert_eq!((buy.number, buy.mark), (16, Mark::Converted));
+    assert_eq!(lines.len(), ANSWER.lines().count());
 }

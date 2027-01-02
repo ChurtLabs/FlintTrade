@@ -8,6 +8,7 @@
 mod calls;
 mod dates;
 mod inputs;
+mod kept;
 mod larger;
 mod lists;
 mod live;
@@ -23,8 +24,8 @@ use std::collections::{HashMap, HashSet};
 use flinttrade_core::Decimal;
 use flinttrade_strategy::StrategyFile;
 use flinttrade_strategy::file::{
-    Action, Calculation, CandleSize, Expr, FillTime, Larger, Loss, PricePath, Problem, SettingKind,
-    Step,
+    Action, Calculation, CandleSize, Expr, FillTime, Larger, Loss, PricePath, Problem, Reversal,
+    SettingKind, Step,
 };
 use flinttrade_strategy::words::Kind;
 use pinewasm_span::{SourceFile, SourceId, Span};
@@ -91,8 +92,9 @@ pub fn convert(source: &str, options: &Options) -> Import {
     // and the script is read again without it.
     let mut refused = HashMap::new();
     let mut fixed = HashSet::new();
+    let mut nobody = HashSet::new();
     for _ in 0..ROUNDS {
-        let mut reader = Reader::new(source, &text, program, options, &refused, &fixed);
+        let mut reader = Reader::new(source, &text, program, options, &refused, &fixed, &nobody);
         let rules = reader.program(program);
         // A loop is written out for the settings as they are, so those stop
         // being settings.
@@ -100,6 +102,19 @@ pub fn convert(source: &str, options: &Options) -> Import {
         if !more.is_subset(&fixed) {
             fixed.extend(more);
             continue;
+        }
+        // Only known once every line was read.
+        let mut entries = Some(HashSet::new());
+        note_entries(&rules.steps, &mut entries);
+        let asked = std::mem::take(&mut reader.asked);
+        if let Some(entries) = entries {
+            let before = nobody.len();
+            let unknown = asked.into_iter().filter(|id| !entries.contains(id));
+            let unknown: HashSet<_> = unknown.chain(nobody.iter().cloned()).collect();
+            if unknown.len() > before {
+                nobody = unknown;
+                continue;
+            }
         }
         let has_orders = has_orders(&rules.steps);
         let origins = rules.origins;
@@ -149,6 +164,35 @@ fn has_orders(steps: &[Step]) -> bool {
         Action::Repeat { body, .. } => has_orders(body),
         _ => false,
     })
+}
+
+/// Collects the names of entries, or nothing at all once a line was not
+/// converted, which may have been one.
+fn note_entries(steps: &[Step], found: &mut Option<HashSet<String>>) {
+    for step in steps {
+        match &step.action {
+            Action::NotConverted { .. } => *found = None,
+            Action::Enter(entry) => {
+                if let (Some(found), Some(id)) = (found.as_mut(), &entry.id) {
+                    found.insert(id.clone());
+                }
+            }
+            Action::If {
+                then,
+                otherwise_if,
+                otherwise,
+                ..
+            } => {
+                note_entries(then, found);
+                for branch in otherwise_if {
+                    note_entries(&branch.then, found);
+                }
+                note_entries(otherwise, found);
+            }
+            Action::Repeat { body, .. } => note_entries(body, found),
+            _ => {}
+        }
+    }
 }
 
 /// Where a step came from.
@@ -223,10 +267,17 @@ struct Reader<'a> {
     refused: &'a HashMap<usize, Refusal>,
     /// Settings that stay as they are, because a loop counts with them.
     stays: &'a HashSet<String>,
+    /// Names of entries no line sends.
+    nobody: &'a HashSet<String>,
+    /// Names of entries that lines close, cancel or give exits.
+    asked: HashSet<String>,
     /// Settings a loop was found to count with.
     counts: HashSet<String>,
     /// Names given a new value somewhere with `:=`.
     reassigned: HashSet<String>,
+    /// Those only ever changed on lines every candle reaches, and never read
+    /// on an earlier candle.
+    steady: HashSet<String>,
 
     file: StrategyFile,
     /// The kind of every named value in the file, and what it depends on.
@@ -308,6 +359,7 @@ impl<'a> Reader<'a> {
         options: &'a Options,
         refused: &'a HashMap<usize, Refusal>,
         stays: &'a HashSet<String>,
+        nobody: &'a HashSet<String>,
     ) -> Self {
         let mut functions = HashMap::new();
         let mut twice = HashSet::new();
@@ -337,12 +389,27 @@ impl<'a> Reader<'a> {
                 _ => {}
             }
         }
+        let mut inside = HashSet::new();
+        let mut steady = HashSet::new();
+        for statement in &statements {
+            match statement {
+                Stmt::Reassign { name, .. } => {
+                    steady.insert(name.name.clone());
+                }
+                statement => note_reassigned(std::slice::from_ref(*statement), &mut inside),
+            }
+        }
+        for function in functions.values() {
+            note_reassigned(&function.body, &mut inside);
+        }
+        steady.retain(|name| !inside.contains(name) && !is_looked_back(source, name));
         let live = Live::new(&statements, &functions, &types);
         let mut file = StrategyFile::new("Imported strategy", options.candle);
         file.prices.holding = flinttrade_strategy::file::Holding::Overnight;
         file.test.path = PricePath::NearestFirst;
         file.test.fill = FillTime::NextOpen;
         file.test.tick = options.tick;
+        file.test.reversal = Reversal::WhenPlaced;
         Self {
             options,
             // A script without a version line is version 1.
@@ -356,8 +423,11 @@ impl<'a> Reader<'a> {
             live,
             refused,
             stays,
+            nobody,
+            asked: HashSet::new(),
             counts: HashSet::new(),
             reassigned,
+            steady,
             file,
             known: HashMap::new(),
             named_at: HashMap::new(),
@@ -796,6 +866,12 @@ impl<'a> Reader<'a> {
             "log",
             "exp",
             "power",
+            "atan",
+            "acos",
+            "asin",
+            "tan",
+            "cos",
+            "sin",
             "floor",
             "ceil",
             "round",
@@ -838,6 +914,15 @@ fn note_reassigned(statements: &[Stmt], names: &mut HashSet<String>) {
             names.insert(name.name.clone());
         });
     }
+}
+
+/// Whether a script may read a name's value on an earlier candle.
+fn is_looked_back(source: &str, name: &str) -> bool {
+    source.match_indices(name).any(|(at, _)| {
+        let before = source[..at].chars().next_back();
+        let after = source[at + name.len()..].trim_start();
+        after.starts_with('[') && !before.is_some_and(|c| c.is_alphanumeric() || c == '_')
+    })
 }
 
 /// Text that can be kept in the file: one line, not too long.

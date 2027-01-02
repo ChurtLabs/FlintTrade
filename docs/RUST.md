@@ -29,7 +29,7 @@ crates/
   lab/              flinttrade-lab: hands the workspace's downloaded prices to backtests and model tests as they were known at the time
   learn/            flinttrade-learn: the Learn area's lessons and trading words, built in from docs/learn, sorted by kind of trader; its tests check the pages' links and sums
   strategy/         flinttrade-strategy: the saved strategy file, its code view and the runner that turns finished candles into order requests, with no input or output
-  strategy-import/  flinttrade-strategy-import: turns strategies from other platforms (Pine Script, Python, OpenAlgo Flow, AmiBroker, Chartink) into the strategy file, with a line-by-line report, with no input or output
+  strategy-import/  flinttrade-strategy-import: turns strategies from other platforms (Pine Script, Python, OpenAlgo Flow, AmiBroker, Chartink, Tradetron, AlgoTest) into the strategy file, with a line-by-line report, with no input or output
   sandbox/          flinttrade-sandbox: runs a WebAssembly program, such as Python, with no files, network or keys and with limits on time, memory and output
   script/           flinttrade-script: tests an OpenAlgo Python script unchanged in that box, answering its price and order calls from past candles
   store/            flinttrade-store: the workspace on disk, the operator's account, the vault and every other database, snapshots and restore
@@ -124,7 +124,9 @@ cargo run --release -p flinttrade-backtest --example playbook -- daily_trend FOL
 - **Lists.** `levels = list("number")` is a list the rules fill and keep from candle to candle: `levels.add(high)`, `insert`, `replace`, `remove`, `clear`, `fill`, `copy`, `sort` and `reverse` change it, and `list_item`, `list_size`, `list_highest` and the like read it. Places count from 0, and -1 is the last. A place the list does not have changes nothing and reads as missing. A list that grows too long stops the strategy, and both editors have blocks for all of it.
 - **The plain filler.** `plain::PlainFiller` fills as another platform's test would, with no charges, to compare an imported strategy trade by trade. It is not for judging a strategy: that is `flinttrade-backtest`'s job.
 
-`crates/strategy/tests/vectors/pine.json` holds 3,250 made-up candles and the trades PineWASM made from six Pine strategies. The same six written as FlintTrade strategies give the same trades, candle and price, except that TradingView's Supertrend starts by pointing down and so takes one more trade at the start. They have not been compared with TradingView's own trade lists.
+`crates/strategy/tests/vectors/pine.json` holds 3,250 made-up candles and the trades PineWASM made from six Pine strategies. The same six written as FlintTrade strategies give the same trades, candle and price. `supertrend(10, 3, starts_down=1)` starts pointing down, as TradingView's does.
+
+Two test rules come from TradingView: `slippage`, how many price steps worse a market order or a stop fills, and `reversal`, whether an entry that turns the position round settles its size when it is sent or when it fills.
 
 Two numbers less than 1e-10 apart are equal, as in Pine, so rounding never decides a comparison.
 
@@ -138,18 +140,20 @@ Not in version 1: orders in several shares, futures or other markets, options pi
 
 ### Imported strategies
 
-`flinttrade-strategy-import` turns a strategy written for another platform into a `StrategyFile` and a report. It reads TradingView's Pine Script, versions 2 to 6, with PineWASM's parser (AGPL-3.0-only, kept in `crates/pinewasm-*`), OpenAlgo Flow workflows exported as JSON, Python scripts and notebooks, AmiBroker formulas and Chartink scans. `Platform::guess` works out which one a text is, or says nothing when it can't tell. The original is only read, never run.
+`flinttrade-strategy-import` turns a strategy written for another platform into a `StrategyFile` and a report. It reads TradingView's Pine Script, versions 2 to 6, with PineWASM's parser (AGPL-3.0-only, kept in `crates/pinewasm-*`), OpenAlgo Flow workflows exported as JSON, Python scripts and notebooks, AmiBroker formulas, Chartink scans, and option strategies of Tradetron and AlgoTest. `Platform::guess` works out which one a text is, or says nothing when it can't tell. In the answer of an AI chat it finds the code between the ``` marks (`fence`), and the report keeps the words around it as left out. The original is only read, never run.
 
 - **The report.** Every line of the original is marked converted, changed, not converted or left out, with the reason. Drawing, alerts and anything else no order depends on is left out. A difference that can change a trade is named on its line. The report never says that a strategy is right: only a comparison of trades can show that.
 - **A line that was not converted.** When it affects orders it stays in the rules as `not_converted("the line", reason="why")`. Such a file can be saved, edited and checked, and `Runner::new` refuses it until the line is replaced or taken out. Nothing is guessed.
 - **Choices.** When a setting picks between two ways and only the one it is set to can be converted, the other choice is taken away and the report says so. If it is the chosen way that can't be converted, the line is not converted.
-- **The test.** `tests/pine/` holds whole scripts. Each is converted and run on the 3,250 made-up candles, and its trades must be the ones PineWASM makes from the same script, trade by trade. PineWASM's trades are recorded in `trades.json` beside the scripts. Neither is TradingView, and the scripts have not been compared with TradingView's own trade lists.
+- **The test.** `tests/pine/` holds whole scripts. Each is converted and run on the 3,250 made-up candles, and its trades must be the ones PineWASM makes from the same script, trade by trade. PineWASM's trades are recorded in `trades.json` beside the scripts. `tests/tradingview/` holds scripts with the candles TradingView ran them on and its own list of trades. Over nine public scripts on 23,000 hourly candles, 14,514 of TradingView's 14,515 trades came out the same; the other one is the first trade, which began before the candles do.
 
 `request.security` for a larger candle, a month among them, or for another share or index of NSE or BSE becomes a calculation on larger candles. Pine's `lookahead_on` is converted only when every price it reads is from an earlier larger candle, such as `high[1]`, or is the day's own opening price. Anything else reads the future in a test, so it is refused.
 
-`compare::read_trade_list` reads a strategy tester's list of trades (CSV, columns found by name), and `compare::compare` sets it against the import's trades one by one: candle, side, price and size. The answer is one label (matches, matches except for the listed trades, does not match, or not compared), every trade that differs, and a likely reason, such as another time zone or fills one candle apart. At least nine in ten trades must be equal for "matches except". The file reader follows the column names TradingView is known to use, but it has not been tried on a file exported from TradingView yet.
+`compare::read_trade_list` reads a strategy tester's list of trades (CSV, columns found by name), and `compare::compare` sets it against the import's trades one by one: candle, side, price and size. The answer is one label (matches, matches except for the listed trades, does not match, or not compared), every trade that differs, and a likely reason, such as another time zone or fills one candle apart. At least nine in ten trades must be equal for "matches except". The file reader knows both of TradingView's layouts, with the entry or the exit first, and reads trades that are still open. It was tried on 111 public lists, old and new.
 
 Known gaps, each refused by name: `request.security` for a smaller candle, a future, a commodity or a foreign exchange, or for another instrument on Heikin Ashi candles, order groups that shrink each other (`strategy.oca.reduce`), `strategy.order` with a limit or stop or beside other orders, any closed trade before the last one, maps, objects that two lists or names share, a `while` inside a function that gives a value, and a function that keeps a value between candles when it is called only on some of them. A loop inside a function is written out turn by turn, so a setting it counts with becomes a plain number. So is one that gives each turn's entry a name of its own, such as `"E" + str.tostring(i)`.
+
+A value a function keeps between candles (`var` in a function that is called on every candle) gets a name of its own for each call (`pine::kept`). Dates and hours are read in the zone the script names, and times given as text become questions on the clock.
 
 Arrays become lists. An object of the script's own type becomes one value for each of its fields, and an array of objects one list for each. Pine hands an object on by reference, so one that is used again after it went into an array, or after the array was put in another order, is refused where the copy here would differ.
 
@@ -163,14 +167,15 @@ An entry can have several named exits, each for a part of it. A named exit works
 
 An entry whose stop or limit price is missing waits in FlintTrade; Pine sends a market order. The report says so on each entry this can happen to.
 
-**Python.** `python::convert` reads a script or a Jupyter notebook and never runs it. A notebook's code cells are read as one script, in the order they stand in, with its own commands such as `%matplotlib` as comments. The importer knows five ways of writing a strategy: a Backtrader class, a backtesting.py class, vectorbt's `Portfolio.from_signals`, a pandas script that multiplies the position it holds by the price's returns, and a loop over the candles that keeps its position in a variable.
+**Python.** `python::convert` reads a script or a Jupyter notebook and never runs it. A notebook's code cells are read as one script, in the order they stand in, with its own commands such as `%matplotlib` as comments. A function or class that nobody calls is called with the prices, as the person who copied it would. The importer knows five ways of writing a strategy: a Backtrader class, a backtesting.py class, vectorbt's `Portfolio.from_signals`, a pandas script that multiplies the position it holds by the price's returns, and a loop over the candles that keeps its position in a variable.
 
 - A class is followed through its `next` as it would run on one candle: its indicators become calculations, its parameters settings, and what it keeps on `self` remembered values. The column libraries have no such function, so `tables` writes their own rules for signals as steps: neither of two opposite signals on one candle counts, an opposite entry turns the position round, and nothing else happens on a candle whose stop was reached.
 - vectorbt and pandas scripts trade at the close of the candle that gives the signal, so their test fills there too. A pandas script that uses the return of the signal's own candle has looked at a price that had passed; its line is marked changed.
 - One turn of a script's own loop is one candle (`candles`). What it keeps from turn to turn becomes remembered values, and after each turn the strategy holds whatever the variable says. The script's own account of its trades is left out, so an exit it counts at its stop's price happens at the candle's close here; the report says so.
 - A pandas script has no size, so the number of units is a setting. vectorbt's size of all the money becomes 100% of the strategy's account, in whole units.
 - Indicators give each library's own numbers at 30 places in the 3,250 made-up candles, compared in `tests/vectors/python_indicators.json`.
-- `tests/python/` holds 39 scripts with the report and code expected of each. Each one's trades must be those its library made on the same candles (`tests/vectors/python.json`). Two scripts differ in one fill each, which the test names and the report explains.
+- OpenAlgo's indicators (`openalgo.ta`), with its `exrem`, `flip` and crossings, are read in vectorbt scripts too.
+- `tests/python/` holds 43 scripts with the report and code expected of each. Each one's trades must be those its library made on the same candles (`tests/vectors/python.json`). Two scripts differ in one fill each, which the test names and the report explains.
 - Refused by name: `Portfolio.from_orders`, adding to a vectorbt position, positions of changing size, larger candles made in the script, a stop that looks at later candles, and a loop that keeps its position in a dictionary or in two variables.
 
 **OpenAlgo Flow.** `flow::convert` reads a workflow, and its report has one line for each node. OpenAlgo walks a workflow afresh on every run, so the importer walks it once and writes what a run does as the steps of a candle's close. The candle follows from the schedule: a workflow that runs every 5 minutes becomes a 5-minute strategy, and one that runs daily at 09:20 acts on the candle that closes then.
@@ -185,9 +190,20 @@ An entry whose stop or limit price is missing waits in FlintTrade; Pine sends a 
 **Chartink.** `chartink::convert` reads a scan's formula, or its filters as copied from the scan's page, into an entry rule with one report line for each condition. A scan has no orders and does not say when to get out, so the file keeps a line that stops it from running until the user adds an exit.
 
 - The strategy's candle is the smallest one the scan uses. A filter on a larger candle that is still being formed reads the last finished one here, and its line is marked changed. The price now and the open of the day, month, quarter or year are the same either way.
-- Chartink publishes no full description of its formulas. The importer was written from its examples, and nothing has been compared with a running scan; every report says so.
+- Chartink publishes no full description of its formulas. The importer was written from its examples and tried on 910 public scans, of which it makes an entry rule from 886 and reads every condition of 777. Nothing has been compared with a running scan; every report says so.
 - Refused by name: company figures such as market cap, stochastics, and any measure the importer does not know.
 - `tests/chartink/` holds scans with the report and code expected of each.
+
+**Tradetron.** `tradetron::convert` reads a strategy as Tradetron's builder exports it, a JSON file marked `tt-strategy/v2`, with one report line for each question and each leg. Tradetron does not publish the form. It was read from two public exports, from conditions people published and from Tradetron's guide to its keywords. Nobody's own export has been tried, and nothing was compared with a running strategy.
+
+- The rules run on one-minute candles. `Time`, `PNL`, `RSI`, `SMA`, `EMA`, the candle's prices, sums and comparisons are read, on candles of any size up to a day, of the strategy's own instrument or another index or share. Candle 0 is the one still being formed at Tradetron; here it is the last finished one, and the line is marked changed.
+- Legs become `option=call(5, "week")`. Tradetron counts strikes upwards for a put too, so its -5 is a put five out of the money. `ATM` counts from the future's price there and from the index's here, which is marked changed.
+- An exit closes everything. With exits in a set, `PNL` counts what was made since the last universal exit.
+- Refused by name: repairs, a second set, futures, strikes by premium or delta, fixed dates, and any keyword or setting the importer does not know.
+
+**AlgoTest.** `algotest::convert` reads the strategy its signals take, in the form AlgoTest publishes: legs by strike distance, lots, stops and targets on the option's own price, and the time to get out. A signal says when to enter, so the file keeps a line that stops it from running until the user writes that. Refused by name: strikes by premium, trailing stops, stops on the index's price, entering again, and any setting the importer does not know. AlgoTest's own `.algtst` files are not read, as no description or public sample of one was found.
+
+- `tests/tradetron/` and `tests/algotest/` hold strategies, written for the tests, with the report and code expected of each.
 
 **AmiBroker.** `amibroker::convert` reads a formula (AFL) with a reader of its own, follows its values to `Buy`, `Sell`, `Short` and `Cover`, and writes rules that trade as AmiBroker's guide describes its regular test: a repeated signal is skipped, and an opposite one turns the trade round.
 

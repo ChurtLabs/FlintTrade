@@ -115,9 +115,14 @@ impl Reader<'_> {
                 self.note("the date is now written as year, month and day in one number");
                 return Ok(Val::Moment(Moment::At(Box::new(setting), time)));
             }
-            "color" => return Ok(Val::Style),
-            "symbol" | "price" | "text_area" => {
-                return Err(format!("FlintTrade has no setting for a {kind}"));
+            "color" => {
+                self.naming = None;
+                return self.value(default);
+            }
+            "symbol" | "text_area" => {
+                self.naming = None;
+                self.note("its text can be changed in the code, not as a setting");
+                return self.value(default);
             }
             _ => {}
         }

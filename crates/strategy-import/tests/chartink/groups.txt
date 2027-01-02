@@ -1,7 +1,7 @@
 Converted | [0] 5 minute supertrend( 7,3 ) < [0] 5 minute close
 Converted | [0] 5 minute close crossed above [0] 5 minute upper bollinger band( 20,2 )
 NotConverted | market cap > 500
-    -> market cap isn't read here yet
+    -> market cap is about the company, and FlintTrade has prices only
 Changed | latest count( 5, 1 where latest close > latest open ) >= 3
     -> Chartink reads this larger candle while it is still being formed; here it is the last finished one
 Converted | not monthly close < monthly open
@@ -18,7 +18,7 @@ passes = (supertrend(7, 3) < close or crosses_above(close, bollinger_upper(close
 
 def on_candle():
     if position == 0:
-        not_converted("market cap > 500", reason="market cap isn't read here yet")
+        not_converted("market cap > 500", reason="market cap is about the company, and FlintTrade has prices only")
         if passes:
             buy(units=1)
     else:

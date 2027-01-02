@@ -1,0 +1,40 @@
+LeftOut | """A backtest kept in a class, with its prices handed over."""
+LeftOut | import pandas as pd
+LeftOut | import vectorbt as vbt
+Blank | 
+Blank | 
+LeftOut | class TrendFollower:
+Converted |     def __init__(self, fast: int = 10, slow: int = 30):
+Converted |         self.fast = fast
+Converted |         self.slow = slow
+Blank | 
+Converted |     def run_backtest(self, df: pd.DataFrame, cash: float = 50_000) -> dict:
+Converted |         df = df.copy()
+Converted |         fast = vbt.MA.run(df["close"], window=self.fast).ma
+Converted |         slow = vbt.MA.run(df["close"], window=self.slow).ma
+Converted |         entries = (fast > slow) & (fast.shift(1) <= slow.shift(1))
+Converted |         exits = (fast < slow) & (fast.shift(1) >= slow.shift(1))
+Converted |         portfolio = vbt.Portfolio.from_signals(
+Converted |             df["close"], entries=entries, exits=exits, init_cash=cash, size=5
+Converted |         )
+Converted |         return {"return": portfolio.total_return()}
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 50000. vectorbt buys fewer units when its money runs out; here your own limits decide.
+* The script leaves it to another program to call run_backtest. It was read as if that gave it the prices.
+
+strategy("Strategy", candle="15m", holding="overnight")
+
+fast = sma(close, 10)
+slow = sma(close, 30)
+entries = fast > slow and fast[1] <= slow[1]
+exits_ = fast < slow and fast[1] >= slow[1]
+
+test(fill="same_close", path="worst_first", ema_start="average")
+
+def on_candle():
+    # vectorbt's own rules for signals.
+    if position == 0:
+        if entries:
+            buy(units=5)
+    elif exits_:
+        close_position()
