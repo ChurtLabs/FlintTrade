@@ -10,7 +10,7 @@ It covers today's Python and React app. What the native Rust desk has, and what
 became of each React feature there, is in the
 [desk README](../apps/desk/README.md) and the `docs/desk-*.md` pages.
 
-`v0.0.1` is pre-release software and is not production ready. The native adapter code for six
+`v0.1.0` is pre-release software and is not production ready. The native adapter code for six
 adapters (Dhan, Upstox, Kotak Neo, INDmoney, Groww, and Delta Exchange) is present and
 mock-tested. The terminal broker list offers Dhan and Kotak Neo
 and connects both for reading only: Dhan with an access token, Kotak Neo with

@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "flinttrade-native"
-version = "0.0.1"
+version = "0.1.0"
 requires-python = ">=3.14"
 description = "flinttrade-core, FlintTrade's Rust core, for the Python backend during the migration (Rust/PyO3)"
 license = { text = "AGPL-3.0" }

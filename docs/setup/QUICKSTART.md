@@ -1,7 +1,7 @@
 # Machine Setup Guide
 
 > Works on any Windows, macOS, or Ubuntu machine.
-> FlintTrade `v0.0.1` is not production ready; use Practice, and example data,
+> FlintTrade `v0.1.0` is not production ready; use Practice, and example data,
 > before connecting any live broker workflow.
 
 ## 1. Install FlintTrade
@@ -29,7 +29,7 @@ irm https://flinttrade.churtlabs.workers.dev/web-install.ps1 | iex
 It provisions a pinned, checksum-verified toolchain (`uv`, Python 3.14, Node
 and pnpm) under `~/.flinttrade/tools`, builds FlintTrade from a managed source
 checkout at `~/.flinttrade/web-src/FlintTrade`, and installs a `flinttrade-web`
-launcher. Open http://127.0.0.1:5100 and complete Setup — no `.env` file is
+launcher. Open http://127.0.1.0:5100 and complete Setup — no `.env` file is
 required. To update an existing install, see [Upgrade](upgrade.md).
 
 Uninstalling keeps your workspace and data. Run **one** of these:
@@ -121,7 +121,7 @@ Native app users can skip this section. Contributors running from source can
 use:
 
 ```bash
-python scripts/ft.py start    # starts the backend on http://127.0.0.1:5100
+python scripts/ft.py start    # starts the backend on http://127.0.1.0:5100
 python scripts/ft.py status   # run in a second terminal while start is running
 python scripts/ft.py test     # runs the Python tests, then the Rust tick tests if cargo is installed
 ```
@@ -136,7 +136,7 @@ backend serves port 5100 itself. The output's `Host:` line says so.
 
 `status` prints the backend address, ports 5100, 5173 and 3000, the workspace
 path and size, and the version. A running backend shows
-`API: responding on http://127.0.0.1:5100`. A stopped one shows
+`API: responding on http://127.0.1.0:5100`. A stopped one shows
 `API: not responding on port 5100`. `python scripts/ft.py stop` stops the
 backend, or prints why the stop was refused. `python scripts/ft.py test tests/test_public_repo_policy_surface.py`
 runs one test file.
@@ -157,7 +157,7 @@ pnpm --filter @flinttrade/terminal dev   # Terminal on http://localhost:5173
 
 The backend serves the built terminal itself, so a plain browser is a full
 client. Build the terminal once, then start the backend and open
-http://127.0.0.1:5100:
+http://127.0.1.0:5100:
 
 ```bash
 pnpm --filter @flinttrade/terminal build

@@ -18,7 +18,7 @@ application.
 - [Troubleshooting](#troubleshooting)
 
 > [!NOTE]
-> **Installer availability:** the current source baseline is `v0.0.1`. Previous
+> **Installer availability:** the current source baseline is `v0.1.0`. Previous
 > Tauri and PyInstaller assets do not satisfy the Electron source-bootstrap contract. The public
 > [download surface](https://flinttrade.churtlabs.workers.dev/download) distinguishes the
 > source-built web-app install from Electron-shell installers.
@@ -177,7 +177,7 @@ shell is bundled; a release bundle cannot turn it on.
 - A crashed backend replaces the remote terminal with the local recovery
   surface instead of leaving a stale page.
 
-The main window loads only the backend's selected `127.0.0.1` origin. Electron
+The main window loads only the backend's selected `127.0.1.0` origin. Electron
 uses context isolation, renderer sandboxing and no Node integration. The
 preload exposes named `window.flintDesktop` methods only; every IPC handler
 validates the sender frame, and navigation, downloads, webviews, permissions

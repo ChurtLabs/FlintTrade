@@ -1,7 +1,7 @@
 # FlintTrade on macOS
 
 > [!WARNING]
-> FlintTrade `v0.0.1` is not production ready; use Practice and example data
+> FlintTrade `v0.1.0` is not production ready; use Practice and example data
 > before connecting any live broker workflow.
 
 ## Contents
@@ -183,7 +183,7 @@ pnpm --filter @flinttrade/terminal build
 python scripts/ft.py start
 ```
 
-Then open http://127.0.0.1:5100. The terminal build step is not optional: the
+Then open http://127.0.1.0:5100. The terminal build step is not optional: the
 backend serves the UI only when `packages/apps/terminal/dist/index.html`
 exists, so skipping it leaves you with an API and no interface.
 

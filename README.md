@@ -56,13 +56,13 @@ Example runs on sample data without a broker. Practice fills market orders on st
    irm https://flinttrade.churtlabs.workers.dev/web-install.ps1 | iex
    ```
 
-2. Open <http://127.0.0.1:5100> and finish Setup. No `.env` file is required.
+2. Open <http://127.0.1.0:5100> and finish Setup. No `.env` file is required.
 3. Pick Example for sample data without a broker, or Practice with a connected broker.
 
 Desktop, source, Docker, uninstall and the site-unreachable fallback: [Install options](docs/setup/install-options.md).
 
 > [!WARNING]
-> v0.0.1 is pre-release and not production ready. Trading involves the risk of loss, and nothing here is financial advice. Read the [disclaimer](DISCLAIMER.md) before enabling Live mode.
+> v0.1.0 is pre-release and not production ready. Trading involves the risk of loss, and nothing here is financial advice. Read the [disclaimer](DISCLAIMER.md) before enabling Live mode.
 
 ## Desk
 

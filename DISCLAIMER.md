@@ -1,6 +1,6 @@
 # FlintTrade Disclaimer
 
-FlintTrade `v0.0.1` is pre-release software. It is **not production ready**, not a registered investment advisory product, and not a managed trading service.
+FlintTrade `v0.1.0` is pre-release software. It is **not production ready**, not a registered investment advisory product, and not a managed trading service.
 
 Use Practice and example data before any live broker workflow. Do not place live orders until you have reviewed the source, configured broker-side safeguards, verified the backend and terminal locally, and accepted the operational risk yourself.
 

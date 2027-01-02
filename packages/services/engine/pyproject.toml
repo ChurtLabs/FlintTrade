@@ -1,6 +1,6 @@
 [project]
 name = "flinttrade-engine"
-version = "0.0.1"
+version = "0.1.0"
 description = "5-layer safety system, order router, scheduler, strategy registry, position sizer, sandbox executor"
 requires-python = ">=3.14"
 dependencies = [
