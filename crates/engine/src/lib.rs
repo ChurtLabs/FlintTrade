@@ -1,32 +1,27 @@
 //! `flinttrade-engine`: the engine's order, mode, kill-switch and Practice
-//! routes in Rust.
+//! routes.
 //!
-//! The Rust host serves these routes from here on Linux and macOS, with the
-//! services in [`jwt`] and [`market`] and its own tick feed, emergency
-//! hand-off and audit bound. `FLINTTRADE_RUST_ORDER_ROUTES=false` leaves them
-//! to the Python engine, as does Windows, where Python still holds the
-//! workspace.
-//! Each route answers one [`Request`] with one [`Response`] and no socket,
+//! The host serves them, with the services in [`jwt`] and [`market`] and its
+//! own tick feed and audit log bound. Each route answers one [`Request`] with one [`Response`] and no socket,
 //! so the rules can be tested route by route.
 //!
-//! What each route does, in order, is the Python route's order, and where a
-//! step differs it is stricter (see `docs/ORDER_SAFETY_RUST.md`):
+//! What an order passes, in order, is in `docs/ORDER_SAFETY.md`:
 //!
 //! - [`mode_switch`]: `POST /v1/auth/mode` and `/v1/auth/live` refuse the
-//!   API key and in-process automation before reading anything (row 6).
+//!   API key and in-process automation before reading anything.
 //! - [`session`]: the mode guard every order route runs first: a header
 //!   that disagrees with the signed claim, a missing claim, an unreadable or
-//!   unknown claim and the retired Example claim (rows 7 and 9).
-//! - [`gtt`]: a GTT body is refused on every submit route (row 26).
+//!   unknown claim and the retired Example claim.
+//! - [`gtt`]: a GTT body is refused on every submit route.
 //! - [`orders`]: place, routed place, modify, cancel, cancel-all, exit-all,
 //!   the smart-route start and the named option strategies. Every submit
-//!   route goes through admission (row 8); a risk-increasing Live modify
-//!   runs the five layers (row 30); the per-exchange order cap answers
-//!   HTTP 429 `order_rule_blocked` with the engine's words (row 99), and
-//!   Practice spends its own budget (row 100).
+//!   route goes through admission; a risk-increasing Live modify
+//!   runs the five layers; the per-exchange order cap answers
+//!   HTTP 429 `order_rule_blocked` with the engine's words, and
+//!   Practice spends its own budget.
 //! - [`bracket`]: one stop-loss or one target, each leg admitted; GTT,
 //!   broker-held varieties, both legs and a trailing stop are refused
-//!   (row 28). In Practice the engine holds them itself.
+//!  . In Practice the engine holds them itself.
 //! - [`position_exits`]: the stop, target and time at which one Practice
 //!   position, or a part of it, closes by itself.
 //! - `roll`: a Practice future or option closed and opened again at a later
@@ -35,20 +30,19 @@
 //! - [`kept`]: a stop, a target or both, left at the broker for days, for a
 //!   position that is open; what is kept, and cancelling one.
 //! - [`loss_exit`]: the broker's own daily loss exit, asked for or ended.
-//! - [`kill`]: latch and reset Layer 5, and close everything (row 74).
+//! - [`kill`]: latch and reset Layer 5, and close everything.
 //! - [`decision`]: the decision model: what is asked about an order's note
-//!   and what each answer means (row 36). It is asked with the state let go
+//!   and what each answer means. It is asked with the state let go
 //!   ([`Held::unlocked`]), so a slow model never holds up the kill switch.
 //! - [`order_limits`]: FlintTrade's own limits, saved, changed only with the
 //!   PIN ([`pin`]), checked on new entries in Practice and Live alike, and
 //!   the two steps of the day's loss.
 //! - [`limits`]: the per-user and per-process request budgets, smart orders
-//!   at 2 and 20 a second (row 101).
+//!   at 2 and 20 a second.
 //! - [`risk_notice`]: whether the user accepted it, before the first Live.
 //! - [`signin`]: sign-in, first-run setup, the PIN, the authenticator, the
 //!   mode change behind the screen-only guard and signing out, on the account
-//!   files the Python engine keeps. The host serves it behind a switch of its
-//!   own.
+//!   files in the workspace.
 //! - [`strategies`]: the user's saved strategies, every version of each.
 //!   Saving one never starts it.
 //! - [`practice`]: the Practice book behind the routes. LIMIT and stop

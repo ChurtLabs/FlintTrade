@@ -3,7 +3,7 @@
   "bootstrap-sha": "f00f059d4568e7b22b8bbdd238f7c0ba2e8030fc",
   "packages": {
     ".": {
-      "release-type": "node",
+      "release-type": "simple",
       "changelog-path": "CHANGELOG.md",
       "include-v-in-tag": true,
       "initial-version": "0.1.0",
@@ -11,17 +11,47 @@
       "bump-minor-pre-major": true,
       "bump-patch-for-minor-pre-major": true,
       "draft": false,
-      "include-component-in-tag": false
+      "include-component-in-tag": false,
+      "version-file": "VERSION",
+      "package-name": "flinttrade-monorepo"
     }
   },
   "changelog-sections": [
-    { "type": "feat", "section": "Added" },
-    { "type": "fix", "section": "Fixed" },
-    { "type": "perf", "section": "Changed" },
-    { "type": "refactor", "section": "Changed" },
-    { "type": "docs", "section": "Documentation", "hidden": true },
-    { "type": "test", "section": "Tests", "hidden": true },
-    { "type": "ci", "section": "CI", "hidden": true },
-    { "type": "chore", "section": "Miscellaneous", "hidden": true }
+    {
+      "type": "feat",
+      "section": "Added"
+    },
+    {
+      "type": "fix",
+      "section": "Fixed"
+    },
+    {
+      "type": "perf",
+      "section": "Changed"
+    },
+    {
+      "type": "refactor",
+      "section": "Changed"
+    },
+    {
+      "type": "docs",
+      "section": "Documentation",
+      "hidden": true
+    },
+    {
+      "type": "test",
+      "section": "Tests",
+      "hidden": true
+    },
+    {
+      "type": "ci",
+      "section": "CI",
+      "hidden": true
+    },
+    {
+      "type": "chore",
+      "section": "Miscellaneous",
+      "hidden": true
+    }
   ]
 }

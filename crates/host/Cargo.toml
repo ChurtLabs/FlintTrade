@@ -1,6 +1,6 @@
 [package]
 name = "flinttrade-host"
-description = "The temporary host on port 5100: serves the React terminal, runs the broker market data feed and streams live prices to the desk, and passes every other request to the Flask backend it runs as a child, until the app becomes one process"
+description = "The engine on port 5100: broker sign-ins, live prices, orders, records and everything else the desk asks for"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

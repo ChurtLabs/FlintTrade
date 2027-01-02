@@ -1,93 +1,75 @@
 # Your first day
 
-Plan about an hour for steps 1 and 2, mostly waiting for downloads. You don't need a broker account until step 5.
+Plan about an hour, mostly waiting for the first build. You don't need a broker account until step 3.
 
 ## 1. Install
 
-There is no installer to click yet. You need these tools first:
+There is no installer to click yet, so FlintTrade is built on your computer. If typing commands is new to you, waiting for the first release is a sensible choice.
 
-- Git
-- Python 3.14 or newer
-- Node.js 22.23.4 or newer
-- `uv`, `pnpm` and Rust 1.101.0
+Install [Git](https://git-scm.com) and [Rust](https://rustup.rs). You also need a C++ compiler:
 
-The pages for [Windows](../setup/windows.md#source-development-advanced), [macOS](../setup/macos.md#source-development) and [Linux](../setup/linux.md#source-development) say how to get them. Then open a terminal and run these one at a time:
+- **Windows:** the Visual Studio Build Tools, which the Rust installer offers.
+- **macOS:** run `xcode-select --install`.
+- **Linux:** your system's build tools, and the window libraries. On Ubuntu and Debian:
+
+  ```
+  sudo apt install build-essential cmake pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libx11-xcb-dev libxcb-xkb-dev libssl-dev libzstd-dev libfontconfig-dev libfreetype-dev
+  ```
+
+Then run these one at a time:
 
 ```
 git clone https://github.com/churtlabs/FlintTrade.git
 cd FlintTrade
-uv sync
-pnpm install
-pnpm --filter @flinttrade/terminal build
-python scripts/ft.py start
+cargo xtask run
 ```
 
-The first start builds part of the app and can take several minutes. When you see `FLINTTRADE_HOST_READY`, open `http://127.0.0.1:5100` in your browser. That address works only on your own computer.
+The first build downloads the right Rust version and can take half an hour or more. Later starts are quick. FlintTrade opens when it is done.
 
-If typing commands is new to you, waiting for the first release is a sensible choice.
+To start it again, run `cargo xtask run` in the same folder. To quit, use the icon in your system tray. Closing the window leaves FlintTrade running there.
 
-## 2. Look around with sample data
+## 2. Set up
 
-On the welcome page choose **Try with example data**. The button at the top left, called the Mode chip, reads **Example**. All prices and positions are made up, nothing is sent anywhere, and you need no account.
+FlintTrade asks a few things the first time:
 
-Try one order:
+1. **What trading risks.** Read it.
+2. **Your account.** A name, an email address, a password and a 6-digit PIN. The account is only on this computer. There is no FlintTrade account on the internet, so nobody can reset a password you lose. Write it down somewhere safe.
+3. **How you trade.** Your answers choose the screen you start with. You can change everything later.
+4. **Your broker.** You can leave this for later.
+5. **Your limits.** These are on from the start, such as the day's loss that stops new trades. You can change them with your PIN.
+6. **What is ready,** and what still needs something.
 
-1. Choose **Widgets**, then **Order Pad**.
-2. Choose Buy, a quantity of 1, and **Example Buy**.
-3. Read the review. It shows the symbol, side, type, product, quantity and estimated price. Read this box every time, with real money too.
-4. Choose **Continue**. You see "Example order placed" and a number that starts with `SAMPLE-`.
+Without a broker you can open **Learn** and the settings. Prices stay empty, because FlintTrade never makes any up.
 
-The menu under **FlintTrade** at the top left opens the other parts of the app.
+## 3. Connect a broker
 
-## 3. Make your account
+Practice uses pretend money at real prices, and the prices come from your broker. Your [broker's page](brokers/README.md) says what to get ready.
 
-This account is only on your computer. There is no FlintTrade account on the internet.
+Open **Settings**, then **Brokers**, and choose **Connect** beside your broker. Connecting does not turn on Live.
 
-1. On the welcome page choose **Get Started**.
-2. Choose a username and a strong password, and give an email address. Add a 6-digit PIN. The page calls it optional, but Live will need it.
-3. Choose **Continue**, then **Open Practice desk**.
+None of these sign-ins has been tried with a real account yet. If yours fails, [tell us](problems.md#still-stuck).
 
-Write the password down somewhere safe. The "Forgot your password?" link sends an email, and that works only if you have [set up email](../setup/email.md) yourself.
-
-The Mode chip now reads **Practice**. Prices show a dash because no broker is connected.
-
-## 4. Start the decision model
-
-FlintTrade checks each order with a small AI model on your computer. Until it runs, orders are refused with "Not placed. Decision model is down. Start it from Status."
-
-It needs about 3.6 GB of downloads, once: 1.2 GB for its tools and 2.4 GB for the model. Open a second terminal in the FlintTrade folder and run:
-
-```
-uv run python -m flinttrade_core.laya_runtime install
-```
-
-When it finishes, choose the dot at the bottom right of the app to open **Status**, and choose **Start decision model**. The page shows the download. Wait until it says **Ready**.
-
-## 5. Connect a broker
-
-Practice uses pretend money at real prices, and the prices come from your broker. Today the app can connect Dhan and Kotak Neo. The guides for [Dhan](brokers/dhan.md) and [Kotak Neo](brokers/kotak-neo.md) say where to find each thing it asks for.
-
-Go to **Settings**, then **Broker**, and scroll past the "Broker MCP assistants" boxes to **Connect a broker**. You can ignore those boxes. They are for connecting other AI apps to your broker, and orders sent that way do not pass FlintTrade's checks.
-
-FlintTrade can only read your account. It can't send orders to your broker.
-
-## 6. Try a Practice order
+## 4. Try a Practice order
 
 Do this between 09:15 and 15:30 on a trading day.
 
-1. Open **Order Pad** and search for a share you know.
-2. Choose Buy, Market, MIS and a quantity of 1.
-3. Choose **Practice Buy**, read the review, and choose **Confirm simulation**.
-4. Find it under **Orders** and **Positions**. Close it before the day ends.
+1. Choose **Practice** from the Mode button at the top.
+2. Pick an instrument, and a quantity of one lot or one share.
+3. Read the order before you send it. Do that every time, with real money too.
+4. Find it under **Orders** and **Positions**, and close it before the day ends.
 
-A limit or stop order waits until a live price reaches it. FlintTrade has to be open for that, unless you turn on **Settings**, **Practice Mode**, **Server price feed for Practice**.
+You start with ₹10,00,000 of pretend money. Change it under **Settings**, **Practice**, to the amount you would really use.
 
-We checked steps 1 to 4 of this page in the running app. We could not check steps 5 and 6 with a real broker account.
+Three things to know:
 
-You start with ₹10,00,000 of pretend money. Change it under **Settings**, **Practice Mode**, to the amount you would really use.
+- A limit or stop order waits until a live price reaches it. FlintTrade must be running for that.
+- Intraday (MIS) positions are closed for you: shares at 15:20, futures and options at 15:25, commodities at 23:25.
+- Practice fills are kinder than real ones. A real order can fill at a worse price, or not at all.
 
-## Stopping and starting
+## 5. Connect an AI, if you want one
 
-Run `python scripts/ft.py stop` in the FlintTrade folder to stop it, and `python scripts/ft.py start` to start it again. Your settings stay in a folder named `.flinttrade` in your home folder on Linux. On macOS it is `Library/Application Support/flinttrade`, and on Windows `%APPDATA%\flinttrade`.
+You don't need AI to trade yourself. AI can look at your journal, write a morning brief, or trade in Practice by itself.
 
-Next: [the lessons](../learn/README.md), then [before you go Live](going-live.md).
+Under **Settings**, **AI models**, connect [Unsloth Studio](https://unsloth.ai) on your own computer, or a provider with your own key. FlintTrade shows what would be sent before it is sent. An AI's own orders are also checked by a second model, which needs Unsloth Studio.
+
+Next: [a look around](tour.md), then [the lessons](../learn/README.md).

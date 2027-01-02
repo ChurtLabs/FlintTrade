@@ -1,20 +1,13 @@
-//! Upstox account reads: golden vectors recorded from the gateway's Python
-//! reads before they moved to this crate.
+//! Upstox account reads against recorded answers.
 //!
-//! `scripts/record_core_vectors/upstox_reads.py` wrote
-//! `tests/vectors/brokers/upstox_reads.json`. Each case holds an Upstox record
-//! as tagged JSON (see `flinttrade_core::brokers::upstox_reads`) and what the
-//! Python read answered (`python`); an error is `{"error": code}`, with the
-//! refused `value` for a mapping refusal. A case where the Rust read
-//! deliberately differs names its Known-failures register row in
-//! docs/RUST.md (`register`) and holds the Rust answer (`expected`).
+//! Each case in `tests/vectors/brokers/upstox_reads.json` holds an Upstox record as
+//! tagged JSON (see `flinttrade_core::brokers::upstox_reads`) and the answer it
+//! must give (`expected`). An error is `{"error": code}`, with the
+//! refused `value` for a mapping refusal.
 //!
-//! Python writes a dict as a JSON object when its keys are text and sorted,
-//! else as a `dict` tag with its items; the Rust reads always answer the tag.
-//! Both are read here as the same ordered items before they are compared.
-//! Python's `str()` of a list, a dict or a foreign object is left to Python
-//! as a `str_of` tag, which agrees with any text here (the Python replay test
-//! compares the text itself).
+//! A record is a plain JSON object or a `dict` tag with its items in order; both
+//! are read here as the same ordered items before they are compared. A
+//! `str_of` tag agrees with any text.
 
 use std::path::Path;
 
@@ -104,9 +97,6 @@ fn agrees(got: &Value, want: &Value) -> bool {
 
 #[test]
 fn upstox_reads_replay_their_golden_vectors() {
-    let register =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/RUST.md"))
-            .expect("read docs/RUST.md");
     let data = vectors();
     let cases = data["cases"].as_array().expect("cases");
     let mut failures = Vec::new();
@@ -116,23 +106,7 @@ fn upstox_reads_replay_their_golden_vectors() {
         let note = case["note"].as_str().expect("note");
         let read = UpstoxRead::from_code(kind).expect("known read");
         let got = answer(read, &case["input"]);
-        let python = canonical(&case["python"]);
-        let expected = match case.get("register").and_then(Value::as_str) {
-            Some(key) => {
-                assert!(
-                    register.contains(&format!("`{key}`")),
-                    "register row `{key}` is missing from docs/RUST.md"
-                );
-                let expected = canonical(&case["expected"]);
-                if agrees(&expected, &python) {
-                    failures.push(format!(
-                        "{kind} ({note}) names `{key}` but agrees with Python"
-                    ));
-                }
-                expected
-            }
-            None => python,
-        };
+        let expected = canonical(&case["expected"]);
         if !agrees(&got, &expected) {
             failures.push(format!("{kind} ({note}): expected {expected} got {got}"));
         }

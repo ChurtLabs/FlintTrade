@@ -1,67 +1,50 @@
 # Security policy
 
-How to report a vulnerability in FlintTrade, what is in scope, and response targets. For security researchers and users.
+## Report a problem
 
-## Supported versions
+Report it in private: [open a private security advisory](https://github.com/churtlabs/FlintTrade/security/advisories/new). We look into it and fix it in private, then publish the advisory with the fix.
 
-FlintTrade is pre-release (`v0.0.1`). Security fixes land on `main` and in the latest release.
+If you can't use that, open an issue titled `[SECURITY]` with no detail in it, and ask us to contact you.
 
-| Version | Supported |
+Include:
+
+- what is wrong, and in which part;
+- steps to show it, as short as you can make them;
+- the version and the operating system;
+- whether it needs a sign-in, and which mode, Practice or Live;
+- logs or pictures, with keys, account numbers and order numbers removed.
+
+## When you hear from us
+
+| Step | Within |
 |---|---|
-| v0.0.1 (`main`) | Yes |
+| We confirm we have your report | 7 days |
+| We say whether we accept it, or need more | 14 days |
+| A fix, or news of one | 30 days |
+| The report is made public | 90 days at most from when it is confirmed |
 
-Runtime floors come from the `[requirements]` table in `flint.toml`: Python `>=3.14` (target 3.14), Node `>=22.23.4` (target 24), Ubuntu 26.04 LTS (target 26.04).
+If you hear nothing in that time, open a second advisory that names the first.
 
-## Reporting a vulnerability
+## Versions
 
-Report privately. Public issues must not contain vulnerability details.
+FlintTrade has no release yet. Fixes go to `main`, and later to the newest release.
 
-- **Primary:** [open a private GitHub Security Advisory](https://github.com/churtlabs/FlintTrade/security/advisories/new). Maintainers triage and fix in private, then publish the advisory with the patch.
-- **Fallback:** open a regular issue titled `[SECURITY]` with no technical detail and ask a maintainer to contact you privately.
+## In scope
 
-## What to include
+Everything in this repository. We care most about the order path, the limits and the kill switch, sign-in and sessions, stored broker keys, the updater, remote access, and the sandbox for strategy code.
 
-- The issue and the affected component or endpoint.
-- Steps to reproduce, ideally a minimal test case.
-- The FlintTrade version and the operating system tested.
-- Whether it needs no authentication, a signed-in session, or a specific Mode (Practice or Live). Connected (read) is a broker status and Example is sample data.
-- Logs or screenshots, with broker credentials, account identifiers and order identifiers redacted.
+Not in scope:
 
-## Response targets
-
-| Stage | Target |
-|---|---|
-| Acknowledgement | 7 days |
-| Triage outcome (accepted, declined, needs more information) | 14 days |
-| Fix or status update | 30 days |
-| Public disclosure | Up to 90 days from the confirmed report |
-
-If a report gets no response within these windows, open a second Security Advisory that references the first.
-
-## Scope
-
-In scope: the FlintTrade codebase. That covers `packages/`, `crates/`, `apps/`, `scripts/`, the workflows under `.github/`, the build configuration (Docker, Makefile, `pyproject.toml`, `flint.toml`) and the documentation under `docs/` and the repo root.
-
-Explicitly in scope: the Mode system (Practice and Live), authentication (JWT and API key), the order-safety proxy, the strategy executor, and any code that touches broker credentials or order execution.
-
-## Out of scope
-
-- Vulnerabilities in third-party Python, Node or Rust dependencies. Report them upstream; the relevant `pyproject.toml`, `package.json` or `Cargo.toml` names the version.
-- Misconfiguration, such as committing `.env` files with live credentials, exposing the backend port to the internet, or running the broker gateway without TLS.
-- Modified forks. Support covers unmodified FlintTrade.
+- faults in someone else's package, unless FlintTrade uses it in an unsafe way. Report those to its authors;
+- a set-up that goes against these documents, such as putting the engine on the open internet;
+- changed copies of FlintTrade.
 
 ## Credit
 
-Reporters who want credit are named, or listed by handle, under a "Security" subheading in the next release's [`CHANGELOG.md`](CHANGELOG.md). Say in the report if you prefer to stay anonymous.
+We name you in the [changelog](CHANGELOG.md) if you want that. Tell us if you would rather stay unnamed.
 
 ## Safe harbour
 
-The project takes no legal action against anyone who:
+We take no legal action against anyone who reports in private as above, acts in good faith, avoids harm to other people's privacy, data and service, and gives us reasonable time before speaking in public.
 
-- reports privately through the channels above,
-- acts in good faith and avoids privacy violations, service disruption, data destruction and degraded service for others,
-- allows reasonable time for a fix before any public discussion.
-
-## Published advisories
-
-Published advisories: [GitHub Security Advisories](https://github.com/churtlabs/FlintTrade/security/advisories).
+Earlier advisories: [GitHub Security Advisories](https://github.com/churtlabs/FlintTrade/security/advisories).

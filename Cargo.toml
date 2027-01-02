@@ -1,11 +1,9 @@
-# The FlintTrade Rust workspace. The plan moves the app here crate by crate;
-# packages/ keeps today's Python and React code until it is replaced.
+# FlintTrade's engine: every crate except the desk, which is its own workspace.
 [workspace]
 resolver = "3"
 members = ["crates/*", "xtask"]
-# The desk keeps its own lock, so GPUI stays out of the root workspace; the
-# web spike keeps its own so Dioxus and Leptos do too.
-exclude = ["apps/desk", "apps/web-spike"]
+# The desk keeps its own lock, so GPUI stays out of this workspace.
+exclude = ["apps/desk"]
 
 [workspace.package]
 version = "0.0.0"
@@ -28,7 +26,7 @@ flinttrade-providers = { path = "crates/providers" }
 flinttrade-strategy = { path = "crates/strategy" }
 # Without the ONNX scorer: these crates use only its Perpetual models.
 flinttrade-models = { path = "crates/models", default-features = false }
-# The Python extension needs only the SQLite stores: no DuckDB by default.
+# No DuckDB unless a crate asks for it: it is large and slow to build.
 flinttrade-store = { path = "crates/store", default-features = false }
 flinttrade-update = { path = "crates/update" }
 # flinttrade-core builds for wasm32-unknown-unknown, so these stay free of the
@@ -36,11 +34,9 @@ flinttrade-update = { path = "crates/update" }
 # would pull any of them in.
 rust_decimal = { version = "=1.43.0", default-features = false, features = ["serde-with-str", "std"] }
 serde = { version = "=1.0.230", features = ["derive"] }
-# float_roundtrip: read JSON numbers exactly, as Python and JavaScript do,
-# so a price read through its shortest decimal text never gains a stray digit.
+# float_roundtrip: read JSON numbers exactly, so a price read through its shortest decimal text never gains a stray digit.
 serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
 time = { version = "=0.3.55", default-features = false, features = ["std", "serde", "macros", "parsing", "formatting"] }
-pyo3 = { version = "=0.30.1", features = ["abi3-py314"] }
 # Property tests only (dev-dependency); no fork or timeout, so no temp files.
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 # An independent Black-76 price and implied-volatility reference (Jäckel's
@@ -102,6 +98,10 @@ dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
 print_stdout = "warn"
+
+# Zip 7 has known security faults; crates/no-zip/Cargo.toml says why this is safe.
+[patch.crates-io]
+zip = { path = "crates/no-zip" }
 
 # DuckDB is C++ built from source by flinttrade-store; without debug info its
 # objects are a fraction of the size, which keeps local and CI builds small.

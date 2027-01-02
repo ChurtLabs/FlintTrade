@@ -1,11 +1,7 @@
-//! Replays the golden vectors recorded from the Python order maths (by a
-//! recorder since deleted with those Python copies) against
-//! `flinttrade_core::orders`. The vectors stay as the record of what the
-//! Python answered.
+//! Replays recorded vectors against `flinttrade_core::orders`.
 //!
-//! Every vector must match, except the inputs where the Rust fails closed and
-//! the Python falls back; those are listed here by name and in the
-//! known-failures register in docs/RUST.md.
+//! Every vector must match, except the inputs that are refused here and had a
+//! fallback in the recording; those are listed by name.
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{OrderType, Side};

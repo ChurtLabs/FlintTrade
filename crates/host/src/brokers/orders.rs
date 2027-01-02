@@ -90,7 +90,7 @@ use super::names::{
 };
 
 /// Whether the app sends Live orders. Opening it is the owner's decision,
-/// once what `docs/ORDER_SAFETY_RUST.md` lists for it is done.
+/// once what `docs/ORDER_SAFETY.md` lists for it is done.
 pub const LIVE_ORDERS_OPEN: bool = false;
 
 /// How long one call to the broker may take, so that the few a write makes

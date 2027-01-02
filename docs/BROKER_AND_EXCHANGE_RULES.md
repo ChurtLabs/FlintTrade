@@ -2,8 +2,7 @@
 
 FlintTrade checks every order against a dated table of exchange, broker, and
 product rules before it is sent. The same table drives the order ticket, the
-Scalper preset, the option chain, the server order routes, the Practice
-sandbox, and backtests.
+Scalper, the engine's order routes, Practice and tests on past prices.
 
 - **Block** rules stop the order. The ticket shows the message on its reserved
   line and Place stays disabled. The server refuses the same order with HTTP 400
@@ -23,8 +22,8 @@ The table below is generated from
 after editing that file:
 
 ```bash
-python scripts/order_rules_table.py            # print the table
-python scripts/order_rules_table.py --check docs/BROKER_AND_EXCHANGE_RULES.md
+python3 scripts/order_rules_table.py            # print the table
+python3 scripts/order_rules_table.py --check docs/BROKER_AND_EXCHANGE_RULES.md
 ```
 
 `{name}` in a message is filled in from the order (for example the price band
@@ -36,8 +35,8 @@ or the wait before the next order).
 | `options-stop-market-not-sent` | Blocks | all exchanges · all brokers · options · SL-M | 2025-08-04 | FlintTrade never sends a stop-loss market order on an option, on any exchange. NSE has its own rule. | Stop-market orders aren't accepted on options. Use stop-limit. |
 | `options-market-order-not-sent` | Blocks | all exchanges · all brokers · options · MARKET | 2025-08-04 | FlintTrade never sends a plain market order on an option. Every option order carries a limit price. | Market orders aren't accepted on options. Use a limit price. |
 | `algo-market-orders-fo-rejected` | Blocks | NSE · all brokers · futures · MARKET, SL-M · not Dhan, Kotak Neo, Practice | 2025-08-04 | NSE takes no market orders from a broker's API in F&O, except from 09:00 to 09:05 in the pre-open session. Some brokers convert them to limit orders with price protection, which may not fill in a fast market. | Market orders in F&O aren't accepted. Use a limit price. |
-| `algo-market-orders-nse-shares` | Blocks | NSE · all brokers · shares · MARKET, SL-M · not Dhan, indmoney, Kotak Neo, Practice, Upstox | 2026-04-01 | NSE takes no market orders from a broker's API on shares, except while an auction takes them: 09:00 to 09:05 in the pre-open and 15:31 to 15:36 in the closing auction. | Market orders on shares aren't accepted outside the auctions. Use a limit price. |
-| `algo-market-orders-bse-shares` | Blocks | BSE · all brokers · shares · MARKET, SL-M · not Dhan, indmoney, Kotak Neo, Practice, Upstox | 2026-04-01 | BSE takes no market orders from a broker's API on shares. | Market orders on shares aren't accepted. Use a limit price. |
+| `algo-market-orders-nse-shares` | Blocks | NSE · all brokers · shares · MARKET, SL-M · not Dhan, INDmoney, Kotak Neo, Practice, Upstox | 2026-04-01 | NSE takes no market orders from a broker's API on shares, except while an auction takes them: 09:00 to 09:05 in the pre-open and 15:31 to 15:36 in the closing auction. | Market orders on shares aren't accepted outside the auctions. Use a limit price. |
+| `algo-market-orders-bse-shares` | Blocks | BSE · all brokers · shares · MARKET, SL-M · not Dhan, INDmoney, Kotak Neo, Practice, Upstox | 2026-04-01 | BSE takes no market orders from a broker's API on shares. | Market orders on shares aren't accepted. Use a limit price. |
 | `algo-market-orders-bse-futures` | Blocks | BSE · all brokers · futures · MARKET, SL-M · not Dhan, Kotak Neo, Practice | 2026-04-01 | BSE takes no market orders from a broker's API in F&O. | Market orders in F&O aren't accepted. Use a limit price. |
 | `algo-market-orders-mcx-futures` | Blocks | MCX · all brokers · futures · MARKET, SL-M · not Dhan, Kotak Neo, Practice | 2026-04-01 | MCX takes no market orders from a broker's API. | Market orders on MCX aren't accepted. Use a limit price. |
 | `market-order-needs-trade-today` | Blocks | NSE · all brokers · futures and options · MARKET, SL-M | 2022-09-05 | Market orders are allowed only on contracts that have traded during the day. | This contract hasn't traded today. Use a limit price. |
@@ -144,7 +143,7 @@ FlintTrade. They are not in `order_rules.json`.
 
 | Rule | Level | Scope | Effective from | Description |
 |---|---|---|---|---|
-| Static IP for API orders | Broker rejects | all exchanges · all brokers · Live | 2026-04-01 | Brokers must not permit open APIs and allow access only through a unique client-specific API key and a static IP whitelisted by the broker (SEBI circular of 4 February 2025). The framework applies to all brokers from 1 April 2026 (SEBI circular SEBI/HO/MIRSD/MIRSD-PoD/P/CIR/2025/132 of 30 September 2025). Under the exchange implementation standards (NSE circular 471/2025, items A.2 and A.6), a client registers one primary static IP and an optional secondary one, and can change the mapped IP at most once a calendar week. A further change in the same week goes through the broker, in extraordinary cases only. Static IP access is for clients who build their own algos. Your broker may ask for a written undertaking. Orders from an IP the broker has not registered are rejected by the broker. See [Static IP Setup](setup/static-ip-setup.md). |
+| Static IP for API orders | Broker rejects | all exchanges · all brokers · Live | 2026-04-01 | Brokers must not permit open APIs and allow access only through a unique client-specific API key and a static IP whitelisted by the broker (SEBI circular of 4 February 2025). The framework applies to all brokers from 1 April 2026 (SEBI circular SEBI/HO/MIRSD/MIRSD-PoD/P/CIR/2025/132 of 30 September 2025). Under the exchange implementation standards (NSE circular 471/2025, items A.2 and A.6), a client registers one primary static IP and an optional secondary one, and can change the mapped IP at most once a calendar week. A further change in the same week goes through the broker, in extraordinary cases only. Static IP access is for clients who build their own algos. Your broker may ask for a written undertaking. Orders from an IP the broker has not registered are rejected by the broker. See [Static IP Setup](guide/static-ip.md). |
 
 ## What brokers charge
 
@@ -228,7 +227,7 @@ does not know, or that has lost a rule, a charge, a broker or a message this
 version relies on; the built-in tables then stay. So a rule that ends is given
 an end date and is never deleted.
 
-After changing a table, run `python scripts/rule_files.py --number` and commit
+After changing a table, run `python3 scripts/rule_files.py --number` and commit
 `set.json` with it. When the change is merged, `rule-files.yml` packs the
 tables into one file with that number, GitHub signs where it was made, and both
 go on the `rule-files` branch. An installed FlintTrade looks there once a day,
@@ -236,5 +235,4 @@ unless the user turned looking off. It keeps a set only if the signature says
 it was made by that workflow on main and its number is higher than the one in
 use, and uses it from its next start. `GET /v1/updates` says which set is in
 use, which one waits for the next start, and whether newer rules need a newer
-FlintTrade. A FlintTrade that runs beside the Python backend keeps the built-in
-tables.
+FlintTrade.

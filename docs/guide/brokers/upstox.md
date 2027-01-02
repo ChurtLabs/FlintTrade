@@ -1,6 +1,6 @@
 # Upstox
 
-You can't connect Upstox in FlintTrade yet. It is planned for the first release. You can get your key ready now.
+Upstox gives live prices, past prices and your account.
 
 ## Make an API app
 
@@ -9,13 +9,21 @@ You can't connect Upstox in FlintTrade yet. It is planned for the first release.
 3. Fill in the form and choose **Continue**, then **Confirm plan**.
 4. Open **My apps** again for the API key and secret.
 
-The form asks for a redirect URL, the address Upstox sends you back to after signing in. It has to match FlintTrade's exactly. The [new app](../new-desk.md) uses `http://127.0.0.1:5100/api/v1/native/oauth/callback` today and shows it when you connect. Check it there before you save, because it can still change.
+The form asks for a redirect URL, the address Upstox sends you back to after signing in. Use `http://127.0.0.1:5100/api/v1/native/oauth/callback`. It has to match exactly, and FlintTrade shows it when you connect.
 
 Upstox says one person may have only one active API app since 1 April 2026.
 
+## Connect it
+
+1. In FlintTrade open **Settings**, **Brokers**, and choose **Connect** beside Upstox.
+2. Type the API key and secret, and choose **Continue to the broker**.
+3. Sign in on Upstox's own page in your browser. FlintTrade never sees your Upstox password.
+
+You can also paste an access token. Upstox's year-long Analytics token works too, for reading only.
+
 ## Costs
 
-The API is free and includes live prices. Upstox advertises ₹10 an order through the API until 31 December 2026. Its pages disagree on the details, so check your contract note.
+The API is free and includes live prices. Prices of expired contracts need the Plus plan. Upstox advertised ₹10 an order through the API until 31 December 2026. Its pages disagree on the details, so check your contract note.
 
 ## Signing in
 

@@ -1,10 +1,5 @@
-//! Replays the market-data filter vectors, recorded from the Python copies
-//! before the callers moved to these rules (the recorder went with the
-//! copies), against `flinttrade_core::data`.
-//!
-//! Each vector carries `expect`, the Rust answer. Where it differs from a
-//! Python copy on purpose, the vector names the register row in
-//! `docs/RUST.md` under `differs`.
+//! The market-data filters of `flinttrade_core::data` against recorded answers:
+//! each case in `tests/vectors/data/` carries the answer it must give (`expect`).
 
 use std::path::Path;
 use std::str::FromStr;
@@ -177,23 +172,5 @@ fn daily_labels() {
     for row in vectors("daily") {
         let open = bar_open(instant(&row["at"]), BarInterval::DAY, time!(09:15));
         assert_eq!(unix_micros(open), row["expect"].as_i64().unwrap(), "{row}");
-    }
-}
-
-#[test]
-fn every_difference_names_a_register_row() {
-    let register =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/RUST.md"))
-            .expect("read docs/RUST.md");
-    for name in ["bars", "instants", "live", "bar_ready", "grid", "daily"] {
-        for row in vectors(name) {
-            let key = row["differs"].as_str().expect("differs");
-            if !key.is_empty() {
-                assert!(
-                    register.contains(&format!("`{key}`")),
-                    "{name}: register has no row for {key}"
-                );
-            }
-        }
     }
 }

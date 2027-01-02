@@ -38,8 +38,8 @@ jobs:
             echo ""
             echo "Expected format:  type(scope)?: summary"
             echo "Allowed types:    feat fix docs test chore refactor perf ci revert"
-            echo "Examples:         feat(terminal): add OI profile widget"
-            echo "                  docs: correct preset layout count"
+            echo "Examples:         feat(desk): add an open interest profile"
+            echo "                  docs: correct the number of layouts"
             echo "                  revert: feat(engine): scheduler rework"
             exit 1
           fi

@@ -36,7 +36,7 @@ use flinttrade_core::history::normalise::{Host, Item, Note, Options, Stop, norma
 use flinttrade_core::history::{DateFault, add_days};
 use flinttrade_core::ist::IstDateTime;
 
-/// Register rows (docs/RUST.md) a vector may name where Rust differs.
+/// The reasons a vector may name for an answer of its own.
 const REGISTER: &[&str] = &["history-chunk-days", "history-weekly-zip"];
 
 fn text(name: &str) -> String {

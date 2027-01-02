@@ -1,0 +1,18 @@
+# Stands in for the crate `zip` 7, which has known security faults. Only
+# TradeSmart's SDK asks for it, to unpack a contract list that FlintTrade never
+# downloads. Delete this crate, and the patch in the root Cargo.toml, once the
+# SDK uses zip 9.0.5 or later.
+[package]
+name = "zip"
+description = "Opens no zip archive: a stand-in for zip 7 in TradeSmart's SDK"
+version = "7.4.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+deflate = []
+
+[lints]
+workspace = true

@@ -451,8 +451,7 @@ pub fn nse_cash_phase(minutes_from_midnight: u32) -> &'static str {
 }
 
 /// NSE cash phase for a calendar date: `flinttrade_core::session::nse_cash_phase`
-/// through a thin adapter that keeps this engine's answers where the core
-/// differs and no signed-off register row says otherwise (docs/RUST.md):
+/// through a thin adapter, which differs from it in two things:
 ///
 /// - The core's reference-price minute (`cas-reference`, 15:30–15:31 from
 ///   7 Dec 2026) reads `cas`, as the engine's clock always has.

@@ -2,9 +2,7 @@
 //! engine while the section is open. Its stores and disk, tick capture, the
 //! local price store and the recorded datasets.
 //!
-//! It replaces the React terminal's Data settings page and its Local data
-//! panel, and the read half of its dataset controls; `docs/desk-data.md`
-//! lists what was kept, merged and cut. Five reads, with the session the
+//! Five reads, with the session the
 //! System section signs in with:
 //!
 //! - `GET /api/v1/health`: the stores and the disk, as System shows them;

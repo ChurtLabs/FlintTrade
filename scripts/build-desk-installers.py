@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the desk's unsigned installers for this computer and write SHA256SUMS.txt.
 
-The release version comes from ``VERSION`` (``vX.Y.Z``), the repository's one
+The release version comes from ``VERSION`` (``X.Y.Z``), the repository's one
 version source; the desk's crates stay at 0.0.0 like every other crate. The
 cargo-packager settings are in ``apps/desk/packaging/installers.toml``.
 
@@ -28,7 +28,7 @@ Usage::
     python3 scripts/build-desk-installers.py --formats deb,appimage --out dist-desk
     python3 scripts/build-desk-installers.py --target x86_64-apple-darwin --formats dmg
 
-See docs/INSTALL-DESK.md. Stdlib only, but for
+See docs/INSTALL.md. Stdlib only, but for
 ``tomli`` on a Python older than 3.11.
 """
 
@@ -98,11 +98,11 @@ DEFAULT_FORMATS = {"linux": ["deb", "appimage"], "windows": ["nsis"], "macos": [
 
 
 def release_version(version_file: Path = VERSION_FILE) -> str:
-    """The release version without its ``v``, read from VERSION."""
-    tag = version_file.read_text(encoding="utf-8").strip()
-    if not tag.startswith("v") or not _is_semver(tag[1:]):
-        raise ValueError(f"VERSION holds {tag!r}, not vX.Y.Z")
-    return tag[1:]
+    """The release version, read from VERSION."""
+    version = version_file.read_text(encoding="utf-8").strip()
+    if not _is_semver(version):
+        raise ValueError(f"VERSION holds {version!r}, not X.Y.Z")
+    return version
 
 
 def target_os(triple: str) -> str:
@@ -137,8 +137,8 @@ def canonical_name(version: str, triple: str, fmt: str) -> str:
     return f"{ARTEFACT_PREFIX}-{version}-{short}-{target_arch(triple)}{FORMATS[fmt][1]}"
 
 
-def packager_config(version: str, triple: str, binaries_dir: Path, out_dir: Path) -> dict:
-    """installers.toml with the version, folders and absolute paths filled in."""
+def packager_config(version: str, triple: str, binaries_dir: Path, out_dir: Path, licences: Path) -> dict:
+    """installers.toml with the version, folders, licences and absolute paths filled in."""
     with CONFIG.open("rb") as handle:
         config = tomllib.load(handle)
     config["version"] = version
@@ -147,8 +147,9 @@ def packager_config(version: str, triple: str, binaries_dir: Path, out_dir: Path
     config["out-dir"] = str(out_dir)
     config["icons"] = [str(ROOT / icon) for icon in config.get("icons", [])]
     config["resources"] = [
-        {"src": str(ROOT / item["src"]), "target": item["target"]} for item in config.get("resources", [])
+        {"src": str(ROOT / item["src"]), "target": item["target"]} for item in config["resources"]
     ]
+    config["resources"].append({"src": str(licences), "target": "licenses/THIRD-PARTY.txt"})
     nsis = config.get("nsis", {})
     if "installer-icon" in nsis:
         nsis["installer-icon"] = str(ROOT / nsis["installer-icon"])
@@ -269,13 +270,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if "appimage" in formats:
         prepare_appimage_launcher(triple)
-    with tempfile.TemporaryDirectory(prefix="desk-binaries-") as built:
+    with tempfile.TemporaryDirectory(prefix="desk-binaries-") as built, tempfile.TemporaryDirectory() as texts:
+        licences = Path(texts) / "THIRD-PARTY.txt"
+        subprocess.run([sys.executable, str(ROOT / "scripts" / "third_party_licences.py"), str(licences)], check=True)
         binaries_dir = args.binaries_dir.resolve() if args.binaries_dir else Path(built)
         if not args.binaries_dir:
             build_binaries(triple, binaries_dir)
         for fmt in formats:
             with tempfile.TemporaryDirectory(prefix=f"desk-{fmt}-") as scratch:
-                config = packager_config(version, triple, binaries_dir, Path(scratch))
+                config = packager_config(version, triple, binaries_dir, Path(scratch), licences)
                 made = package(fmt, config)
                 shutil.copyfile(made, out / names[fmt])
                 if fmt == "appimage":

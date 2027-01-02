@@ -1,3 +1,0 @@
-# flint-ai dependencies
-catboost>=1.2
-joblib>=1.3

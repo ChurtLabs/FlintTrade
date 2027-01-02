@@ -3,9 +3,7 @@
 //!
 //! Orders cross as tagged JSON. Statistics follow NumPy's arithmetic
 //! (pairwise means, linear percentiles) so the numbers match the Python.
-//! A time without an offset (`2026-04-09T09:15:00`) is the IST wall clock,
-//! where Python read it in the computer's own time zone; docs/RUST.md lists
-//! this as the `journal-analytics-naive-ist` row.
+//! A time without an offset (`2026-04-09T09:15:00`) is the IST wall clock.
 
 use serde::Serialize;
 use serde_json::{Map, Value, json};

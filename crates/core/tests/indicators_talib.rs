@@ -61,7 +61,7 @@ enum Rule {
     /// Every bar TA-Lib gives a value for.
     All,
     /// Odd periods only: an even-period TRIMA spans one bar fewer than
-    /// TA-Lib's (RUST.md, signed-off differences).
+    /// TA-Lib's.
     OddPeriod,
     /// Every bar but those the function picks.
     Except(Leaves),
@@ -210,7 +210,7 @@ fn cases() -> Vec<Case> {
         }),
         // TA-Lib's TRIX is the percentage change of a triple EMA of the
         // close, FlintTrade's the change of a triple EMA of the log close
-        // times 10,000 (RUST.md, signed-off differences). TA-Lib's TRIX runs
+        // times 10,000. TA-Lib's TRIX runs
         // here on the log close, and its percentage is turned back into the
         // change with TA-Lib's own triple EMA.
         close("trix", trix),
@@ -456,7 +456,7 @@ fn cases() -> Vec<Case> {
             output: "values",
             params: none,
             // TA-Lib counts the first bar's flow, FlintTrade starts at 0
-            // (RUST.md, signed-off differences).
+            //.
             talib: |d, _| {
                 let [o] = talib(d.close.len(), |e, [o]| {
                     Core::new().ad(0, e, &d.high, &d.low, &d.close, &d.volume, o)

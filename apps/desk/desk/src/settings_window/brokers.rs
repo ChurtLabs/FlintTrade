@@ -4,9 +4,7 @@
 //! section is open. Connecting an account, signing in again and removing
 //! one are in [`super::broker_sign_in`].
 //!
-//! It replaces the React terminal's Brokers page and its Accounts screen
-//! (the one that took over from Ditto); `docs/desk-brokers.md` lists what
-//! was kept, merged and cut. Four reads, with the session the System
+//! Four reads, with the session the System
 //! section signs in with:
 //!
 //! - `GET /api/v1/native/brokers`: the brokers and which are open for

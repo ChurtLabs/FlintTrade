@@ -148,7 +148,7 @@ fn act(backups: &Backups, request: &flinttrade_engine::Request) -> flinttrade_en
             }
         },
         "/v1/backups/make" => {
-            let version = VERSION.trim().trim_start_matches('v');
+            let version = VERSION.trim();
             backups.make(Reason::Asked, version).map(|_| ())
         }
         path @ ("/v1/backups/check" | "/v1/backups/restore") => {

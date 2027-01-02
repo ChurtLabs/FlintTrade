@@ -1,0 +1,108 @@
+name: Weekly
+# Slow try-outs on the other systems, every Sunday: hostile scripts in the
+# sealed box, and installers that are updated, undone, backed up and restored.
+# desk.yml runs its own tests on those systems that day too.
+on:
+  schedule:
+    - cron: '0 3 * * 0'  # 08:30 in India
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'Which ones to run'
+        type: choice
+        options: [all, sandbox, updates]
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly
+  cancel-in-progress: true
+
+jobs:
+  # Hostile programs and Python scripts in flinttrade-sandbox. Pull requests
+  # run them on Linux; how a folder is kept shut differs on these two.
+  sandbox:
+    if: inputs.only != 'updates'
+    uses: ./.github/workflows/sandbox.yml
+    with:
+      runners: '["macos-latest", "windows-latest"]'
+
+  # Two versions' installers, built here, and everything a user does between
+  # them: an update, one that is undone, going back, a backup and a restore.
+  desk-updates:
+    name: Desk updates (${{ matrix.label }})
+    if: inputs.only != 'sandbox'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-x64
+            runner: ubuntu-26.04
+            target: x86_64-unknown-linux-gnu
+            formats: deb,appimage
+          - label: windows-x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            formats: nsis
+          - label: mac-arm64
+            runner: macos-latest
+            target: aarch64-apple-darwin
+            formats: dmg
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PACKAGER_VERSION: '0.11.8'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: '3.14' }
+      - name: Install the two pinned Rust toolchains
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          for folder in . apps/desk; do
+            (cd "$folder" && { rustup show active-toolchain || rustup toolchain install; } && rustup target add "$TARGET")
+          done
+      - name: Install cargo-packager
+        if: runner.os != 'Linux'
+        run: cargo install cargo-packager --version "$CARGO_PACKAGER_VERSION" --locked
+      - name: Build version 0.0.1, then 0.0.2
+        env:
+          TARGET: ${{ matrix.target }}
+          FORMATS: ${{ matrix.formats }}
+        run: |
+          set -euo pipefail
+          for version in 0.0.1 0.0.2; do
+            echo "$version" > VERSION
+            if [[ "$RUNNER_OS" == Linux ]]; then
+              scripts/build-linux-installers.sh "trial/$version"
+            else
+              python scripts/build-desk-installers.py --target "$TARGET" --formats "$FORMATS" --out "trial/$version"
+            fi
+          done
+      - name: A display, a software renderer, polkit and a keychain
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends xvfb xauth mesa-vulkan-drivers pkexec polkitd \
+            dbus-daemon gnome-keyring libsecret-tools
+      - name: Update, undo, go back, back up and restore
+        run: |
+          set -euo pipefail
+          try=(python scripts/try-desk-update.py trial/0.0.1 trial/0.0.2)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            # A session of its own, with a keychain unlocked as signing in does.
+            dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24" bash -c \
+              'printf trial | gnome-keyring-daemon --unlock --components=secrets >/dev/null && "$@"' _ "${try[@]}"
+          else
+            "${try[@]}"
+          fi

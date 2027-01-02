@@ -1,31 +1,19 @@
 ---
-name: Feature request
-about: Suggest a new feature for FlintTrade
-title: '[FEATURE] '
+name: An idea
+about: Something FlintTrade should do
+title: ''
 labels: enhancement
 assignees: ''
 ---
 
-## Is your feature request related to a problem?
+## What you want to do
 
-A clear and concise description of what the problem is. e.g., "I'm always frustrated when ..."
+<!-- The trading task, not only the feature. -->
 
-## Describe the solution you'd like
+## How you do it today
 
-A clear and concise description of what you want to happen.
+## What would help
 
-## Describe alternatives you've considered
+## How you trade
 
-Other approaches or workarounds you've thought about.
-
-## Persona
-
-Which user does this help most?
-- [ ] Trader (intraday F&O, scalping)
-- [ ] Investor (mutual funds, SIPs, portfolio tracking)
-- [ ] Beginner (guided learning, paper trading)
-- [ ] Developer (contributor, integrator)
-
-## Additional context
-
-Screenshots, mock-ups, links to similar features in other platforms, etc.
+<!-- For example: intraday options, swing in shares, your own strategies. -->

@@ -1,2 +1,0 @@
-# flint-data dependencies
-duckdb>=1.0

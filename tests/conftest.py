@@ -1,1 +1,0 @@
-"""Shared repository test configuration."""

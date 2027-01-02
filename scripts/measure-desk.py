@@ -6,6 +6,8 @@
 Linux only, on an X display (`xvfb-run` gives one). Each run has an empty
 home folder and workspace of its own. It fails when a figure is more than 20%
 worse than the last good one, and also says how each compares with its target.
+Runners differ in speed: where the backtest, which only computes, took longer
+than last time, the other times may be longer by as much.
 
 A hosted runner has no graphics card, so the processor draws the window
 there. Its figures are for comparing one night with the next. They say
@@ -55,12 +57,15 @@ FIGURES: dict[str, tuple[str, str, float | None, float]] = {
 
 
 def worse_than_last(now: dict[str, float], last: dict[str, float]) -> list[str]:
-    """The figures that are more than 20% worse than `last`."""
-    return [
-        name
-        for name, value in now.items()
-        if name in last and value > last[name] * WORSE and value - last[name] >= FIGURES[name][3]
-    ]
+    """The figures that are more than 20% worse than `last`, on a runner as fast."""
+    gauge = "backtest_ms"
+    slower = max(1.0, now[gauge] / last[gauge]) if gauge in now and last.get(gauge) else 1.0
+
+    def worse(name: str, value: float) -> bool:
+        before = last[name] * (slower if name.endswith("_ms") and name != gauge else 1.0)
+        return value > before * WORSE and value - before >= FIGURES[name][3]
+
+    return [name for name, value in now.items() if name in last and worse(name, value)]
 
 
 def table(now: dict[str, float], last: dict[str, float], worse: list[str]) -> str:

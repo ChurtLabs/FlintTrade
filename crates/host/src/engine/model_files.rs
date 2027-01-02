@@ -332,16 +332,4 @@ pub(super) mod tests {
             fs::remove_file(path).expect("removed");
         }
     }
-
-    #[test]
-    fn the_pin_is_the_python_engines() {
-        let policy = include_str!(
-            "../../../../packages/services/engine/src/flinttrade_engine/laya_policy.toml"
-        );
-        assert_eq!(LAYA.model.strip_prefix("laya-ft:"), Some(LAYA.folder));
-        for (name, sha256) in LAYA.files {
-            assert!(policy.contains(name), "{name}");
-            assert!(policy.contains(sha256), "{name}");
-        }
-    }
 }

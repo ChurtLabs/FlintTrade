@@ -1,4 +1,0 @@
-# flint-automation dependencies (pyproject.toml is the canonical manifest)
-pyotp>=2.9
-jugaad-data>=0.1
-apscheduler>=3.10

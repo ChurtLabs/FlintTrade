@@ -1,18 +1,10 @@
-//! Dhan account reads: golden vectors recorded from the gateway's Python reads
-//! before they moved to this crate.
+//! Dhan account reads against recorded answers.
 //!
-//! `scripts/record_core_vectors/dhan_reads.py` wrote
-//! `tests/vectors/brokers/dhan_reads.json`. Each case holds a Dhan record as
-//! tagged JSON (see `flinttrade_core::brokers::dhan_reads`), what the Python
-//! read answered (`python`) and what the Rust read answers (`expected`). An
-//! error is `{"error": code}`, with the refused `value` for a mapping refusal
-//! and Dhan's `broker_code` and `broker_message` for a rejection.
-//!
-//! The two agree except in three ways that are not differences: Python's
-//! rejection carries its error `text`, which the gateway builds from the
-//! rejection; and Python's `str()` of a list, dict or other object is left to
-//! Python as a `str_of` tag. Any other difference names a row of the
-//! Known-failures register in docs/RUST.md.
+//! Each case in `tests/vectors/brokers/dhan_reads.json` holds a Dhan record as
+//! tagged JSON (see `flinttrade_core::brokers::dhan_reads`) and the answer it
+//! must give (`expected`). An error is `{"error": code}`, with the
+//! refused `value` for a mapping refusal and Dhan's `broker_code` and
+//! `broker_message` for a rejection.
 
 use std::path::Path;
 
@@ -50,36 +42,8 @@ fn answer(read: DhanRead, input: &Value) -> Value {
     }
 }
 
-fn is_str_of(value: &Value) -> bool {
-    value.get("$py").and_then(Value::as_str) == Some("str_of")
-}
-
-/// Whether Python's answer and the Rust one agree, as the module docs say.
-fn agrees(python: &Value, expected: &Value) -> bool {
-    if is_str_of(expected) {
-        return python.is_string();
-    }
-    match (python, expected) {
-        (Value::Object(p), Value::Object(e)) => {
-            let rejection = p.get("error") == Some(&json!("dhan_api_rejection"));
-            let keys = p.keys().filter(|key| !(rejection && *key == "text"));
-            keys.clone().count() == e.len()
-                && keys
-                    .into_iter()
-                    .all(|key| e.get(key).is_some_and(|value| agrees(&p[key], value)))
-        }
-        (Value::Array(p), Value::Array(e)) => {
-            p.len() == e.len() && p.iter().zip(e).all(|(a, b)| agrees(a, b))
-        }
-        _ => python == expected,
-    }
-}
-
 #[test]
 fn dhan_reads_replay_their_golden_vectors() {
-    let register =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/RUST.md"))
-            .expect("read docs/RUST.md");
     let data = vectors();
     let cases = data["cases"].as_array().expect("cases");
     let mut failures = Vec::new();
@@ -103,22 +67,6 @@ fn dhan_reads_replay_their_golden_vectors() {
                 "{kind} ({note}): expected {} got {got}",
                 case["expected"]
             ));
-        }
-        match case.get("register").and_then(Value::as_str) {
-            Some(key) => {
-                assert!(
-                    register.contains(&format!("`{key}`")),
-                    "register row `{key}` is missing from docs/RUST.md"
-                );
-                assert!(
-                    !agrees(&case["python"], &case["expected"]),
-                    "{kind} ({note}) names `{key}` but agrees with Python"
-                );
-            }
-            None => assert!(
-                agrees(&case["python"], &case["expected"]),
-                "{kind} ({note}) differs from Python without a register row"
-            ),
         }
         let count = counts.entry(kind.to_owned()).or_insert(json!(0));
         *count = json!(count.as_u64().unwrap_or(0) + 1);

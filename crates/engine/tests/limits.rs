@@ -1,6 +1,5 @@
 //! The order cap, Practice's own budget and the smart-order budget: one
-//! test per rule of `docs/ORDER_SAFETY.md`, named in
-//! `docs/ORDER_SAFETY_RUST.md`.
+//! test per rule of `docs/ORDER_SAFETY.md`.
 
 mod support;
 

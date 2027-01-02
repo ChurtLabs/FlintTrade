@@ -1,13 +1,11 @@
 //! The Journal window: the fills the engine journalled, their scores, the
 //! calendar, a per-trade breakdown, the list of fills and the day's note.
 //!
-//! It replaces the React terminal's Trade Journal tool (see
-//! `docs/desk-journal.md` for what was kept, merged and cut). It reads the
+//! It reads the
 //! engine on this computer through the desk's engine link, with the
 //! session the System section signs in with:
 //!
-//! - `GET /api/v1/trades/journal` for the fills of a range of IST days, the
-//!   same route the React tool reads;
+//! - `GET /api/v1/trades/journal` for the fills of a range of IST days;
 //! - `GET /api/v1/journal/charges` for what a broker says it charged, when
 //!   the Charges tab of the trades at brokers is opened;
 //! - `GET` and `PUT /api/v1/journal/notes/<day>` for today's note, saved a

@@ -1,0 +1,27 @@
+FlintTrade
+Copyright 2026 the FlintTrade authors
+
+FlintTrade is licensed under the GNU Affero General Public License, version 3
+only. See LICENSE.
+
+FlintTrade Plug-in Exception
+
+Independent broker, data-source, automation or interface plug-ins may
+communicate with FlintTrade through its documented network addresses, command
+line or MCP tools without that communication alone causing the plug-in to be
+treated as a derivative work of FlintTrade.
+
+This exception does not grant permission to copy, modify, link or redistribute
+FlintTrade code under other terms. Files copied from this repository remain
+governed by their original licence notices.
+
+Code and files from others
+
+- crates/pinewasm-parse, pinewasm-span and pinewasm-syntax are copied from
+  PineWASM. Copyright (c) 2026 PineWASM contributors. AGPL-3.0;
+  crates/pinewasm-parse/README.md says from which commit.
+- The typefaces in apps/desk/desk/assets/fonts are under the SIL Open Font
+  License 1.1. OFL.txt, in that folder, names their authors.
+- Every Rust package that FlintTrade is built from is listed in Cargo.lock and
+  apps/desk/Cargo.lock. Each installer carries their licences in
+  licenses/THIRD-PARTY.txt.
