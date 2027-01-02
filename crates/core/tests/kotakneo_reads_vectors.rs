@@ -1,16 +1,12 @@
-//! Kotak Neo account reads: golden vectors recorded from the gateway's Python
-//! reads before they moved to this crate.
+//! Kotak Neo account reads against recorded answers.
 //!
-//! `scripts/record_core_vectors/kotakneo_reads.py` wrote
-//! `tests/vectors/brokers/kotakneo_reads.json`. Each case holds a Neo record
-//! as tagged JSON (see `flinttrade_core::brokers::kotakneo_reads`) and what
-//! the Python read answered (`python`); an error is `{"error": code}`. A case
-//! where the Rust read deliberately differs names its Known-failures register
-//! row in docs/RUST.md (`register`) and holds the Rust answer (`expected`).
+//! Each case in `tests/vectors/brokers/kotakneo_reads.json` holds a Neo record as
+//! tagged JSON (see `flinttrade_core::brokers::kotakneo_reads`) and the answer it
+//! must give (`expected`). An error is `{"error": code}`, with the
+//! refused `value` for a mapping refusal.
 //!
-//! Python writes a dict as a JSON object when its keys are text and sorted,
-//! else as a `dict` tag with its items; the Rust reads always answer the tag.
-//! Both are read here as the same ordered items before they are compared.
+//! A record is a plain JSON object or a `dict` tag with its items in order; both
+//! are read here as the same ordered items before they are compared.
 
 use std::path::Path;
 
@@ -70,9 +66,6 @@ fn answer(read: KotakNeoRead, input: &Value) -> Value {
 
 #[test]
 fn kotakneo_reads_replay_their_golden_vectors() {
-    let register =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/RUST.md"))
-            .expect("read docs/RUST.md");
     let data = vectors();
     let cases = data["cases"].as_array().expect("cases");
     let mut failures = Vec::new();
@@ -82,22 +75,7 @@ fn kotakneo_reads_replay_their_golden_vectors() {
         let note = case["note"].as_str().expect("note");
         let read = KotakNeoRead::from_code(kind).expect("known read");
         let got = answer(read, &case["input"]);
-        let python = canonical(&case["python"]);
-        let expected = match case.get("register").and_then(Value::as_str) {
-            Some(key) => {
-                assert!(
-                    register.contains(&format!("`{key}`")),
-                    "register row `{key}` is missing from docs/RUST.md"
-                );
-                let expected = canonical(&case["expected"]);
-                assert_ne!(
-                    python, expected,
-                    "{kind} ({note}) names `{key}` but agrees with Python"
-                );
-                expected
-            }
-            None => python,
-        };
+        let expected = canonical(&case["expected"]);
         if got != expected {
             failures.push(format!("{kind} ({note}): expected {expected} got {got}"));
         }

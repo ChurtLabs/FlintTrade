@@ -24,7 +24,7 @@ use flinttrade_core::session::{
     special_session, standard_hours, upcoming_sessions,
 };
 
-/// Register rows (docs/RUST.md) a vector may name where Rust differs.
+/// The reasons a vector may name for an answer of its own.
 const REGISTER: &[&str] = &[
     "session (pre-open)",
     "session (closing auction)",

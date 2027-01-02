@@ -4,13 +4,13 @@
 //! series.  Each bar supplies the underlying spot price and the call/put
 //! premiums for the chosen strikes.  The strategy uses the `Strategy` trait
 //! for tick-by-tick operation and exposes a `run()` method for full
-//! vectorised backtesting (from Python through `flinttrade-backtest-py`).
+//! vectorised backtesting.
 //!
 //! # Black-Scholes Greeks
 //! `delta`, `gamma`, `theta`, `vega`, and `rho` come from
 //! `flinttrade_core::options::black_scholes` through [`black_scholes_greeks`],
 //! a thin adapter that keeps this engine's call and its answers for inputs
-//! the core refuses (docs/RUST.md, "The tick engine").  Implied volatility
+//! the core refuses.  Implied volatility
 //! must be supplied by the caller as implied volatility in the bar data.
 //!
 //! The Greeks are option maths on doubles. Premiums, fills, commissions, P&L

@@ -1,10 +1,7 @@
 //! Replays the option-chain analytics vectors in `tests/vectors/chain/`.
 //!
-//! Each case holds the screener's Python answer, recorded by
-//! `scripts/record_core_vectors/chain.py` at the commit before the cut-over,
-//! normalised to the layout the Rust port answers in. Where Rust differs on
-//! purpose the case also holds `rust` and the `register` row in docs/RUST.md,
-//! and that is what is checked. Numbers compare exactly: a float must have
+//! Each case holds a recorded answer. Where it also holds `rust`, that is the
+//! one checked, and `register` names why. Numbers compare exactly: a float must have
 //! the same bits, a whole number the same value.
 
 use std::path::Path;

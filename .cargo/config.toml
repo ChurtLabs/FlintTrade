@@ -1,7 +1,6 @@
 [alias]
 xtask = "run --quiet --package xtask --"
 
-# Windows contributors without the MSVC Build Tools can build the Rust
-# extensions with WinLibs GCC instead.
+# For Windows without the MSVC Build Tools: WinLibs GCC links instead.
 [target.x86_64-pc-windows-gnu]
 linker = "x86_64-w64-mingw32-gcc"

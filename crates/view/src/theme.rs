@@ -970,7 +970,7 @@ mod tests {
     // WCAG asks 3:1 for coloured shapes. Every theme's rise and fall clear it.
     // Light's price chart keeps a brighter pair for its candles, which falls
     // short: rise #29af63 is 2.4:1 on the page and 2.8:1 on the chart's white,
-    // fall #fe5659 2.7:1 and 3.1:1. docs/RUST.md says so.
+    // fall #fe5659 2.7:1 and 3.1:1.
     #[test]
     fn rises_and_falls_stand_apart_from_the_ground() {
         for &theme in ThemeId::ALL {

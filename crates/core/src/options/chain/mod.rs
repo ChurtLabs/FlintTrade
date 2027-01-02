@@ -9,8 +9,8 @@
 //! answers to the last bit: where Python rounds, these round the same way
 //! ([`num`] reproduces `round`, `np.round`, float `sum`, `math.fsum`,
 //! `max`/`min` with a key and stable sorts). The vectors in
-//! `tests/vectors/chain/` hold Python's answers; `docs/RUST.md` lists the
-//! few deliberate differences.
+//! `tests/vectors/chain/` hold the
+//! answers.
 //!
 //! Like the rest of `options`, nothing here reads the clock or does input
 //! or output, and nothing formats display text: signals and directions are

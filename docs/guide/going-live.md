@@ -11,8 +11,9 @@
 
 ## In FlintTrade
 
-- A PIN, and an authenticator app. Both are under **Settings**, **Security**.
-- Your limits: the most you will lose in a day, and the largest position. Choose them before you need them.
+- A PIN and an authenticator app, both under **Settings**, **Security**.
+- Your limits, under **Settings**, **Risk and safety**: the most you will lose in a day, and the largest order. Choose them before you need them.
+- A [backup](backup.md).
 
 ## You
 

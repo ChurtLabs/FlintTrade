@@ -11,8 +11,7 @@ name: Desk Installers
 # installed FlintTrade from updating.
 #
 # Runs only for a release tag or by hand, never on pull requests, merge
-# queues or pushes: macOS and Windows runners are scarce
-# (tests/test_workflow_policy.py). A release made by Release Please uses
+# queues or pushes: macOS and Windows runners are scarce. A release made by Release Please uses
 # GITHUB_TOKEN, which starts no `release` workflow, so release-please.yml
 # dispatches this workflow on the new tag with its commit. A release
 # published by hand starts it through the `release` event. The installers
@@ -23,8 +22,8 @@ name: Desk Installers
 # must point at the run's commit.
 # Packaging: cargo-packager, pinned exactly, driven by
 # scripts/build-desk-installers.py with apps/desk/packaging/installers.toml.
-# Each installer holds the desk and the engine it starts, and no Python.
-# See docs/INSTALL-DESK.md.
+# Each installer holds the desk and the engine it starts.
+# See docs/INSTALL.md.
 
 on:
   release:
@@ -74,10 +73,9 @@ jobs:
         run: |
           set -euo pipefail
           SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?$'
-          VERSION_TAG="$(tr -d '\r\n' < VERSION)"
-          VERSION="${VERSION_TAG#v}"
-          if [[ "$VERSION_TAG" != v* || ! "$VERSION" =~ $SEMVER_RE ]]; then
-            echo "VERSION holds '$VERSION_TAG', not vX.Y.Z." >&2
+          VERSION="$(tr -d '\r\n' < VERSION)"
+          if [[ ! "$VERSION" =~ $SEMVER_RE ]]; then
+            echo "VERSION holds '$VERSION', not X.Y.Z." >&2
             exit 1
           fi
           # A published release names its own tag and commit; a dispatch with

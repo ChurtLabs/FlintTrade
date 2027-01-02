@@ -1,12 +1,11 @@
 //! Replays the option-maths golden vectors in `tests/vectors/options/`.
 //!
-//! The vectors hold what each of today's six copies of the option maths
-//! answers (recorded by `scripts/record_core_vectors/options.py`) and what an
-//! independent reference library answers. Each test names its copy. Where a
+//! The vectors hold what earlier copies of the option maths answered and what
+//! an independent reference library answers. Each test names its copy. Where a
 //! copy rounds, the comparison allows half a unit in its last place; where a
 //! copy's maths differs on purpose (degenerate inputs, a sampled payoff, a
 //! Monte Carlo probability, a capped bisection), the test checks the
-//! difference stated in the known-failures register in docs/RUST.md instead.
+//! stated difference instead.
 
 use std::path::Path;
 

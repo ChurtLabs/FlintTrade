@@ -1,12 +1,10 @@
-//! Replays `tests/vectors/ai_orders.json`, recorded from today's Python agent
-//! by `scripts/record_core_vectors/ai_orders.py`.
+//! Replays `tests/vectors/ai_orders.json`.
 //!
 //! What the Rust policy keeps from the Python is checked to be the same:
 //! the principal, the strategy tag, the product, off by default, one lot (the
 //! Python's one unit for a cash share), five orders per symbol, and the
 //! comparisons of `_assess_risk` (a P&L at the limit refuses; the count at
-//! the limit refuses). What the owner changed is checked to differ, each
-//! under its register row in `docs/RUST.md`.
+//! the limit refuses). What the owner changed is checked to differ.
 
 use std::collections::BTreeSet;
 use std::str::FromStr;

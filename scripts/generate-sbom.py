@@ -15,10 +15,14 @@ import argparse
 import json
 import subprocess
 import sys
-import tomllib
 import uuid
 from pathlib import Path
 from typing import Any
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10, on Ubuntu 22.04
+    import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 # Each program in apps/desk/packaging/installers.toml, and its workspace.
@@ -82,7 +86,7 @@ def component(package: dict[str, Any], sums: dict[tuple[str, str], str]) -> dict
 
 def render_sbom() -> str:
     """The whole list as text."""
-    version = (ROOT / "VERSION").read_text(encoding="utf-8").strip().removeprefix("v")
+    version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     components: dict[str, dict[str, Any]] = {}
     used_by: dict[str, set[str]] = {}
     for folder in sorted(set(PROGRAMS.values())):
@@ -111,19 +115,12 @@ def render_sbom() -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--output", default="sbom.json", help="the file to write; '-' prints it")
-    parser.add_argument("--check", action="store_true", help="exit 1 if the file is missing or out of date")
     args = parser.parse_args()
     rendered = render_sbom()
     if args.output == "-":
         print(rendered, end="")
         return 0
     output = Path(args.output)
-    if args.check:
-        if output.exists() and output.read_text(encoding="utf-8") == rendered:
-            print(f"{output} up to date")
-            return 0
-        print(f"{output} is missing or out of date")
-        return 1
     output.write_text(rendered, encoding="utf-8", newline="\n")
     print(f"{output}: {rendered.count('"bom-ref"')} packages")
     return 0

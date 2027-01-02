@@ -60,7 +60,7 @@ impl DailyBackup {
             if !backups.is_due(OffsetDateTime::now_utc())? {
                 return Ok(None);
             }
-            let version = VERSION.trim().trim_start_matches('v');
+            let version = VERSION.trim();
             backups.make(Reason::Daily, version).map(Some)
         });
         match done.await {

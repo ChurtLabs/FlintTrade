@@ -39,7 +39,7 @@ const SOON: Duration = Duration::from_secs(60);
 /// This version, without the `v`.
 #[must_use]
 pub fn version() -> &'static str {
-    VERSION.trim().trim_start_matches('v')
+    VERSION.trim()
 }
 
 /// The update routes on the host's workspace.

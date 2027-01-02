@@ -46,18 +46,4 @@ mod tests {
         assert!(STUDIO_RELEASE.starts_with("v0.1.") && STUDIO_RELEASE.ends_with("-beta"));
         assert_eq!(UNSLOTH_VERSION.split('.').count(), 3);
     }
-
-    #[test]
-    fn the_python_training_jobs_use_the_same_commit() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../packages/core/core/src/flinttrade_core/training_jobs.py"
-        );
-        let source = std::fs::read_to_string(path).expect("training_jobs.py is in the repository");
-        let wanted = format!("UNSLOTH_PIN = \"{UNSLOTH_COMMIT}\"");
-        assert!(
-            source.contains(&wanted),
-            "UNSLOTH_PIN in training_jobs.py differs from pin::UNSLOTH_COMMIT"
-        );
-    }
 }

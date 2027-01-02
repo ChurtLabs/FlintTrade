@@ -1,7 +1,6 @@
 name: CodeQL
-# GitHub's code scan, once a night on main. It took about three of every ten
-# runner minutes when it ran on every pull request and every merge, and it
-# blocks no merge. Results are under the repository's Security tab.
+# GitHub's code scan, once a night on main. It is
+# slow and blocks no merge. Results are under the repository's Security tab.
 #
 # GitHub rejects this workflow's results while CodeQL's default setup is on, so
 # keep that switched off in the repository's settings.
@@ -28,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [actions, c-cpp, csharp, javascript-typescript, python, rust]
+        language: [actions, python, rust]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7

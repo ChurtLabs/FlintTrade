@@ -1,39 +1,29 @@
 ---
-name: Bug report
-about: Report a bug or unexpected behaviour in FlintTrade
-title: '[BUG] '
+name: Something is wrong
+about: FlintTrade does something it shouldn't
+title: ''
 labels: bug
 assignees: ''
 ---
 
-## Describe the bug
+<!-- Issues are public. Leave out keys, passwords, account and order numbers, balances and your internet address. -->
 
-A clear and concise description of what the bug is.
+## What happened
 
-## To reproduce
+## What should have happened
 
-Steps to reproduce the behaviour:
-1. Go to '...'
-2. Click on '...'
-3. Scroll down to '...'
-4. See error
+## How to see it again
 
-## Expected behaviour
+1.
+2.
 
-What you expected to happen.
+## Your set-up
 
-## Screenshots / logs
+- FlintTrade version, or the commit you built:
+- Operating system and its version:
+- Broker, if it matters:
+- Practice or Live:
 
-If applicable, add screenshots or paste relevant log output (redact any broker credentials, account IDs, or order IDs).
+## Exact words or pictures
 
-## Environment
-
-- **FlintTrade version:** (e.g., v0.0.1 — check `VERSION` file)
-- **OS:** (Windows / macOS / Ubuntu, version)
-- **Browser:** (if a UI bug — Chrome 130, Firefox 132, etc.)
-- **Broker:** (which native adapter — if relevant)
-- **Mode:** Practice or Live. Connected (read) is a broker status, not a Mode. Example data is not a menu Mode.
-
-## Additional context
-
-Any other context (related issues, recent config changes, etc.).
+<!-- The message on screen, or the report from Settings, Problem reports. -->

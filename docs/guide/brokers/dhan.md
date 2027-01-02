@@ -1,6 +1,6 @@
 # Dhan
 
-FlintTrade can read a Dhan account today. It can't send orders to it.
+Dhan has two ways in: an access token, or Dhan's own page.
 
 ## Get a token
 
@@ -11,11 +11,12 @@ FlintTrade can read a Dhan account today. It can't send orders to it.
 
 ## Connect it
 
-1. In FlintTrade go to **Settings**, **Broker**, **Connect a broker**, and choose Dhan.
-2. Change **Login method** to **Access token**. The other two choices, "Log in with Dhan" and "PIN + TOTP", don't work yet.
-3. Fill in the account ID, the Dhan client ID and the token, and choose **Connect**.
+1. In FlintTrade open **Settings**, **Brokers**, and choose **Connect** beside Dhan.
+2. Choose **Access token**, and fill in your Dhan client ID and the token.
 
 The token lasts 24 hours, so you repeat both parts each trading day.
+
+To sign in on Dhan's page instead, make an app at Dhan with the redirect URL `http://127.0.0.1:5100/api/v1/native/oauth/callback`, then choose **Log in with Dhan** and type its API key and secret.
 
 ## Costs
 

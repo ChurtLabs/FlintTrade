@@ -2,7 +2,7 @@ name: Sealed box
 # Hostile programs inside flinttrade-sandbox: the crate's own small ones, then
 # scripts for a real Python for WebAssembly, which is a 129 MB download and too
 # large to keep here. Pull requests that touch the box run them on Linux.
-# nightly-cross-platform.yml calls this for Windows and macOS.
+# weekly.yml calls this for Windows and macOS.
 on:
   pull_request:
     paths:

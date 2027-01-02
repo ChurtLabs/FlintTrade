@@ -207,7 +207,7 @@ fn run_backup(
             println!("keep the passphrase safe: without it nobody can open a backup");
         }
         BackupCommand::Now => {
-            let made = backups.make(Reason::Asked, VERSION.trim().trim_start_matches('v'))?;
+            let made = backups.make(Reason::Asked, VERSION.trim())?;
             println!("{} ({} files)", made.path.display(), made.files);
             for file in made.missing {
                 println!("left out  {}\t{}", file.path, file.why);

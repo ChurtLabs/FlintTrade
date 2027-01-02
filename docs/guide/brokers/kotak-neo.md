@@ -1,6 +1,6 @@
 # Kotak Neo
 
-FlintTrade can read a Kotak Neo account today. It can't send orders to it.
+Kotak Neo signs you in with your PIN and a code from an authenticator app.
 
 ## Get your details
 
@@ -14,11 +14,10 @@ You also need your client code (UCC), your mobile number with the country code, 
 
 ## Connect it
 
-1. In FlintTrade go to **Settings**, **Broker**, **Connect a broker**, and choose Kotak Neo.
-2. Fill in the token, mobile number, client code, the current 6-digit code and your MPIN. Leave **Neo fin key** empty.
-3. Choose **Connect**. The 6-digit code changes every 30 seconds, so type it last.
+1. In FlintTrade open **Settings**, **Brokers**, and choose **Connect** beside Kotak Neo.
+2. Use your client code (UCC) as the account. Fill in the access token, your mobile number, your PIN and the 6-digit code. The code changes every 30 seconds, so type it last.
 
-Kotak doesn't say how long a sign-in lasts. If reading stops, connect again.
+FlintTrade does not keep the PIN. Kotak doesn't say how long a sign-in lasts. If prices stop, sign in again.
 
 ## Costs
 

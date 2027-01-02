@@ -17,7 +17,7 @@ use crate::updates::{MOST_TEXT, client, read_all};
 /// after a download, so that a file is never kept that the next start refuses.
 pub(crate) fn proved(text: &str, bundle: &str, workflow: &str) -> bool {
     let made_by = Source {
-        repository: repository::id(),
+        repository: repository::ID,
         workflow,
         git_ref: "refs/heads/main",
     };
@@ -34,7 +34,7 @@ pub(crate) async fn fetch(branch: &str, name: &str) -> Result<Option<String>, St
         .map_err(|error| error.to_string())?
         .get(format!(
             "https://raw.githubusercontent.com/{}/{branch}/{name}",
-            repository::slug()
+            repository::SLUG
         ))
         .send()
         .await

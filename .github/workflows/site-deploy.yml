@@ -1,11 +1,9 @@
-# The public website lives in the FlintTrade-Website repository and reads FlintTrade's
-# docs, READMEs, design system, terminal demo and install scripts from `main` at
-# build time. A push here does not rebuild it on its own, so this workflow runs the
-# website's own build and puts the result online on Cloudflare when one of those
-# inputs changes.
+# The website lives in churtlabs/FlintTrade-Website and makes its documentation
+# pages from this repository's Markdown. When that changes, this runs the
+# website's own build and puts the result online at Cloudflare.
 #
-# It needs the Actions secret CLOUDFLARE_API_TOKEN. Without it, the website is built
-# and checked but not put online, so forks and fresh clones are not broken.
+# Without the secret CLOUDFLARE_API_TOKEN the website is built and checked, and
+# not put online, so a fork's copy does not fail.
 name: Website rebuild
 
 on:
@@ -13,15 +11,11 @@ on:
     branches: [main]
     paths:
       - "docs/**"
-      - "assets/**"
       - "*.md"
+      - "apps/desk/README.md"
+      - "crates/*/Cargo.toml"
       - "LICENSE"
       - "VERSION"
-      - "notice"
-      - "packages/**/README.md"
-      - "packages/core/design-system/**"
-      - "packages/apps/terminal/**"
-      - "scripts/install/**"
   workflow_dispatch:
 
 # A newer push makes an older rebuild request redundant: the website always
@@ -40,7 +34,7 @@ jobs:
     if: github.event.repository.fork == false
     # The steps and the secret are pinned to this commit. They build the website's
     # newest main, so move the pin only when that workflow file itself changes.
-    uses: churtlabs/FlintTrade-Website/.github/workflows/ci.yml@f0587fc6c0e672d7d0f2999ef1d9e9dc17da009e # main, 22 Dec 2026
+    uses: churtlabs/FlintTrade-Website/.github/workflows/ci.yml@1166f67c5b89a2a4f70808dd9f2057c52fd9a28a # main, 2 Jan 2027
     with:
       deploy: true
     secrets:

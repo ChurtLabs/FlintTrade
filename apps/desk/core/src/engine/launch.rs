@@ -4,8 +4,8 @@
 //! when it opens, and it ends when the desk does, however the desk ends: it
 //! watches its standard input, which this holds open. When another FlintTrade
 //! already answers at the address, or holds the workspace, the new one ends
-//! by itself and the desk uses the one that runs. A desk built from source
-//! has no engine beside it and starts none.
+//! by itself and the desk uses the one that runs. `cargo xtask run` puts the
+//! engine beside a desk built from source; `cargo run` alone starts none.
 
 use std::fs::{self, File};
 use std::io;

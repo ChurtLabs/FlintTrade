@@ -94,7 +94,7 @@ impl Report {
         }
         Ok(Self {
             number,
-            version: VERSION.trim().trim_start_matches('v').to_owned(),
+            version: VERSION.trim().to_owned(),
             system: std::env::consts::OS.to_owned(),
             processor: std::env::consts::ARCH.to_owned(),
             facts: facts.checked(),
@@ -158,7 +158,7 @@ impl Report {
         };
         format!(
             "{}/issues/new?title={}&body={}",
-            flinttrade_core::repository::url(),
+            flinttrade_core::repository::URL,
             encoded(&title),
             encoded(&self.text())
         )
