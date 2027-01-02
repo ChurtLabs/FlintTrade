@@ -15,7 +15,7 @@ Native adapter code exists for Dhan, Upstox, Kotak Neo, INDmoney, Groww, and Del
 - [9. Infrastructure and deployment](#9-infrastructure-and-deployment)
 - [10. Where to read more](#10-where-to-read-more)
 
-> Reflects `v0.0.1`. 18 package surfaces under `packages/` (13 Python + 2 apps:
+> Reflects `v0.1.0`. 18 package surfaces under `packages/` (13 Python + 2 apps:
 > React terminal and Electron desktop shell + 1 shared TypeScript design-system
 > package + 2 Rust/PyO3 extensions, `tick_engine` and `flinttrade_native`),
 > plus the Rust workspace (`crates/`, `xtask/`) and the native desk

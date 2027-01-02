@@ -1,6 +1,6 @@
 [project]
 name = "flinttrade-indicators"
-version = "0.0.1"
+version = "0.1.0"
 description = "Seasonality, signal and statistics helpers and Pine Script conversion (the indicators themselves are in flinttrade-native)"
 requires-python = ">=3.14"
 dependencies = [

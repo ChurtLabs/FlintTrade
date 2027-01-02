@@ -5,7 +5,7 @@ and Live-mode safeguard verification. The default reading order is top-to-bottom
 Every section builds on the one before it. If you already have FlintTrade running, jump to the
 [Workspace tour](#5-workspace-tour) or use the section list in the sidebar.
 
-> **Beta software.** FlintTrade `v0.0.1` is not production ready and
+> **Beta software.** FlintTrade `v0.1.0` is not production ready and
 > does not provide financial advice. Read [DISCLAIMER.md](../DISCLAIMER.md)
 > before connecting a broker or switching to Live mode.
 
@@ -62,7 +62,7 @@ launcher: `~/.local/bin/flinttrade-web` on macOS and Linux,
 `%LOCALAPPDATA%\Programs\FlintTradeWeb\flinttrade-web.cmd` plus a **FlintTrade
 Web** Start Menu shortcut on Windows. The Electron desktop shell keeps its own
 launcher, Start Menu entry and source checkout, so the two installs never
-collide and can be run in either order. Open http://127.0.0.1:5100 and follow the first-time Setup flow.
+collide and can be run in either order. Open http://127.0.1.0:5100 and follow the first-time Setup flow.
 No `.env` file is required.
 
 Removing it again is covered in [Uninstall](#13-uninstall).
@@ -665,7 +665,7 @@ install requirement, because a constraints file cannot name extras. Torch is ins
 first. The install size is roughly 1.2 GB. `install --accelerator cuda` and `install --accelerator rocm` are
 opt-in. `start` still runs the model on CPU.
 
-`start` listens on `127.0.0.1` only. The port comes from `FLINTTRADE_DECISION_MODEL_PORT` and
+`start` listens on `127.0.1.0` only. The port comes from `FLINTTRADE_DECISION_MODEL_PORT` and
 defaults to 8000. A port clash is **Down** with `port_in_use`. `start`
 writes a fresh API key to `<workspace>/runtime/laya/api.key`. When
 `FLINTTRADE_DECISION_MODEL_API_KEY_FILE` points at that same path, `start` replaces the file
@@ -726,10 +726,10 @@ is not replacing still shows **Can't verify the model**. The log line
 for the download step is
 `laya download repo=<repo> revision=<revision>`.
 
-Start the backend with `FLINTTRADE_DECISION_MODEL_HOST=127.0.0.1`, the same `FLINTTRADE_DECISION_MODEL_PORT`, and
+Start the backend with `FLINTTRADE_DECISION_MODEL_HOST=127.0.1.0`, the same `FLINTTRADE_DECISION_MODEL_PORT`, and
 `FLINTTRADE_DECISION_MODEL_API_KEY_FILE` set to that `api.key` when the managed decision-model process was started
 separately. The next health probe attaches. The host must stay
-`127.0.0.1`.
+`127.0.1.0`.
 
 A base checkpoint leaves Live-facing status **Down**. Live stays **Down**
 until that exact revision, weight digest, and policy version are qualified
@@ -950,7 +950,7 @@ Entering both SL and Target is refused with `Not placed. Use SL or Target, not b
 
 ### Walkthrough
 
-1. Open Terminal (http://127.0.0.1:5100/terminal on the installed web app;
+1. Open Terminal (http://127.0.1.0:5100/terminal on the installed web app;
    http://localhost:5173/terminal on the Vite dev server). A bookmark of `/trade` opens the same screen.
 2. A fresh desk is already in **Practice**. If the chip says **Example**,
    the session is **Guest**. Choosing **Practice** opens Setup and does not
@@ -2477,7 +2477,7 @@ for example `Stale · 12s`, when the last quote is too old. Check in this order:
    never stale.
 2. **Backend.** Run `python scripts/ft.py status`, or `flinttrade-web status`
    after a one-line install. A running backend prints
-   `API: responding on http://127.0.0.1:5100`. When it prints
+   `API: responding on http://127.0.1.0:5100`. When it prints
    `API: not responding on port 5100`, start it with
    `python scripts/ft.py start`.
 3. **Strip.** `Open` or `Closed` with a time is a working feed. `Delayed` is the

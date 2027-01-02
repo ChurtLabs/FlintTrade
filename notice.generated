@@ -4,7 +4,7 @@ flinttrade is licensed under AGPL-3.0-or-later. The dependencies tracked by the
 lockfiles below carry their own licences; see the NOTICE/notices bundle and
 supply-chain/licence-allowlist.yml for the compatibility policy.
 
-- uv.lock: present (sha256: 1ea42403552df6b1fadf3e1893a931c32f0b7ae47bf5dfb7ba212109cfa054e9)
+- uv.lock: present (sha256: cb21878d34e1c95d6c2e36dd93d46f9df161938925a219b466989403f5516f67)
 - requirements.lock: present (sha256: 3eb4d5d4c4f6404aed486538e4f52ed6075a99c9bfe0469a4d41167adaac8f26)
 - broker-sdk-build.lock: present (sha256: e5556a61e08362d09342539c10554dd80886b46c7cc5e8f92de3dc2bbc10c36e)
 - pnpm-lock.yaml: present (sha256: f2606b246d2f0ddb10dd792c908c84a1bc4d59bd9a7677121d6d5b6658902e5f)
