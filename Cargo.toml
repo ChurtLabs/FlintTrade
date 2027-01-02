@@ -56,7 +56,7 @@ tradesmart = { version = "=2.4.0", default-features = false }
 prost = "=0.14.6"
 # flinttrade-backtest only: its checks run on every core of the processor.
 rayon = "=1.12.0"
-thiserror = "=2.0.24"
+thiserror = "=2.0.27"
 # flinttrade-models only: Perpetual, the gradient boosting machine that trains
 # and scores the signal model and the strategy selector in Rust.
 # Apache-2.0, pure Rust; it needs no hyper-parameter search, only a
@@ -80,7 +80,7 @@ ruff_text_size = "=0.0.25"
 wasmtime = { version = "=52.0.1", default-features = false, features = ["async", "cache", "cranelift", "gc-drc", "parallel-compilation", "runtime", "std"] }
 wasmtime-wasi = { version = "=52.0.1", default-features = false, features = ["p1"] }
 # flinttrade-sandbox's tests only: small hostile programs written as text.
-wat = "=1.253.0"
+wat = "=1.264.0"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -14,7 +14,7 @@ workspace = true
 flinttrade-core = { workspace = true }
 flinttrade-store = { workspace = true, features = ["backup"] }
 # Already in the lock, with the same rustls and system certificates.
-reqwest = { version = "=0.13.5", default-features = false, features = ["rustls"] }
+reqwest = { version = "=0.13.6", default-features = false, features = ["rustls"] }
 semver = { version = "1.0.28", features = ["serde"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
