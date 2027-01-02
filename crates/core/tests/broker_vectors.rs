@@ -2,11 +2,13 @@
 //! every broker. Each case in `tests/vectors/brokers/<broker>.json` names an
 //! operation, its arguments and the answer it must give (`expected`).
 
+mod broker_ops;
+
 use std::path::Path;
 
 use flinttrade_core::brokers::{
     Broker, MapErrorKind, OrderStatus, Validity, delta, dhan, groww, indmoney, kotakneo,
-    quantity_convention, status_key, upstox, wire,
+    quantity_convention, status_key, upstox,
 };
 use flinttrade_core::codes::{Exchange, OrderType, Product, Side};
 use flinttrade_core::instrument::QuantityConvention;
@@ -16,7 +18,7 @@ use serde_json::Value;
 fn vectors() -> Vec<(Broker, Value)> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/brokers");
     let mut out = Vec::new();
-    for (broker, _) in wire::OPERATIONS {
+    for (broker, _) in broker_ops::OPERATIONS {
         let path = dir.join(format!("{}.json", broker.code()));
         let text = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("{}", path.display()));
         out.push((*broker, serde_json::from_str(&text).expect("vector JSON")));
@@ -25,7 +27,7 @@ fn vectors() -> Vec<(Broker, Value)> {
 }
 
 fn answer(broker: Broker, op: &str, args: &[&str]) -> Value {
-    match wire::call(broker, op, args) {
+    match broker_ops::call(broker, op, args) {
         Ok(values) => Value::from(values),
         Err(error) => serde_json::json!({ "error": error.code() }),
     }
@@ -82,7 +84,7 @@ fn every_operation_is_covered_by_a_vector_or_a_property() {
             .iter()
             .map(|c| c["op"].as_str().unwrap())
             .collect();
-        let ops = wire::OPERATIONS
+        let ops = broker_ops::OPERATIONS
             .iter()
             .find(|(b, _)| *b == broker)
             .map(|(_, ops)| *ops)

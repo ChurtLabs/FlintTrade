@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use flinttrade_backtest::monte_carlo::Xoshiro256;
 use flinttrade_backtest::proof::{Dates, FoldPlan, SplitError, TryRecord, folds};
+use flinttrade_backtest::random::Xoshiro256;
 use rayon::prelude::*;
 use time::Date;
 

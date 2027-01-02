@@ -1,18 +1,10 @@
 //! Exclusive ownership of a workspace.
 //!
-//! The Python backend owns a workspace by holding two kernel file locks for
-//! its whole life: a fence beside the workspace,
-//! `<parent>/.<name>.backend-instance.lock`, and `backend_instance.lock`
-//! inside it (`flinttrade_core.backend_instance`). A [`WorkspaceLease`]
-//! takes the same two locks in the same order, so a snapshot or restore can
-//! never run while a backend, or another maintenance command, is using the
-//! workspace, and a backend cannot start while one is running.
-//!
-//! The app host takes the lease and starts the Python backend as its child.
-//! On Unix the two then own the workspace together
-//! ([`WorkspaceLease::share`]): a kernel lock belongs to the open file, and
-//! the child gets the same open files, so the workspace stays locked until
-//! both have ended, whichever ends first.
+//! FlintTrade owns a workspace by holding two kernel file locks for its whole
+//! life: a fence beside the workspace, `<parent>/.<name>.backend-instance.lock`,
+//! and `backend_instance.lock` inside it. A [`WorkspaceLease`] takes both, in
+//! that order, so a snapshot or a restore can never run while FlintTrade uses
+//! the workspace, and FlintTrade cannot start while one is running.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
@@ -27,9 +19,9 @@ const LOCK_RETRY: Duration = Duration::from_millis(20);
 /// The workspace could not be claimed.
 #[derive(Debug, thiserror::Error)]
 pub enum LeaseError {
-    /// Another backend or maintenance command holds it.
+    /// Another FlintTrade or a maintenance command holds it.
     #[error(
-        "another FlintTrade backend or maintenance command is using this workspace (lock file: {0}); stop it first"
+        "FlintTrade is already running with this workspace, or a maintenance command is using it (lock file: {0}); stop it first"
     )]
     Busy(PathBuf),
     /// Maintenance left a pending marker that only explicit recovery clears.
@@ -58,9 +50,9 @@ pub enum LeaseError {
 pub struct WorkspaceLease {
     workspace: Workspace,
     // Field order is release order: the inner lock first, then the fence,
-    // the reverse of acquisition, as the backend releases them.
-    instance: File,
-    fence: File,
+    // the reverse of acquisition.
+    _instance: File,
+    _fence: File,
 }
 
 impl WorkspaceLease {
@@ -68,13 +60,13 @@ impl WorkspaceLease {
     ///
     /// # Errors
     ///
-    /// [`LeaseError::Busy`] while a backend or another command owns the
+    /// [`LeaseError::Busy`] while FlintTrade or another command owns the
     /// workspace; the other variants when the workspace or its locks are
     /// missing or not what they should be.
     pub fn acquire(workspace: &Workspace) -> Result<Self, LeaseError> {
         let root = workspace.root();
-        // The backend resolves symbolic links first, so the fence sits beside
-        // the real directory.
+        // Symbolic links are resolved first, so the fence sits beside the
+        // real directory.
         let root = root
             .canonicalize()
             .map_err(|_| LeaseError::Missing(root.to_path_buf()))?;
@@ -138,8 +130,8 @@ impl WorkspaceLease {
         let instance = lock(&root.join("backend_instance.lock"))?;
         Ok(Self {
             workspace: Workspace::at(&root).map_err(|_| LeaseError::Missing(root.clone()))?,
-            instance,
-            fence,
+            _instance: instance,
+            _fence: fence,
         })
     }
 
@@ -147,41 +139,6 @@ impl WorkspaceLease {
     #[must_use]
     pub fn workspace(&self) -> &Workspace {
         &self.workspace
-    }
-
-    /// The same two open lock files again, for a child to inherit. Every
-    /// process started while they are open inherits them, so make them just
-    /// before the child and drop them once it has started.
-    ///
-    /// # Errors
-    ///
-    /// When the process has no descriptors left.
-    #[cfg(unix)]
-    pub fn share(&self) -> io::Result<SharedLocks> {
-        Ok(SharedLocks {
-            fence: rustix::io::dup(&self.fence)?,
-            instance: rustix::io::dup(&self.instance)?,
-        })
-    }
-}
-
-/// A [`WorkspaceLease`]'s two locks, left open across the start of a child.
-/// Neither end may unlock them: closing its own files is how each lets go.
-#[cfg(unix)]
-#[derive(Debug)]
-pub struct SharedLocks {
-    fence: std::os::fd::OwnedFd,
-    instance: std::os::fd::OwnedFd,
-}
-
-#[cfg(unix)]
-impl SharedLocks {
-    /// The descriptors' numbers as the backend reads them: the fence, a
-    /// comma, the lock inside the workspace.
-    #[must_use]
-    pub fn numbers(&self) -> String {
-        use std::os::fd::AsRawFd as _;
-        format!("{},{}", self.fence.as_raw_fd(), self.instance.as_raw_fd())
     }
 }
 

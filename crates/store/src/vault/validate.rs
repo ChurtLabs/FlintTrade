@@ -1,91 +1,14 @@
-//! The checks the Python vault makes on every open and every transaction
-//! (`_validate_authority` and `_validate_quarantine`), and the raw-cell
-//! records quarantine keeps.
+//! The checks the vault makes on every open and every transaction, and the
+//! raw-cell records quarantine keeps.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use rusqlite::Connection;
 use rusqlite::types::ValueRef;
 
-use super::identity::{self, BRIDGE_ACCOUNT, BRIDGE_ADAPTER, BrokerSelector, GENERATION_MAX};
-use super::{ORIGINS, Result, VaultError, ddl};
-use crate::pyjson::{self, Style, Value};
-
-/// Why migration quarantined the reserved bridge rows.
-pub(super) const RESERVED: &str = "reserved_openalgo_default";
-pub(super) const REASONS: [&str; 4] = [
-    "legacy_identity_invalid",
-    "legacy_role_unresolved",
-    "legacy_identity_collision",
-    RESERVED,
-];
-pub(super) const ACCOUNT_COLUMNS: [&str; 8] = [
-    "account_id",
-    "adapter_id",
-    "broker",
-    "label",
-    "salt",
-    "encrypted_creds",
-    "is_primary",
-    "created_at",
-];
-const SETUP_COLUMNS: [&str; 4] = ["adapter_id", "account_id", "present", "setup_json"];
-const VERSION_COLUMNS: [&str; 5] = [
-    "adapter_id",
-    "account_id",
-    "generation",
-    "present",
-    "origin",
-];
-
-/// The brokers a pre-authority vault could name, from which a migration may
-/// infer a row's adapter. Closed: later brokers do not widen what an old
-/// vault is taken to mean.
-pub(super) const LEGACY_BROKERS: [&str; 37] = [
-    "zerodha",
-    "fyers",
-    "flattrade",
-    "arrow",
-    "tradesmart",
-    "hdfcsecurities",
-    "hdfcsky",
-    "pocketful",
-    "paytm",
-    "dhan",
-    "aliceblue",
-    "upstox",
-    "compositedge",
-    "rmoney",
-    "angel",
-    "fivepaisa",
-    "zebu",
-    "shoonya",
-    "firstock",
-    "tradejini",
-    "mstock",
-    "kotak",
-    "kotakneo",
-    "motilal",
-    "nubra",
-    "samco",
-    "deltaexchange",
-    "groww",
-    "wisdom",
-    "ibulls",
-    "iifl",
-    "iiflcapital",
-    "jainamxts",
-    "indmoney",
-    "fivepaisaxts",
-    "definedge",
-    "dhan_sandbox",
-];
-
-fn legacy_broker(name: &str) -> bool {
-    !name.is_empty() && LEGACY_BROKERS.contains(&name)
-}
+use super::identity::{self, BRIDGE_ADAPTER, BrokerSelector, GENERATION_MAX};
+use super::{ORIGINS, Result, SCHEMA_VERSION, VaultError, ddl};
+use crate::pyjson;
 
 /// One stored value with its SQLite storage class.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,135 +91,6 @@ pub(super) fn rows(
 
 fn cell<'a>(row: &'a Row, name: &str) -> &'a Cell {
     row.get(name).unwrap_or(&Cell::Null)
-}
-
-/// A row's cells as the Python vault records them for quarantine: each
-/// column's name, storage class, and value, with text and blobs as base64.
-pub(super) fn raw_cells(connection: &Connection, table: &str, rowid: i64) -> Result<Value> {
-    let columns: Vec<String> = connection
-        .prepare(&format!("PRAGMA table_info({table})"))?
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<rusqlite::Result<_>>()?;
-    let terms: Vec<String> = columns
-        .iter()
-        .map(|name| {
-            format!("typeof(\"{name}\"), CASE WHEN typeof(\"{name}\") IN ('text','blob') THEN CAST(\"{name}\" AS BLOB) ELSE \"{name}\" END")
-        })
-        .collect();
-    let sql = format!("SELECT {} FROM {table} WHERE rowid=?", terms.join(","));
-    let mut statement = connection.prepare(&sql)?;
-    let mut query = statement.query([rowid])?;
-    let row = query.next()?.ok_or(VaultError::Invalid)?;
-    let mut cells = Vec::new();
-    for (index, name) in columns.iter().enumerate() {
-        let kind: String = row.get(index * 2)?;
-        let value = match (kind.as_str(), row.get_ref(index * 2 + 1)?) {
-            ("text" | "blob", ValueRef::Blob(bytes)) => Value::Str(STANDARD.encode(bytes)),
-            // An empty TEXT cast to BLOB can read back as an empty blob or text.
-            ("text" | "blob", ValueRef::Text(bytes)) => Value::Str(STANDARD.encode(bytes)),
-            ("integer", ValueRef::Integer(number)) => Value::int(number),
-            ("null", ValueRef::Null) => Value::Null,
-            _ => return Err(VaultError::Invalid),
-        };
-        cells.push(Value::Array(vec![
-            Value::Str(name.clone()),
-            Value::Str(kind),
-            value,
-        ]));
-    }
-    Ok(Value::Array(cells))
-}
-
-/// The bytes the Python vault stores for a quarantined row.
-pub(super) fn envelope(cells: &Value, version: &Value) -> Vec<u8> {
-    pyjson::dumps(
-        &Value::Array(vec![Value::int(1), cells.clone(), version.clone()]),
-        Style::COMPACT,
-    )
-    .into_bytes()
-}
-
-/// Read back raw cells, as `_decode_cells` does.
-fn decode_cells(cells: &Value, allowed: &[&str], optional_adapter: bool) -> Result<Row> {
-    let Value::Array(items) = cells else {
-        return Err(VaultError::Invalid);
-    };
-    let mut decoded = Row::new();
-    for item in items {
-        let Value::Array(parts) = item else {
-            return Err(VaultError::Invalid);
-        };
-        let [Value::Str(name), Value::Str(kind), value] = parts.as_slice() else {
-            return Err(VaultError::Invalid);
-        };
-        if !allowed.contains(&name.as_str()) || decoded.contains_key(name) {
-            return Err(VaultError::Invalid);
-        }
-        let decoded_value = match (kind.as_str(), value) {
-            ("text" | "blob", Value::Str(text)) => {
-                let raw = STANDARD.decode(text).map_err(|_| VaultError::Invalid)?;
-                if STANDARD.encode(&raw) != *text {
-                    return Err(VaultError::Invalid);
-                }
-                if kind == "text" {
-                    Cell::Text(String::from_utf8(raw).map_err(|_| VaultError::Invalid)?)
-                } else {
-                    Cell::Blob(raw)
-                }
-            }
-            ("integer", Value::Int(_)) => Cell::Int(value.as_i64().ok_or(VaultError::Invalid)?),
-            ("null", Value::Null) => Cell::Null,
-            _ => return Err(VaultError::Invalid),
-        };
-        decoded.insert(name.clone(), decoded_value);
-    }
-    let names: BTreeSet<&str> = decoded.keys().map(String::as_str).collect();
-    let expected: BTreeSet<&str> = allowed.iter().copied().collect();
-    let mut without_adapter = expected.clone();
-    without_adapter.remove("adapter_id");
-    if names != expected && !(optional_adapter && names == without_adapter) {
-        return Err(VaultError::Invalid);
-    }
-    Ok(decoded)
-}
-
-/// A pre-authority row's adapter, or why it cannot have one
-/// (`_legacy_identity`).
-pub(super) fn legacy_identity(row: &Row) -> std::result::Result<String, &'static str> {
-    let adapter = row.get("adapter_id");
-    let account = cell(row, "account_id");
-    if adapter.and_then(Cell::text) == Some(BRIDGE_ADAPTER)
-        && account.text() == Some(BRIDGE_ACCOUNT)
-    {
-        return Err(RESERVED);
-    }
-    let account_text = account.text().filter(|text| identity::account_valid(text));
-    let broker_text = cell(row, "broker")
-        .text()
-        .filter(|text| identity::adapter_valid(text));
-    let (Some(account_text), Some(broker_text)) = (account_text, broker_text) else {
-        return Err("legacy_identity_invalid");
-    };
-    let _ = account_text;
-    let blank =
-        matches!(adapter, None | Some(Cell::Null)) || adapter.and_then(Cell::text) == Some("");
-    if !blank {
-        match adapter.and_then(Cell::text) {
-            Some(text) if identity::adapter_valid(text) => {}
-            _ => return Err("legacy_identity_invalid"),
-        }
-    }
-    if blank {
-        if !legacy_broker(broker_text) {
-            return Err("legacy_role_unresolved");
-        }
-        return Ok(broker_text.to_owned());
-    }
-    let adapter_text = adapter.and_then(Cell::text).unwrap_or_default();
-    if !(legacy_broker(adapter_text) && adapter_text == broker_text) {
-        return Err("legacy_role_unresolved");
-    }
-    Ok(adapter_text.to_owned())
 }
 
 /// `_validate_account_storage`.
@@ -384,7 +178,7 @@ pub(super) fn binary_indices(connection: &Connection, table: &str) -> Result<boo
 /// Refuse triggers on any vault table (`_reject_authority_triggers`).
 pub(super) fn reject_triggers(connection: &Connection) -> Result<()> {
     let mut tables: Vec<&str> = vec!["accounts"];
-    tables.extend(ddl::tables(4).iter().map(|(name, _)| *name));
+    tables.extend(ddl::TABLES.iter().map(|(name, _)| *name));
     for schema in ["sqlite_master", "sqlite_temp_master"] {
         let list = tables
             .iter()
@@ -402,7 +196,7 @@ pub(super) fn reject_triggers(connection: &Connection) -> Result<()> {
 }
 
 /// Whether `accounts` has a shape the vault recognises (`_accounts_schema`).
-pub(super) fn accounts_schema(connection: &Connection, legacy: bool, version: i64) -> Result<bool> {
+fn accounts_schema(connection: &Connection) -> Result<bool> {
     let Some(sql) = one_text(
         connection,
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='accounts'",
@@ -418,72 +212,10 @@ pub(super) fn accounts_schema(connection: &Connection, legacy: bool, version: i6
     {
         return Ok(false);
     }
-    if !legacy && version >= 2 {
-        return Ok(sql == ddl::ACCOUNTS);
-    }
-    let mut statement = connection.prepare("PRAGMA table_xinfo(accounts)")?;
-    let columns: BTreeMap<String, (String, i64, i64, i64)> = statement
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(1)?,
-                (
-                    row.get::<_, String>(2)?,
-                    row.get(3)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                ),
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    if columns.values().any(|column| column.3 != 0) {
-        return Ok(false);
-    }
-    let expected = [
-        ("account_id", "TEXT"),
-        ("broker", "TEXT"),
-        ("label", "TEXT"),
-        ("salt", "BLOB"),
-        ("encrypted_creds", "BLOB"),
-        ("is_primary", "INTEGER"),
-        ("created_at", "TEXT"),
-    ];
-    let present: BTreeSet<&str> = columns.keys().map(String::as_str).collect();
-    let base: BTreeSet<&str> = expected.iter().map(|(name, _)| *name).collect();
-    let mut with_adapter = base.clone();
-    with_adapter.insert("adapter_id");
-    if present != base && present != with_adapter {
-        return Ok(false);
-    }
-    if !legacy && !present.contains("adapter_id") {
-        return Ok(false);
-    }
-    if columns
-        .get("adapter_id")
-        .is_some_and(|adapter| !adapter.0.eq_ignore_ascii_case("TEXT"))
-    {
-        return Ok(false);
-    }
-    if columns
-        .iter()
-        .any(|(name, column)| name != "account_id" && column.2 != 0)
-    {
-        return Ok(false);
-    }
-    let account = &columns["account_id"];
-    if account.2 != 1
-        || expected
-            .iter()
-            .any(|(name, kind)| !columns[*name].0.eq_ignore_ascii_case(kind))
-    {
-        return Ok(false);
-    }
-    Ok(expected
-        .iter()
-        .filter(|(name, _)| *name != "account_id")
-        .all(|(name, _)| columns[*name].1 == 1))
+    Ok(sql == ddl::ACCOUNTS)
 }
 
-/// Python's `\bword\b`, on lower-case text.
+/// Whether `word` stands on its own in lower-case text.
 fn has_word(text: &str, word: &str) -> bool {
     let bytes = text.as_bytes();
     let is_word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80;
@@ -493,7 +225,7 @@ fn has_word(text: &str, word: &str) -> bool {
     })
 }
 
-/// Python's `\bwithout\s+rowid\b`, on lower-case text.
+/// Whether `without rowid` stands in lower-case text.
 fn without_rowid(text: &str) -> bool {
     let bytes = text.as_bytes();
     let is_word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80;
@@ -514,25 +246,18 @@ fn without_rowid(text: &str) -> bool {
 
 /// Validate a vault at one schema version and return its incarnation
 /// (`_validate_authority`). Every failure is [`VaultError::Invalid`].
-pub(super) fn authority(
-    connection: &Connection,
-    version: i64,
-    reserved_source: bool,
-) -> Result<String> {
-    check_authority(connection, version, reserved_source).map_err(|error| match error {
+pub(super) fn authority(connection: &Connection) -> Result<String> {
+    check_authority(connection).map_err(|error| match error {
         VaultError::Sqlite(_) | VaultError::Invalid => VaultError::Invalid,
         other => other,
     })
 }
 
 #[allow(clippy::too_many_lines)]
-fn check_authority(connection: &Connection, version: i64, reserved_source: bool) -> Result<String> {
+fn check_authority(connection: &Connection) -> Result<String> {
     let invalid = || VaultError::Invalid;
     reject_triggers(connection)?;
-    let schema = ddl::tables(version);
-    if schema.is_empty() {
-        return Err(invalid());
-    }
+    let schema = ddl::TABLES;
     let mut expected_tables: BTreeSet<String> =
         schema.iter().map(|(name, _)| (*name).to_owned()).collect();
     expected_tables.insert("accounts".to_owned());
@@ -545,7 +270,7 @@ fn check_authority(connection: &Connection, version: i64, reserved_source: bool)
         return Err(invalid());
     }
     let marker: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if marker != version || !accounts_schema(connection, false, version)? {
+    if marker != SCHEMA_VERSION || !accounts_schema(connection)? {
         return Err(invalid());
     }
     let mut statement = connection.prepare("PRAGMA index_list(accounts)")?;
@@ -554,38 +279,27 @@ fn check_authority(connection: &Connection, version: i64, reserved_source: bool)
             Ok((row.get::<_, String>(1)?, (row.get(2)?, row.get(4)?)))
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let index_name = if version == 1 {
-        "idx_accounts_adapter_account"
-    } else {
-        "idx_accounts_account_id"
-    };
+    let index_name = "idx_accounts_account_id";
     let index = indices.get(index_name).ok_or_else(invalid)?;
     let columns: Vec<String> = connection
         .prepare(&format!("PRAGMA index_info({index_name})"))?
         .query_map([], |row| row.get::<_, String>(2))?
         .collect::<rusqlite::Result<_>>()?;
-    let wanted: &[&str] = if version == 1 {
-        &["adapter_id", "account_id"]
-    } else {
-        &["account_id"]
-    };
     let index_names: BTreeSet<&str> = indices.keys().map(String::as_str).collect();
-    if index.0 != i64::from(version == 1)
+    if index.0 != 0
         || index.1 != 0
-        || columns != wanted
-        || (version >= 2
-            && index_names != BTreeSet::from(["sqlite_autoindex_accounts_1", index_name]))
+        || columns != ["account_id"]
+        || index_names != BTreeSet::from(["sqlite_autoindex_accounts_1", index_name])
     {
         return Err(invalid());
     }
-    if version >= 2
-        && one_text(
-            connection,
-            "SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
-            &[&index_name],
-        )?
-        .as_deref()
-            != Some(ddl::ACCOUNTS_INDEX)
+    if one_text(
+        connection,
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
+        &[&index_name],
+    )?
+    .as_deref()
+        != Some(ddl::ACCOUNTS_INDEX)
     {
         return Err(invalid());
     }
@@ -604,7 +318,7 @@ fn check_authority(connection: &Connection, version: i64, reserved_source: bool)
         return Err(invalid());
     };
     if cell(meta, "singleton").int() != Some(1)
-        || cell(meta, "schema_version").int() != Some(version)
+        || cell(meta, "schema_version").int() != Some(SCHEMA_VERSION)
     {
         return Err(invalid());
     }
@@ -631,7 +345,7 @@ fn check_authority(connection: &Connection, version: i64, reserved_source: bool)
         {
             return Err(invalid());
         }
-        if selector.is_reserved_bridge() && !reserved_source && present == Some(1) {
+        if selector.is_reserved_bridge() && present == Some(1) {
             return Err(invalid());
         }
         versions.insert(selector, present == Some(1));
@@ -677,10 +391,7 @@ fn check_authority(connection: &Connection, version: i64, reserved_source: bool)
     {
         return Err(invalid());
     }
-    if version >= 2 {
-        quarantine(connection, &incarnation)?;
-    }
-    if version >= 3 {
+    {
         let enrolled = cell(meta, "account_enrolled").int();
         let heads: i64 =
             connection.query_row("SELECT count(*) FROM account_store_head", [], |row| {
@@ -694,7 +405,7 @@ fn check_authority(connection: &Connection, version: i64, reserved_source: bool)
         if !matches!(enrolled, Some(0 | 1))
             || Some(heads) != enrolled
             || (enrolled == Some(0) && any("account_operations")?)
-            || (version >= 4 && enrolled == Some(0) && any("account_audit_outbox")?)
+            || (enrolled == Some(0) && any("account_audit_outbox")?)
         {
             return Err(invalid());
         }
@@ -745,113 +456,12 @@ fn check_authority(connection: &Connection, version: i64, reserved_source: bool)
     Ok(incarnation)
 }
 
-/// `_validate_quarantine`.
-pub(super) fn quarantine(connection: &Connection, incarnation: &str) -> Result<()> {
-    let invalid = || VaultError::Invalid;
-    for row in rows(connection, "SELECT * FROM credential_quarantine", &[])? {
-        let id = cell(&row, "quarantine_id").text().ok_or_else(invalid)?;
-        let source = cell(&row, "source_vault_incarnation")
-            .text()
-            .ok_or_else(invalid)?;
-        let generation = cell(&row, "row_generation").int().ok_or_else(invalid)?;
-        let source_version = cell(&row, "source_schema_version").int();
-        let table = cell(&row, "source_table").text();
-        let reason = cell(&row, "reason").text().ok_or_else(invalid)?;
-        let provenance = cell(&row, "provenance").text().ok_or_else(invalid)?;
-        let raw = cell(&row, "raw_record").blob().ok_or_else(invalid)?;
-        if !identity::is_canonical_uuid4(id)
-            || !identity::is_canonical_uuid4(source)
-            || source != incarnation
-            || !(1..=GENERATION_MAX).contains(&generation)
-            || !matches!(source_version, Some(0 | 1))
-            || cell(&row, "source_rowid").int().is_none()
-            || !matches!(table, Some("accounts" | "broker_selector_setup"))
-            || !REASONS.contains(&reason)
-            || !ORIGINS.contains(&provenance)
-        {
-            return Err(invalid());
-        }
-        let text = std::str::from_utf8(raw).map_err(|_| invalid())?;
-        let Value::Array(parts) = pyjson::parse(text).map_err(|_| invalid())? else {
-            return Err(invalid());
-        };
-        let [Value::Int(tag), cells, snapshot] = parts.as_slice() else {
-            return Err(invalid());
-        };
-        if tag != "1" || envelope(cells, snapshot) != raw {
-            return Err(invalid());
-        }
-        let is_account = table == Some("accounts");
-        let columns: &[&str] = if is_account {
-            &ACCOUNT_COLUMNS
-        } else {
-            &SETUP_COLUMNS
-        };
-        let decoded = decode_cells(cells, columns, source_version == Some(0))?;
-        if is_account {
-            account_storage(&decoded)?;
-        }
-        if source_version == Some(0) {
-            if !is_account || *snapshot != Value::Null || provenance != ORIGINS[0] {
-                return Err(invalid());
-            }
-            match legacy_identity(&decoded) {
-                Err(found) if found == reason => {}
-                Ok(_) if reason == "legacy_identity_collision" => {}
-                _ => return Err(invalid()),
-            }
-            continue;
-        }
-        let original = decode_cells(snapshot, &VERSION_COLUMNS, false)?;
-        let original_generation = cell(&original, "generation").int();
-        if cell(&decoded, "adapter_id").text() != Some(BRIDGE_ADAPTER)
-            || cell(&decoded, "account_id").text() != Some(BRIDGE_ACCOUNT)
-            || cell(&original, "adapter_id").text() != Some(BRIDGE_ADAPTER)
-            || cell(&original, "account_id").text() != Some(BRIDGE_ACCOUNT)
-            || !original_generation.is_some_and(|value| (1..GENERATION_MAX).contains(&value))
-            || cell(&original, "present").int() != Some(1)
-            || cell(&original, "origin").text() != Some(provenance)
-            || reason != RESERVED
-        {
-            return Err(invalid());
-        }
-        let tombstone = rows(
-            connection,
-            "SELECT generation,present,origin FROM credential_selector_versions WHERE adapter_id=? AND account_id=?",
-            &[&BRIDGE_ADAPTER, &BRIDGE_ACCOUNT],
-        )?;
-        let [tombstone] = tombstone.as_slice() else {
-            return Err(invalid());
-        };
-        if cell(tombstone, "generation").int() != original_generation.map(|value| value + 1)
-            || cell(tombstone, "present").int() != Some(0)
-            || cell(tombstone, "origin").text() != Some(provenance)
-        {
-            return Err(invalid());
-        }
-        if is_account {
-            account_row(&decoded, BRIDGE_ADAPTER)?;
-        } else {
-            let text = cell(&decoded, "setup_json").text().ok_or_else(invalid)?;
-            let bridge =
-                BrokerSelector::new(BRIDGE_ADAPTER, BRIDGE_ACCOUNT).map_err(|_| invalid())?;
-            let value = pyjson::parse(text).map_err(|_| invalid())?;
-            if cell(&decoded, "present").int() != Some(1)
-                || identity::normalise_setup(&bridge, &value).as_deref() != Some(text)
-            {
-                return Err(invalid());
-            }
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn schema_words_are_found_as_python_finds_them() {
+    fn schema_words_are_found_only_on_their_own() {
         assert!(has_word("text collate nocase", "collate"));
         assert!(!has_word("text_collate", "collate"));
         assert!(without_rowid(") without  rowid"));

@@ -1,8 +1,8 @@
 //! Stable codes for the market model.
 //!
-//! Each enum has one code per variant, the same string FlintTrade's Python
-//! models and its HTTP API use today, so values cross the PyO3 and JSON
-//! boundaries unchanged. None of these types formats display text: the UI
+//! Each enum has one code per variant, the same string in the HTTP API and in
+//! what is stored, so values cross a JSON
+//! boundary unchanged. None of these types formats display text: the UI
 //! turns a code into words.
 
 /// A code that was not recognised.

@@ -170,7 +170,7 @@ pub fn readings(
             }
         })
         .collect();
-    let pcr = oi_trend(&[first, last], 0).ok().and_then(|trend| {
+    let pcr = oi_trend(&[first, last]).ok().and_then(|trend| {
         let ratio = |i: usize| trend.sessions.get(i).and_then(|s| s.overall_pcr);
         let (was, is) = (ratio(0)?, ratio(1)?);
         Some(desk::pcr_went(

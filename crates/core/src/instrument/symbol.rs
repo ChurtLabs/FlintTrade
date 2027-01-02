@@ -4,8 +4,7 @@
 //!
 //! - **Canonical**, FlintTrade's own: underlying, expiry as `DDMMMYY`, then
 //!   the strike and `CE`/`PE`, or `FUT`. `NIFTY28MAR2420800CE`,
-//!   `NIFTY28MAR24FUT`, `USDINR28MAR2485.5CE`. Today's Python reads and
-//!   writes this one.
+//!   `NIFTY28MAR24FUT`, `USDINR28MAR2485.5CE`.
 //! - **Exchange**, the trading symbols NSE, BSE and MCX list: a monthly
 //!   contract is `YYMMM` (`NIFTY25APR24500CE`, `CRUDEOIL25APRFUT`), a weekly
 //!   option is `YY`, one month character (`1`-`9`, `O`, `N`, `D`) and `DD`
@@ -29,9 +28,8 @@ use super::{InstrumentKind, SymbolStyle};
 use crate::codes::{Exchange, OptionKind};
 
 crate::codes::codes! {
-    /// What a bare symbol looks like, read without its exchange. Kept for the
-    /// callers of today's Python `detect_instrument_type`, whose codes these
-    /// are; [`parse_symbol`] is the reading that knows the exchange.
+    /// What a bare symbol looks like, read without its exchange;
+    /// [`parse_symbol`] is the reading that knows the exchange.
     SymbolClass, "symbol class" {
         /// Anything else.
         Equity => "equity",
@@ -143,7 +141,7 @@ fn upper(symbol: &str) -> String {
     symbol.trim().to_uppercase()
 }
 
-/// Today's Python index spelling: drops `_` and `-`, maps `NIFTY50` to
+/// An index name as FlintTrade spells it: drops `_` and `-`, maps `NIFTY50` to
 /// `NIFTY`, and returns an index code when the result is one. Anything else
 /// comes back upper-cased with its punctuation.
 fn index_spelling(symbol: &str) -> String {
@@ -206,9 +204,8 @@ fn named_index_day(prefix: &str) -> Option<(&'static str, &str)> {
 /// rest, best first.
 ///
 /// A month abbreviation inside an index name (`SEP` in `BSEPOWER`) stays with
-/// the name: a known index comes before any generic split. Today's Python
-/// tries only the first generic split, so it cannot read a stock whose name
-/// holds a month (`INDIAMART`); the later splits here can.
+/// the name: a known index comes before any generic split. The later splits read
+/// a stock whose name holds a month (`INDIAMART`).
 fn month_splits(value: &str) -> Vec<(String, String, String)> {
     let mut splits = Vec::new();
     if !value.is_ascii() || value.len() < 4 {

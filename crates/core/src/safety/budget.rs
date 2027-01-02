@@ -13,8 +13,7 @@
 //! [`OrderBudget::check_and_record`] refuses a write that would go over any
 //! window of a budget row, and a modify that would go over a modification
 //! cap; a refused write is not counted. [`OrderBudget::record`] counts a
-//! write that must never be refused, such as a cancel. This is a port of
-//! `flinttrade_core.order_rules.OrderBudget`. The clock is the caller's
+//! write that must never be refused, such as a cancel. The clock is the caller's
 //! monotonic seconds, from any fixed origin; the table's date is the
 //! caller's IST day.
 
@@ -24,7 +23,6 @@ use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
 use time::Date;
 
-use crate::brokers::reads::pyvalue::py_strip;
 use crate::orders::OrderError;
 use crate::orders::rules::{self, Check, Level, Rule, RuleResult, RuleValue};
 
@@ -119,7 +117,7 @@ impl BudgetRefusal {
 /// The key the table scopes a broker by: stripped and lower-cased.
 #[must_use]
 pub fn broker_key(broker: &str) -> String {
-    py_strip(broker).to_lowercase()
+    broker.trim().to_lowercase()
 }
 
 /// The rows of `check` in force on `on` for `key` or for every broker.

@@ -1,6 +1,6 @@
 [package]
 name = "flinttrade-store"
-description = "FlintTrade's storage: the workspace, its SQLite, DuckDB and Parquet files and the vault, with snapshots before every migration"
+description = "FlintTrade's storage: the workspace, its databases, the vault, backups and the audit log"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,27 +11,22 @@ publish.workspace = true
 workspace = true
 
 [features]
-# The DuckDB files and Parquet. The Python extension leaves it out: it needs
-# only the SQLite stores, and DuckDB is a large C++ build.
-default = ["duckdb", "cli", "backup"]
+# The price history. An app that needs only the SQLite stores leaves it out:
+# DuckDB is a large C++ build.
+default = ["duckdb", "backup"]
 duckdb = ["dep:duckdb"]
-# The `flinttrade-store` command. An app that uses only the library (the
-# desk's notice history) leaves it out, and with it clap.
-cli = ["dep:clap", "dep:rpassword", "backup"]
 # The user's encrypted backup file.
 backup = ["dep:age", "dep:tar"]
 
 [dependencies]
-# The account's password and backup codes: Argon2id in the PHC text Python's
-# argon2-cffi writes.
+# The account's password and backup codes: Argon2id in PHC text.
 argon2 = "0.6.0"
 # The vault's Fernet tokens: AES-128-CBC with PKCS#7 padding, HMAC-SHA256,
-# and PBKDF2-HMAC-SHA256 for each row's key, as Python's cryptography makes them.
+# and PBKDF2-HMAC-SHA256 for each row's key.
 aes = "0.9.4"
 base64 = "0.23.1"
 cbc = { version = "0.2.1", features = ["alloc", "block-padding"] }
-clap = { version = "4.6.10", features = ["derive"], optional = true }
-# The journal's pure rules: entry checks, tags, times and screenshot data URLs.
+# Decimals, times, orders and the Practice book's rules.
 flinttrade-core = { workspace = true }
 # The scan alerts' definition, which scan_alerts.db stores as JSON.
 flinttrade-automation = { workspace = true }
@@ -39,18 +34,14 @@ flinttrade-automation = { workspace = true }
 flinttrade-strategy = { workspace = true }
 # Base32, as authenticator secrets are written.
 data-encoding = "2.11.1"
-# The DuckDB files and Parquet export: the same DuckDB release (2.0.1) as the
-# Python backend, built from source, with its Parquet reader and writer. No
-# default features, so nothing is downloaded at build time.
-duckdb = { version = "=1.20001.0", default-features = false, features = ["bundled", "parquet"], optional = true }
-# Older days of the audit log, which Python's logger compresses.
+# The downloaded candles, built from source. No default features, so nothing is downloaded at build time.
+duckdb = { version = "=1.20001.0", default-features = false, features = ["bundled"], optional = true }
+# The backup file is compressed.
 flate2 = "1.1.11"
 # The backup file: age's public format, with its hybrid post-quantum keys and
 # scrypt for the passphrase. No default features: those add its older key kinds.
 age = { version = "0.13.0", default-features = false, optional = true }
 tar = { version = "0.4.47", default-features = false, optional = true }
-# Reads a passphrase without showing it.
-rpassword = { version = "8.0.0", optional = true }
 # The operating system's random numbers for salts, IVs and vault identities.
 getrandom = { version = "0.4.4", features = ["std"] }
 hmac = "0.13.0"
@@ -67,17 +58,9 @@ thiserror = { workspace = true }
 time = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-# Safe wrappers for the lock checks the backend makes: the calling user's id
+# Safe wrappers for the lock checks: the calling user's id
 # and opening without following a symbolic link.
 rustix = { version = "1.1.6", features = ["fs", "process"] }
-
-[[bin]]
-name = "flinttrade-store"
-required-features = ["cli"]
-
-[[test]]
-name = "duckdb"
-required-features = ["duckdb"]
 
 [[test]]
 name = "backup"

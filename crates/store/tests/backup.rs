@@ -120,7 +120,7 @@ impl Computer {
 
 fn settings(account: &str, generation: i64, theme: &str) -> String {
     format!(
-        r#"{{"version": "1.4.0", "workspace_instance_id": "id-of-{account}", "workspace_generation": {generation}, "broker_authority_generation": 3, "services": {{"connection_epoch": 2, "connections": ["{account}-service"], "routing": {{}}, "budgets": {{}}, "access_grants": {{}}}}, "ui": {{"theme": "{theme}"}}, "llm": {{"provider": "", "host": "", "model": "", "api_key_ref": "{account}-key"}}, "notifications": {{"telegram_enabled": true, "telegram_bot_token_ref": "{account}-bot", "telegram_chat_id": "7"}}, "brokers": {{"registered": ["{account}"]}}, "_broker_account_store": {{"epoch": 4}}}}"#
+        r#"{{"version": "1.4.0", "workspace_instance_id": "id-of-{account}", "workspace_generation": {generation}, "broker_authority_generation": 3, "ui": {{"theme": "{theme}"}}, "brokers": {{"registered": ["{account}"]}}, "_broker_account_store": {{"epoch": 4}}}}"#
     )
 }
 
@@ -129,23 +129,20 @@ fn used() -> Computer {
     let pc = Computer::new();
     pc.write("workspace.json", settings("old", 5, "dark"));
     pc.database("journal.sqlite", "first trade");
-    pc.write(
-        "journal_screenshots/a.png",
-        [0x89, b'P', b'N', b'G', 0, 0xff],
-    );
+    pc.write("strategies/a.png", [0x89, b'P', b'N', b'G', 0, 0xff]);
     pc.write("strategies/token_bucket.py", "print('mine')");
-    pc.write("action_center.duckdb", "duck");
-    pc.write("action_center.duckdb.wal", "duck log");
+    pc.write("fund_notes.duckdb", "duck");
+    pc.write("fund_notes.duckdb.wal", "duck log");
     pc.database("emergency_intents.sqlite", "not stopped");
-    pc.database("order-lifecycle.sqlite3", "one order");
+    pc.database("live_attempts.sqlite", "one order");
     pc.write("archive/audit/audit_2026-12-28.jsonl", "{\"one\":1}\n");
     // What must never leave.
     pc.database("credentials.db", "UPSTOX-KEY-MATERIAL");
     pc.write("master_password", "VAULT-PASSWORD-TEXT");
     pc.database("auth.db", "PIN-HASH-TEXT");
-    pc.write("secrets/llm", "LLM-KEY-TEXT");
+    pc.write("secrets/ai_providers.json", "AI-KEY-TEXT");
     // What can be downloaded again.
-    pc.write("ticks.duckdb", "prices");
+    pc.write("candles/candles.duckdb", "prices");
     pc.write("contracts/upstox.db", "contracts");
     pc.write("logs/app.log", "started");
     pc.write("python-box/dad25093f2457233/python.wasm", "python");
@@ -168,13 +165,13 @@ fn a_backup_holds_everything_but_keys_and_prices() {
     assert_eq!(
         files,
         [
-            "workspace/action_center.duckdb",
-            "workspace/action_center.duckdb.wal",
             "workspace/archive/audit/audit_2026-12-28.jsonl",
             "workspace/emergency_intents.sqlite",
+            "workspace/fund_notes.duckdb",
+            "workspace/fund_notes.duckdb.wal",
             "workspace/journal.sqlite",
-            "workspace/journal_screenshots/a.png",
-            "workspace/order-lifecycle.sqlite3",
+            "workspace/live_attempts.sqlite",
+            "workspace/strategies/a.png",
             "workspace/strategies/token_bucket.py",
             "workspace/workspace.json",
             "desk/desk-layout.json",
@@ -186,11 +183,11 @@ fn a_backup_holds_everything_but_keys_and_prices() {
         left,
         [
             "auth.db",
+            "candles/candles.duckdb",
             "contracts/upstox.db",
             "credentials.db",
             "master_password",
-            "secrets/llm",
-            "ticks.duckdb",
+            "secrets/ai_providers.json",
         ]
     );
     // Nothing of it can be read in the file, and nothing is left behind.
@@ -221,7 +218,7 @@ fn prices_go_in_when_the_user_asks() {
     let made = backups.make(Reason::Daily, "0.1.0").expect("make");
     let manifest = backups.check(&made.path, &passphrase()).expect("check");
     let has = |path: &str| manifest.files.iter().any(|file| file.path == path);
-    assert!(has("workspace/ticks.duckdb") && has("workspace/contracts/upstox.db"));
+    assert!(has("workspace/candles/candles.duckdb") && has("workspace/contracts/upstox.db"));
     assert!(has("workspace/recordings/2026-12-29/000001.csv"));
     assert!(!has("workspace/master_password"));
 }
@@ -240,7 +237,7 @@ fn a_new_computer_gets_everything_and_asks_for_the_brokers_again() {
     assert_eq!(new.note("journal.sqlite"), "first trade");
     assert_eq!(new.note("emergency_intents.sqlite"), "not stopped");
     assert_eq!(new.read("strategies/token_bucket.py"), "print('mine')");
-    assert_eq!(new.read("action_center.duckdb.wal"), "duck log");
+    assert_eq!(new.read("fund_notes.duckdb.wal"), "duck log");
     assert_eq!(
         fs::read_to_string(new.desk().join("desk-layout.json")).expect("layout"),
         "{\"layout\":1}"
@@ -251,9 +248,6 @@ fn a_new_computer_gets_everything_and_asks_for_the_brokers_again() {
         serde_json::from_str(&new.read("workspace.json")).expect("settings");
     assert_eq!(settings["ui"]["theme"], "dark");
     assert_eq!(settings["brokers"]["registered"], serde_json::json!([]));
-    assert_eq!(settings["services"]["connections"], serde_json::json!([]));
-    assert_eq!(settings["llm"]["api_key_ref"], "");
-    assert_eq!(settings["notifications"]["telegram_enabled"], false);
     assert!(settings.get("_broker_account_store").is_none());
     assert_eq!(settings["workspace_generation"], 6);
 
@@ -275,7 +269,7 @@ fn restoring_here_keeps_the_keys_and_the_safety_records() {
     pc.database("emergency_intents.sqlite", "STOPPED");
     pc.write("archive/audit/audit_2026-12-29.jsonl", "{\"two\":2}\n");
     pc.write("master_password", "newer password");
-    pc.write("ticks.duckdb", "newer prices");
+    pc.write("candles/candles.duckdb", "newer prices");
     fs::write(pc.desk().join("desk-layout.json"), "{\"layout\":2}").expect("layout");
 
     let done = pc.restore(&made.path).expect("restore");
@@ -290,14 +284,13 @@ fn restoring_here_keeps_the_keys_and_the_safety_records() {
     assert!(pc.has("archive/audit/audit_2026-12-29.jsonl"));
     assert!(done.kept.contains(&"emergency_intents.sqlite".to_owned()));
     assert_eq!(pc.read("master_password"), "newer password");
-    assert_eq!(pc.read("ticks.duckdb"), "newer prices");
+    assert_eq!(pc.read("candles/candles.duckdb"), "newer prices");
 
     let settings: serde_json::Value =
         serde_json::from_str(&pc.read("workspace.json")).expect("settings");
     assert_eq!(settings["ui"]["theme"], "dark");
     assert_eq!(settings["brokers"]["registered"][0], "new");
     assert_eq!(settings["workspace_instance_id"], "id-of-new");
-    assert_eq!(settings["services"]["connections"][0], "new-service");
     assert_eq!(settings["workspace_generation"], 10);
 
     // Nothing is lost: what was replaced is kept.
@@ -446,7 +439,7 @@ fn a_backup_can_be_made_while_flinttrade_writes() {
                 db.execute("INSERT INTO notes VALUES (?1)", [round.to_string()])
                     .expect("insert");
                 // Two halves that must match, and rarely do for long.
-                pc.write("action_center.duckdb", round.to_string());
+                pc.write("fund_notes.duckdb", round.to_string());
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         });
@@ -461,11 +454,11 @@ fn a_backup_can_be_made_while_flinttrade_writes() {
         let halves = manifest
             .files
             .iter()
-            .filter(|f| f.path.contains("action_center"))
+            .filter(|f| f.path.contains("fund_notes"))
             .count();
         match missing[..] {
             [] => assert_eq!(halves, 2),
-            _ => assert_eq!((&missing[..], halves), (&["action_center.duckdb"][..], 0)),
+            _ => assert_eq!((&missing[..], halves), (&["fund_notes.duckdb"][..], 0)),
         }
     });
     drop(running);
@@ -652,20 +645,20 @@ fn an_update_that_fails_puts_everything_back_but_the_prices() {
     let here = Computer::new();
     here.database("journal.sqlite", "before");
     here.write("master_password", "key");
-    here.write("ticks.duckdb", "prices");
+    here.write("candles/candles.duckdb", "prices");
     let lease = WorkspaceLease::acquire(&here.workspace()).expect("lease");
     let snapshot = Backups::before_update(&lease, "0.1.0").expect("snapshot");
-    assert!(!snapshot.dir().join("ticks.duckdb").exists());
+    assert!(!snapshot.dir().join("candles/candles.duckdb").exists());
 
     here.database("journal.sqlite", "moved to a new layout");
     here.write("master_password", "changed");
-    here.write("ticks.duckdb", "more prices");
+    here.write("candles/candles.duckdb", "more prices");
     here.write("new.sqlite", "only the new version has it");
     here.write("updates/state.json", "{}");
     snapshot.restore(&lease).expect("restore");
     assert_eq!(here.note("journal.sqlite"), "before");
     assert_eq!(here.read("master_password"), "key");
-    assert_eq!(here.read("ticks.duckdb"), "more prices");
+    assert_eq!(here.read("candles/candles.duckdb"), "more prices");
     assert!(!here.has("new.sqlite"));
     assert!(here.has("updates/state.json"));
 }
@@ -678,7 +671,7 @@ fn going_back_later_keeps_the_keys_and_the_safety_records() {
         r#"{"theme": "old", "workspace_generation": 3}"#,
     );
     here.database("journal.sqlite", "before");
-    here.database("daily_pnl_state.sqlite", "no loss yet");
+    here.database("order_limits.sqlite", "no loss yet");
     here.write("credentials.db", "one broker");
     here.write("remote/devices.json", "two phones");
     let lease = WorkspaceLease::acquire(&here.workspace()).expect("lease");
@@ -689,14 +682,14 @@ fn going_back_later_keeps_the_keys_and_the_safety_records() {
         r#"{"theme": "new", "workspace_generation": 9}"#,
     );
     here.database("journal.sqlite", "after");
-    here.database("daily_pnl_state.sqlite", "a loss today");
+    here.database("order_limits.sqlite", "a loss today");
     here.write("credentials.db", "two brokers");
     here.write("remote/devices.json", "one phone");
     let done = Backups::new(&here.workspace(), None)
         .restore_snapshot(&lease, &snapshot)
         .expect("restore");
     assert_eq!(here.note("journal.sqlite"), "before");
-    assert_eq!(here.note("daily_pnl_state.sqlite"), "a loss today");
+    assert_eq!(here.note("order_limits.sqlite"), "a loss today");
     assert_eq!(here.read("credentials.db"), "two brokers");
     assert_eq!(here.read("remote/devices.json"), "one phone");
     assert!(here.read("workspace.json").contains("old"));

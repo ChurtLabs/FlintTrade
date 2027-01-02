@@ -1,7 +1,7 @@
 //! Trend: Wilder's ADX and DMI, Supertrend, Parabolic SAR and the Ichimoku
 //! lines.
 
-use super::numeric::{self, py_max, py_min};
+use super::numeric::{self, max_of, min_of};
 use super::volatility::Atr;
 use super::{IndicatorResult, check_period, check_same, or_nan};
 
@@ -73,7 +73,7 @@ impl Dmi {
         let down = pl - low;
         let plus_dm = if up > down && up > 0.0 { up } else { 0.0 };
         let minus_dm = if down > up && down > 0.0 { down } else { 0.0 };
-        let tr = py_max(py_max(high - low, (high - pc).abs()), (low - pc).abs());
+        let tr = max_of(max_of(high - low, (high - pc).abs()), (low - pc).abs());
         let p = self.period as f64;
         let (s_tr, s_plus, s_minus) = match self.sums {
             Some((t, sp, sm)) => (
@@ -229,7 +229,7 @@ impl Supertrend {
                 } else {
                     prev_upper
                 };
-                // As the Python: an uptrend holds unless the close falls
+                // An uptrend holds unless the close falls
                 // below the lower band.
                 let uptrend = if was_up {
                     close.partial_cmp(&lower) != Some(std::cmp::Ordering::Less)
@@ -331,14 +331,14 @@ impl ParabolicSar {
         let (h1, l1) = last.expect("a previous bar");
         let mut sar = self.sar + self.af * (self.ep - self.sar);
         if self.up {
-            sar = py_min(sar, l1);
+            sar = min_of(sar, l1);
             if let Some((_, l2)) = before {
-                sar = py_min(sar, l2);
+                sar = min_of(sar, l2);
             }
         } else {
-            sar = py_max(sar, h1);
+            sar = max_of(sar, h1);
             if let Some((h2, _)) = before {
-                sar = py_max(sar, h2);
+                sar = max_of(sar, h2);
             }
         }
         if self.up && low < sar {
@@ -353,10 +353,10 @@ impl ParabolicSar {
             self.af = self.af_step;
         } else if self.up && high > self.ep {
             self.ep = high;
-            self.af = py_min(self.af + self.af_step, self.af_max);
+            self.af = min_of(self.af + self.af_step, self.af_max);
         } else if !self.up && low < self.ep {
             self.ep = low;
-            self.af = py_min(self.af + self.af_step, self.af_max);
+            self.af = min_of(self.af + self.af_step, self.af_max);
         }
         self.sar = sar;
         Some(SarBar {

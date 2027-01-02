@@ -1,15 +1,9 @@
-//! Replays the golden vectors recorded from the engine's Python safety
-//! layers (`scripts/record_core_vectors/safety.py`) against
-//! `flinttrade_core::safety`.
+//! Replays recorded cases of the safety layers.
 //!
-//! The core answers in codes and numbers; the engine answered in sentences.
-//! Each refusal is worded here the way the Python worded it, from the
-//! refusal's own values, and compared with the recorded sentence, so every
-//! number the Python printed is checked. Money is read through the money
-//! wire, exactly. A vector carrying the register entry `safety-exact-ratio`
-//! is one where the Python's float division landed on the other side of a
-//! limit (or rounded its one decimal the other way) from the exact ratio;
-//! there the Rust must give the recorded `rust` answer instead.
+//! The core answers in codes and numbers; each refusal is worded here and
+//! compared with the recorded sentence, so every number in it is checked.
+//! Recorded numbers are read exactly. Where a case carries `rust`, that is the
+//! right answer: the other one was rounded.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -31,8 +25,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use time::format_description::well_known::Rfc3339;
 use time::{Date, OffsetDateTime};
-
-const REGISTER: &str = "safety-exact-ratio";
 
 fn load(text: &str) -> Value {
     serde_json::from_str(text).expect("vector file")
@@ -69,24 +61,13 @@ fn date(value: &Value) -> Date {
     Date::parse(s(value), &format).expect("date")
 }
 
-/// A layer result as the Python recorded one.
+/// A layer result as recorded.
 fn as_recorded(result: &LayerResult) -> Value {
     json!({
         "passed": result.passed(),
         "layer": result.layer.code(),
         "reason": result.refusal.as_ref().map(reason_text).unwrap_or_default(),
     })
-}
-
-/// The recorded answer the Rust must give: the Python's, or the exact one
-/// under the register entry.
-fn expected<'a>(entry: &'a Value, key: &str) -> &'a Value {
-    if entry.get("register").is_some() {
-        assert_eq!(s(&entry["register"]), REGISTER, "register entry");
-        &entry["rust"]
-    } else {
-        &entry[key]
-    }
 }
 
 fn input_error_matches(error: InputError, recorded: &Value) {
@@ -245,7 +226,7 @@ fn kill_switch_vectors() {
                     let dispatcher =
                         stand_in.is_some() || flag("dispatcher_bound_without_degraded");
                     // A bound stand-in dispatcher cannot dispatch, so a
-                    // dispatch that goes ahead fails as the Python's did.
+                    // dispatch that goes ahead fails.
                     let code = activation_failure(journal_ready, drained, dispatcher)
                         .map_or("dispatch_failed", |failure| failure.code());
                     last_complete = Some(false);
@@ -421,11 +402,7 @@ fn daily_pnl_vectors() {
                             latch_faulted: faults.contains(&(selector.to_owned(), day)),
                         },
                     );
-                    assert_eq!(
-                        as_recorded(&check.result),
-                        *expected(step, "result"),
-                        "{name}: {step}"
-                    );
+                    assert_eq!(as_recorded(&check.result), step["result"], "{name}: {step}");
                     if let Some(capital) = check.effect.freeze {
                         store.insert(key.clone().expect("valid"), daily::State::frozen(capital));
                     }
@@ -460,11 +437,11 @@ fn daily_pnl_vectors() {
                         }
                         Err(error) => state_error(error, selector),
                     };
-                    assert_eq!(outcome, *expected(step, "outcome"), "{name}: {step}");
+                    assert_eq!(outcome, step["outcome"], "{name}: {step}");
                 }
                 other => panic!("{name}: unknown op {other}"),
             }
-            if step.get("register").is_none() {
+            if step.get("state").is_some() {
                 let state = key.as_ref().and_then(|key| store.get(key)).map(|state| {
                     json!({
                         "capital": state.opening_risk_capital,
@@ -489,7 +466,7 @@ fn daily_pnl_vectors() {
                         assert_eq!(state["paused"], recorded["paused"], "{name}: {op} paused");
                         assert_eq!(state["killed"], recorded["killed"], "{name}: {op} killed");
                     }
-                    (None, recorded) => panic!("{name}: {op} has no state, Python had {recorded}"),
+                    (None, recorded) => panic!("{name}: {op} has no state, recorded {recorded}"),
                 }
                 assert_eq!(
                     faults.contains(&(selector.to_owned(), day)),
@@ -594,7 +571,7 @@ fn order_vectors() {
             money(&case["ltp"]),
             &market,
         );
-        record(result, expected(case, "result"), name);
+        record(result, &case["result"], name);
     }
 }
 
@@ -656,7 +633,7 @@ fn position_vectors() {
             amount(&case["total_balance"]),
             order.as_ref(),
         );
-        assert_eq!(as_recorded(&result), *expected(case, "result"), "{name}");
+        assert_eq!(as_recorded(&result), case["result"], "{name}");
     }
 }
 
@@ -845,65 +822,6 @@ fn check_order_vectors() {
                 );
                 assert_eq!(error.daily_effect.latch, None, "{name}");
             }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// The shadow's request, over the same composite checks
-// ---------------------------------------------------------------------------
-
-/// Every composite vector, sent as the engine's shadow sends it, gives the
-/// layers and verdicts the Python recorded, so a shadow that reads its
-/// request this way compares like with like.
-#[test]
-fn shadow_requests_answer_as_the_composite_vectors() {
-    let file = load(include_str!("vectors/safety/check_order.json"));
-    for case in list(&file, "cases") {
-        let name = s(&case["name"]);
-        let request = json!({
-            "config": case["config"],
-            "kill": {"active": !case["kill"].is_null(), "reason": case["kill"].as_str().unwrap_or("")},
-            "order": {
-                "exchange": case["order"]["exchange"],
-                "symbol": case["order"]["symbol"],
-                "action": case["order"].get("action").cloned().unwrap_or(json!("BUY")),
-                "product": case["order"].get("product").cloned().unwrap_or(json!("MIS")),
-                "pricetype": case["order"]["pricetype"],
-                "quantity": case["order"]["quantity"],
-                "price": case["order"]["price"],
-                "quantity1": case["order"]["quantity1"],
-                "validity": case["order"]["validity"],
-            },
-            "selector": "dhan:main",
-            "ltp": case["ltp"],
-            "positions": case["positions"],
-            "used_margin": case["used_margin"],
-            "total_balance": case["total_balance"],
-            "net_delta": case["net_delta"],
-            "net_vega": case["net_vega"],
-            "daily_pnl": case["daily_pnl"],
-            "starting_capital": case["starting_capital"],
-            "daily_state": {"kind": "missing"},
-            "at": case["at"],
-            "expiry_calendar": case["expiry_calendar"],
-        });
-        let parsed = safety::shadow::parse(&request.to_string())
-            .unwrap_or_else(|error| panic!("{name}: {}", error.code()));
-        let answer = safety::shadow::run(&parsed, &Calendar::default())
-            .unwrap_or_else(|error| panic!("{name}: {}", error.code()));
-        match case["results"].as_array() {
-            Some(recorded) => {
-                let got: Vec<(&str, bool)> =
-                    answer.results.iter().map(|r| (r.layer, r.passed)).collect();
-                let want: Vec<(&str, bool)> = recorded
-                    .iter()
-                    .map(|r| (s(&r["layer"]), r["passed"] == true))
-                    .collect();
-                assert_eq!(got, want, "{name}");
-                assert_eq!(answer.input_error, None, "{name}");
-            }
-            None => assert!(answer.input_error.is_some(), "{name}: raised"),
         }
     }
 }

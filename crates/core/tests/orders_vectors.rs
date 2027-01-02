@@ -81,7 +81,7 @@ fn band(band: MarketBand) -> String {
     }
 }
 
-/// The UI's fill of a result, as the Python does it today.
+/// A result with its words filled in.
 fn render(result: &RuleResult, broker_name: &str) -> Value {
     let name = if broker_name.is_empty() {
         "Broker"
@@ -224,7 +224,7 @@ fn bands_gaps_and_caps_match() {
     }
 }
 
-/// Spellings where the Python guesses and the Rust refuses.
+/// Spellings that are refused, never guessed.
 const FAIL_CLOSED_CLASSIFY: &[(&str, &str, &str)] = &[
     ("RELIANCE", "NFO", "unknown_instrument"),
     ("", "NFO", "unknown_instrument"),
@@ -276,12 +276,11 @@ fn contract_classification_matches() {
 fn order_types_and_exits_match() {
     let file = load(RULES);
     for case in list(&file, "order_types") {
-        let python = s(&case["normalised"]);
+        let recorded = s(&case["normalised"]);
         match rules::normalise_order_type(s(&case["raw"])) {
-            Ok(code) => assert_eq!(code.code(), python, "{case}"),
-            // Python passes an unknown spelling through; Rust refuses it.
+            Ok(code) => assert_eq!(code.code(), recorded, "{case}"),
             Err(OrderError::UnknownOrderType(_)) => {
-                assert!(OrderType::from_code(python).is_err(), "{case}")
+                assert!(OrderType::from_code(recorded).is_err(), "{case}")
             }
             Err(other) => panic!("{case}: {other}"),
         }
@@ -341,8 +340,7 @@ fn charge_legs_match() {
     }
 }
 
-/// Exchanges and spellings where the Python falls back to NSE's rates or
-/// equity futures, and the Rust refuses.
+/// Exchanges and spellings that are refused, never charged at another's rates.
 const FAIL_CLOSED_CHARGES: &[(&str, &str, &str)] = &[
     ("NIFTY25NOV2624000CE", "XYZ", "unknown_exchange"),
     ("RELIANCE", "NSE_INDEX", "quote_only"),
@@ -419,7 +417,7 @@ fn exercise_stt_and_break_even_match() {
             case["lot_size"].as_u64().expect("lot"),
         )
         .expect("points");
-        // Python divides to 28 significant digits; compare to 20 places.
+        // Recorded to 28 significant digits; compare to 20 places.
         let expected = d(&case["points"]);
         let places = |value: Decimal| value.round_dp(20).normalize();
         assert_eq!(places(found), places(expected), "{case}");
@@ -466,14 +464,14 @@ fn freeze_slices_match() {
             ou(&case["lot_size"]),
             ou(&case["broker_freeze_qty"]),
         );
-        let python: Vec<u64> = case["slices"]
+        let recorded: Vec<u64> = case["slices"]
             .as_array()
             .expect("slices")
             .iter()
             .map(|v| v.as_u64().expect("slice"))
             .collect();
-        // Python answers [] for anything it cannot slice; Rust says why.
-        assert_eq!(found.unwrap_or_default(), python, "{case}");
+        // Recorded as [] when it cannot be sliced.
+        assert_eq!(found.unwrap_or_default(), recorded, "{case}");
     }
 }
 
@@ -496,17 +494,16 @@ fn quantity_admission_matches_or_fails_closed() {
                 assert_eq!(Some(lot), value, "{case}")
             }
             ("allow", Ok(())) => {}
-            // Where the Python lets the order through without knowing the
-            // quantity is valid, the Rust refuses (register: freeze admission).
+            // A quantity not known to be valid is refused.
             ("allow", Err(QuantityRefusal::NotPositive | QuantityRefusal::LotUnknown)) => {}
             // An unknown freeze refuses everything but stock F&O, which
-            // passes as in the Python until NSE's freeze file is loaded daily.
+            // passes until NSE's freeze file is loaded.
             ("allow", Err(QuantityRefusal::FreezeUnknown)) => assert_ne!(
                 contract_underlying(s(&case["symbol"])),
                 Ok(ContractUnderlying::Stock),
                 "{case}"
             ),
-            (outcome, other) => panic!("{case}: python {outcome}, rust {other:?}"),
+            (outcome, other) => panic!("{case}: recorded {outcome}, found {other:?}"),
         }
     }
 }
@@ -564,9 +561,9 @@ fn expiry_dates_match() {
         );
     }
     let weekdays = flinttrade_core::orders::expiry::expiry_weekdays().expect("table");
-    let python = file["weekdays"].as_object().expect("weekdays");
-    assert_eq!(weekdays.len(), python.len());
-    for (exchange, day) in python {
+    let recorded = file["weekdays"].as_object().expect("weekdays");
+    assert_eq!(weekdays.len(), recorded.len());
+    for (exchange, day) in recorded {
         let day = u8::try_from(day.as_u64().expect("day")).expect("u8");
         assert_eq!(
             weekdays.get(exchange).copied(),

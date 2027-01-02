@@ -24,8 +24,7 @@ flinttrade-engine = { path = "crates/engine" }
 flinttrade-studio = { path = "crates/studio" }
 flinttrade-providers = { path = "crates/providers" }
 flinttrade-strategy = { path = "crates/strategy" }
-# Without the ONNX scorer: these crates use only its Perpetual models.
-flinttrade-models = { path = "crates/models", default-features = false }
+flinttrade-models = { path = "crates/models" }
 # No DuckDB unless a crate asks for it: it is large and slow to build.
 flinttrade-store = { path = "crates/store", default-features = false }
 flinttrade-update = { path = "crates/update" }
@@ -55,16 +54,12 @@ kiteconnect = "=1.0.2"
 # flinttrade-brokers only: TradeSmart's official Rust SDK for its API V2.
 tradesmart = { version = "=2.4.0", default-features = false }
 prost = "=0.14.6"
-# flinttrade-backtest only: parallel spread batches and its error type.
+# flinttrade-backtest only: its checks run on every core of the processor.
 rayon = "=1.12.0"
 thiserror = "=2.0.24"
-# flinttrade-models only: ONNX inference for the tabular models exported from
-# Python (CatBoost, the scikit-learn forest), pure Rust. No default features:
-# the protobuf reader and the ONNX-ML tree operators need none of them.
-tract-onnx = { version = "=0.23.12", default-features = false }
 # flinttrade-models only: Perpetual, the gradient boosting machine that trains
-# and scores the signal model and the strategy selector in Rust (it replaced
-# LightGBM). Apache-2.0, pure Rust; it needs no hyper-parameter search, only a
+# and scores the signal model and the strategy selector in Rust.
+# Apache-2.0, pure Rust; it needs no hyper-parameter search, only a
 # fitting budget.
 perpetual = "=2.7.1"
 # flinttrade-strategy-import only: PineWASM's parser reads Pine Script. It is

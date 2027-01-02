@@ -12,7 +12,6 @@ use std::cmp::Ordering;
 use rust_decimal::Decimal;
 
 use super::{LayerResult, OrderFields, PositionFields, Refusal, ratio};
-use crate::brokers::reads::pyvalue::{parse_float, py_strip};
 
 /// The engine's open-position limit.
 pub const DEFAULT_MAX_POSITIONS: i64 = 5;
@@ -42,9 +41,8 @@ impl Default for Limits {
 /// or NaN. Saturates past `i128`.
 #[must_use]
 pub fn lenient_quantity(text: &str) -> i128 {
-    match parse_float(text) {
-        // `as` truncates toward zero and saturates, as the Python's
-        // `int(float(...))` truncates (an int that large has no limit there).
+    match super::order::number::<f64>(text) {
+        // `as` truncates toward zero and saturates.
         #[allow(clippy::cast_possible_truncation)]
         Some(value) if value.is_finite() => value as i128,
         _ => 0,
@@ -53,7 +51,7 @@ pub fn lenient_quantity(text: &str) -> i128 {
 
 /// A code compared the engine's way: stripped and upper-cased.
 fn normalised(text: &str) -> String {
-    py_strip(text).to_uppercase()
+    text.trim().to_uppercase()
 }
 
 /// Whether `order` can only move one exact position toward zero: a SELL no

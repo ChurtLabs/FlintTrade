@@ -37,7 +37,7 @@ impl RemoteDir {
         Self { root: root.into() }
     }
 
-    /// `<workspace>/remote` for the workspace the backend uses.
+    /// `<workspace>/remote` for the workspace the engine uses.
     ///
     /// # Errors
     ///

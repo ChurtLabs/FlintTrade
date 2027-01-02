@@ -5,7 +5,7 @@ use super::average::{ema, sma};
 use super::numeric::{self, Window};
 use super::{IndicatorResult, check_len, check_period, check_positive, check_same, or_nan};
 
-/// NumPy's `np.maximum`: NaN when either side is NaN.
+/// The larger of two: NaN when either side is NaN.
 fn np_maximum(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN

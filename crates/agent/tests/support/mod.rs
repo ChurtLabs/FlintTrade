@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use flinttrade_backtest::monte_carlo::Xoshiro256;
+use flinttrade_backtest::random::Xoshiro256;
 use flinttrade_backtest::replay::{Brokerage, Candle, Margin, Setup, Slippage};
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{Exchange, Product};

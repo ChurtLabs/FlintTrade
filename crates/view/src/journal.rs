@@ -8,11 +8,12 @@
 //! shows why, in words.
 
 use flinttrade_core::Decimal;
-use flinttrade_core::journal::notes;
+use flinttrade_core::journal::MOST_NOTE_CHARACTERS;
 use flinttrade_core::journal::review::{
     self, DayPnl, Fill, FillTotals, GroupPnl, Ratio, Side, Summary, YearMonth,
 };
-use time::{Date, Duration, Month, Weekday};
+use time::macros::format_description;
+use time::{Date, Duration, Weekday};
 
 use crate::en_in;
 use crate::engine::{DailyNote, JournalPage, Traded};
@@ -50,14 +51,7 @@ pub fn pnl(value: Decimal) -> String {
 /// A day typed as `YYYY-MM-DD`, when it is a real day.
 #[must_use]
 pub fn parse_day(text: &str) -> Option<Date> {
-    let text = text.trim();
-    if !notes::valid_date(text) {
-        return None;
-    }
-    let year = text.get(0..4)?.parse().ok()?;
-    let month = Month::try_from(text.get(5..7)?.parse::<u8>().ok()?).ok()?;
-    let day = text.get(8..10)?.parse().ok()?;
-    Date::from_calendar_date(year, month, day).ok()
+    Date::parse(text.trim(), format_description!("[year]-[month]-[day]")).ok()
 }
 
 /// The quick ranges over the From and To boxes.
@@ -457,7 +451,7 @@ pub struct Breakdown {
 impl Breakdown {
     fn new(fills: &[Fill]) -> Self {
         let days = review::days(fills);
-        // As the terminal's Deep Analytics counted them: a flat day is red.
+        // A flat day counts as red.
         let green = days.iter().filter(|d| d.pnl > Decimal::ZERO).count();
         let red = days.len() - green;
         let average = review::average_per_trade(fills);
@@ -632,8 +626,7 @@ impl Calendar {
         let net = days
             .iter()
             .fold(Decimal::ZERO, |sum, d| sum.saturating_add(d.pnl));
-        // As the terminal's Calendar counted them: a flat day is no trading
-        // day, and neither green nor red.
+        // A flat day is no trading day, and neither green nor red.
         let traded = days.iter().filter(|d| !d.pnl.is_zero()).count();
         let summary = vec![
             Tile::new(w::TRADING_DAYS, en_in::quantity(count(traded)), Tone::Plain),
@@ -940,7 +933,7 @@ pub fn note_view(
         title: w::notes_for(&en_in::date(day)),
         state: state_words,
         tone,
-        words: w::word_count(notes::word_count(content)),
+        words: w::word_count(content.split_whitespace().count()),
         editable: !matches!(state, NoteState::Reading | NoteState::Locked),
     }
 }
@@ -948,7 +941,7 @@ pub fn note_view(
 /// Whether the note can be sent as it is.
 #[must_use]
 pub fn note_fits(content: &str) -> bool {
-    notes::content_fits(content)
+    content.chars().count() <= MOST_NOTE_CHARACTERS
 }
 
 #[cfg(test)]

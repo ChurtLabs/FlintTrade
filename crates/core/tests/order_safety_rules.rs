@@ -1,4 +1,4 @@
-//! One test per rule in `docs/ORDER_SAFETY.md` that the golden vectors prove
+//! One test per rule in `docs/ORDER_SAFETY.md` that the recorded cases prove
 //! only among many cases: each states the rule in the doc's words and checks
 //! it on a plain order. These make
 //! each rule easy to find.
@@ -6,7 +6,6 @@
 use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::safety::daily::{self, State, StoredState};
-use flinttrade_core::safety::intraday::IntradayBlockList;
 use flinttrade_core::safety::kill::KillSwitch;
 use flinttrade_core::safety::mtm::{self, MtmLatches};
 use flinttrade_core::safety::order::PriceGuard;
@@ -911,22 +910,6 @@ fn the_mtm_breaker_latches_at_a_50000_loss_and_admits_only_emergency_writes() {
     assert!(!latches.roll_over_due("upstox:A1", date!(2026 - 12 - 21), false));
     assert!(!latches.roll_over_due("upstox:A1", date!(2026 - 12 - 22), true));
     assert!(latches.roll_over_due("upstox:A1", date!(2026 - 12 - 22), false));
-}
-
-#[test]
-fn the_intraday_block_list_is_empty_by_default_and_refuses_only_mis() {
-    let empty = IntradayBlockList::new(Vec::<&str>::new());
-    assert!(empty.is_empty());
-    assert_eq!(empty.check("RELIANCE", "MIS"), Ok(()));
-
-    let list = IntradayBlockList::new(["reliance"]);
-    assert_eq!(
-        list.check("RELIANCE", "mis")
-            .map_err(|refusal| refusal.code()),
-        Err("intraday_blocked")
-    );
-    assert_eq!(list.check("RELIANCE", "NRML"), Ok(()));
-    assert_eq!(list.check("RELIANCE", "CNC"), Ok(()));
 }
 
 #[test]

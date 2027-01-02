@@ -3,10 +3,8 @@
 //! The order rules, charges and freeze tables are keyed by FlintTrade's
 //! compact contract spelling: `NIFTY25NOV2624000CE` for an option (underlying,
 //! optional day, month, two-digit year, strike, CE or PE) and `NIFTY26DECFUT`
-//! for a future. These parsers follow `flinttrade_core.symbol_utils` exactly,
-//! including its rule that a month abbreviation inside a known index name
-//! (SEP in BSEPOWER) belongs to the name. They give way to the instruments
-//! module once that lands, where identity is the exchange segment and token.
+//! for a future. A month abbreviation inside a known index name
+//! (SEP in BSEPOWER) belongs to the name.
 
 /// Compact NSE and BSE index names. Derivative parsing uses this list to tell
 /// an index contract from a stock contract.

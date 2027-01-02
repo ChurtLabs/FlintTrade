@@ -1,5 +1,4 @@
 {
- "source": "flinttrade_screener.lot_sizes.get_lot_size_sync (static table)",
  "lookups": [
   {"symbol": "ALUMINI", "lot_size": 1000},
   {"symbol": "ALUMINIUM", "lot_size": 5000},

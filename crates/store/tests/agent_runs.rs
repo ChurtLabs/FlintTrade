@@ -1,10 +1,8 @@
 //! `flinttrade_store::agent_runs`: runs and their record round-trip, only
-//! one is at work, an interrupted one does not go on, and the file is the
-//! one the Python engine made.
+//! one is at work, and an interrupted one does not go on.
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_store::agent_runs::{AgentRunsDb, DB_NAME};
-use flinttrade_store::databases;
 use serde_json::json;
 use time::macros::{date, time};
 
@@ -72,14 +70,4 @@ fn only_one_run_is_at_work_and_an_interrupted_one_ends() {
         ("failed", "It was cut off.")
     );
     db.begin("b", &json!({}), &json!({}), at(4)).expect("begin");
-}
-
-#[test]
-fn the_file_matches_the_store_catalogue() {
-    let known = databases::identify(DB_NAME).expect("it is in the catalogue");
-    let (dir, db) = open();
-    drop(db);
-    let connection = rusqlite::Connection::open(dir.path().join(DB_NAME)).expect("open");
-    let schema = databases::schema(&connection).expect("schema");
-    assert_eq!(schema, known.schema);
 }

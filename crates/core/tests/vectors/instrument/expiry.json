@@ -1,5 +1,4 @@
 {
- "note": "Recorded by scripts/record_core_vectors/instrument.py from today's Python. Do not edit by hand.",
  "vectors": [
   {
    "input": "28MAR24",
@@ -8,7 +7,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": "2024-03-28"
+   "want": "2024-03-28"
   },
   {
    "input": "240328",
@@ -17,7 +16,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": "2024-03-28"
+   "want": "2024-03-28"
   },
   {
    "input": "2024-03-28",
@@ -26,7 +25,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": "2024-03-28"
+   "want": "2024-03-28"
   },
   {
    "input": " 03jan25 ",
@@ -35,7 +34,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": "2025-01-03"
+   "want": "2025-01-03"
   },
   {
    "input": "3APR25",
@@ -44,7 +43,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": "2025-04-03"
+   "want": "2025-04-03"
   },
   {
    "input": "20240328",
@@ -53,7 +52,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": "2024-03-28"
+   "want": "2024-03-28"
   },
   {
    "input": "2024-W13-4",
@@ -62,7 +61,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": "2024-03-28"
+   "want": "2024-03-28"
   },
   {
    "input": "2024W134",
@@ -71,7 +70,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": "2024-03-28"
+   "want": "2024-03-28"
   },
   {
    "input": "2024-W13",
@@ -80,7 +79,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": "2024-03-25"
+   "want": "2024-03-25"
   },
   {
    "input": "2024W13",
@@ -89,7 +88,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": "2024-03-25"
+   "want": "2024-03-25"
   },
   {
    "input": "2020-W53-7",
@@ -98,7 +97,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": "2021-01-03"
+   "want": "2021-01-03"
   },
   {
    "input": "690101",
@@ -107,7 +106,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": "1969-01-01"
+   "want": "1969-01-01"
   },
   {
    "input": "681231",
@@ -116,7 +115,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": "2068-12-31"
+   "want": "2068-12-31"
   },
   {
    "input": "000101",
@@ -125,7 +124,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": "2000-01-01"
+   "want": "2000-01-01"
   },
   {
    "input": "29FEB24",
@@ -134,7 +133,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": "2024-02-29"
+   "want": "2024-02-29"
   },
   {
    "input": "29FEB25",
@@ -143,7 +142,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "",
@@ -152,7 +151,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "28XXX24",
@@ -161,7 +160,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "9903AA",
@@ -170,7 +169,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "not-a-date",
@@ -179,7 +178,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "32JAN24",
@@ -188,7 +187,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "0MAR24",
@@ -197,7 +196,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "28MAR2024",
@@ -206,7 +205,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "2024-03-28T00:00",
@@ -215,7 +214,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "24-03-28",
@@ -224,7 +223,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "2024-0328",
@@ -233,7 +232,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "2024W13-4",
@@ -242,7 +241,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "2024-W134",
@@ -251,7 +250,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "2024-W53",
@@ -260,7 +259,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "2024-W00-1",
@@ -269,7 +268,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "2024-W13-8",
@@ -278,7 +277,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "0000-01-01",
@@ -287,7 +286,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "0001-01-01",
@@ -296,7 +295,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": "0001-01-01"
+   "want": "0001-01-01"
   },
   {
    "input": "9999-12-31",
@@ -305,7 +304,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": "9999-12-31"
+   "want": "9999-12-31"
   },
   {
    "input": "2024-02-30",
@@ -314,7 +313,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "2024-3-28",
@@ -323,21 +322,21 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "240328",
    "formats": [
     "DDMMMYY"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "2024-03-28",
    "formats": [
     "DDMMMYY"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "28MAR24",
@@ -345,7 +344,7 @@
     "YYMMDD",
     "ISO"
    ],
-   "python": null
+   "want": null
   },
   {
    "input": "240328",
@@ -353,36 +352,36 @@
     "ISO",
     "YYMMDD"
    ],
-   "python": "2024-03-28"
+   "want": "2024-03-28"
   },
   {
    "input": "20240328",
    "formats": [
     "YYMMDD"
    ],
-   "python": null
+   "want": null
   }
  ],
  "format": [
   {
    "date": "2024-03-28",
-   "python": "28MAR24"
+   "want": "28MAR24"
   },
   {
    "date": "2025-01-03",
-   "python": "03JAN25"
+   "want": "03JAN25"
   },
   {
    "date": "2024-12-26",
-   "python": "26DEC24"
+   "want": "26DEC24"
   },
   {
    "date": "2099-11-09",
-   "python": "09NOV99"
+   "want": "09NOV99"
   },
   {
    "date": "2000-02-29",
-   "python": "29FEB00"
+   "want": "29FEB00"
   }
  ]
 }

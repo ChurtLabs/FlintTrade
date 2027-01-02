@@ -4,8 +4,7 @@
 //! catalogue says it should.
 
 use flinttrade_automation::scan_alert::{self, AlertSpec};
-use flinttrade_store::databases;
-use flinttrade_store::scan_alerts::{DB_NAME, ScanAlertDb, ScanAlertError, USER_VERSION};
+use flinttrade_store::scan_alerts::{DB_NAME, ScanAlertDb, ScanAlertError};
 use serde_json::json;
 
 const MINUTE: i64 = 60_000;
@@ -178,13 +177,4 @@ fn a_foreign_definition_or_a_newer_file_is_refused() {
         ScanAlertDb::open(&path),
         Err(ScanAlertError::Newer(2))
     ));
-}
-
-#[test]
-fn the_file_matches_the_store_catalogue() {
-    let known = databases::identify(DB_NAME).expect("scan_alerts.db is in the catalogue");
-    assert_eq!(known.user_version, Some(USER_VERSION));
-    let (_dir, db) = open();
-    let schema = databases::schema(db.connection()).expect("schema");
-    assert_eq!(schema, known.schema);
 }

@@ -1,11 +1,7 @@
-//! Upstox's write requests and their answers, ported from the gateway's
-//! `upstox_mapping.py` (`to_place_order_params`, `to_place_order_v3_params`,
-//! `to_modify_order_params`, `extract_order_ids`, `map_upstox_error`) and the
-//! adapter's variety dispatch in `upstox.py`.
+//! Upstox's write requests and their answers.
 //!
 //! Bodies are written as JSON text from exact decimals: a price `101.05`
-//! goes out as `101.05`, where Python sent the float nearest to it. The keys
-//! keep Python's order.
+//! goes out as `101.05`.
 
 use flinttrade_core::brokers::upstox::{
     from_upstox_instrument_key, from_upstox_order_status, to_upstox_exchange, to_upstox_order_type,
@@ -116,8 +112,7 @@ fn read_price(text: &str) -> Result<Decimal, WriteError> {
     parse_decimal(text).ok_or(WriteError::BadPrice)
 }
 
-/// Checks the resolver's key the way the gateway's `_search_row_matches`
-/// does: `SEGMENT|TOKEN` with the order's own segment and a token.
+/// Checks the resolver's key: `SEGMENT|TOKEN` with the order's own segment and a token.
 ///
 /// # Errors
 ///
@@ -203,7 +198,7 @@ fn core(order: &PlaceFields, key: &str) -> Result<Vec<(&'static str, Field)>, Wr
 ///
 /// # Errors
 ///
-/// The first [`WriteError`] the gateway's checks would raise, in its order.
+/// The first [`WriteError`] the checks give, in their order.
 pub fn place_request(order: &PlaceFields, key: &str, tag: &str) -> Result<Request, WriteError> {
     let variety = order.variety.to_lowercase();
     let mut fields = match variety.as_str() {
@@ -688,8 +683,7 @@ fn truthy(value: &Value) -> bool {
     }
 }
 
-/// Python's `str()` of a JSON value, for the error code and message. Lists
-/// and objects are written as JSON, not as Python's repr.
+/// A JSON value as text, for the error code and message.
 fn py_str(value: &Value) -> String {
     match value {
         Value::Null => "None".to_owned(),
@@ -789,63 +783,27 @@ pub(super) fn rows(answer: &Value) -> Result<&Vec<Value>, WriteError> {
     }
 }
 
-fn dict_item<'a>(dict: &'a Value, key: &str) -> Option<&'a Value> {
-    dict.get("items")?.as_array()?.iter().find_map(|item| {
-        let pair = item.as_array()?;
-        (pair.first()?.as_str()? == key)
-            .then(|| pair.get(1))
-            .flatten()
-    })
-}
-
-pub(super) fn item_text(dict: &Value, key: &str) -> String {
-    dict_item(dict, key)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
-}
-
 /// The net units of the contract `key` names, in one product, from a
-/// positions answer: each row normalised by the core's
-/// `from_upstox_position`, matched on its key and product (MIS when blank).
-/// No row is 0. The gateway matched on the symbol, which Upstox writes its
-/// own way for a future or option, so an exit of one found nothing open.
+/// positions answer, matched on its instrument key and product (MIS when
+/// blank). No row is 0.
 ///
 /// # Errors
 ///
-/// [`WriteError::ReadInvalid`] for an answer or row that cannot be read, a
-/// matching row whose quantity is not whole, or two matching rows.
+/// [`WriteError::ReadInvalid`] for an answer or row that cannot be read, or
+/// two matching rows.
 pub fn net_position(answer: &Value, key: &str, product: &str) -> Result<i64, WriteError> {
-    let want = (
-        key.to_owned(),
-        if product.is_empty() {
-            "MIS".to_owned()
-        } else {
-            product.to_uppercase()
-        },
-    );
+    let product = match product {
+        "" => "MIS".to_owned(),
+        product => product.to_uppercase(),
+    };
     let mut net = None;
     for row in rows(answer)? {
-        let position = flinttrade_core::brokers::upstox_reads::from_upstox_position(row)
-            .map_err(|_| WriteError::ReadInvalid)?;
-        let row_product = item_text(&position, "product").to_uppercase();
-        let key = (
-            item_text(&position, "instrument_token"),
-            if row_product.is_empty() {
-                "MIS".to_owned()
-            } else {
-                row_product
-            },
-        );
-        if key != want {
+        let position = super::book::position(row)?;
+        if position.token != key || position.product.unwrap_or(Product::Mis).code() != product {
             continue;
         }
-        let quantity = parse_decimal(&item_text(&position, "quantity"))
-            .filter(|quantity| quantity.fract() == Decimal::ZERO)
-            .and_then(|quantity| rust_decimal::prelude::ToPrimitive::to_i64(&quantity));
-        match (net, quantity) {
-            (None, Some(quantity)) => net = Some(quantity),
-            _ => return Err(WriteError::ReadInvalid),
+        if net.replace(position.quantity).is_some() {
+            return Err(WriteError::ReadInvalid);
         }
     }
     Ok(net.unwrap_or(0))

@@ -1,9 +1,6 @@
-//! Replays the golden vectors recorded from the gateway's Python Upstox
-//! write path (`scripts/record_core_vectors/upstox_writes.py`).
-//!
-//! Each case expects its `rust` answer where it names a register row, and
-//! the Python answer otherwise. Bodies are compared as JSON values, numbers
-//! by value: Rust writes `0` where Python wrote the float `0.0`.
+//! What goes to Upstox for an order, against the cases in
+//! `vectors/upstox_writes.json`. Bodies are compared as JSON values, numbers
+//! by value.
 
 use std::collections::BTreeMap;
 
@@ -68,26 +65,6 @@ fn gate_value(value: &Value) -> GateValue {
     }
 }
 
-/// The Rust code for a Python `UpstoxMappingError` or `BrokerError` text.
-fn python_code(message: &str) -> &'static str {
-    let table = [
-        ("Unsupported product", "unsupported_product"),
-        ("Unsupported action", "unknown_side"),
-        ("Unsupported pricetype", "unknown_order_type"),
-        ("supports only DAY/IOC", "unsupported_validity"),
-        ("Upstox quantity must", "bad_quantity"),
-        ("disclosed_quantity must", "bad_disclosed_quantity"),
-        ("cannot exceed quantity", "disclosed_over_quantity"),
-        ("market_protection", "market_protection_refused"),
-        ("variety", "variety_refused"),
-        ("Cannot resolve", "instrument_unresolved"),
-    ];
-    table
-        .iter()
-        .find(|(needle, _)| message.contains(needle))
-        .map_or_else(|| panic!("no code for {message:?}"), |(_, code)| *code)
-}
-
 fn same_json(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
@@ -103,10 +80,6 @@ fn same_json(left: &Value, right: &Value) -> bool {
     }
 }
 
-fn expected(case: &Value) -> &Value {
-    case.get("rust").unwrap_or(&case["python"])
-}
-
 fn path_of(call: &str) -> &'static str {
     match call {
         "place_order" | "place_order_v3" => "/v3/order/place",
@@ -115,9 +88,8 @@ fn path_of(call: &str) -> &'static str {
     }
 }
 
-/// The recorded request in its version 3 form (register:
-/// `upstox-v3-orders`): a place says `slice`, and a modify leaves out a
-/// quantity it does not change, where the gateway's version 2 sent 0.
+/// The recorded request in its version 3 form: a place says `slice`, and a
+/// modify leaves out a quantity it does not change.
 fn version_3(expect: &Value, exit_only: bool) -> Value {
     let mut params = expect["params"].clone();
     let fields = params.as_object_mut().unwrap();
@@ -152,18 +124,10 @@ fn check_place(case: &Value) {
     let order = place_fields(&case["order"]);
     let resolver = Fixed(text(case, "instrument_key"));
     let built = build_place(&resolver, &order, &text(case, "tag"));
-    let expect = expected(case);
+    let expect = &case["want"];
     match (expect.get("error"), expect.get("call")) {
         (Some(error), None) => {
-            let code = match error.as_str().unwrap() {
-                "UpstoxMappingError" | "BrokerError" => python_code(&text(expect, "message")),
-                code => code,
-            };
-            let code = if case.get("rust").is_some() {
-                error.as_str().unwrap()
-            } else {
-                code
-            };
+            let code = error.as_str().unwrap();
             assert_eq!(built.map_err(|e| e.code()), Err(code), "{note}");
         }
         (error, Some(_)) => {
@@ -192,13 +156,9 @@ fn check_modify(case: &Value) {
         .map(|(key, value)| (key.clone(), gate_value(value)))
         .collect();
     let built = modify_request(&text(case, "order_id"), &changes);
-    let expect = expected(case);
+    let expect = &case["want"];
     if let Some(error) = expect.get("error") {
-        let code = if case.get("rust").is_some() {
-            error.as_str().unwrap()
-        } else {
-            python_code(&text(expect, "message"))
-        };
+        let code = error.as_str().unwrap();
         assert_eq!(built.map_err(|e| e.code()), Err(code), "{note}");
     } else {
         let request = built.unwrap_or_else(|e| panic!("{note}: {e:?}"));
@@ -210,7 +170,7 @@ fn check_modify(case: &Value) {
 fn check_cancel(case: &Value) {
     let note = text(case, "note");
     let request = cancel_request(&text(case, "order_id")).unwrap();
-    let expect = expected(case);
+    let expect = &case["want"];
     assert_eq!(request.method, Method::Delete);
     if expect["call"] == "cancel_gtt_order" {
         assert_eq!(request.path, "/v3/order/gtt/cancel", "{note}");
@@ -229,26 +189,13 @@ fn check_cancel(case: &Value) {
 
 fn check_ack(case: &Value) {
     let note = text(case, "note");
-    let expect = expected(case);
+    let expect = &case["want"];
     let ids = order_ids(&case["reply"]);
     if expect.get("error").is_some() {
         assert_eq!(ids, Err(WriteError::AckInvalid), "{note}");
     } else {
         let want: Vec<String> = serde_json::from_value(expect["ids"].clone()).unwrap();
         assert_eq!(ids, Ok(want), "{note}");
-    }
-}
-
-fn kind_of(python_class: &str) -> &'static str {
-    match python_class {
-        "SessionExpired" => "session_expired",
-        "RateLimitError" => "rate_limited",
-        "InsufficientFunds" => "insufficient_funds",
-        "InvalidQuantity" => "invalid_quantity",
-        "InvalidPrice" => "invalid_price",
-        "OrderRejectedByBroker" => "order_rejected",
-        "BrokerError" => "unclassified",
-        other => panic!("unknown class {other}"),
     }
 }
 
@@ -259,7 +206,7 @@ fn check_error(case: &Value) {
         reason: text(case, "reason"),
         body: text(case, "body"),
     };
-    let expect = expected(case);
+    let expect = &case["want"];
     let WriteError::Broker {
         kind,
         broker_code,
@@ -269,11 +216,7 @@ fn check_error(case: &Value) {
     else {
         panic!("{note}: not a broker error");
     };
-    assert_eq!(
-        kind.code(),
-        kind_of(expect["error"].as_str().unwrap()),
-        "{note}"
-    );
+    assert_eq!(kind.code(), text(expect, "error"), "{note}");
     assert_eq!(status, response.status, "{note}");
     assert_eq!(broker_code, text(expect, "broker_code"), "{note}");
     assert_eq!(message, text(expect, "message"), "{note}");

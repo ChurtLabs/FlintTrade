@@ -13,7 +13,7 @@
 //!
 //! The pause is checked first, then the cooldown, then the count. Symbols
 //! are compared exactly as given. The clock is an IST instant passed to
-//! every call. This is a port of `flinttrade_engine.safety.OvertradingGuard`.
+//! every call.
 
 use std::collections::BTreeMap;
 

@@ -1,7 +1,5 @@
-//! Broker account changes against workspaces today's Python stopped half way
-//! (`scripts/record_store_fixtures/accounts.py`): recovery leaves the same
-//! settings text and the same ledger rows, byte for byte. Then whole changes
-//! made here, and what each refuses.
+//! Broker account changes: what recovery does with one that stopped at each
+//! step, whole changes, and what each refuses.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,7 +24,7 @@ fn recorded() -> Json {
     serde_json::from_str(&text).expect("json")
 }
 
-/// The password the recorders encrypt with.
+/// The recorded workspaces' password.
 fn password() -> String {
     let path = fixtures().with_file_name("vault").join("expected.json");
     let all: Json = serde_json::from_str(&fs::read_to_string(path).expect("read")).expect("json");
@@ -50,14 +48,11 @@ struct Sample {
     opened: Opened,
 }
 
-fn sample(name: &str, vault_file: &str) -> Sample {
+fn sample(name: &str) -> Sample {
     let dir = tempfile::tempdir().expect("dir");
     set_mode(dir.path(), 0o700);
-    for (from, to) in [
-        (vault_file, "credentials.db"),
-        ("workspace.json", "workspace.json"),
-    ] {
-        fs::copy(fixtures().join(name).join(from), dir.path().join(to)).expect("copy");
+    for to in ["credentials.db", "workspace.json"] {
+        fs::copy(fixtures().join(name).join(to), dir.path().join(to)).expect("copy");
         set_mode(&dir.path().join(to), 0o600);
     }
     open(dir)
@@ -91,7 +86,7 @@ impl Sample {
             .expect("sql");
     }
 
-    /// Every row of the ledger, as the recorder writes them.
+    /// Every row of the ledger, as the recorded workspaces keep them.
     fn ledger(&self) -> Json {
         let db = Connection::open(self.dir.path().join("credentials.db")).expect("open");
         let mut tables = serde_json::Map::new();
@@ -216,13 +211,13 @@ fn change(sample: &Sample, request: &Request, read_only: bool) -> String {
 
 /// A workspace just put under the ledger, with no account.
 fn enrolled() -> Sample {
-    let sample = sample("enrolment-begun", "credentials.db");
+    let sample = sample("enrolment-begun");
     sample.accounts().enrol().expect("enrol");
     sample
 }
 
 #[test]
-fn recovery_leaves_what_pythons_leaves() {
+fn recovery_finishes_or_undoes_a_change_stopped_at_any_step() {
     let all = recorded();
     std::thread::scope(|scope| {
         for (name, want) in all["recovered"].as_object().expect("cases") {
@@ -232,7 +227,7 @@ fn recovery_leaves_what_pythons_leaves() {
 }
 
 fn recovers(name: &str, want: &Json) {
-    let sample = sample(name, "credentials.db");
+    let sample = sample(name);
     assert_eq!(sample.opened, Opened::Current, "{name}");
     let accounts = sample.accounts();
     match accounts.recover() {
@@ -259,36 +254,6 @@ fn recovers(name: &str, want: &Json) {
     // Doing it again changes nothing more.
     let _ = accounts.recover();
     assert_eq!(sample.ledger(), want["ledger"], "{name}");
-}
-
-#[test]
-fn an_older_ledger_is_upgraded_as_python_upgrades_it() {
-    let sample = sample("settled", "v3.db");
-    assert!(matches!(sample.opened, Opened::Migrated { from: 3, .. }));
-    assert_eq!(sample.ledger(), recorded()["upgraded"]);
-    sample.accounts().settings().expect("coherent");
-}
-
-#[test]
-fn an_older_ledger_that_was_edited_is_not_upgraded() {
-    let dir = tempfile::tempdir().expect("dir");
-    set_mode(dir.path(), 0o700);
-    let path = dir.path().join("credentials.db");
-    fs::copy(fixtures().join("settled/v3.db"), &path).expect("copy");
-    set_mode(&path, 0o600);
-    Connection::open(&path)
-        .expect("open")
-        .execute_batch(
-            "UPDATE account_operations SET request_mac=(SELECT max(mac) FROM account_operations);
-             PRAGMA wal_checkpoint(TRUNCATE);",
-        )
-        .expect("edit");
-    let before = fs::read(&path).expect("read");
-    let lease =
-        WorkspaceLease::acquire(&Workspace::at(dir.path()).expect("workspace")).expect("lease");
-    let opened = Vault::open(&lease, &password());
-    assert!(matches!(opened, Err(VaultError::Ledger)));
-    assert_eq!(fs::read(&path).expect("read"), before);
 }
 
 #[test]
@@ -581,36 +546,30 @@ fn finished_changes_reach_the_audit_log_once() {
     }
 }
 
-/// The workspace `packages/integrations/gateway/tests/test_accounts_rust_ledger.py`
-/// goes on from with today's Python. Written again when
-/// `FLINTTRADE_RECORD_FIXTURES` is set; otherwise checked.
 #[test]
-fn the_rust_written_workspace_holds_together() {
-    let target = fixtures().join("rust-written");
-    if std::env::var_os("FLINTTRADE_RECORD_FIXTURES").is_some() {
-        let written = enrolled();
-        let account = main_account();
-        change(&written, &request(&written, Kind::Connect, &account), false);
-        let left = request(&written, Kind::Rotate, &account);
-        let accounts = written.accounts();
-        accounts.admit(&left).expect("admit");
-        accounts.start_sign_in(&left.operation_id).expect("start");
-        let kept = value(&json!({"token": "rotated-₹"}));
-        let signed_in = SignedIn {
-            credentials: &kept,
-            read_only: false,
-        };
-        accounts
-            .plan(&left.operation_id, Some(signed_in))
-            .expect("plan");
-        written.sql("PRAGMA wal_checkpoint(TRUNCATE);");
-        fs::create_dir_all(&target).expect("mkdir");
-        for name in ["credentials.db", "workspace.json"] {
-            fs::copy(written.dir.path().join(name), target.join(name)).expect("copy");
-        }
-    }
-    let sample = sample("rust-written", "credentials.db");
-    let receipt = sample.accounts().recover().expect("recover");
+fn a_planned_change_left_behind_is_finished_by_recovery() {
+    let written = enrolled();
+    let account = main_account();
+    change(&written, &request(&written, Kind::Connect, &account), false);
+    let left = request(&written, Kind::Rotate, &account);
+    let accounts = written.accounts();
+    accounts.admit(&left).expect("admit");
+    accounts.start_sign_in(&left.operation_id).expect("start");
+    let kept = value(&json!({"token": "rotated-₹"}));
+    let signed_in = SignedIn {
+        credentials: &kept,
+        read_only: false,
+    };
+    accounts
+        .plan(&left.operation_id, Some(signed_in))
+        .expect("plan");
+    drop(accounts);
+
+    let Sample {
+        dir, lease, vault, ..
+    } = written;
+    drop((vault, lease));
+    let receipt = open(dir).accounts().recover().expect("recover");
     assert_eq!(receipt.expect("finished").state, Stage::Committed);
 }
 

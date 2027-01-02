@@ -94,7 +94,7 @@ mod tests {
     }
 
     #[test]
-    fn then_the_variables_in_the_backends_order() {
+    fn then_the_variables_in_the_engines_order() {
         let both = [
             ("FLINTTRADE_WORKSPACE_DIR", "/w"),
             ("FLINTTRADE_HOME", "/h"),

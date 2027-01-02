@@ -25,10 +25,10 @@ fn rows(path: &Path) -> Vec<(i64, String)> {
 /// A small workspace: a WAL database with writes still in its log, a nested
 /// database, a binary file, settings, a lock file and a log.
 fn build(root: &Path) -> Connection {
-    fs::create_dir_all(root.join("data")).expect("data");
+    fs::create_dir_all(root.join("sandbox")).expect("sandbox");
     fs::create_dir_all(root.join("logs")).expect("logs");
     fs::write(root.join("workspace.json"), br#"{"version":"1.4.0"}"#).expect("settings");
-    fs::write(root.join("data/flint.duckdb"), [0_u8, 1, 2, 3, 0xff, 0x80])
+    fs::write(root.join("fund_notes.duckdb"), [0_u8, 1, 2, 3, 0xff, 0x80])
         .expect("duckdb stand-in");
     fs::write(root.join(".migration.lock"), b"").expect("lock");
     fs::write(root.join("logs/app.log"), b"started").expect("log");
@@ -36,21 +36,15 @@ fn build(root: &Path) -> Connection {
     fs::write(root.join("python-box/python.wasm"), b"python").expect("python");
     fs::create_dir_all(root.join("recordings/2026-12-29")).expect("recordings");
     fs::write(root.join("recordings/2026-12-29/000001.csv"), b"tick").expect("part");
-    let nested = sqlite::open(
-        &root.join("data/historify_queue.db"),
-        OpenOptions::default(),
-    )
-    .expect("nested");
+    let nested =
+        sqlite::open(&root.join("sandbox/state.sqlite"), OpenOptions::default()).expect("nested");
     nested
         .execute_batch("CREATE TABLE jobs (id INTEGER PRIMARY KEY); INSERT INTO jobs VALUES (7);")
         .expect("jobs");
     drop(nested);
     // Kept open with checkpoints off, so its rows sit only in the -wal file.
-    let live = sqlite::open(
-        &root.join("order-lifecycle.sqlite3"),
-        OpenOptions::default(),
-    )
-    .expect("live");
+    let live =
+        sqlite::open(&root.join("live_attempts.sqlite"), OpenOptions::default()).expect("live");
     live.execute_batch(
         "PRAGMA wal_autocheckpoint = 0;
          CREATE TABLE orders (id INTEGER PRIMARY KEY, note TEXT NOT NULL);
@@ -65,7 +59,7 @@ fn restore_puts_back_every_file_and_keeps_what_it_replaced() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path().join("flinttrade");
     let live = build(&root);
-    assert!(root.join("order-lifecycle.sqlite3-wal").exists());
+    assert!(root.join("live_attempts.sqlite-wal").exists());
 
     let workspace = Workspace::at(&root).expect("workspace");
     let lease = WorkspaceLease::acquire(&workspace).expect("lease");
@@ -79,9 +73,9 @@ fn restore_puts_back_every_file_and_keeps_what_it_replaced() {
     assert_eq!(
         listed,
         [
-            ("data/flint.duckdb", SnapshotKind::File),
-            ("data/historify_queue.db", SnapshotKind::Sqlite),
-            ("order-lifecycle.sqlite3", SnapshotKind::Sqlite),
+            ("fund_notes.duckdb", SnapshotKind::File),
+            ("live_attempts.sqlite", SnapshotKind::Sqlite),
+            ("sandbox/state.sqlite", SnapshotKind::Sqlite),
             ("workspace.json", SnapshotKind::File),
         ]
     );
@@ -92,13 +86,13 @@ fn restore_puts_back_every_file_and_keeps_what_it_replaced() {
         .expect("change");
     drop(live);
     fs::write(root.join("workspace.json"), br#"{"version":"2.0.0"}"#).expect("settings");
-    fs::remove_file(root.join("data/flint.duckdb")).expect("remove");
+    fs::remove_file(root.join("fund_notes.duckdb")).expect("remove");
     fs::write(root.join("new-store.sqlite"), b"from the new version").expect("new");
 
     let restored = snapshot.restore(&lease).expect("restore");
     assert_eq!(restored.restored.len(), 4);
     assert_eq!(
-        rows(&root.join("order-lifecycle.sqlite3")),
+        rows(&root.join("live_attempts.sqlite")),
         [(1, "NIFTY 24500 CE buy".into()), (2, "exit".into())]
     );
     assert_eq!(
@@ -106,11 +100,11 @@ fn restore_puts_back_every_file_and_keeps_what_it_replaced() {
         br#"{"version":"1.4.0"}"#
     );
     assert_eq!(
-        fs::read(root.join("data/flint.duckdb")).expect("duckdb"),
+        fs::read(root.join("fund_notes.duckdb")).expect("duckdb"),
         [0_u8, 1, 2, 3, 0xff, 0x80]
     );
     assert!(!root.join("new-store.sqlite").exists());
-    assert!(!root.join("order-lifecycle.sqlite3-wal").exists());
+    assert!(!root.join("live_attempts.sqlite-wal").exists());
     // Left alone: the lock file, the logs, the Python for scripts and the
     // recorded prices.
     assert!(root.join("python-box/python.wasm").exists());
@@ -136,7 +130,7 @@ fn restore_puts_back_every_file_and_keeps_what_it_replaced() {
     );
     // The replaced database moved with its log, so it still reads as it was.
     assert_eq!(
-        rows(&kept.join("order-lifecycle.sqlite3")),
+        rows(&kept.join("live_attempts.sqlite")),
         [(1, "lost".into()), (2, "lost".into()), (3, "new".into())]
     );
 
@@ -178,7 +172,7 @@ fn only_one_owner_at_a_time() {
         WorkspaceLease::acquire(&workspace),
         Err(LeaseError::Busy(_))
     ));
-    // The same lock files the backend uses.
+    // The workspace's lock files.
     assert!(root.join("backend_instance.lock").is_file());
     assert!(dir.path().join(".ws.backend-instance.lock").is_file());
     drop(first);

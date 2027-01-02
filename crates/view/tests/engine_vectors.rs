@@ -1,5 +1,4 @@
-//! Replays the engine answers recorded from the real Flask handlers by
-//! `scripts/record_view_vectors/engine_routes.py`: every answer reads into
+//! The engine's answers kept in `tests/vectors`: every answer reads into
 //! its type and writes back as the same JSON, and the System view model
 //! words each one.
 
@@ -221,7 +220,7 @@ fn journal_answers_round_trip_and_score_as_the_terminal_did() {
     assert_eq!(journal.slice_note(), None);
     assert_eq!(journal.range_words(), "14 Dec 2026 to 16 Dec 2026");
 
-    // The scores, as the terminal's Performance tab worked them out: the
+    // The scores: the
     // restored fill counts in the P&L but not in the wins and losses.
     let p = journal.performance();
     let tile = |label: &str| {
@@ -706,7 +705,7 @@ fn practice_answers_round_trip_and_read_as_the_desk_shows_them() {
         practice::check(true, Some(&live), now),
         Err(Blocked::NotPractice(Mode::Live))
     );
-    // The old engine's example claim is just an unknown claim now.
+    // A claim the desk does not know is read as unknown.
     let (_, example) = read_part_of::<Answer<OperatorStatus>>("operator_status_explore");
     let example = ModeReading::of(&example.data, Some(&brokers), now);
     assert_eq!(example.claim, None);
@@ -852,9 +851,7 @@ fn practice_answers_round_trip_and_read_as_the_desk_shows_them() {
 }
 
 /// The Upstox instrument keys for the desk's live prices, as the engine's
-/// route answered them in
-/// `packages/core/core/tests/test_native_feed_instruments.py`, which checks
-/// the route against these same files.
+/// route answers them.
 #[test]
 fn reads_the_feed_instruments() {
     use flinttrade_view::engine::{AccountReadRefusal, FeedInstruments, route};

@@ -24,8 +24,6 @@ use std::collections::{BTreeMap, VecDeque};
 
 use rust_decimal::Decimal;
 
-use crate::brokers::reads::pyvalue::py_strip;
-
 /// Order writes a second for each broker on each exchange. Not
 /// configurable above this value.
 pub const ORDER_RATE_LIMIT: Decimal = Decimal::from_parts(10, 0, 0, false, 0);
@@ -40,7 +38,7 @@ const UNKNOWN_VENUES: [&str; 2] = ["NSE", "BSE"];
 /// BCD to BSE, and any other code is its own venue.
 #[must_use]
 pub fn order_venue(exchange: Option<&str>) -> Option<String> {
-    let segment = py_strip(exchange.unwrap_or("")).to_uppercase();
+    let segment = exchange.unwrap_or_default().trim().to_uppercase();
     if segment.is_empty() {
         return None;
     }

@@ -1,15 +1,10 @@
-//! Replays the golden vectors recorded from the Python pre-trade guards
-//! (`scripts/record_core_vectors/safety_guards.py`) against
-//! `flinttrade_core::safety`'s rate, budget, algo-tag, overtrading, MTM and
-//! intraday modules.
+//! Replays recorded cases of the guards beside the safety layers: rate,
+//! budget, algo tag, overtrading and the MTM breaker.
 //!
-//! The core answers in codes and numbers; the Python answered in sentences.
-//! Each refusal is worded here the way the Python worded it and compared
-//! with the recorded sentence, so every number the Python printed is
-//! checked. Recorded floats (monotonic clocks, rates, P&L) are read through
-//! the money wire, exactly. A vector carrying the register entry
-//! `safety-exact-ratio` is one where the Python's float answer differs from
-//! the exact one; there the Rust must give the recorded `rust` answer.
+//! The core answers in codes and numbers; each refusal is worded here and
+//! compared with the recorded sentence, so every number in it is checked.
+//! Recorded numbers are read exactly. Where a case carries `rust`, that is the
+//! right answer: the other one was rounded.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -18,7 +13,6 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::rules::rule_by_id;
 use flinttrade_core::safety::algo_tag::{AlgoTagConfig, AlgoTagGuard, AlgoTagRefusal};
 use flinttrade_core::safety::budget::{BudgetRefusal, OrderBudget, broker_key};
-use flinttrade_core::safety::intraday::IntradayBlockList;
 use flinttrade_core::safety::mtm::{
     self, MtmLatches, MtmWriteRefusal, SelectorError, canonical_selector, selector_scope,
 };
@@ -30,8 +24,6 @@ use serde::Deserialize;
 use serde_json::Value;
 use time::format_description::well_known::Rfc3339;
 use time::{Date, OffsetDateTime};
-
-const REGISTER: &str = "safety-exact-ratio";
 
 fn load(text: &str) -> Value {
     serde_json::from_str(text).expect("vector file")
@@ -78,7 +70,7 @@ fn date_text(day: Date) -> String {
     day.format(&format).expect("date text")
 }
 
-/// Python's `repr(float)` for the values the vectors hold.
+/// A float as the recorded sentences write it.
 fn py_float(value: Decimal) -> String {
     let float: f64 = value.to_string().parse().expect("float");
     let text = format!("{float}");
@@ -97,7 +89,7 @@ fn py_str_repr(text: &str) -> String {
     }
 }
 
-/// Python's `f"{x:.1f}"` of the exact value.
+/// One decimal place, half to even.
 fn one_place(value: Decimal) -> String {
     let mut rounded =
         value.round_dp_with_strategy(1, rust_decimal::RoundingStrategy::MidpointNearestEven);
@@ -105,7 +97,7 @@ fn one_place(value: Decimal) -> String {
     rounded.to_string()
 }
 
-/// `flinttrade_core.order_rules._fill`.
+/// A rule's message with its values filled in.
 fn fill(template: &str, values: &[(&str, String)]) -> String {
     values
         .iter()
@@ -114,7 +106,7 @@ fn fill(template: &str, values: &[(&str, String)]) -> String {
         })
 }
 
-/// `flinttrade_core.order_rules._lead_for_action`.
+/// How a sentence about an action starts.
 fn lead_for_action(message: &str, action: &str) -> String {
     let lead = match action {
         "place" => "Not placed.",
@@ -128,7 +120,7 @@ fn lead_for_action(message: &str, action: &str) -> String {
     }
 }
 
-/// `flinttrade_core.order_rules._wait_label`.
+/// A wait in words.
 fn wait_label(seconds: u64) -> String {
     if seconds < 60 {
         return if seconds == 1 {
@@ -435,9 +427,9 @@ fn overtrading() {
                         continue;
                     };
                     let hours = one_place(warning.held_hours);
-                    if step["register"] == REGISTER {
+                    if let Some(want) = step.get("hours") {
                         registered += 1;
-                        assert_eq!(hours, s(&step["rust"]["hours"]), "{name}: {step}");
+                        assert_eq!(hours, s(want), "{name}: {step}");
                     } else {
                         let message = format!(
                             "{}: position held for {hours}h (warning limit {}h)",
@@ -806,52 +798,4 @@ fn mtm_sequences() {
         }
     }
     assert!(steps > 70, "{steps} steps");
-}
-
-// ---------------------------------------------------------------------------
-// The intraday block list
-// ---------------------------------------------------------------------------
-
-#[test]
-fn intraday() {
-    let file = load(include_str!("vectors/safety/intraday.json"));
-    for case in list(&file, "cases") {
-        let blocked: Vec<&str> = list(case, "blocked").iter().map(s).collect();
-        let list_ = IntradayBlockList::new(&blocked);
-        let symbol = s(&case["symbol"]);
-        let got = list_.check(symbol, s(&case["product"]));
-        assert_eq!(got.is_ok(), case["allowed"] == true, "{case}");
-        let reason = got.err().map_or(String::new(), |b| {
-            assert_eq!(b.code(), "intraday_blocked");
-            format!(
-                "{} is blocked for intraday (MIS) trading. Use CNC/NRML or remove it from the \
-                 blocked list in Settings.",
-                b.symbol
-            )
-        });
-        assert_eq!(reason, s(&case["reason"]), "{case}");
-        assert_eq!(
-            list_.is_blocked(symbol),
-            case["is_blocked"] == true,
-            "{case}"
-        );
-        assert_eq!(
-            list_.len() as u64,
-            case["len"].as_u64().expect("len"),
-            "{case}"
-        );
-    }
-    let mut list_ = IntradayBlockList::new(list(&file, "initial").iter().map(s));
-    for edit in list(&file, "edits") {
-        match s(&edit["op"]) {
-            "add" => list_.add(s(&edit["arg"])),
-            "remove" => list_.remove(s(&edit["arg"])),
-            "update" => list_.replace(list(edit, "arg").iter().map(s)),
-            other => panic!("op {other}"),
-        }
-        let symbols: Vec<&str> = list_.symbols().collect();
-        let recorded: Vec<&str> = list(edit, "blocked").iter().map(s).collect();
-        assert_eq!(symbols, recorded, "{edit}");
-    }
-    assert!(list(&file, "cases").len() > 40);
 }

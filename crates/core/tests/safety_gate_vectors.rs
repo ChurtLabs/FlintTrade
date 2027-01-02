@@ -1,14 +1,12 @@
-//! Replays the golden vectors recorded from the engine's order gate
-//! (`scripts/record_core_vectors/safety_gate.py`) against
-//! `flinttrade_core::safety::gate`.
+//! Replays recorded cases of the order gate.
 //!
 //! The recorder fixed the engine's secret, clock and random gate bytes, so
 //! a context minted here from the same inputs must equal the engine's field
 //! for field: the gate id, the order hash, the expiry, the exact text that
 //! was signed and the signature. Verification, the one-shot ledger, the
 //! broker boundary and the live-order route's admission are replayed step
-//! by step. Each refusal is worded here the way the Python worded it and
-//! compared with the recorded sentence.
+//! by step. Each refusal is worded here and compared with the recorded
+//! sentence.
 //!
 //! The recorded `tamper` cases edit a context's own fields, which only the
 //! module's unit tests can reach (`src/safety/gate/tests.rs`).
@@ -481,8 +479,8 @@ fn money(value: &Json) -> Decimal {
 
 /// The route's sentence for a malformed order.
 fn invalid_message(_error: InputError, quantity: &str) -> &'static str {
-    // The route says the quantity is invalid when Python's float() cannot
-    // read it or reads it as other than a whole number; otherwise it says
+    // The route says the quantity is invalid when it is not
+    // a whole number; otherwise it says
     // the order is.
     let whole = quantity
         .trim()

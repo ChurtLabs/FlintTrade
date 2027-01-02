@@ -9,7 +9,7 @@
 //!
 //! The window is one second, sliding: an order counts while less than a
 //! second old. The clock is the caller's monotonic seconds, from any fixed
-//! origin. This is a port of `flinttrade_engine.algo_tag_guard`.
+//! origin.
 
 use std::collections::BTreeMap;
 

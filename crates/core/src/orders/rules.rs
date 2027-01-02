@@ -8,9 +8,7 @@
 //! ordered by level, then authority, then table order. Rows that share a
 //! family are alternatives: the first matching row in table order decides.
 //!
-//! This is a port of `flinttrade_core.order_rules`. The table stays where the
-//! Python backend and the React terminal read it; this module embeds the same
-//! file. A result carries the row's id, level, source label and message
+//! A result carries the row's id, level, source label and message
 //! template, and the values for the template's placeholders as numbers. The
 //! UI writes the words; nothing here formats text.
 //!
@@ -693,7 +691,7 @@ pub fn underlying_of(symbol: &str) -> String {
 
 /// The expiry date spelt in an option symbol, when it names a day.
 ///
-/// A two-digit year of 69 or more is read as 19xx, as Python's `%y` does.
+/// A two-digit year of 69 or more is read as 19xx.
 #[must_use]
 pub fn contract_expiry(symbol: &str) -> Option<Date> {
     let parts = parse_option_symbol(symbol)?;

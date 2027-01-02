@@ -158,7 +158,7 @@ pub struct InstrumentContext {
     /// The market, when the exchange has a market identifier code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub market: Option<Market>,
-    /// FlintTrade's exchange code: the venue the backend understands.
+    /// FlintTrade's exchange code.
     #[serde(with = "exchange_code")]
     pub exchange: Exchange,
 }

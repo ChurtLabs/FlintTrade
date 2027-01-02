@@ -3,9 +3,6 @@
 //! TradeSmart names an instrument by an exchange and a token, joined as
 //! `NSE|3045`; that is what FlintTrade keeps as the key. Orders take the
 //! exchange and the trading symbol instead, such as `SBIN-EQ`.
-//!
-//! There is no Python side to match, so nothing here is on the [`super::wire`]
-//! boundary.
 
 use rust_decimal::Decimal;
 

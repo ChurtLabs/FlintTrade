@@ -9,8 +9,8 @@ use flinttrade_agent::keep::{
     FACTS, Fills, KeepError, Keeper, Learned, Method, Moment, Past, ask, nearer, past, prove,
     read_answer, sealed_check,
 };
-use flinttrade_backtest::monte_carlo::Xoshiro256;
 use flinttrade_backtest::proof::FoldPlan;
+use flinttrade_backtest::random::Xoshiro256;
 use flinttrade_backtest::replay::{Candle, Trade};
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Side;

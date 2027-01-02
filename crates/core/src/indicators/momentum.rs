@@ -4,7 +4,7 @@
 //! index, Laguerre RSI and the linear-regression value.
 
 use super::average::{Ema, Sma, ema, sma, wma};
-use super::numeric::{self, Window, over_valid, py_max, py_min};
+use super::numeric::{self, Window, max_of, min_of, over_valid};
 use super::volatility::{atr, bollinger_bands, keltner_channels};
 use super::{
     IndicatorError, IndicatorResult, check_len, check_period, check_positive, check_same, or_nan,
@@ -619,7 +619,7 @@ pub fn fisher_transform(
         } else {
             2.0 * ((hl2[i] - lo) / denom) - 1.0
         };
-        let value = py_max(-0.999, py_min(0.999, raw));
+        let value = max_of(-0.999, min_of(0.999, raw));
         fisher[i] = 0.5 * ((1.0 + value) / (1.0 - value)).ln();
         if i > period - 1 {
             signal[i] = fisher[i - 1];
@@ -726,8 +726,8 @@ pub fn vortex(
     for i in 1..n {
         vm_plus[i] = (high[i] - low[i - 1]).abs();
         vm_minus[i] = (low[i] - high[i - 1]).abs();
-        tr[i] = py_max(
-            py_max(high[i] - low[i], (high[i] - close[i - 1]).abs()),
+        tr[i] = max_of(
+            max_of(high[i] - low[i], (high[i] - close[i - 1]).abs()),
             (low[i] - close[i - 1]).abs(),
         );
     }

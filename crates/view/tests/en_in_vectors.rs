@@ -1,5 +1,5 @@
-//! Replays the en-IN golden vectors recorded from the browser's own en-IN
-//! formatting by `scripts/record_view_vectors/en_in.mjs`.
+//! The en-IN formatter against numbers a browser's own en-IN formatting gave
+//! (`tests/vectors/en_in.json`).
 
 use std::str::FromStr;
 

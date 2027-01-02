@@ -15,11 +15,10 @@ serde = { workspace = true }
 # WebAssembly-clean.
 serde_json = { workspace = true }
 time = { workspace = true }
-# The master contracts' checksum (SHA-256 of the symbol list); pure Rust, so
-# the crate stays WebAssembly-clean.
+# The order gate's digests and the risk notice's; pure Rust, so the crate
+# stays WebAssembly-clean.
 sha2 = "=0.11.3"
-# The order gate's HMAC-SHA256 over the signed tuple, byte for byte as the
-# engine signs it; pure Rust over sha2.
+# The order gate's HMAC-SHA256 over the signed tuple; pure Rust over sha2.
 hmac = "=0.13.0"
 
 [dev-dependencies]

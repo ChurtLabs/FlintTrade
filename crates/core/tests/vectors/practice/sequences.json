@@ -32,7 +32,7 @@
      "price": 800.5,
      "price_source": "ltp"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "COMPLETE",
@@ -143,7 +143,7 @@
      "symbol": "SBIN",
      "ltp": 804.25
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -251,7 +251,7 @@
      "price": 806.35,
      "price_source": "ltp"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 2,
       "status": "COMPLETE",
@@ -431,7 +431,7 @@
      "quantity": 3,
      "price": 101.35
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "COMPLETE",
@@ -542,7 +542,7 @@
      "quantity": 7,
      "price": 99.85
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 2,
       "status": "COMPLETE",
@@ -694,7 +694,7 @@
      "symbol": "SBIN",
      "ltp": 100.1
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -844,7 +844,7 @@
      "quantity": 4,
      "price": 100.15
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 3,
       "status": "COMPLETE",
@@ -1039,7 +1039,7 @@
      "symbol": "SBIN",
      "ltp": 98.7
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -1232,7 +1232,7 @@
      "quantity": 6,
      "price": 102.05
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 4,
       "status": "COMPLETE",
@@ -1472,7 +1472,7 @@
      "quantity": 5,
      "price": 103.3
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 5,
       "status": "COMPLETE",
@@ -1779,7 +1779,7 @@
      "quantity": 100,
      "price": 600.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -1816,7 +1816,7 @@
      "quantity": 50,
      "price": 600.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "COMPLETE",
@@ -1927,7 +1927,7 @@
      "quantity": 34,
      "price": 600.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -2062,7 +2062,7 @@
      "quantity": 5,
      "price": 800.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -2099,7 +2099,7 @@
      "quantity": 5,
      "price": 800.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "COMPLETE",
@@ -2211,7 +2211,7 @@
      "price": 900.0,
      "order_type": "LIMIT"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 2,
       "status": "PENDING",
@@ -2342,7 +2342,7 @@
      "quantity": 3,
      "price": 805.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -2473,7 +2473,7 @@
      "quantity": 2,
      "price": 805.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 3,
       "status": "COMPLETE",
@@ -2648,7 +2648,7 @@
      "price": 800.0,
      "product": "CNC"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -2848,7 +2848,7 @@
      "product": "NRML",
      "price_source": "ltp"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "COMPLETE",
@@ -2959,7 +2959,7 @@
      "symbol": "NIFTY26DECFUT",
      "ltp": 24180.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -3068,7 +3068,7 @@
      "product": "NRML",
      "price_source": "ltp"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 2,
       "status": "COMPLETE",
@@ -3226,7 +3226,7 @@
      "product": "NRML",
      "price_source": "ltp"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 3,
       "status": "COMPLETE",
@@ -3426,7 +3426,7 @@
      "price": 800.0,
      "product": "NRML"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 4,
       "status": "COMPLETE",
@@ -3682,7 +3682,7 @@
      "price": 800.0,
      "product": "MIS"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 5,
       "status": "COMPLETE",
@@ -3997,7 +3997,7 @@
      "order_type": "LIMIT",
      "product": "NRML"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 6,
       "status": "PENDING",
@@ -4355,7 +4355,7 @@
      "price": 6100.0,
      "product": "NRML"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "COMPLETE",
@@ -4467,7 +4467,7 @@
      "price": 6150.0,
      "product": "NRML"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 2,
       "status": "COMPLETE",
@@ -4622,7 +4622,7 @@
      "price": 85.1234,
      "product": "NRML"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 3,
       "status": "COMPLETE",
@@ -4835,7 +4835,7 @@
      "price": 85.2,
      "product": "NRML"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 4,
       "status": "COMPLETE",
@@ -5114,7 +5114,7 @@
      "net_qty": -10,
      "avg_price": 820.0
     },
-    "python": {
+    "want": {
      "result": null,
      "state": {
       "capital": {
@@ -5161,7 +5161,7 @@
      "symbol": "SBIN",
      "ltp": 815.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -5223,7 +5223,7 @@
      "quantity": 4,
      "price": 812.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "COMPLETE",
@@ -5334,7 +5334,7 @@
      "quantity": 10,
      "price": 810.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 2,
       "status": "COMPLETE",
@@ -5488,7 +5488,7 @@
      "quantity": 6,
      "price": 815.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -5642,7 +5642,7 @@
      "net_qty": -5,
      "avg_price": 1500.0
     },
-    "python": {
+    "want": {
      "result": null,
      "state": {
       "capital": {
@@ -5807,7 +5807,7 @@
      "quantity": 5,
      "price": 1490.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 3,
       "status": "COMPLETE",
@@ -6019,7 +6019,7 @@
      "quantity": 2,
      "price": 1495.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 4,
       "status": "COMPLETE",
@@ -6299,7 +6299,7 @@
      "price": 800.0,
      "exit_only": true
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -6343,7 +6343,7 @@
      "quantity": 5,
      "price": 800.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "COMPLETE",
@@ -6455,7 +6455,7 @@
      "price": 800.0,
      "exit_only": true
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -6574,7 +6574,7 @@
      "price": 805.0,
      "exit_only": true
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 2,
       "status": "COMPLETE",
@@ -6734,7 +6734,7 @@
      "net_qty": -6,
      "avg_price": 1500.0
     },
-    "python": {
+    "want": {
      "result": null,
      "state": {
       "capital": {
@@ -6900,7 +6900,7 @@
      "price": 1490.0,
      "exit_only": true
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 3,
       "status": "COMPLETE",
@@ -7113,7 +7113,7 @@
      "price": 1490.0,
      "exit_only": true
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -7333,7 +7333,7 @@
      "price": 1480.0,
      "exit_only": true
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 4,
       "status": "COMPLETE",
@@ -7618,7 +7618,7 @@
      "quantity": 10,
      "price": 800.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "COMPLETE",
@@ -7730,7 +7730,7 @@
      "price": 801.0,
      "product": "CNC"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 2,
       "status": "COMPLETE",
@@ -7899,7 +7899,7 @@
      "quantity": 2,
      "price": 1500.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 3,
       "status": "COMPLETE",
@@ -8124,7 +8124,7 @@
      "symbol": "SBIN",
      "ltp": 810.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -8345,7 +8345,7 @@
      "symbol": "SBIN",
      "ltp": 815.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -8566,7 +8566,7 @@
      "symbol": "SBIN",
      "ltp": 0.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -8787,7 +8787,7 @@
      "symbol": "SBIN",
      "ltp": -3.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -9008,7 +9008,7 @@
      "symbol": "INFY",
      "ltp": 1490.25
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -9255,7 +9255,7 @@
      "quantity": 10,
      "price": 800.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "COMPLETE",
@@ -9364,7 +9364,7 @@
      "symbol": "SBIN",
      "ltp": 820.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -9469,7 +9469,7 @@
      "symbol": "SBIN",
      "ltp": 790.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -9574,7 +9574,7 @@
      "symbol": "SBIN",
      "ltp": 805.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -9675,7 +9675,7 @@
     "at": 1797914100,
     "op": "next_day",
     "args": {},
-    "python": {
+    "want": {
      "result": null,
      "state": {
       "capital": {
@@ -9780,7 +9780,7 @@
      "symbol": "SBIN",
      "ltp": 810.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -9899,7 +9899,7 @@
      "quantity": 10,
      "price": 812.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 2,
       "status": "COMPLETE",
@@ -10063,7 +10063,7 @@
      "symbol": "SBIN",
      "ltp": 830.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -10250,7 +10250,7 @@
      "price": 790.0,
      "order_type": "LIMIT"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "PENDING",
@@ -10306,7 +10306,7 @@
      "symbol": "SBIN",
      "ltp": 795.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -10358,7 +10358,7 @@
      "symbol": "SBIN",
      "ltp": 789.5
     },
-    "python": {
+    "want": {
      "result": [
       1
      ],
@@ -10468,7 +10468,7 @@
      "price": 812.0,
      "order_type": "LIMIT"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 2,
       "status": "PENDING",
@@ -10597,7 +10597,7 @@
       "NSE:SBIN": 811.95
      }
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -10722,7 +10722,7 @@
       "SBIN": 812.4
      }
     },
-    "python": {
+    "want": {
      "result": [
       2
      ],
@@ -10872,7 +10872,7 @@
      "symbol": "SBIN",
      "ltp": 811.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -11048,7 +11048,7 @@
      "order_type": "SL",
      "trigger_price": 804.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "PENDING",
@@ -11104,7 +11104,7 @@
      "symbol": "SBIN",
      "ltp": 803.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -11156,7 +11156,7 @@
      "symbol": "SBIN",
      "ltp": 806.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -11208,7 +11208,7 @@
      "symbol": "SBIN",
      "ltp": 804.5
     },
-    "python": {
+    "want": {
      "result": [
       1
      ],
@@ -11319,7 +11319,7 @@
      "order_type": "SL",
      "trigger_price": 796.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 2,
       "status": "PENDING",
@@ -11448,149 +11448,7 @@
      "symbol": "SBIN",
      "ltp": 795.5
     },
-    "python": {
-     "result": [
-      2
-     ],
-     "state": {
-      "capital": {
-       "initial": "1000000.0",
-       "current": "999960.0",
-       "used_margin": "0.0"
-      },
-      "orders": [
-       {
-        "id": 1,
-        "symbol": "SBIN",
-        "exchange": "NSE",
-        "action": "BUY",
-        "quantity": 4,
-        "price": "805.0",
-        "trigger_price": "804.0",
-        "stop_triggered": true,
-        "order_type": "SL",
-        "product": "MIS",
-        "strategy": "",
-        "status": "COMPLETE",
-        "filled_qty": 4,
-        "fill_price": "805.0",
-        "fill_time": 1797827640,
-        "price_source": null,
-        "created_at": 1797827460,
-        "updated_at": 1797827640
-       },
-       {
-        "id": 2,
-        "symbol": "SBIN",
-        "exchange": "NSE",
-        "action": "SELL",
-        "quantity": 4,
-        "price": "795.0",
-        "trigger_price": "796.0",
-        "stop_triggered": true,
-        "order_type": "SL",
-        "product": "MIS",
-        "strategy": "",
-        "status": "COMPLETE",
-        "filled_qty": 4,
-        "fill_price": "795.0",
-        "fill_time": 1797827760,
-        "price_source": null,
-        "created_at": 1797827700,
-        "updated_at": 1797827760
-       }
-      ],
-      "positions": [
-       {
-        "symbol": "SBIN",
-        "exchange": "NSE",
-        "product": "MIS",
-        "net_qty": 0,
-        "avg_price": "805.0",
-        "buy_qty": 4,
-        "buy_value": "3220.0",
-        "sell_qty": 4,
-        "sell_value": "3180.0",
-        "realised_pnl": "-40.0",
-        "unrealised_pnl": "0.0",
-        "price_source": null,
-        "updated_at": 1797827760
-       }
-      ],
-      "trades": [
-       {
-        "id": 1,
-        "order_id": 1,
-        "symbol": "SBIN",
-        "exchange": "NSE",
-        "action": "BUY",
-        "quantity": 4,
-        "price": "805.0",
-        "product": "MIS",
-        "strategy": "",
-        "price_source": "ltp",
-        "traded_at": 1797827640,
-        "charges_total": "0.22",
-        "charges": {
-         "stt": "0.0",
-         "exchange_charges": "0.1",
-         "exchange_label": "NSE transaction",
-         "sebi_fee": "0.0",
-         "stamp_duty": "0.1",
-         "gst": "0.02",
-         "total": "0.22"
-        }
-       },
-       {
-        "id": 2,
-        "order_id": 2,
-        "symbol": "SBIN",
-        "exchange": "NSE",
-        "action": "SELL",
-        "quantity": 4,
-        "price": "795.0",
-        "product": "MIS",
-        "strategy": "",
-        "price_source": "ltp",
-        "traded_at": 1797827760,
-        "charges_total": "0.92",
-        "charges": {
-         "stt": "0.8",
-         "exchange_charges": "0.1",
-         "exchange_label": "NSE transaction",
-         "sebi_fee": "0.0",
-         "stamp_duty": "0.0",
-         "gst": "0.02",
-         "total": "0.92"
-        }
-       }
-      ],
-      "pnl": [
-       {
-        "date": "2026-12-21",
-        "realised": "-40.0",
-        "unrealised": "0.0",
-        "gross": "-40.0",
-        "charges": "1.1400000000000001",
-        "net": "-41.14",
-        "total_trades": 2,
-        "high_water_mark": "-0.22",
-        "max_drawdown": "40.92",
-        "updated_at": 1797827760
-       }
-      ],
-      "views": {
-       "available": "999960.0",
-       "ledger": "999960.0",
-       "charges": "1.1400000000000001",
-       "realised": "-40.0",
-       "unrealised": "0.0",
-       "net": "-41.14"
-      }
-     }
-    },
-    "register": "practice-stop-at-market",
-    "rust": [
+    "exact": [
      2
     ]
    },
@@ -11602,7 +11460,7 @@
      "symbol": "SBIN",
      "ltp": 794.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -11750,7 +11608,7 @@
      "symbol": "SBIN",
      "ltp": 795.2
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -11926,7 +11784,7 @@
      "order_type": "SL-M",
      "trigger_price": 810.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "PENDING",
@@ -11982,7 +11840,7 @@
      "symbol": "SBIN",
      "ltp": 809.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -12034,7 +11892,7 @@
      "symbol": "SBIN",
      "ltp": 811.35
     },
-    "python": {
+    "want": {
      "result": [
       1
      ],
@@ -12145,7 +12003,7 @@
      "order_type": "SLM",
      "trigger_price": 790.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 2,
       "status": "PENDING",
@@ -12274,7 +12132,7 @@
      "symbol": "SBIN",
      "ltp": 790.05
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -12399,7 +12257,7 @@
      "symbol": "SBIN",
      "ltp": 788.6
     },
-    "python": {
+    "want": {
      "result": [
       2
      ],
@@ -12577,7 +12435,7 @@
      "order_type": "SL-M",
      "trigger_price": 900.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "PENDING",
@@ -12635,7 +12493,7 @@
      "quantity": 1,
      "price": 990.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 2,
       "status": "COMPLETE",
@@ -12764,7 +12622,7 @@
      "symbol": "SBIN",
      "ltp": 1000.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -12889,7 +12747,7 @@
      "symbol": "SBIN",
      "ltp": 1001.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -13042,7 +12900,7 @@
      "order_type": "SL-M",
      "trigger_price": 100.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "PENDING",
@@ -13102,7 +12960,7 @@
      "order_type": "SL-M",
      "trigger_price": 100.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 2,
       "status": "PENDING",
@@ -13178,7 +13036,7 @@
      "symbol": "SBIN",
      "ltp": 130.0
     },
-    "python": {
+    "want": {
      "result": [
       1
      ],
@@ -13332,7 +13190,7 @@
      "price": 790.0,
      "order_type": "LIMIT"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "PENDING",
@@ -13391,7 +13249,7 @@
      "price": 1500.0,
      "order_type": "LIMIT"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 2,
       "status": "PENDING",
@@ -13469,7 +13327,7 @@
      "quantity": 2,
      "price": 800.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 3,
       "status": "COMPLETE",
@@ -13616,7 +13474,7 @@
     "args": {
      "order": 1
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "CANCELLED",
@@ -13763,7 +13621,7 @@
     "args": {
      "order": 1
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -13910,7 +13768,7 @@
     "args": {
      "order": 3
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -14057,7 +13915,7 @@
     "args": {
      "order": 99
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -14209,7 +14067,7 @@
      "price": 850.0,
      "order_type": "LIMIT"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 4,
       "status": "PENDING",
@@ -14374,7 +14232,7 @@
     "at": 1797827940,
     "op": "cancel_all",
     "args": {},
-    "python": {
+    "want": {
      "result": {
       "status": "CANCELLED",
       "cancelled_count": 2,
@@ -14539,7 +14397,7 @@
     "at": 1797828000,
     "op": "cancel_all",
     "args": {},
-    "python": {
+    "want": {
      "result": {
       "status": "CANCELLED",
       "cancelled_count": 0,
@@ -14735,7 +14593,7 @@
      "price": 790.0,
      "order_type": "LIMIT"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "PENDING",
@@ -14790,7 +14648,7 @@
      "order": 1,
      "quantity": 12
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "PENDING",
@@ -14845,7 +14703,7 @@
      "order": 1,
      "price": 785.5
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "PENDING",
@@ -14901,7 +14759,7 @@
      "order_type": "SL",
      "trigger_price": 790.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "PENDING",
@@ -14957,7 +14815,7 @@
      "symbol": "SBIN",
      "ltp": 784.5
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -15009,7 +14867,7 @@
      "symbol": "SBIN",
      "ltp": 791.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -15060,7 +14918,7 @@
      "order": 1,
      "price": 786.5
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "PENDING",
@@ -15116,7 +14974,7 @@
      "symbol": "SBIN",
      "ltp": 786.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -15167,7 +15025,7 @@
      "order": 1,
      "order_type": "MARKET"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -15222,7 +15080,7 @@
      "order": 1,
      "quantity": 0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -15277,7 +15135,7 @@
      "order": 1,
      "quantity": 100000
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -15333,7 +15191,7 @@
      "order_type": "SL-M",
      "trigger_price": 0.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -15388,7 +15246,7 @@
      "order": 1,
      "price": 0.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -15444,7 +15302,7 @@
      "order_type": "LIMIT",
      "price": 1000000000.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -15498,7 +15356,7 @@
     "args": {
      "order": 2
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -15556,7 +15414,7 @@
      "quantity": 5,
      "price": 800.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 2,
       "status": "COMPLETE",
@@ -15688,7 +15546,7 @@
      "price": 820.0,
      "order_type": "LIMIT"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 3,
       "status": "PENDING",
@@ -15836,7 +15694,7 @@
      "order": 3,
      "quantity": 5
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 3,
       "status": "PENDING",
@@ -15984,7 +15842,7 @@
      "order": 3,
      "quantity": 6
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -16133,7 +15991,7 @@
      "order_type": "SLM",
      "trigger_price": 805.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 3,
       "status": "PENDING",
@@ -16282,7 +16140,7 @@
      "symbol": "SBIN",
      "ltp": 790.0
     },
-    "python": {
+    "want": {
      "result": [
       3
      ],
@@ -16451,7 +16309,7 @@
      "order": 3,
      "quantity": 2
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -16623,7 +16481,7 @@
      "order_type": "SL-M",
      "trigger_price": 780.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "PENDING",
@@ -16795,7 +16653,7 @@
      "symbol": "SBIN",
      "ltp": 781.0
     },
-    "python": {
+    "want": {
      "result": [
       1
      ],
@@ -17014,7 +16872,7 @@
      "quantity": 75,
      "price": 120.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -17059,7 +16917,7 @@
      "price": 120.0,
      "order_type": "LIMIT"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "PENDING",
@@ -17115,7 +16973,7 @@
      "symbol": "NIFTY29DEC2624000CE",
      "ltp": 121.0
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -17167,7 +17025,7 @@
      "symbol": "NIFTY29DEC2624000CE",
      "ltp": 119.95
     },
-    "python": {
+    "want": {
      "result": [
       1
      ],
@@ -17278,7 +17136,7 @@
      "order_type": "SL-M",
      "trigger_price": 130.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -17399,7 +17257,7 @@
      "fill_price": 98.35,
      "price_source": "ltp"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 2,
       "status": "COMPLETE",
@@ -17572,7 +17430,7 @@
      "order_type": "SL",
      "trigger_price": 145.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 3,
       "status": "PENDING",
@@ -17762,7 +17620,7 @@
      "price": 125.0,
      "order_type": "LIMIT"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -17949,7 +17807,7 @@
      "symbol": "NIFTY29DEC2624000CE",
      "ltp": 126.15
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -18132,7 +17990,7 @@
      "symbol": "NIFTY29DEC2624000PE",
      "ltp": 101.2
     },
-    "python": {
+    "want": {
      "result": [],
      "state": {
       "capital": {
@@ -18341,7 +18199,7 @@
      "quantity": 10,
      "price": 800.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "COMPLETE",
@@ -18453,7 +18311,7 @@
      "price": 24100.0,
      "product": "NRML"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 2,
       "status": "COMPLETE",
@@ -18622,7 +18480,7 @@
      "net_qty": -4,
      "avg_price": 1500.0
     },
-    "python": {
+    "want": {
      "result": null,
      "state": {
       "capital": {
@@ -18803,7 +18661,7 @@
      "price": 780.0,
      "order_type": "LIMIT"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 3,
       "status": "PENDING",
@@ -19005,7 +18863,7 @@
       "NSE:SBIN": 805.0
      }
     },
-    "python": {
+    "want": {
      "result": {
       "error": "Current LTP required before Practice square-off: NFO:NIFTY26DECFUT, NSE:INFY"
      },
@@ -19207,7 +19065,7 @@
       "INFY": 1490.0
      }
     },
-    "python": {
+    "want": {
      "result": 3,
      "state": {
       "capital": {
@@ -19532,7 +19390,7 @@
     "args": {
      "ticks": {}
     },
-    "python": {
+    "want": {
      "result": 0,
      "state": {
       "capital": {
@@ -19887,7 +19745,7 @@
      "order_type": "LIMIT",
      "fill_price": 150.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "COMPLETE",
@@ -20000,7 +19858,7 @@
      "order_type": "LIMIT",
      "fill_price": 60.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 2,
       "status": "COMPLETE",
@@ -20171,7 +20029,7 @@
      "order_type": "LIMIT",
      "fill_price": 200.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 3,
       "status": "COMPLETE",
@@ -20400,7 +20258,7 @@
      "order_type": "LIMIT",
      "fill_price": 120.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 4,
       "status": "COMPLETE",
@@ -20686,7 +20544,7 @@
      "price": 400.0,
      "order_type": "LIMIT"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 5,
       "status": "PENDING",
@@ -20990,7 +20848,7 @@
      },
      "today": "2026-12-22"
     },
-    "python": {
+    "want": {
      "result": {
       "settled": [],
       "needs_price": []
@@ -21293,392 +21151,7 @@
      },
      "today": "2026-12-23"
     },
-    "python": {
-     "result": {
-      "settled": [
-       {
-        "symbol": "NIFTY22DEC2624000CE",
-        "exchange": "NFO",
-        "product": "MIS",
-        "quantity": 75,
-        "expiry_date": "2026-12-22",
-        "settlement_price": "24080.35",
-        "value": "80.35"
-       },
-       {
-        "symbol": "NIFTY22DEC2624000PE",
-        "exchange": "NFO",
-        "product": "MIS",
-        "quantity": 75,
-        "expiry_date": "2026-12-22",
-        "settlement_price": "24080.35",
-        "value": "0.0"
-       }
-      ],
-      "needs_price": [
-       "BANKNIFTY"
-      ]
-     },
-     "state": {
-      "capital": {
-       "initial": "1000000.0",
-       "current": "990276.25",
-       "used_margin": "15000.0"
-      },
-      "orders": [
-       {
-        "id": 1,
-        "symbol": "NIFTY22DEC2624000CE",
-        "exchange": "NFO",
-        "action": "BUY",
-        "quantity": 75,
-        "price": "150.0",
-        "trigger_price": "0.0",
-        "stop_triggered": false,
-        "order_type": "LIMIT",
-        "product": "MIS",
-        "strategy": "",
-        "status": "COMPLETE",
-        "filled_qty": 75,
-        "fill_price": "150.0",
-        "fill_time": 1797827460,
-        "price_source": null,
-        "created_at": 1797827460,
-        "updated_at": 1797827460
-       },
-       {
-        "id": 2,
-        "symbol": "NIFTY22DEC2624000PE",
-        "exchange": "NFO",
-        "action": "BUY",
-        "quantity": 75,
-        "price": "60.0",
-        "trigger_price": "0.0",
-        "stop_triggered": false,
-        "order_type": "LIMIT",
-        "product": "MIS",
-        "strategy": "",
-        "status": "COMPLETE",
-        "filled_qty": 75,
-        "fill_price": "60.0",
-        "fill_time": 1797827520,
-        "price_source": null,
-        "created_at": 1797827520,
-        "updated_at": 1797827520
-       },
-       {
-        "id": 3,
-        "symbol": "BANKNIFTY22DEC2652000CE",
-        "exchange": "NFO",
-        "action": "BUY",
-        "quantity": 30,
-        "price": "200.0",
-        "trigger_price": "0.0",
-        "stop_triggered": false,
-        "order_type": "LIMIT",
-        "product": "MIS",
-        "strategy": "",
-        "status": "COMPLETE",
-        "filled_qty": 30,
-        "fill_price": "200.0",
-        "fill_time": 1797827580,
-        "price_source": null,
-        "created_at": 1797827580,
-        "updated_at": 1797827580
-       },
-       {
-        "id": 4,
-        "symbol": "NIFTY29DEC2624000CE",
-        "exchange": "NFO",
-        "action": "BUY",
-        "quantity": 75,
-        "price": "120.0",
-        "trigger_price": "0.0",
-        "stop_triggered": false,
-        "order_type": "LIMIT",
-        "product": "MIS",
-        "strategy": "",
-        "status": "COMPLETE",
-        "filled_qty": 75,
-        "fill_price": "120.0",
-        "fill_time": 1797827640,
-        "price_source": null,
-        "created_at": 1797827640,
-        "updated_at": 1797827640
-       },
-       {
-        "id": 5,
-        "symbol": "NIFTY22DEC2624000CE",
-        "exchange": "NFO",
-        "action": "SELL",
-        "quantity": 75,
-        "price": "400.0",
-        "trigger_price": "0.0",
-        "stop_triggered": false,
-        "order_type": "LIMIT",
-        "product": "MIS",
-        "strategy": "",
-        "status": "CANCELLED",
-        "filled_qty": 0,
-        "fill_price": null,
-        "fill_time": null,
-        "price_source": null,
-        "created_at": 1797827700,
-        "updated_at": 1797827820
-       },
-       {
-        "id": 6,
-        "symbol": "NIFTY22DEC2624000CE",
-        "exchange": "NFO",
-        "action": "SELL",
-        "quantity": 75,
-        "price": "80.35",
-        "trigger_price": "0.0",
-        "stop_triggered": false,
-        "order_type": "MARKET",
-        "product": "MIS",
-        "strategy": "EXPIRY",
-        "status": "COMPLETE",
-        "filled_qty": 75,
-        "fill_price": "80.35",
-        "fill_time": 1797827820,
-        "price_source": null,
-        "created_at": 1797827820,
-        "updated_at": 1797827820
-       },
-       {
-        "id": 7,
-        "symbol": "NIFTY22DEC2624000PE",
-        "exchange": "NFO",
-        "action": "SELL",
-        "quantity": 75,
-        "price": "0.0",
-        "trigger_price": "0.0",
-        "stop_triggered": false,
-        "order_type": "MARKET",
-        "product": "MIS",
-        "strategy": "EXPIRY",
-        "status": "COMPLETE",
-        "filled_qty": 75,
-        "fill_price": "0.0",
-        "fill_time": 1797827820,
-        "price_source": null,
-        "created_at": 1797827820,
-        "updated_at": 1797827820
-       }
-      ],
-      "positions": [
-       {
-        "symbol": "BANKNIFTY22DEC2652000CE",
-        "exchange": "NFO",
-        "product": "MIS",
-        "net_qty": 30,
-        "avg_price": "200.0",
-        "buy_qty": 30,
-        "buy_value": "6000.0",
-        "sell_qty": 0,
-        "sell_value": "0.0",
-        "realised_pnl": "0.0",
-        "unrealised_pnl": "0.0",
-        "price_source": null,
-        "updated_at": 1797827580
-       },
-       {
-        "symbol": "NIFTY22DEC2624000CE",
-        "exchange": "NFO",
-        "product": "MIS",
-        "net_qty": 0,
-        "avg_price": "150.0",
-        "buy_qty": 75,
-        "buy_value": "11250.0",
-        "sell_qty": 75,
-        "sell_value": "6026.25",
-        "realised_pnl": "-5223.75",
-        "unrealised_pnl": "0.0",
-        "price_source": null,
-        "updated_at": 1797827820
-       },
-       {
-        "symbol": "NIFTY22DEC2624000PE",
-        "exchange": "NFO",
-        "product": "MIS",
-        "net_qty": 0,
-        "avg_price": "60.0",
-        "buy_qty": 75,
-        "buy_value": "4500.0",
-        "sell_qty": 75,
-        "sell_value": "0.0",
-        "realised_pnl": "-4500.0",
-        "unrealised_pnl": "0.0",
-        "price_source": null,
-        "updated_at": 1797827820
-       },
-       {
-        "symbol": "NIFTY29DEC2624000CE",
-        "exchange": "NFO",
-        "product": "MIS",
-        "net_qty": 75,
-        "avg_price": "120.0",
-        "buy_qty": 75,
-        "buy_value": "9000.0",
-        "sell_qty": 0,
-        "sell_value": "0.0",
-        "realised_pnl": "0.0",
-        "unrealised_pnl": "0.0",
-        "price_source": null,
-        "updated_at": 1797827640
-       }
-      ],
-      "trades": [
-       {
-        "id": 1,
-        "order_id": 1,
-        "symbol": "NIFTY22DEC2624000CE",
-        "exchange": "NFO",
-        "action": "BUY",
-        "quantity": 75,
-        "price": "150.0",
-        "product": "MIS",
-        "strategy": "",
-        "price_source": null,
-        "traded_at": 1797827460,
-        "charges_total": "5.07",
-        "charges": {
-         "stt": "0.0",
-         "exchange_charges": "4.0",
-         "exchange_label": "NSE transaction",
-         "sebi_fee": "0.01",
-         "stamp_duty": "0.34",
-         "gst": "0.72",
-         "total": "5.07"
-        }
-       },
-       {
-        "id": 2,
-        "order_id": 2,
-        "symbol": "NIFTY22DEC2624000PE",
-        "exchange": "NFO",
-        "action": "BUY",
-        "quantity": 75,
-        "price": "60.0",
-        "product": "MIS",
-        "strategy": "",
-        "price_source": null,
-        "traded_at": 1797827520,
-        "charges_total": "2.03",
-        "charges": {
-         "stt": "0.0",
-         "exchange_charges": "1.6",
-         "exchange_label": "NSE transaction",
-         "sebi_fee": "0.0",
-         "stamp_duty": "0.14",
-         "gst": "0.29",
-         "total": "2.03"
-        }
-       },
-       {
-        "id": 3,
-        "order_id": 3,
-        "symbol": "BANKNIFTY22DEC2652000CE",
-        "exchange": "NFO",
-        "action": "BUY",
-        "quantity": 30,
-        "price": "200.0",
-        "product": "MIS",
-        "strategy": "",
-        "price_source": null,
-        "traded_at": 1797827580,
-        "charges_total": "2.71",
-        "charges": {
-         "stt": "0.0",
-         "exchange_charges": "2.13",
-         "exchange_label": "NSE transaction",
-         "sebi_fee": "0.01",
-         "stamp_duty": "0.18",
-         "gst": "0.39",
-         "total": "2.71"
-        }
-       },
-       {
-        "id": 4,
-        "order_id": 4,
-        "symbol": "NIFTY29DEC2624000CE",
-        "exchange": "NFO",
-        "action": "BUY",
-        "quantity": 75,
-        "price": "120.0",
-        "product": "MIS",
-        "strategy": "",
-        "price_source": null,
-        "traded_at": 1797827640,
-        "charges_total": "4.06",
-        "charges": {
-         "stt": "0.0",
-         "exchange_charges": "3.2",
-         "exchange_label": "NSE transaction",
-         "sebi_fee": "0.01",
-         "stamp_duty": "0.27",
-         "gst": "0.58",
-         "total": "4.06"
-        }
-       },
-       {
-        "id": 5,
-        "order_id": 6,
-        "symbol": "NIFTY22DEC2624000CE",
-        "exchange": "NFO",
-        "action": "SELL",
-        "quantity": 75,
-        "price": "80.35",
-        "product": "MIS",
-        "strategy": "EXPIRY",
-        "price_source": null,
-        "traded_at": 1797827820,
-        "charges_total": "0.0",
-        "charges": null
-       },
-       {
-        "id": 6,
-        "order_id": 7,
-        "symbol": "NIFTY22DEC2624000PE",
-        "exchange": "NFO",
-        "action": "SELL",
-        "quantity": 75,
-        "price": "0.0",
-        "product": "MIS",
-        "strategy": "EXPIRY",
-        "price_source": null,
-        "traded_at": 1797827820,
-        "charges_total": "0.0",
-        "charges": null
-       }
-      ],
-      "pnl": [
-       {
-        "date": "2026-12-21",
-        "realised": "-9723.75",
-        "unrealised": "0.0",
-        "gross": "-9723.75",
-        "charges": "13.87",
-        "net": "-9737.62",
-        "total_trades": 6,
-        "high_water_mark": "-5.07",
-        "max_drawdown": "9732.550000000001",
-        "updated_at": 1797827820
-       }
-      ],
-      "views": {
-       "available": "975276.25",
-       "ledger": "975276.25",
-       "charges": "13.87",
-       "realised": "-9723.75",
-       "unrealised": "0.0",
-       "net": "-9737.62"
-      }
-     }
-    },
-    "register": "practice-expiry-settlement",
-    "rust": {
+    "exact": {
      "needs_price": [
       "BANKNIFTY"
      ]
@@ -21693,7 +21166,7 @@
      },
      "today": "2026-12-23"
     },
-    "python": {
+    "want": {
      "result": {
       "error": "Settlement price for NIFTY must be positive"
      },
@@ -22090,7 +21563,7 @@
      "quantity": 100,
      "price": 800.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "COMPLETE",
@@ -22197,7 +21670,7 @@
     "args": {
      "amount": 25000.5
     },
-    "python": {
+    "want": {
      "result": {
       "current": "1025000.5"
      },
@@ -22302,7 +21775,7 @@
     "args": {
      "amount": -2000000.0
     },
-    "python": {
+    "want": {
      "result": {
       "error": "Cannot remove 2000000.00. Current capital is only 1025000.50"
      },
@@ -22407,7 +21880,7 @@
     "args": {
      "amount": -1000000.0
     },
-    "python": {
+    "want": {
      "result": {
       "error": "Cannot reduce Practice capital below committed margin of 80000.00"
      },
@@ -22512,7 +21985,7 @@
     "args": {
      "amount": -944000.0
     },
-    "python": {
+    "want": {
      "result": {
       "current": "81000.5"
      },
@@ -22646,7 +22119,7 @@
      "price": 24000.0,
      "product": "NRML"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -22679,7 +22152,7 @@
     "args": {
      "futures_leverage": 4
     },
-    "python": {
+    "want": {
      "result": {
       "starting_capital": "1000000.0"
      },
@@ -22715,7 +22188,7 @@
      "price": 24000.0,
      "product": "NRML"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "COMPLETE",
@@ -22822,7 +22295,7 @@
     "args": {
      "starting_capital": 100000.0
     },
-    "python": {
+    "want": {
      "result": {
       "error": "Practice policy would reduce capital below committed margin of 450000.00"
      },
@@ -22928,7 +22401,7 @@
      "starting_capital": 600000.0,
      "futures_leverage": 1
     },
-    "python": {
+    "want": {
      "result": {
       "error": "Practice policy would reduce capital below committed margin of 1800000.00"
      },
@@ -23034,7 +22507,7 @@
      "starting_capital": 2000000.0,
      "futures_leverage": 1
     },
-    "python": {
+    "want": {
      "result": {
       "starting_capital": "2000000.0"
      },
@@ -23141,7 +22614,7 @@
      "fno_squareoff_time": "14:55",
      "mcx_squareoff_time": "23:00"
     },
-    "python": {
+    "want": {
      "result": {
       "starting_capital": "2000000.0"
      },
@@ -23246,7 +22719,7 @@
     "args": {
      "equity_leverage": 0
     },
-    "python": {
+    "want": {
      "result": {
       "error": "equity_leverage must be a positive integer"
      },
@@ -23351,7 +22824,7 @@
     "args": {
      "starting_capital": -5.0
     },
-    "python": {
+    "want": {
      "result": {
       "error": "starting_capital must be a finite positive number"
      },
@@ -23484,7 +22957,7 @@
      "quantity": 1,
      "price": 800.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -23521,7 +22994,7 @@
      "quantity": 1,
      "price": 800.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -23558,7 +23031,7 @@
      "quantity": 0,
      "price": 800.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -23595,7 +23068,7 @@
      "quantity": -3,
      "price": 800.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -23632,7 +23105,7 @@
      "quantity": 1,
      "price": 0.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -23670,7 +23143,7 @@
      "price": 0.0,
      "order_type": "LIMIT"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -23709,7 +23182,7 @@
      "order_type": "SL",
      "trigger_price": 0.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -23748,7 +23221,7 @@
      "order_type": "SL-M",
      "trigger_price": 0.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -23786,7 +23259,7 @@
      "price": 800.0,
      "order_type": "LIMIT"
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -23832,7 +23305,7 @@
      "order_type": "SL",
      "trigger_price": 800.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "PENDING",
@@ -23892,7 +23365,7 @@
      "order_type": "SL-M",
      "trigger_price": 100.0
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 0,
       "status": "REJECTED",
@@ -23959,7 +23432,7 @@
      "product": " cnc ",
      "strategy": "  momentum "
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 2,
       "status": "COMPLETE",
@@ -24114,34 +23587,7 @@
      "quantity": 3,
      "price": 0.1
     },
-    "python": {
-     "result": {
-      "order_id": 0,
-      "status": "REJECTED",
-      "message": "Insufficient capital: need 0.30, available 0.30"
-     },
-     "state": {
-      "capital": {
-       "initial": "0.3",
-       "current": "0.3",
-       "used_margin": "0.0"
-      },
-      "orders": [],
-      "positions": [],
-      "trades": [],
-      "pnl": [],
-      "views": {
-       "available": "0.3",
-       "ledger": "0.3",
-       "charges": "0.0",
-       "realised": "0.0",
-       "unrealised": "0.0",
-       "net": "0.0"
-      }
-     }
-    },
-    "register": "practice-exact-money",
-    "rust": {
+    "exact": {
      "status": "COMPLETE"
     }
    }
@@ -24181,7 +23627,7 @@
      "order_type": "SL-M",
      "trigger_price": 0.05
     },
-    "python": {
+    "want": {
      "result": {
       "order_id": 1,
       "status": "PENDING",
@@ -24237,51 +23683,7 @@
      "symbol": "SBIN",
      "ltp": 0.1
     },
-    "python": {
-     "result": [],
-     "state": {
-      "capital": {
-       "initial": "0.3",
-       "current": "0.3",
-       "used_margin": "0.0"
-      },
-      "orders": [
-       {
-        "id": 1,
-        "symbol": "SBIN",
-        "exchange": "NSE",
-        "action": "BUY",
-        "quantity": 3,
-        "price": "0.0",
-        "trigger_price": "0.05",
-        "stop_triggered": false,
-        "order_type": "SL-M",
-        "product": "MIS",
-        "strategy": "",
-        "status": "REJECTED",
-        "filled_qty": 0,
-        "fill_price": null,
-        "fill_time": null,
-        "price_source": null,
-        "created_at": 1797827460,
-        "updated_at": 1797827520
-       }
-      ],
-      "positions": [],
-      "trades": [],
-      "pnl": [],
-      "views": {
-       "available": "0.3",
-       "ledger": "0.3",
-       "charges": "0.0",
-       "realised": "0.0",
-       "unrealised": "0.0",
-       "net": "0.0"
-      }
-     }
-    },
-    "register": "practice-exact-money",
-    "rust": [
+    "exact": [
      1
     ]
    }

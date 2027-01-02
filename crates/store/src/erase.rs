@@ -417,7 +417,7 @@ mod tests {
             let this = Self { dir, workspace };
             for file in [
                 "flinttrade/workspace.json",
-                "flinttrade/secrets/llm",
+                "flinttrade/secrets/ai_providers.json",
                 "flinttrade/desk/layouts.json",
                 "config/look.json",
                 "state/FlintTrade/logs/desk.log",
@@ -477,9 +477,12 @@ mod tests {
     #[test]
     fn the_keychain_is_asked_first_and_a_refusal_stops_nothing_but_is_named() {
         let computer = Computer::new();
-        let secret = computer.path("flinttrade/secrets/llm");
+        let secret = computer.path("flinttrade/secrets/ai_providers.json");
         let refused = computer.everything().erase_with(NO_WAIT, |root| {
-            assert!(root.join("secrets/llm").is_file(), "asked too late");
+            assert!(
+                root.join("secrets/ai_providers.json").is_file(),
+                "asked too late"
+            );
             Err(io::ErrorKind::TimedOut.into())
         });
         let Err(error @ EraseError::Keychain { files: None, .. }) = refused else {
@@ -505,7 +508,11 @@ mod tests {
         let _running = WorkspaceLease::acquire(&computer.workspace).expect("lease");
         let refused = computer.everything().erase(NO_WAIT);
         assert!(matches!(refused, Err(EraseError::StillOpen)));
-        assert!(computer.path("flinttrade/secrets/llm").is_file());
+        assert!(
+            computer
+                .path("flinttrade/secrets/ai_providers.json")
+                .is_file()
+        );
     }
 
     #[test]

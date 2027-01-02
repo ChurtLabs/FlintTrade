@@ -105,7 +105,7 @@ pub enum OrderError {
 }
 
 impl OrderError {
-    /// A stable code for the error, for the API and the Python bindings.
+    /// A stable code for the error.
     #[must_use]
     pub const fn code(&self) -> &'static str {
         match self {
@@ -159,7 +159,7 @@ pub fn parse_date(text: &str) -> Option<time::Date> {
 }
 
 /// Rounds to whole paise (two places), half away from zero, keeping two
-/// places in the result as Python's `quantize(Decimal("0.01"))` does.
+/// places in the result.
 pub(crate) fn round_paise(value: crate::Decimal) -> crate::Decimal {
     let mut rounded =
         value.round_dp_with_strategy(2, rust_decimal::RoundingStrategy::MidpointAwayFromZero);

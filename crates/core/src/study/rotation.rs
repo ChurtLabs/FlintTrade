@@ -3,9 +3,8 @@
 //! A sector's strength is its price over the market's, smoothed over ten
 //! weeks and measured against its own past year: 100 is its usual, and each
 //! point one standard deviation. Its pace is how that strength changes,
-//! smoothed over five weeks and measured the same way. The old screener's
-//! figures are the same, except that these leave out the weeks without a full
-//! year behind them.
+//! smoothed over five weeks and measured the same way. Weeks
+//! without a full year behind them are left out.
 
 use time::Date;
 

@@ -9,8 +9,7 @@
 //! running for the account (no flatten being dispatched and no ordinary
 //! write in flight), or at a manual reset.
 //!
-//! These are the decision rules of
-//! `flinttrade_engine.safety.MTMCircuitBreaker`. The durable emergency
+//! These are the decision rules. The durable emergency
 //! journal, the dispatcher, the write drain and the threads stay with the
 //! caller: it asks [`MtmLatches::roll_over_due`] before a write or check,
 //! deactivates the journal's episode, and only then calls
@@ -21,8 +20,6 @@ use std::collections::BTreeMap;
 
 use rust_decimal::Decimal;
 use time::Date;
-
-use crate::brokers::reads::pyvalue::py_strip;
 
 /// The default daily loss limit, in rupees (a loss, so negative).
 pub const DEFAULT_DAILY_LOSS_LIMIT: Decimal = Decimal::from_parts(50_000, 0, 0, true, 0);
@@ -73,10 +70,10 @@ pub fn selector_scope(
     match (adapter, account) {
         (None, None) => Ok(String::new()),
         (Some(adapter), Some(account)) => {
-            if adapter.is_empty() || py_strip(adapter) != adapter {
+            if adapter.is_empty() || adapter.trim() != adapter {
                 return Err(SelectorError::Adapter);
             }
-            if account.is_empty() || py_strip(account) != account {
+            if account.is_empty() || account.trim() != account {
                 return Err(SelectorError::Account);
             }
             Ok(format!("{adapter}:{account}"))

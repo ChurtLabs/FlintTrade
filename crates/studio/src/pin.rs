@@ -8,8 +8,7 @@
 //! the one FlintTrade was checked against, and compares it with the release
 //! a connected Studio reports ([`crate::system::PinMatch`]). Moving the pin is a reviewed
 //! change: update these constants, re-check the fixtures in `tests/fixtures`
-//! against the new source and update `UNSLOTH_PIN` in the Python training
-//! jobs in the same change (a test compares them).
+//! against the new source in the same change.
 
 /// The pinned Unsloth commit: Studio release `v0.1.940-beta`, committed
 /// 21 Dec 2026.

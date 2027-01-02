@@ -75,7 +75,7 @@ pub fn asks(length: Length, from: Date, to: Date) -> Vec<(Date, Date)> {
         Length::Minute => (FIRST_INTRADAY, INTRADAY_DAYS),
         Length::Day => (FIRST_DAILY, DAILY_DAYS),
     };
-    date_chunks(from.max(first), to, days).unwrap_or_default()
+    date_chunks(from.max(first), to, days)
 }
 
 /// The path of the ask for `days`.

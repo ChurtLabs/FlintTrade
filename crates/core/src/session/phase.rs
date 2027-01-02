@@ -89,7 +89,7 @@ const fn hm(hour: u32, minute: u32) -> u32 {
 ///
 /// From 7 Sep 2026 (NSE's FAQ on the pre-open session, Q2): pre-open order
 /// entry 09:00–09:10, matching 09:10–09:12, buffer 09:12–09:15. Before
-/// that date 09:00–09:15 reads as closed, as it does in today's Python.
+/// that date 09:00–09:15 reads as closed.
 #[must_use]
 pub fn nse_cash_phase(minutes: u32, on: Date) -> CashPhase {
     let revised = on >= CAS_REVISION;

@@ -6,14 +6,10 @@
 //! stock (the one still forming is left out, as the scanner reads
 //! finished bars), the newest [`LOOKBACK`] of them. Options are not
 //! scanned: their candles are repriced from the future's, so they would
-//! only echo it. Every condition must hold, as in the scanner, and the
-//! matches are ranked by the scanner's own order. A condition the core
-//! cannot work out on these bars does not hold.
+//! only echo it. Every condition must hold, and one that cannot be worked
+//! out on these bars does not.
 
-use flinttrade_core::scan::{
-    evaluate::{self, Bars, Params},
-    rank,
-};
+use flinttrade_core::scan::evaluate::{Bars, Params, Row, evaluate};
 
 use crate::candles::Candle;
 use crate::feed::Feed;
@@ -36,36 +32,16 @@ pub fn universe(feed: &Feed) -> Vec<Instrument> {
 pub struct Match {
     /// The symbol.
     pub instrument: Instrument,
-    /// The scanner's figures for it: the last close, the change from the
-    /// close before and the share of conditions that held.
-    pub row: rank::Row,
+    /// Its last close and the change from the close before.
+    pub row: Row,
 }
 
-/// A rule's parameters as the core reads them: a whole number where one is
-/// wanted, a number otherwise, the default where none is saved.
+/// A rule's settings as they are saved.
 struct RuleParams<'a>(&'a ScanRule);
 
-/// A parameter that is not a whole number where one is wanted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct NotWhole;
-
 impl Params for RuleParams<'_> {
-    type Error = NotWhole;
-
-    fn int(&mut self, key: &'static str, default: i64) -> Result<i64, NotWhole> {
-        match self.0.params.get(key) {
-            None => Ok(default),
-            Some(v) if v.is_finite() && v.fract() == 0.0 && v.abs() < 9.0e15 =>
-            {
-                #[allow(clippy::cast_possible_truncation)]
-                Ok(*v as i64)
-            }
-            Some(_) => Err(NotWhole),
-        }
-    }
-
-    fn float(&mut self, key: &'static str, default: f64) -> Result<f64, NotWhole> {
-        Ok(self.0.params.get(key).copied().unwrap_or(default))
+    fn given(&self, key: &str) -> Option<Option<f64>> {
+        Some(self.0.params.get(key).copied())
     }
 }
 
@@ -76,10 +52,10 @@ fn closed(candles: &[Candle]) -> &[Candle] {
     &candles[done.saturating_sub(LOOKBACK)..done]
 }
 
-/// Whether `scan` holds on `candles` (oldest first, all closed), and its
-/// score: the share of conditions that held.
+/// Whether every condition of `scan` holds on `candles` (oldest first, all
+/// closed).
 #[must_use]
-pub fn holds(scan: &SavedScan, candles: &[Candle]) -> (bool, f64) {
+pub fn holds(scan: &SavedScan, candles: &[Candle]) -> bool {
     #[allow(clippy::cast_precision_loss)]
     let column = |f: fn(&Candle) -> f64| candles.iter().map(f).collect::<Vec<f64>>();
     let (open, high, low, close) = (
@@ -97,55 +73,30 @@ pub fn holds(scan: &SavedScan, candles: &[Candle]) -> (bool, f64) {
         close: &close,
         volume: &volume,
     };
-    let held: Vec<bool> = scan
-        .rules
-        .iter()
-        .map(|rule| {
-            rule.condition().is_some_and(|condition| {
-                evaluate::evaluate(&condition, &bars, &mut RuleParams(rule)).unwrap_or(false)
-            })
+    !scan.rules.is_empty()
+        && scan.rules.iter().all(|rule| {
+            rule.condition()
+                .and_then(|condition| evaluate(&condition, &bars, &RuleParams(rule)))
+                .unwrap_or(false)
         })
-        .collect();
-    let combined = evaluate::combine(&held);
-    (combined.matched, combined.score)
 }
 
 /// The symbols of [`universe`] that match `scan` on `feed`'s closed
-/// candles, in the scanner's order: score high to low, then symbol.
+/// candles, by symbol.
 #[must_use]
 pub fn matches(scan: &SavedScan, feed: &Feed) -> Vec<Match> {
-    let mut found: Vec<Match> = Vec::new();
-    for instrument in universe(feed) {
-        let Some(candles) = feed.own_candles(instrument) else {
-            continue;
-        };
-        let candles: Vec<Candle> = candles.iter().copied().collect();
-        let bars = closed(&candles);
-        let (matched, score) = holds(scan, bars);
-        if !matched {
-            continue;
-        }
-        let last = bars.last().map_or(0.0, |c| c.close);
-        let before = bars.len().checked_sub(2).map(|i| bars[i].close);
-        found.push(Match {
-            instrument,
-            row: rank::row(rank::Hit {
-                last_close: last,
-                close_before: before,
-                score,
-            }),
-        });
-    }
-    let keys: Vec<(f64, Vec<u32>)> = found
-        .iter()
-        .map(|m| {
-            (
-                m.row.score,
-                m.instrument.short().chars().map(u32::from).collect(),
-            )
+    let mut found: Vec<Match> = universe(feed)
+        .into_iter()
+        .filter_map(|instrument| {
+            let candles: Vec<Candle> = feed.own_candles(instrument)?.iter().copied().collect();
+            let bars = closed(&candles);
+            let closes: Vec<f64> = bars.iter().map(|candle| candle.close).collect();
+            let row = Row::of(&closes)?;
+            holds(scan, bars).then_some(Match { instrument, row })
         })
         .collect();
-    rank::order(&keys).into_iter().map(|i| found[i]).collect()
+    found.sort_by_key(|found| found.instrument.short());
+    found
 }
 
 /// The newest closed candle's index in the market's count, which changes
@@ -227,11 +178,11 @@ mod tests {
         let up = candles(&rising);
         let strong = scan(vec![rule("rsi", "above", &[60.0], &[("period", 14.0)])]);
         let weak = scan(vec![rule("rsi", "below", &[40.0], &[("period", 14.0)])]);
-        assert_eq!(holds(&strong, &up), (true, 1.0));
-        assert_eq!(holds(&weak, &up), (false, 0.0));
-        // Both together: every condition must hold; the score is the share.
+        assert!(holds(&strong, &up));
+        assert!(!holds(&weak, &up));
+        // Both together: every condition must hold.
         let both = scan(vec![strong.rules[0].clone(), weak.rules[0].clone()]);
-        assert_eq!(holds(&both, &up), (false, 0.5));
+        assert!(!holds(&both, &up));
         // A fast EMA over a slow one on a rise.
         let ema = scan(vec![rule(
             "ema_cross",
@@ -239,16 +190,16 @@ mod tests {
             &[0.0],
             &[("fast", 5.0), ("slow", 10.0)],
         )]);
-        assert!(holds(&ema, &up).0);
+        assert!(holds(&ema, &up));
         let falling: Vec<f64> = rising.iter().rev().copied().collect();
-        assert!(!holds(&ema, &candles(&falling)).0);
+        assert!(!holds(&ema, &candles(&falling)));
         // Too few bars, no bars, or a parameter that is not whole: no match.
-        assert!(!holds(&strong, &candles(&[1.0, 2.0])).0);
-        assert!(!holds(&strong, &[]).0);
+        assert!(!holds(&strong, &candles(&[1.0, 2.0])));
+        assert!(!holds(&strong, &[]));
         let odd = scan(vec![rule("rsi", "above", &[60.0], &[("period", 14.5)])]);
-        assert!(!holds(&odd, &up).0);
+        assert!(!holds(&odd, &up));
         // No conditions never match.
-        assert_eq!(holds(&scan(Vec::new()), &up), (false, 0.0));
+        assert!(!holds(&scan(Vec::new()), &up));
     }
 
     #[test]
@@ -263,9 +214,9 @@ mod tests {
             &[1.5],
             &[("avg_period", 20.0)],
         )]);
-        assert!(holds(&spike, &bars).0);
+        assert!(holds(&spike, &bars));
         let quiet = candles(&[100.0; 30]);
-        assert!(!holds(&spike, &quiet).0);
+        assert!(!holds(&spike, &quiet));
     }
 
     #[test]
@@ -280,7 +231,7 @@ mod tests {
         let everyone = scan(vec![rule("rsi", "between", &[0.0, 100.0], &[])]);
         let all = matches(&everyone, &feed);
         assert_eq!(all.len(), universe(&feed).len());
-        // Ranked as the scanner ranks: equal scores, so by symbol.
+        // By symbol.
         let names: Vec<String> = all.iter().map(|m| m.instrument.short()).collect();
         let mut sorted = names.clone();
         sorted.sort();

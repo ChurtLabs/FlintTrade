@@ -95,8 +95,8 @@ fn instants() {
         let text = row["input"].as_str().expect("input");
         let result = parse_instant(text);
         if row["kind"] == "epoch" {
-            // A number the Python passed as a float or int reads the same as
-            // its text, and through the decimal reader.
+            // A number reads the same as its text, and through the decimal
+            // reader.
             if let Ok(epoch) = Decimal::from_str(text) {
                 assert_eq!(instant_from_epoch(epoch), result, "{text}");
             }

@@ -1,6 +1,6 @@
 //! The rules for orders an AI agent places.
 //!
-//! The owner's rule: an AI may place orders without asking, Live included,
+//! The rule: an AI may place orders without asking, Live included,
 //! but only inside limits, and the account's risk limits, daily loss cap and
 //! kill switch always stay. So an AI order passes this policy **and then**
 //! every ordinary step: the five safety layers and the gate
@@ -10,30 +10,27 @@
 //! # The policy ([`AiOrderPolicy`])
 //!
 //! - **Off by default.** While it is off every AI order, cancels included,
-//!   is refused. Today's Python agent is off unless the workspace sets
-//!   `ai.autonomous_agent.enabled`.
+//!   is refused.
 //! - **Bound to the AI.** The request must carry the agent actor type and
 //!   the intent source of the AI that asked ([`AiSource`]: the cloud model
 //!   through the owner's ChatGPT sign-in with Codex, or the local model in
 //!   Unsloth Studio). The gate signs both, so the context is bound to it.
-//! - **Tagged.** The order carries the strategy tag the Python agent uses
-//!   ([`AI_STRATEGY_TAG`]).
+//! - **Tagged.** The order carries the AI's strategy tag ([`AI_STRATEGY_TAG`]).
 //! - **Allowed instruments and products.** Only the instruments listed (none
-//!   by default, as the Python agent trades only the symbols it is given)
-//!   and the products listed (MIS by default, the Python agent's product).
-//! - **A small lot limit per order.** One lot by default, the Python agent's
-//!   one unit per order for a cash share. The quantity must be a whole
+//!   by default) and the products listed (MIS by default).
+//! - **A small lot limit per order.** One lot by default, one unit for a cash
+//!   share. The quantity must be a whole
 //!   number of lots, and the limit can only sit below the account's own
 //!   single-order quantity limit: the account's limit, in whole lots, caps
 //!   it.
 //! - **Orders per symbol.** At most five new orders for a symbol in a day,
-//!   the Python agent's `max_trades_per_symbol`.
+//!   [`DEFAULT_MAX_ORDERS_PER_SYMBOL`].
 //! - **The AI's own daily loss limit: half the account's daily loss cap.**
 //!   The account's cap is the tighter of the MTM circuit breaker's loss limit
 //!   and the L4 pause (its percentage of the day's opening capital). An AI
 //!   day P&L at or below minus half of it refuses every new order; a lower
 //!   limit can be set, never a higher one. Exit-only orders still pass, as
-//!   in the Python agent, whose daily stop-loss halts new entries only.
+//!   a daily loss halts new entries only.
 //!
 //! The checks run in that order and stop at the first refusal. A cancel is
 //! checked only for the switch and the binding: it only reduces risk.
@@ -66,10 +63,10 @@ use crate::safety::{OrderCheckInputs, Refusal, SafetyConfig, daily, kill};
 #[cfg(test)]
 mod tests;
 
-/// The strategy tag on every AI order: the Python agent's.
+/// The strategy tag on every AI order.
 pub const AI_STRATEGY_TAG: &str = "AutonomousAgent";
 
-/// The AI's principal: the Python agent's actor id.
+/// The AI's principal.
 pub const AI_ACTOR_ID: &str = "autonomous-trader";
 
 /// Lots one AI order may hold unless set lower.
@@ -564,7 +561,7 @@ pub struct AiGate<'a> {
     pub adapter_id: &'a str,
     /// The account within it.
     pub account_id: &'a str,
-    /// The secret, the backend's incarnation, the gate bytes and the clock.
+    /// The secret, the engine's incarnation, the gate bytes and the clock.
     pub minting: Minting<'a>,
 }
 

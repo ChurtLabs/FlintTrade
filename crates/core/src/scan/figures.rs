@@ -1,111 +1,70 @@
-//! The scanner's own indicator figures, as `market_scanner.py` computed them
-//! with NumPy.
-//!
-//! Periods are Python ints: zero and negative periods slice and index the
-//! series the way Python did, and where Python raised these answer
-//! [`Raise`]. Sums and means are NumPy's pairwise ones
-//! ([`crate::indicators`]' helpers), so the figures equal Python's bit for bit.
+//! The scan's indicator figures on a series, oldest value first. A period is
+//! at least one; a period of none has no figure.
 
-use super::{Raise, len_i, py_index, py_slice};
 use crate::indicators::numeric;
 
-/// `np.maximum(a, b)` on floats: NaN when either is NaN.
-fn np_maximum(a: f64, b: f64) -> f64 {
+/// The larger of two numbers, NaN when either is.
+fn larger(a: f64, b: f64) -> f64 {
     if a >= b || a.is_nan() { a } else { b }
 }
 
-/// `np.std(values, ddof=1)`: the sample standard deviation, NaN for fewer
-/// than two values.
+/// The sample standard deviation, NaN for fewer than two values.
 #[allow(clippy::cast_precision_loss)]
-fn sample_std(values: &[f64]) -> f64 {
-    let centre = numeric::sum(values) / values.len() as f64;
-    let squares: Vec<f64> = values
-        .iter()
-        .map(|v| {
-            let d = v - centre;
-            d * d
-        })
-        .collect();
+fn sample_deviation(values: &[f64]) -> f64 {
+    let centre = numeric::mean(values);
+    let squares: Vec<f64> = values.iter().map(|v| (v - centre) * (v - centre)).collect();
     let count = (values.len() as f64 - 1.0).max(0.0);
     (numeric::sum(&squares) / count).sqrt()
 }
 
-/// `np.diff`: each value minus the one before it.
-fn diff(values: &[f64]) -> Vec<f64> {
-    values.windows(2).map(|w| w[1] - w[0]).collect()
+/// The last `count` values, or `None` when there are fewer, or none asked.
+pub(super) fn last(values: &[f64], count: usize) -> Option<&[f64]> {
+    let start = values.len().checked_sub(count)?;
+    (count > 0).then(|| &values[start..])
 }
 
-/// The scanner's RSI for the last bar: the simple averages of the gains and
-/// losses over the last `period + 1` closes. 50 when there are too few closes,
-/// 100 when nothing fell; a NaN or infinite change counts as neither.
-///
-/// # Errors
-///
-/// [`Raise::ZeroDivision`] where Python's `100 / (1 + rs)` would divide by zero.
-pub fn rsi(closes: &[f64], period: i64) -> Result<f64, Raise> {
-    let p = i128::from(period);
-    if len_i(closes.len()) < p + 1 {
-        return Ok(50.0);
+/// The RSI of the last bar: the simple averages of the gains and the losses
+/// over the last `period` changes. 50 when there are too few closes, 100 when
+/// nothing fell; a change that is not a number counts as neither.
+#[must_use]
+pub fn rsi(closes: &[f64], period: usize) -> f64 {
+    let Some(window) = last(closes, period.saturating_add(1)).filter(|_| period > 0) else {
+        return 50.0;
+    };
+    let moves = |sign: f64| {
+        let moves: Vec<f64> = window
+            .windows(2)
+            .map(|pair| ((pair[1] - pair[0]) * sign).max(0.0))
+            .collect();
+        numeric::mean(&moves)
+    };
+    let (gain, loss) = (moves(1.0), moves(-1.0));
+    if loss == 0.0 {
+        return 100.0;
     }
-    let window = &closes[py_slice(closes.len(), Some(-(p + 1)), None)];
-    let deltas = diff(window);
-    let gains: Vec<f64> = deltas
-        .iter()
-        .map(|&d| if d > 0.0 { d } else { 0.0 })
-        .collect();
-    let losses: Vec<f64> = deltas
-        .iter()
-        .map(|&d| if d < 0.0 { -d } else { 0.0 })
-        .collect();
-    let avg_gain = numeric::mean(&gains);
-    let avg_loss = numeric::mean(&losses);
-    if avg_loss == 0.0 {
-        return Ok(100.0);
-    }
-    let rs = avg_gain / avg_loss;
-    let base = 1.0 + rs;
-    if base == 0.0 {
-        return Err(Raise::ZeroDivision);
-    }
-    Ok(100.0 - (100.0 / base))
+    100.0 - 100.0 / (1.0 + gain / loss)
 }
 
-/// The scanner's EMA: `k = 2 / (period + 1)`, seeded at bar `period - 1` with
-/// the mean of the first `period` values, NaN before it. All NaN when there
-/// are fewer values than the period.
-///
-/// # Errors
-///
-/// [`Raise::ZeroDivision`] for a period of -1, [`Raise::Index`] for a period
-/// that indexes past the series (Python's `result[period - 1]`).
+/// The EMA, `k = 2 / (period + 1)`, seeded at bar `period - 1` with the mean
+/// of the first `period` values and NaN before it. All NaN when there are
+/// fewer values than the period.
+#[must_use]
 #[allow(clippy::cast_precision_loss)]
-pub fn ema(values: &[f64], period: i64) -> Result<Vec<f64>, Raise> {
-    let n = values.len();
-    let mut result = vec![f64::NAN; n];
-    let p = i128::from(period);
-    if len_i(n) < p {
-        return Ok(result);
+pub fn ema(values: &[f64], period: usize) -> Vec<f64> {
+    let mut line = vec![f64::NAN; values.len()];
+    let Some(first) = values.get(..period).filter(|_| period > 0) else {
+        return line;
+    };
+    let k = 2.0 / (period as f64 + 1.0);
+    line[period - 1] = numeric::mean(first);
+    for i in period..values.len() {
+        line[i] = values[i] * k + line[i - 1] * (1.0 - k);
     }
-    let denominator = p + 1;
-    if denominator == 0 {
-        return Err(Raise::ZeroDivision);
-    }
-    let k = 2.0 / denominator as f64;
-    let seed = numeric::mean(&values[py_slice(n, None, Some(p))]);
-    let at = py_index(n, p - 1)?;
-    result[at] = seed;
-    let mut i = p;
-    while i < len_i(n) {
-        let here = py_index(n, i)?;
-        let before = py_index(n, i - 1)?;
-        result[here] = values[here] * k + result[before] * (1.0 - k);
-        i += 1;
-    }
-    Ok(result)
+    line
 }
 
-/// The scanner's MACD on the last two bars.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// The MACD on the last two bars.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Macd {
     /// The MACD line on the last bar.
     pub line: f64,
@@ -117,95 +76,63 @@ pub struct Macd {
     pub signal_before: f64,
 }
 
-impl Macd {
-    const ZERO: Self = Self {
-        line: 0.0,
-        signal: 0.0,
-        line_before: 0.0,
-        signal_before: 0.0,
-    };
-}
-
-/// The scanner's MACD: fast EMA minus slow EMA, and the signal line an EMA of
-/// the MACD values that are not NaN. All zero when there are too few closes.
-///
-/// # Errors
-///
-/// What [`ema`] raises for one of the periods, and [`Raise::Index`] when the
-/// signal line is empty.
-pub fn macd(closes: &[f64], fast: i64, slow: i64, signal: i64) -> Result<Macd, Raise> {
-    if len_i(closes.len()) < i128::from(slow) + i128::from(signal) {
-        return Ok(Macd::ZERO);
+/// The MACD: the fast EMA less the slow one, and as signal line an EMA of
+/// the values that are numbers. All zero when there are too few closes.
+#[must_use]
+pub fn macd(closes: &[f64], fast: usize, slow: usize, signal: usize) -> Macd {
+    if closes.len() < slow.saturating_add(signal) {
+        return Macd::default();
     }
-    let fast_line = ema(closes, fast)?;
-    let slow_line = ema(closes, slow)?;
-    let valid: Vec<f64> = fast_line
+    let valid: Vec<f64> = ema(closes, fast)
         .iter()
-        .zip(&slow_line)
-        .map(|(f, s)| f - s)
-        .filter(|v| !v.is_nan())
+        .zip(ema(closes, slow))
+        .map(|(fast, slow)| fast - slow)
+        .filter(|value| !value.is_nan())
         .collect();
-    if len_i(valid.len()) < i128::from(signal) {
-        return Ok(Macd::ZERO);
+    let signals = ema(&valid, signal);
+    match (valid.as_slice(), signals.as_slice()) {
+        (&[.., line_before, line], &[.., signal_before, signal]) if !signal.is_nan() => Macd {
+            line,
+            signal,
+            line_before,
+            signal_before,
+        },
+        _ => Macd::default(),
     }
-    let signal_line = ema(&valid, signal)?;
-    let last = *signal_line.last().ok_or(Raise::Index)?;
-    if last.is_nan() || signal_line.len() < 2 {
-        return Ok(Macd::ZERO);
-    }
-    let n = valid.len();
-    Ok(Macd {
-        line: valid[n - 1],
-        signal: last,
-        line_before: valid[n - 2],
-        signal_before: signal_line[n - 2],
-    })
 }
 
-/// The scanner's ATR for the last bar: the simple mean of the last `period`
-/// true ranges. 0 when there are too few closes.
-///
-/// # Errors
-///
-/// [`Raise::Value`] when the three series differ in length (NumPy's
-/// broadcasting error).
-pub fn atr(highs: &[f64], lows: &[f64], closes: &[f64], period: i64) -> Result<f64, Raise> {
-    let p = i128::from(period);
-    if len_i(closes.len()) < p + 1 {
-        return Ok(0.0);
+/// The ATR of the last bar: the simple mean of the last `period` true
+/// ranges. 0 when there are too few bars, or the columns differ in length.
+#[must_use]
+pub fn atr(highs: &[f64], lows: &[f64], closes: &[f64], period: usize) -> f64 {
+    if highs.len() != closes.len() || lows.len() != closes.len() {
+        return 0.0;
     }
-    let shifted = |v: &[f64]| v.len().saturating_sub(1);
-    let len = shifted(highs);
-    if shifted(lows) != len || shifted(closes) != len {
-        return Err(Raise::Value);
-    }
-    let ranges: Vec<f64> = (0..len)
+    let ranges: Vec<f64> = (1..closes.len())
         .map(|i| {
-            let (high, low, before) = (highs[i + 1], lows[i + 1], closes[i]);
-            np_maximum(
+            let (high, low, before) = (highs[i], lows[i], closes[i - 1]);
+            larger(
                 high - low,
-                np_maximum((high - before).abs(), (low - before).abs()),
+                larger((high - before).abs(), (low - before).abs()),
             )
         })
         .collect();
-    Ok(numeric::mean(&ranges[py_slice(len, Some(-p), None)]))
+    last(&ranges, period).map_or(0.0, numeric::mean)
 }
 
-/// The scanner's Bollinger width: `2 * num_std` sample standard deviations of
-/// the last `period` closes over their mean (the scanner uses `num_std` 2). 0
-/// when there are too few closes or the mean is zero.
+/// The Bollinger width: four sample standard deviations of the last `period`
+/// closes over their mean. 0 when there are too few closes or the mean is
+/// zero.
 #[must_use]
-pub fn bollinger_width(closes: &[f64], period: i64, num_std: f64) -> f64 {
-    let p = i128::from(period);
-    if len_i(closes.len()) < p {
+pub fn bollinger_width(closes: &[f64], period: usize) -> f64 {
+    let Some(window) = last(closes, period) else {
+        return 0.0;
+    };
+    let middle = numeric::mean(window);
+    if middle == 0.0 {
         return 0.0;
     }
-    let window = &closes[py_slice(closes.len(), Some(-p), None)];
-    let mid = numeric::mean(window);
-    if mid == 0.0 {
-        return 0.0;
-    }
-    (2.0 * num_std * sample_std(window)) / mid
+    4.0 * sample_deviation(window) / middle
 }
 
 #[cfg(test)]
@@ -214,22 +141,23 @@ mod tests {
 
     #[test]
     fn rsi_of_a_flat_series_is_100() {
-        assert_eq!(rsi(&[5.0; 20], 14), Ok(100.0));
-        assert_eq!(rsi(&[1.0, 2.0], 14), Ok(50.0));
+        assert_eq!(rsi(&[5.0; 20], 14), 100.0);
+        assert_eq!(rsi(&[1.0, 2.0], 14), 50.0);
+        assert_eq!(rsi(&[2.0, 1.0], 0), 50.0);
     }
 
     #[test]
-    fn ema_periods_follow_python() {
-        assert_eq!(ema(&[1.0, 2.0], -1), Err(Raise::ZeroDivision));
-        assert_eq!(ema(&[1.0, 2.0], -5), Err(Raise::Index));
-        let flat = ema(&[3.0; 5], 2).expect("ema");
+    fn an_ema_starts_at_its_period() {
+        let flat = ema(&[3.0; 5], 2);
         assert!(flat[0].is_nan());
         assert_eq!(&flat[1..], &[3.0; 4]);
+        assert!(ema(&[3.0; 5], 6).iter().all(|value| value.is_nan()));
+        assert!(ema(&[3.0; 5], 0).iter().all(|value| value.is_nan()));
     }
 
     #[test]
-    fn std_needs_two_values() {
-        assert!(sample_std(&[1.0]).is_nan());
-        assert_eq!(sample_std(&[1.0, 3.0]), 2.0_f64.sqrt());
+    fn a_deviation_needs_two_values() {
+        assert!(sample_deviation(&[1.0]).is_nan());
+        assert_eq!(sample_deviation(&[1.0, 3.0]), 2.0_f64.sqrt());
     }
 }

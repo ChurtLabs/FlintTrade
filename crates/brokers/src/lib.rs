@@ -8,15 +8,12 @@
 //! consumed. So no write can be built without a verified context, and none
 //! can be sent twice.
 //!
-//! - [`router`] runs the gateway's sequence after the gate, with the core's
-//!   guards: verify the context, then the Live LIMIT-with-band rule
+//! - [`router`] runs the sequence after the gate, with the core's guards: verify the context, then the Live LIMIT-with-band rule
 //!   ([`live`]), the order rules and the broker's order budget, the exit
 //!   cap, the algo tag and the per-second rate limit, then the write. Every
 //!   broker but Upstox and Zerodha is refused there as locked.
 //! - [`upstox`] is the Upstox adapter: the place, modify and cancel requests
-//!   and the answers, ported from the gateway's `upstox.py` and
-//!   `upstox_mapping.py`, over a [`Transport`] so tests never reach a
-//!   network. [`upstox::SdkTransport`] carries live requests on the official
+//!   and the answers, over a [`Transport`] so tests never reach a network. [`upstox::SdkTransport`] carries live requests on the official
 //!   SDK's client.
 //! - [`zerodha`] is the Zerodha adapter, on its official SDK.
 //!

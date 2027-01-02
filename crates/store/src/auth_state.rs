@@ -1,14 +1,10 @@
 //! `auth_state.sqlite`: the sessions that were ended and the sign-in routes'
 //! request budgets.
 //!
-//! The file is the one Python's `AuthState` keeps, an authority file: a
-//! `.auth_state.sqlite.authority` marker beside it says it was made, so a
-//! file that goes missing later is an error and never an empty start, which
-//! would let ended sessions back in. Every operation opens the file again
-//! and checks the marker.
-//!
-//! A workspace still holding the DuckDB file from before, or a migration that
-//! did not finish, is refused: that move is the Python's offline command.
+//! It is an authority file: a `.auth_state.sqlite.authority` marker beside it
+//! says it was made, so a file that goes missing later is an error and never
+//! an empty start, which would let ended sessions back in. Every operation
+//! opens the file again and checks the marker.
 
 use std::fs;
 use std::io::{self, Write as _};
@@ -16,30 +12,19 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, TransactionBehavior, params};
 
-use crate::databases::{self, AUTHORITY_MARKER};
 use crate::sqlite::{self, Durability, OpenOptions};
 use crate::vault::files;
 
 /// The file in the workspace.
 pub const AUTH_STATE_FILE: &str = "auth_state.sqlite";
 const MARKER_FILE: &str = ".auth_state.sqlite.authority";
-/// What an unfinished or unmade move from DuckDB leaves in the workspace.
-const LEGACY_FILES: [&str; 7] = [
-    "auth_state.duckdb",
-    "auth_state.duckdb.wal",
-    "auth_state.duckdb-wal",
-    "auth_state.duckdb-shm",
-    "auth_state.duckdb-journal",
-    ".auth_state.sqlite.migration.json.tmp",
-    "auth_state.sqlite.new",
-];
-
+/// What the marker holds.
+const AUTHORITY_MARKER: &[u8] = b"flinttrade-auth-authority-v1\n";
+/// The tables of a new file.
+const SCHEMA: &str = include_str!("auth_state.sql");
 /// Why the file could not be used. Nothing falls back to an empty one.
 #[derive(Debug, thiserror::Error)]
 pub enum AuthStateError {
-    /// The older DuckDB file, or a move that did not finish.
-    #[error("{0} needs the offline sign-in migration first")]
-    Legacy(String),
     /// The file is gone but its marker or a sidecar is there.
     #[error("the sign-in state file is missing")]
     Lost,
@@ -75,18 +60,12 @@ impl AuthState {
     ///
     /// # Errors
     ///
-    /// When it was made and is gone, an older file is waiting to be moved, or
-    /// the files cannot be used.
+    /// When it was made and is gone, or the files cannot be used.
     pub fn open(root: &Path) -> Result<Self> {
         let state = Self {
             root: root.to_path_buf(),
         };
         fs::create_dir_all(root)?;
-        for name in LEGACY_FILES {
-            if present(&root.join(name)) {
-                return Err(AuthStateError::Legacy(name.to_owned()));
-            }
-        }
         if !present(&state.path()) {
             state.make()?;
         }
@@ -100,32 +79,22 @@ impl AuthState {
 
     fn make(&self) -> Result<()> {
         let path = self.path();
-        let left = [MARKER_FILE, ".auth_state.sqlite.migration.json"]
-            .iter()
-            .any(|name| present(&self.root.join(name)));
-        if left
+        let marker = self.root.join(MARKER_FILE);
+        if present(&marker)
             || files::MEMBERS
                 .iter()
                 .any(|suffix| present(&files::member(&path, suffix)))
         {
             return Err(AuthStateError::Lost);
         }
-        let marker = self.root.join(MARKER_FILE);
         files::create_private(&marker)?;
         let mut written = fs::OpenOptions::new().write(true).open(&marker)?;
         written.write_all(AUTHORITY_MARKER)?;
         written.sync_all()?;
         files::create_private(&path)?;
         let mut db = open_file(&path)?;
-        let known = databases::identify(AUTH_STATE_FILE).expect("the catalogue names it");
         let write = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        for kind in ["table", "index"] {
-            for object in known.schema.iter().filter(|object| object.kind == kind) {
-                if let Some(sql) = &object.sql {
-                    write.execute_batch(sql)?;
-                }
-            }
-        }
+        write.execute_batch(SCHEMA)?;
         write.commit()?;
         Ok(())
     }
@@ -176,8 +145,7 @@ impl AuthState {
 
     /// Whether `peer` may call `endpoint` once more: at most `most` calls in
     /// any `window` seconds. A call that may is counted; one that may not is
-    /// not. The budget is shared with the Python backend and outlives a
-    /// restart.
+    /// not. The budget outlives a restart.
     ///
     /// # Errors
     ///

@@ -1,14 +1,8 @@
 //! The operator's account, `auth.db`: the password, the quick-unlock PIN,
 //! the authenticator, the backup codes and the lockout.
 //!
-//! The file is the one Python's `AuthService` keeps: the same tables, the same
-//! Argon2id, PBKDF2 and Fernet texts, and the same steps to bring an older
-//! file up to date. Either side can create it, and an account made by one
-//! signs in through the other. Every operation opens its own connection, so
-//! the store works beside a running Python backend and notices a file that was
-//! replaced.
-//!
-//! Stricter than the Python, on purpose:
+//! Every operation opens its own connection, so a file that was replaced is
+//! noticed.
 //!
 //! - A wrong authenticator or backup code counts as a failed sign-in
 //!   ([`AccountStore::record_failure`]), so guessing codes locks the account
@@ -17,12 +11,10 @@
 //!   the secret only while that secret is still the account's: a code for an
 //!   authenticator that has been replaced never counts.
 //! - A stored hash that cannot be read is an error, not a wrong password.
-//! - The secrets from before Fernet (`FLINTTRADE_ALLOW_LEGACY_TOTP`) are not
-//!   read; the Python migrates those.
 //!
 //! The authenticator's secret is encrypted under the password, so a code can
 //! be checked only after the password was, in the same process: the secret is
-//! then kept in memory, as the Python keeps it.
+//! then kept in memory.
 //!
 //! Times are Unix seconds and always come from the caller.
 
@@ -45,12 +37,13 @@ pub use vault_password::{
     vault_password,
 };
 
-use crate::databases;
 use crate::sqlite::{self, Durability, OpenOptions};
 use crate::vault::{files, identity};
 
 /// The account's file in the workspace.
 pub const ACCOUNT_FILE: &str = "auth.db";
+/// Its tables, made where they are missing.
+const SCHEMA: &str = include_str!("account.sql");
 /// Failed tries within [`LOCKOUT_SECONDS`] that lock the account.
 pub const MOST_FAILURES: i64 = 5;
 /// How long a failed try counts.
@@ -209,19 +202,8 @@ impl AccountStore {
 
     /// `AuthService._init_db`: the missing tables and columns.
     fn bring_up_to_date(&self) -> Result<()> {
-        let known = databases::identify(ACCOUNT_FILE).expect("the catalogue names the account");
         self.write(|db| {
-            for table in known
-                .schema
-                .iter()
-                .filter(|object| object.kind == "table" && !object.name.starts_with("sqlite_"))
-            {
-                if columns(db, &table.name)?.is_empty()
-                    && let Some(sql) = &table.sql
-                {
-                    db.execute_batch(sql)?;
-                }
-            }
+            db.execute_batch(SCHEMA)?;
             let have = columns(db, "account")?;
             let lacks = |name: &str| !have.iter().any(|column| column == name);
             if lacks("password_changed_at") {
@@ -778,7 +760,7 @@ fn insert_backup_codes(db: &Connection, hashes: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Python's `datetime.now(UTC).isoformat()`.
+/// An ISO 8601 time in UTC, to the microsecond.
 fn iso_utc(now: f64) -> String {
     #[allow(
         clippy::cast_possible_truncation,

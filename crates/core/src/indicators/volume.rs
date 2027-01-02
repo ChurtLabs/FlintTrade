@@ -256,8 +256,7 @@ pub struct VwapBandsBar {
 }
 
 /// VWAP with deviation bands, one bar at a time, restarting at each anchor.
-/// The deviation accumulates `(typical price - VWAP so far)^2 * volume`, as
-/// the screener's VWAP-band view does today.
+/// The deviation accumulates `(typical price - VWAP so far)^2 * volume`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct VwapBands {
     cum_pv: f64,

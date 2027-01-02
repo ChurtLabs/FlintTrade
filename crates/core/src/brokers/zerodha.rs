@@ -4,9 +4,6 @@
 //! It has no instrument key of its own that is good everywhere: orders take
 //! an exchange and a trading symbol, and quotes take the two joined as
 //! `NSE:INFY`, which is what FlintTrade keeps as the key.
-//!
-//! There is no Python side to match, so nothing here is on the [`super::wire`]
-//! boundary.
 
 use rust_decimal::Decimal;
 

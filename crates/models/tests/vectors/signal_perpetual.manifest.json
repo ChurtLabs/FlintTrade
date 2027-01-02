@@ -3,7 +3,7 @@
   "name": "signal_perpetual",
   "kind": "perpetual",
   "perpetual_version": "2.7.1",
-  "model_sha256": "b28768bae85cc7d2d8ba930ef853ccd43709e6994ede68cce3f09cde873d9a89",
+  "model_sha256": "7c00d2b29f029fb9eec93fe5a0ae84b1ea18aa5220d4c12883b02655c9c92b6c",
   "features": [
     "return_1",
     "return_5",

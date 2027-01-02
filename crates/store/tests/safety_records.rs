@@ -1,14 +1,11 @@
-//! The audit chain and the emergency journal against files today's Python
-//! wrote (`scripts/record_store_fixtures/safety_records.py`), and one of
-//! each written here for Python to read
-//! (`packages/services/engine/tests/test_rust_safety_records.py`).
+//! The audit chain and the emergency journal: kept files
+//! (`tests/fixtures/safety_records`) that still hold, and new ones.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_store::audit_chain::GENESIS_HASH;
-use flinttrade_store::databases::{identify, schema};
 use flinttrade_store::emergency_journal::{
     EMERGENCY_JOURNAL_FILE, EVERY_ACCOUNT, EmergencySource, IntentState, MANUAL_SESSION, NewIntent,
     reason_hash,
@@ -23,15 +20,13 @@ const OTHER: &str = "upstox:UP7781";
 const EXIT: &str = "exit_all_positions";
 const CANCEL: &str = "cancel_all_orders";
 
-fn fixtures(writer: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/safety_records")
-        .join(writer)
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/safety_records")
 }
 
-fn copied(writer: &str) -> tempfile::TempDir {
+fn copied() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("dir");
-    for entry in fs::read_dir(fixtures(writer)).expect("fixtures") {
+    for entry in fs::read_dir(fixtures()).expect("fixtures") {
         let path = entry.expect("entry").path();
         fs::copy(&path, dir.path().join(path.file_name().expect("name"))).expect("copy");
     }
@@ -59,8 +54,8 @@ fn lines(path: &Path) -> Vec<String> {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn a_chain_python_wrote_holds_here_and_goes_on() {
-    let dir = copied("python");
+fn a_kept_chain_holds_and_goes_on() {
+    let dir = copied();
     let chain = AuditChain::at(dir.path());
     let report = chain.verify().expect("verify");
     assert_eq!(report.broken, None);
@@ -93,7 +88,7 @@ fn a_chain_python_wrote_holds_here_and_goes_on() {
 
 #[test]
 fn a_day_reads_on_its_own_whoever_wrote_it() {
-    let dir = copied("python");
+    let dir = copied();
     let chain = AuditChain::at(dir.path());
     let mut read = 0;
     let mut day = date!(2026 - 09 - 01);
@@ -175,7 +170,7 @@ fn nothing_is_written_behind_a_break() {
         ("invalid JSON", |l| l.push("{".to_owned())),
     ];
     for (reason, edit) in edits {
-        let dir = copied("python");
+        let dir = copied();
         let path = dir.path().join(day);
         let mut records = lines(&path);
         edit(&mut records);
@@ -191,17 +186,11 @@ fn nothing_is_written_behind_a_break() {
         ));
         assert_eq!(fs::read(&path).expect("read"), before, "{reason}");
     }
-
-    // A compressed day that is damaged is a break too.
-    let dir = copied("python");
-    fs::write(dir.path().join("audit_2026-09-01.jsonl.gz"), b"not gzip").expect("write");
-    let broken = AuditChain::at(dir.path()).verify().expect("verify").broken;
-    assert_eq!(broken.expect("break").line, None);
 }
 
 #[test]
 fn a_half_written_last_line_is_dropped_and_the_records_kept() {
-    let dir = copied("python");
+    let dir = copied();
     let path = dir.path().join("audit_2026-12-26.jsonl");
     let whole = fs::read_to_string(&path).expect("read");
     fs::write(
@@ -258,8 +247,8 @@ fn conflict<T: std::fmt::Debug>(result: Result<T, EmergencyJournalError>) -> boo
 }
 
 #[test]
-fn a_journal_python_wrote_reads_here() {
-    let dir = copied("python");
+fn a_kept_journal_reads() {
+    let dir = copied();
     let journal = EmergencyJournal::new(dir.path());
     journal.check().expect("check");
     let latches = journal.all_active().expect("latches");
@@ -305,17 +294,15 @@ fn a_journal_python_wrote_reads_here() {
 }
 
 #[test]
-fn a_new_journal_has_exactly_pythons_schema() {
+fn a_new_journal_is_version_two_and_private() {
     let dir = tempfile::tempdir().expect("dir");
     EmergencyJournal::new(dir.path()).check().expect("made");
     let path = dir.path().join(EMERGENCY_JOURNAL_FILE);
     let db = Connection::open(&path).expect("open");
-    let known = identify(EMERGENCY_JOURNAL_FILE).expect("known");
-    assert_eq!(schema(&db).expect("schema"), known.schema);
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .expect("version");
-    assert_eq!(Some(version), known.user_version);
+    assert_eq!(version, 2);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -423,7 +410,7 @@ fn a_write_is_kept_once_and_never_sent_again() {
 }
 
 #[test]
-fn an_older_or_damaged_journal_is_refused_and_left_alone() {
+fn a_foreign_or_damaged_journal_is_refused_and_left_alone() {
     let dir = tempfile::tempdir().expect("dir");
     let path = dir.path().join(EMERGENCY_JOURNAL_FILE);
     Connection::open(&path)
@@ -440,68 +427,22 @@ fn an_older_or_damaged_journal_is_refused_and_left_alone() {
     assert_eq!(fs::read(&path).expect("read"), b"not a database at all");
 }
 
-// ---------------------------------------------------------------------------
-// For Python to read
-// ---------------------------------------------------------------------------
-
 #[test]
-fn files_written_here_are_kept_for_python() {
-    if std::env::var_os("FLINTTRADE_RECORD_FIXTURES").is_some() {
-        let dir = tempfile::tempdir().expect("dir");
-        let chain = AuditChain::at(dir.path());
-        let detail = Value::Array(vec![
-            Value::Float(1e-7),
-            Value::Float(f64::NAN),
-            Value::Null,
-            Value::Str("₹ \" \\ \u{1} \u{7f} 😀".to_owned()),
-        ]);
+fn a_record_with_any_text_or_number_keeps_the_chain_whole() {
+    let dir = tempfile::tempdir().expect("dir");
+    let chain = AuditChain::at(dir.path());
+    let detail = Value::Array(vec![
+        Value::Float(1e-7),
+        Value::Float(f64::NAN),
+        Value::Null,
+        Value::Str("₹ \" \\ \u{1} \u{7f} 😀".to_owned()),
+    ]);
+    for day in [date!(2026 - 12 - 24), date!(2026 - 12 - 26)] {
+        let detail = vec![("detail".to_owned(), detail.clone())];
         chain
-            .append_with(
-                "DETAIL",
-                vec![("detail".to_owned(), detail)],
-                on(date!(2026 - 12 - 24)),
-            )
+            .append_with("DETAIL", detail, on(day))
             .expect("append");
-        chain
-            .append_with(
-                "KILL_SWITCH_ACTIVATED",
-                reason("flash crash"),
-                on(date!(2026 - 12 - 26)),
-            )
-            .expect("append");
-        let journal = EmergencyJournal::new(dir.path());
-        let l5 = EmergencySource::L5;
-        let (latch, _) = journal
-            .activate(l5, EVERY_ACCOUNT, MANUAL_SESSION, "flash crash")
-            .expect("latch");
-        journal
-            .add_targets(&latch, &[ACCOUNT.to_owned()])
-            .expect("targets");
-        let (kept, _) = journal
-            .reserve(&exit(l5, "position:RELIANCE"))
-            .expect("reserve");
-        journal
-            .acknowledge(kept.id, &["42".to_owned()])
-            .expect("answered");
-        Connection::open(dir.path().join(EMERGENCY_JOURNAL_FILE))
-            .expect("open")
-            .execute_batch("PRAGMA journal_mode = DELETE")
-            .expect("one file");
-        let out = fixtures("rust");
-        fs::create_dir_all(&out).expect("out");
-        for name in [
-            "audit_2026-12-24.jsonl",
-            "audit_2026-12-26.jsonl",
-            EMERGENCY_JOURNAL_FILE,
-        ] {
-            fs::copy(dir.path().join(name), out.join(name)).expect("copy");
-        }
     }
-    let dir = copied("rust");
-    let report = AuditChain::at(dir.path()).verify().expect("verify");
+    let report = chain.verify().expect("verify");
     assert_eq!((report.checked, report.broken), (2, None));
-    let open = EmergencyJournal::new(dir.path())
-        .unresolved(ACCOUNT, &[EXIT], Some(EmergencySource::L5))
-        .expect("open");
-    assert_eq!(open.len(), 1);
 }

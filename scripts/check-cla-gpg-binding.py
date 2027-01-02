@@ -1,26 +1,17 @@
 #!/usr/bin/env python3
-"""Enforce Identity H8: every commit on a contributor PR is GPG-signed with the
-fingerprint declared in their CLA record (.github/cla-config.yml).
+"""Check that every commit on a contributor's pull request is signed with the
+GPG key named in their CLA record (.github/cla-config.yml).
 
-Failure modes:
-  - PR author has no entry in cla-config.yml        -> unsigned_cla
-  - contributor GPG key cannot be imported          -> key_import_failed
-  - a PR commit has no/invalid GPG signature        -> unsigned_commit
-  - a PR commit's GPG fingerprint != CLA fingerprint -> fingerprint_drift
-  - declared cla_text_sha256 != current CLA.md hash  -> stale_cla_artefact
+What makes it fail:
+  - unsigned_cla: the author has no record in cla-config.yml
+  - key_import_failed: their GPG key cannot be imported
+  - unsigned_commit: a commit has no valid signature
+  - fingerprint_drift: a commit is signed with another key
+  - stale_cla_artefact: CLA.md is not the text they signed (cla_text_sha256)
 
-Bootstrap / founder handling:
-  - The CI job runs this ONLY on external-fork pull_request events (see
-    cla.yml `if:`, on pull_request_target). Push, schedule, dispatch, owner branches, and
-    same-repo bot merges never reach the job.
-  - If a listed contributor's record has no fingerprint and its notes record
-    auto-attestation, the script exits 0. The repository owner is not used. External contributors must provide a
-    fingerprinted record before merge.
-  - When run with no PR context (local invocation, or CI push/schedule where the
-    workflow `if:` was bypassed) it verifies what it can and exits 0. GITHUB_ACTOR
-    is the pusher/merger in those events — not a CLA subject.
-
-Sub-spec §9.3-§9.4; acceptance gate #13.
+cla.yml runs it only for pull requests from forks. A record with no fingerprint
+passes only when its notes say that it attests itself. Run without a pull
+request, it checks what it can and passes.
 """
 
 from __future__ import annotations
@@ -150,7 +141,7 @@ def _norm_fp(fp: str) -> str:
 
 
 def _resolve_pr_author() -> str:
-    """Return the CLA subject, or empty when Identity H8 does not apply.
+    """Return the CLA subject, or empty when there is no one to check.
 
     ``PR_AUTHOR`` is the only authoritative subject. ``GITHUB_ACTOR`` on
     push/schedule/dispatch is the merger, scheduler, or bot (for example

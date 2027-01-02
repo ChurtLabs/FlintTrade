@@ -1,6 +1,6 @@
 //! The user's daily backup, made while FlintTrade runs.
 //!
-//! The first look is before the backend starts, when every file is at rest;
+//! The first look is before the engine starts, when every file is at rest;
 //! after that, every quarter of an hour, for a FlintTrade that runs for days.
 //! Nothing here can stop FlintTrade from starting: a try that fails is
 //! recorded for the settings screen, and tried again.
@@ -13,7 +13,7 @@ use flinttrade_store::backup::{Backups, Made, Reason, desk_folder};
 use time::OffsetDateTime;
 
 /// How long the start waits for a slow drive. The backup then goes on beside
-/// the backend.
+/// the engine.
 const START_WAIT: Duration = Duration::from_secs(20);
 const EVERY: Duration = Duration::from_secs(15 * 60);
 

@@ -172,36 +172,6 @@ impl Ledger {
         })
     }
 
-    /// Brings a schema-3 ledger to schema 4: checks it, adds the audit
-    /// outbox with an event for every finished operation, and signs the head
-    /// again over them. Returns whether the vault is enrolled.
-    pub(crate) fn upgrade(
-        &self,
-        connection: &Connection,
-        outbox: &str,
-    ) -> std::result::Result<bool, VaultError> {
-        let work = || -> Result<bool> {
-            self.validate(connection, true)?;
-            connection.execute_batch(outbox)?;
-            for row in self.rows(connection)? {
-                let operation: Operation = read(&row.body)?;
-                if operation.stage.is_terminal() {
-                    self.ensure_event(connection, &operation)?;
-                }
-            }
-            let head = self.head(connection)?;
-            if let Some(head) = &head {
-                self.write_head(connection, head)?;
-            }
-            self.validate(connection, false)?;
-            Ok(head.is_some())
-        };
-        work().map_err(|error| match error {
-            BrokerAccountsError::Vault(error) => error,
-            _ => VaultError::Ledger,
-        })
-    }
-
     fn mac(&self, domain: &str, parts: &[&[u8]]) -> String {
         let mut mac =
             Hmac::<Sha256>::new_from_slice(&self.key).expect("HMAC takes a key of any length");
@@ -517,18 +487,17 @@ impl Ledger {
         Ok((event_id, canonical(&value)?))
     }
 
-    /// Checks the whole ledger. `legacy` is a schema-3 one, before the
-    /// upgrade, with no audit outbox.
+    /// Checks the whole ledger.
     ///
     /// # Errors
     ///
     /// [`BrokerAccountsError::Unavailable`] for anything that does not hold.
-    pub(super) fn validate(&self, connection: &Connection, legacy: bool) -> Result<()> {
-        self.check(connection, legacy)
+    pub(super) fn validate(&self, connection: &Connection) -> Result<()> {
+        self.check(connection)
             .map_err(|_| BrokerAccountsError::Unavailable)
     }
 
-    fn check(&self, connection: &Connection, legacy: bool) -> Result<()> {
+    fn check(&self, connection: &Connection) -> Result<()> {
         let key: Sealed = connection.query_row(
             "SELECT salt,encrypted_creds FROM account_store_key",
             [],
@@ -537,7 +506,7 @@ impl Ledger {
         ensure(key == self.sealed_key)?;
         let rows = self.rows(connection)?;
         let mut events: BTreeMap<String, (String, String, i64, String)> = BTreeMap::new();
-        if !legacy {
+        {
             let mut statement = connection.prepare(
                 "SELECT operation_id,event_id,body,delivered,mac FROM account_audit_outbox",
             )?;
@@ -559,11 +528,7 @@ impl Ledger {
         };
         ensure(mac == self.mac("head", &[body.as_bytes()]))?;
         let head: Head = read(&body)?;
-        let digest = if legacy {
-            None
-        } else {
-            Some(self.rows_digest(connection)?)
-        };
+        let digest = Some(self.rows_digest(connection)?);
         let intent = &head.intent;
         ensure(
             head.rows == digest
@@ -606,7 +571,7 @@ impl Ledger {
                             == Some(done.credential.generation),
                 )?;
             }
-            if !legacy {
+            {
                 let event = events.remove(&row.operation_id);
                 ensure(event.is_some() == stage.is_terminal())?;
                 if let Some((event_id, body, delivered, mac)) = event {

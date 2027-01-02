@@ -1,33 +1,19 @@
-//! The screener's option-chain analytics: open-interest positioning, the IV
-//! smile and term structure, the straddle simulations, the futures basis,
-//! OI walls and gamma density, and portfolio aggregates.
-//!
-//! These are moved from the screener's Python (`oi_analysis`, `oi_profile`,
-//! `oi_analytics`, `iv_smile`, `iv_analysis`, `straddle_pnl`,
-//! `straddle_simulator`, `synthetic_future`, `cash_future_arbitrage`, `gex`,
-//! `gamma_density`, `greeks` and `portfolio_greeks`) and give the same
-//! answers to the last bit: where Python rounds, these round the same way
-//! ([`num`] reproduces `round`, `np.round`, float `sum`, `math.fsum`,
-//! `max`/`min` with a key and stable sorts). The vectors in
-//! `tests/vectors/chain/` hold the
-//! answers.
+//! Option-chain analytics: open-interest positioning and changes, the IV
+//! smile, gamma density, and portfolio aggregates.
 //!
 //! Like the rest of `options`, nothing here reads the clock or does input
 //! or output, and nothing formats display text: signals and directions are
-//! codes, and where Python handed back an input row these answer its
-//! position.
+//! codes.
 //!
 //! Open interest and volume are whole numbers (`i64`). A total past `i64`
-//! is [`ChainError::Overflow`] where Python's integers would carry on.
+//! is [`ChainError::Overflow`].
 
 pub mod analytics;
-pub mod basis;
 pub mod gamma;
 pub mod num;
 pub mod portfolio;
 pub mod positioning;
 pub mod smile;
-pub mod straddle;
 
 use crate::codes::codes;
 
@@ -39,23 +25,10 @@ codes! {
         /// A figure that must be finite is NaN or infinite, such as an IV
         /// reading or a close to round to a strike.
         NotFinite => "NOT_FINITE",
-        /// `math.fsum` overflowed in the middle of a sum.
-        IntermediateOverflow => "INTERMEDIATE_OVERFLOW",
-        /// `math.fsum` met both infinities.
-        InfMinusInf => "INF_MINUS_INF",
     }
 }
 
-impl From<num::FsumError> for ChainError {
-    fn from(error: num::FsumError) -> Self {
-        match error {
-            num::FsumError::Overflow => Self::IntermediateOverflow,
-            num::FsumError::InfMinusInf => Self::InfMinusInf,
-        }
-    }
-}
-
-/// One strike of an option chain, as the screener's `StrikeData` holds it.
+/// One strike of an option chain.
 /// IVs are in percent (`14.5` is 14.5%).
 #[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -88,7 +61,7 @@ pub struct ChainRow {
     pub pe_ltp: f64,
 }
 
-/// Python's `sum` of whole numbers, checked.
+/// The sum of whole numbers, checked.
 pub(crate) fn total(values: impl IntoIterator<Item = i64>) -> Result<i64, ChainError> {
     values
         .into_iter()

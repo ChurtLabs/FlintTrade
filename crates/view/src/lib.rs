@@ -13,9 +13,8 @@
 //!   the order confirmation.
 //! - [`theme`]: the desk's look as data. Five colour themes, six text
 //!   sizes, five link colours, the typefaces and the corner radii.
-//! - [`wire`]: the gateway's message types between the engine and a client.
 //! - [`engine`]: what the engine's HTTP routes answer, as the desk reads
-//!   them over this computer's loopback address during Phases 7 to 9.
+//!   them over this computer's loopback address.
 //! - [`system`]: the System panel's view model, built from those answers.
 //! - [`journal`]: the Journal screen's view model: the fills the engine
 //!   journalled, their scores, the calendar and the day's note.
@@ -105,5 +104,4 @@ pub mod system;
 pub mod theme;
 pub mod training;
 pub mod upkeep;
-pub mod wire;
 pub mod words;

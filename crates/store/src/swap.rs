@@ -2,7 +2,7 @@
 //!
 //! [`swap`] moves what each target holds into one folder, then puts the new
 //! files in place. Before the first move it writes what it is about to do to
-//! the marker that keeps every backend out of the workspace
+//! the marker that keeps FlintTrade out of the workspace
 //! (`<parent>/.<name>.maintenance/pending.json`), and removes the marker once
 //! all of it is on the disk. When a step fails, or the computer stops, the
 //! whole swap is undone: at once, or by the next [`WorkspaceLease`].
@@ -21,7 +21,7 @@ use crate::snapshot::{
     sync_dir, sync_file, sync_tree, unique_name, write_private,
 };
 
-/// Marks a pending file as this module's, not the Python backend's.
+/// Marks a pending file as this module's.
 const OPERATION: &str = "flinttrade-restore";
 
 /// One file to replace, put in place or move away.

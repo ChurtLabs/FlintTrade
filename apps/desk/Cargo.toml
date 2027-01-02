@@ -23,11 +23,7 @@ flinttrade-feed = { path = "../../crates/feed", default-features = false }
 # Unsloth Studio's routes, the address rules and the key, as data. The desk
 # brings the connection to the address the user gives.
 flinttrade-studio = { path = "../../crates/studio" }
-# The signal model scorer: the adopted signal model's Perpetual copy,
-# checked against its manifest and scored in Rust, for the calls on the
-# chart and the option chain (core/src/signals.rs). Without the
-# `onnx` feature there is no tract: the desk scores no ONNX model.
-flinttrade-models = { path = "../../crates/models", default-features = false }
+flinttrade-models = { path = "../../crates/models" }
 # Records a crash of the desk by where the code failed, without its message.
 flinttrade-report = { path = "../../crates/report" }
 # The notice history (notices.db) only: no DuckDB and no command line.
@@ -58,9 +54,8 @@ nsh-base = { version = "=0.11.1", default-features = false, features = ["editor"
 nsh-engine = { version = "=0.11.1", default-features = false }
 nsh-platform-gpui = { version = "=0.11.1", default-features = false }
 nsh-testing = { version = "=0.11.1", default-features = false }
-# GPUI Kit 1.1 on GPUI Fast, Longbridge's GPUI (the owner's call, 18 Dec
-# 2026: GPUI Kit with NSH screens inside it until NSH proves itself). NSH
-# draws inside a GPUI window only on GPUI Fast, so the desk builds GPUI Kit
+# GPUI Kit 1.1 on GPUI Fast, Longbridge's GPUI: GPUI Kit's windows with
+# NSH screens inside them. NSH draws inside a GPUI window only on GPUI Fast, so the desk builds GPUI Kit
 # on it instead of Zed's official gpui; every import stays the same.
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11"] }
 # The same pins as the root workspace, so the shared crates build the same.

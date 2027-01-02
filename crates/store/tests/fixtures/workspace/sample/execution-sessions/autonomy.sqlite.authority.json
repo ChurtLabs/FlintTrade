@@ -1,1 +1,0 @@
-{"id": "b4dfe2fb-69b7-4a0d-a9d9-49e9e41c388d", "schema": ["CREATE TABLE commands (run_id TEXT NOT NULL, command_id TEXT NOT NULL, data TEXT NOT NULL,\n PRIMARY KEY(run_id,command_id))", "CREATE TABLE model_authority(id TEXT PRIMARY KEY)", "CREATE TABLE runs (run_id TEXT PRIMARY KEY, data TEXT NOT NULL)"]}

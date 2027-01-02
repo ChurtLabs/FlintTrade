@@ -1,5 +1,4 @@
--- The Practice account's tables, as the Python engine's data layer makes them.
--- A test compares them with an account Python made.
+-- The Practice account's tables.
 CREATE TABLE capital (
     id           TEXT PRIMARY KEY DEFAULT 'default',
     initial      REAL NOT NULL,

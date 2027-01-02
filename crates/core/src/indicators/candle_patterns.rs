@@ -1,10 +1,8 @@
 //! Candle patterns: shapes of one, two or three candles that traders read
 //! as a turn, a run or a pause.
 //!
-//! The rules and their limits are those of FlintTrade's screener
-//! (`flinttrade_screener.candlestick_patterns`). A pattern is a shape, not a
-//! forecast: each is named at the candle that completes it, with how clearly
-//! it is drawn. A candle with no range, or whose prices are not numbers,
+//! A pattern is a shape, not a forecast: each is named at the candle that
+//! completes it, with how clearly it is drawn. A candle with no range, or whose prices are not numbers,
 //! takes part in none.
 
 /// A doji's body is at most this share of its range.
@@ -254,9 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn the_screeners_own_sample_reads_the_same() {
-        // `make_sample_pattern_scan`, and what Python's `detect_patterns`
-        // gives for it.
+    fn a_sample_of_every_kind_is_read() {
         let sample = [
             c(100.0, 101.0, 99.0, 100.5),
             c(100.5, 101.0, 99.5, 99.8),
@@ -267,10 +263,10 @@ mod tests {
             c(101.4, 102.9, 101.35, 102.8),
             c(102.4, 103.9, 102.35, 103.8),
         ];
-        assert_eq!(kinds(&sample), PYTHON_SAMPLE);
+        assert_eq!(kinds(&sample), SAMPLE_KINDS);
     }
 
-    const PYTHON_SAMPLE: [(usize, PatternKind); 7] = [
+    const SAMPLE_KINDS: [(usize, PatternKind); 7] = [
         (0, PatternKind::Hammer),
         (1, PatternKind::BearishEngulfing),
         (2, PatternKind::BullishEngulfing),

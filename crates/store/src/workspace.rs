@@ -45,7 +45,7 @@ impl Workspace {
         Ok(Self { root })
     }
 
-    /// Resolve the active workspace in the backend's order:
+    /// Resolve the active workspace, in this order:
     /// `FLINTTRADE_WORKSPACE_DIR`, then `FLINTTRADE_HOME`, then the platform
     /// default (`~/.flinttrade` on Linux, `~/Library/Application
     /// Support/flinttrade` on macOS, `%APPDATA%\flinttrade` on Windows).
@@ -119,7 +119,7 @@ pub(crate) const UPDATES_DIR: &str = "updates";
 pub const PYTHON_BOX_DIR: &str = "python-box";
 
 pub(crate) fn home_dir() -> Option<PathBuf> {
-    // Python's Path.home(): HOME on POSIX, USERPROFILE on Windows.
+    // HOME on POSIX, USERPROFILE on Windows.
     let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     env::var_os(name)
         .filter(|value| !value.is_empty())

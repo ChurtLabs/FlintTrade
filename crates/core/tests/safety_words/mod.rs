@@ -1,6 +1,5 @@
-//! The engine's sentences for a layer's refusal, worded from the
-//! refusal's values the way the Python words them. Shared by the safety
-//! vector replays.
+//! A layer's refusal in words, from its values. Shared by the safety
+//! replays.
 
 #![allow(dead_code)]
 
@@ -9,10 +8,10 @@ use flinttrade_core::safety::{KillReason, MarketHours, Refusal};
 use time::Time;
 
 // ---------------------------------------------------------------------------
-// The Python's sentences
+// The sentences
 // ---------------------------------------------------------------------------
 
-/// Python's `repr(float)` for the values the vectors hold.
+/// A float as the recorded sentences write it.
 pub fn py_float(value: f64) -> String {
     if value.is_nan() {
         return "nan".into();
@@ -32,7 +31,7 @@ pub fn decimal_float(value: Decimal) -> String {
     py_float(value.to_string().parse::<f64>().expect("float"))
 }
 
-/// Python's `f"{x:.1f}"` of the exact value.
+/// One decimal place, half to even.
 pub fn one_place(value: Decimal) -> String {
     let mut rounded =
         value.round_dp_with_strategy(1, rust_decimal::RoundingStrategy::MidpointNearestEven);

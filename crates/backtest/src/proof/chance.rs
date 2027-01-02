@@ -7,7 +7,7 @@ use super::Case;
 use super::folds::Dates;
 use super::walk::{Outcome, Pick};
 use crate::money;
-use crate::monte_carlo::Xoshiro256;
+use crate::random::Xoshiro256;
 use crate::replay::{
     Candle, Order, PlayError, Quantity, Replay, Request, Setup, Strategy, Trade, View,
 };

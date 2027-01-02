@@ -28,3 +28,7 @@ updates:
     groups:
       rust-minor-patch:
         update-types: [minor, patch]
+    # zbus 6 has no async-io feature, which the desk needs. Taken by hand.
+    ignore:
+      - dependency-name: zbus
+        update-types: [version-update:semver-major]

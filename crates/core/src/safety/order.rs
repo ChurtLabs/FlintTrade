@@ -19,9 +19,7 @@ use rust_decimal::Decimal;
 use time::Time;
 
 use super::{InputError, LayerResult, MarketContext, MarketHours, OrderFields, Refusal, ratio};
-use crate::brokers::reads::pyvalue::{is_blank, parse_float};
 use crate::codes::Side;
-use crate::schedule::pytext::parse_int;
 use crate::session::{self, Contract, Instrument, OrderEntry, Reason, SessionDecision, Venue};
 
 /// The price guard's width, in percent of the reference price.
@@ -43,7 +41,7 @@ pub enum PriceGuard {
     /// that room to fill.
     BadSide,
     /// The percentage on either side of the last traded price, whatever the
-    /// order's side: the Python engine's rule, which its shadow compares.
+    /// order's side.
     EitherSide,
 }
 
@@ -83,7 +81,7 @@ pub struct Limits {
     /// How far past it a price may be in rupees whatever the percentage.
     pub price_guard_inr: Decimal,
     /// Single-order quantity limits by exchange code. An empty map means the
-    /// engine's defaults, as in the Python.
+    /// defaults.
     pub qty_limits: BTreeMap<String, i64>,
     /// Whether the market hours are checked.
     pub check_market_hours: bool,
@@ -244,7 +242,7 @@ fn guarded_from(
         }
         let trigger = order
             .trigger_price
-            .and_then(parse_float)
+            .and_then(number::<f64>)
             .and_then(ratio::decimal_of);
         positive(trigger).or_else(|| positive(ltp))
     } else {
@@ -253,14 +251,19 @@ fn guarded_from(
     reference.map(|reference| (reference, Some(side)))
 }
 
+/// The number `text` spells, with any space around it dropped.
+pub(super) fn number<T: std::str::FromStr>(text: &str) -> Option<T> {
+    text.trim().parse().ok()
+}
+
 fn price_band(
     (limit_pct, floor): (f64, Decimal),
     price: &str,
     ltp: Decimal,
     side: Option<Side>,
 ) -> Result<Option<Refusal>, InputError> {
-    let price = parse_float(price).ok_or(InputError::PriceNotNumber)?;
-    // NaN and anything not above zero are not banded, as in the Python.
+    let price = number::<f64>(price).ok_or(InputError::PriceNotNumber)?;
+    // NaN and anything not above zero are not banded.
     if price.is_nan() || price <= 0.0 {
         return Ok(None);
     }
@@ -288,8 +291,8 @@ fn price_band(
 ///
 /// # Errors
 ///
-/// [`InputError`] where the Python's `int()` of the quantity or `float()` of
-/// a banded price raises; the checks before it have passed by then.
+/// [`InputError`] when the quantity or a banded price is not a number; the
+/// checks before it have passed by then.
 pub fn check(
     limits: &Limits,
     order: &OrderFields<'_>,
@@ -321,17 +324,17 @@ pub fn check(
         }
     }
 
-    if is_blank(order.symbol) {
+    if order.symbol.trim().is_empty() {
         return fail(Refusal::SymbolEmpty);
     }
 
     let limit = limits.qty_limit(exchange);
-    let quantity = parse_int(order.quantity).ok_or(InputError::QuantityNotInteger)?;
+    let quantity = number(order.quantity).ok_or(InputError::QuantityNotInteger)?;
     if let Some(refusal) = quantity_refusal(quantity, exchange, limit, false) {
         return fail(refusal);
     }
     if let Some(text) = order.quantity1 {
-        let Some(quantity) = parse_int(text) else {
+        let Some(quantity) = number(text) else {
             return fail(Refusal::SecondLegNotInteger);
         };
         if let Some(refusal) = quantity_refusal(quantity, exchange, limit, true) {

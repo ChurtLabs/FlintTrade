@@ -7,7 +7,6 @@ use rust_decimal::Decimal;
 use serde_json::{Map, Value};
 
 use super::{daily, greeks, order, position};
-use crate::brokers::reads::pyvalue::py_strip;
 
 /// Every L1–L4 setting. [`Default`] is the engine's.
 #[derive(Debug, Clone, PartialEq)]
@@ -176,7 +175,7 @@ fn pnl_order(pause: f64, kill: f64) -> Result<(), ConfigError> {
 }
 
 fn qty_limit(exchange: &str, limit: Option<i64>) -> Result<(String, i64), ConfigError> {
-    let exchange = py_strip(exchange).to_uppercase();
+    let exchange = exchange.trim().to_uppercase();
     if exchange.is_empty() {
         return Err(ConfigError::QtyLimitsBlankExchange);
     }
@@ -188,7 +187,7 @@ fn qty_limit(exchange: &str, limit: Option<i64>) -> Result<(String, i64), Config
 
 impl SafetyConfig {
     /// Reads a stored configuration: every field present and none other,
-    /// each checked in the engine's order. Exchange codes are stripped and
+    /// each checked. Exchange codes are stripped and
     /// upper-cased.
     ///
     /// # Errors

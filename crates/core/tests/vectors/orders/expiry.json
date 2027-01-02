@@ -1,5 +1,4 @@
 {
- "source": "flinttrade_core.index_expiry",
  "weekdays": {"NFO": 1, "NSE_FNO": 1, "BFO": 3, "BSE_FNO": 3},
  "contract_expiry": [
   {"expiry": "25NOV26", "exchange": "NFO", "date": "2026-11-25"},

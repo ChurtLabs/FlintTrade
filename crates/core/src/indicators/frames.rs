@@ -1,11 +1,9 @@
 //! One instrument read over several candle lengths: which way each points,
 //! and how far they agree.
 //!
-//! The rules are those of FlintTrade's screener
-//! (`flinttrade_screener.multi_timeframe`): a length points the way its
-//! 20-candle average stands against its 50-candle one. What too few candles
-//! can't say stays unsaid (`None`) rather than reading as a middle value, as
-//! the screener's web answer did.
+//! A length points the way its 20-candle average stands against its 50-candle
+//! one. What too few candles can't say stays unsaid (`None`) rather than
+//! reading as a middle value.
 
 use super::{ema, macd, rsi};
 

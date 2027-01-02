@@ -14,7 +14,7 @@
 //! moves whatever the workspace held instead, including files the snapshot
 //! never had, into `snapshots/.replaced-<stamp>/`, so a restore loses nothing.
 //!
-//! Both need a [`WorkspaceLease`], so neither can run while a backend has the
+//! Both need a [`WorkspaceLease`], so neither can run while FlintTrade has the
 //! workspace open.
 //!
 //! Left out of a snapshot: the `snapshots`, `backups` and `updates`
@@ -720,8 +720,8 @@ mod tests {
     #[test]
     fn manifest_paths_stay_inside_the_workspace() {
         assert_eq!(
-            safe_relative("data/flint.duckdb"),
-            Some(PathBuf::from("data/flint.duckdb"))
+            safe_relative("candles/candles.duckdb"),
+            Some(PathBuf::from("candles/candles.duckdb"))
         );
         for bad in [
             "",

@@ -135,7 +135,7 @@ pub fn session_date(at: OffsetDateTime) -> Date {
 /// (the account part may hold more colons).
 #[must_use]
 pub fn store_selector(selector: &str) -> Option<&str> {
-    let canonical = selector.trim_matches(crate::brokers::reads::pyvalue::is_py_space);
+    let canonical = selector.trim();
     let (adapter, account) = canonical.split_once(':')?;
     (!adapter.is_empty() && !account.is_empty()).then_some(canonical)
 }

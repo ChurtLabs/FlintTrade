@@ -2,7 +2,7 @@
  {
   "name": "envelope_every_kind",
   "stored": "{\"version\": 1, \"drawings\": [{\"kind\": \"hline\", \"id\": \"h1\", \"price\": 24050.5}, {\"kind\": \"vline\", \"id\": \"v1\", \"time\": 1765082700, \"hidden\": true}, {\"kind\": \"trendline\", \"id\": \"t1\", \"p1\": {\"time\": 1765079100, \"price\": 24000.0}, \"p2\": {\"time\": 1765081800, \"price\": 24080.25}, \"style\": {\"color\": \"#3b82f6\", \"lineWidth\": 2, \"lineStyle\": \"dashed\"}}, {\"kind\": \"ray\", \"id\": \"r1\", \"p1\": {\"time\": 1765079400, \"price\": 24010.0}, \"p2\": {\"time\": 1765080300, \"price\": 24030.0}}, {\"kind\": \"extended_line\", \"id\": \"e1\", \"p1\": {\"time\": 1765079700, \"price\": 23990.0}, \"p2\": {\"time\": 1765080600, \"price\": 24005.75}}, {\"kind\": \"parallel_channel\", \"id\": \"c1\", \"p1\": {\"time\": 1765079100, \"price\": 24000.0}, \"p2\": {\"time\": 1765082100, \"price\": 24100.0}, \"p3\": {\"time\": 1765079100, \"price\": 23950.0}}, {\"kind\": \"fib\", \"id\": \"f1\", \"p1\": {\"time\": 1765080000, \"price\": 23900.0}, \"p2\": {\"time\": 1765081500, \"price\": 24150.0}, \"locked\": true}, {\"kind\": \"fib_extension\", \"id\": \"f2\", \"p1\": {\"time\": 1765079100, \"price\": 23900.0}, \"p2\": {\"time\": 1765080300, \"price\": 24100.0}, \"p3\": {\"time\": 1765080900, \"price\": 24000.0}}, {\"kind\": \"long_position\", \"id\": \"l1\", \"p1\": {\"time\": 1765080600, \"price\": 24000.0}, \"p2\": {\"time\": 1765080600, \"price\": 24120.0}, \"p3\": {\"time\": 1765080600, \"price\": 23940.0}}, {\"kind\": \"short_position\", \"id\": \"s1\", \"p1\": {\"time\": 1765080900, \"price\": 24000.0}, \"p2\": {\"time\": 1765080900, \"price\": 23880.0}, \"p3\": {\"time\": 1765080900, \"price\": 24060.0}}, {\"kind\": \"rect\", \"id\": \"x1\", \"p1\": {\"time\": 1765079700, \"price\": 24010.0}, \"p2\": {\"time\": 1765081200, \"price\": 23970.0}}, {\"kind\": \"circle\", \"id\": \"o1\", \"p1\": {\"time\": 1765080300, \"price\": 24000.0}, \"p2\": {\"time\": 1765080900, \"price\": 24020.0}}, {\"kind\": \"brush\", \"id\": \"b1\", \"points\": [{\"time\": 1765079100, \"price\": 24000.0}, {\"time\": 1765079400, \"price\": 24003.5}, {\"time\": 1765079700, \"price\": 23998.25}]}, {\"kind\": \"elliott_impulse\", \"id\": \"w1\", \"points\": [{\"time\": 1765079100, \"price\": 23900.0}, {\"time\": 1765079400, \"price\": 24000.0}, {\"time\": 1765079700, \"price\": 23950.0}, {\"time\": 1765080000, \"price\": 24150.0}, {\"time\": 1765080300, \"price\": 24080.0}, {\"time\": 1765080600, \"price\": 24200.0}]}, {\"kind\": \"elliott_correction\", \"id\": \"w2\", \"points\": [{\"time\": 1765079100, \"price\": 24200.0}, {\"time\": 1765079400, \"price\": 24100.0}, {\"time\": 1765079700, \"price\": 24160.0}, {\"time\": 1765080000, \"price\": 24050.0}]}, {\"kind\": \"measure\", \"id\": \"m1\", \"p1\": {\"time\": 1765079100, \"price\": 24000.0}, \"p2\": {\"time\": 1765082700, \"price\": 24075.5}}, {\"kind\": \"text\", \"id\": \"n1\", \"point\": {\"time\": 1765080000, \"price\": 24040.0}, \"label\": \"Results day\"}, {\"kind\": \"callout\", \"id\": \"n2\", \"point\": {\"time\": 1765080300, \"price\": 24060.0}, \"label\": \"Gap fill?\", \"style\": {\"color\": \"#3b82f6\", \"lineWidth\": 2, \"lineStyle\": \"dashed\"}}, {\"kind\": \"price_label\", \"id\": \"p1\", \"point\": {\"time\": 1765080600, \"price\": 24025.25}}]}",
-  "terminal": {
+  "want": {
    "version": 1,
    "drawings": [
     {
@@ -277,7 +277,7 @@
  {
   "name": "legacy_bare_array",
   "stored": "[{\"kind\": \"hline\", \"id\": \"h1\", \"price\": 24050.5}, {\"kind\": \"vline\", \"id\": \"v1\", \"time\": 1765082700, \"hidden\": true}, {\"kind\": \"trendline\", \"id\": \"t1\", \"p1\": {\"time\": 1765079100, \"price\": 24000.0}, \"p2\": {\"time\": 1765081800, \"price\": 24080.25}, \"style\": {\"color\": \"#3b82f6\", \"lineWidth\": 2, \"lineStyle\": \"dashed\"}}]",
-  "terminal": {
+  "want": {
    "version": 1,
    "drawings": [
     {
@@ -314,7 +314,7 @@
  {
   "name": "partial_style_filled_from_defaults",
   "stored": "[{\"kind\": \"hline\", \"id\": \"a\", \"price\": 1.5, \"style\": {\"color\": \"#ABCDEF\"}}, {\"kind\": \"rect\", \"id\": \"b\", \"p1\": {\"time\": 1765079100, \"price\": 1.0}, \"p2\": {\"time\": 1765079400, \"price\": 2.0}, \"style\": {\"lineWidth\": 4}}, {\"kind\": \"ray\", \"id\": \"c\", \"p1\": {\"time\": 1765079100, \"price\": 1.0}, \"p2\": {\"time\": 1765079400, \"price\": 2.0}, \"style\": {\"color\": \"red\"}}]",
-  "terminal": {
+  "want": {
    "version": 1,
    "drawings": [
     {
@@ -362,7 +362,7 @@
  {
   "name": "false_flags_dropped",
   "stored": "[{\"kind\": \"hline\", \"id\": \"a\", \"price\": 2, \"hidden\": false, \"locked\": false}]",
-  "terminal": {
+  "want": {
    "version": 1,
    "drawings": [
     {
@@ -376,7 +376,7 @@
  {
   "name": "unreadable_drawings_dropped",
   "stored": "[{\"kind\": \"pitchfork\", \"id\": \"a\", \"p1\": {\"time\": 1765079100, \"price\": 1.0}}, {\"kind\": \"hline\", \"id\": \"  \", \"price\": 2}, {\"kind\": \"trendline\", \"id\": \"b\", \"p1\": {\"time\": 1765079100, \"price\": 1.0}}, {\"kind\": \"brush\", \"id\": \"c\", \"points\": [{\"time\": 1765079100, \"price\": 1.0}]}, {\"kind\": \"elliott_correction\", \"id\": \"d\", \"points\": [{\"time\": 1765079100, \"price\": 1.0}, {\"time\": 1765079400, \"price\": 2.0}]}, {\"kind\": \"text\", \"id\": \"e\", \"point\": {\"time\": 1765079100, \"price\": 1.0}}, \"not a drawing\", {\"kind\": \"hline\", \"id\": \"kept\", \"price\": 3}]",
-  "terminal": {
+  "want": {
    "version": 1,
    "drawings": [
     {
@@ -390,7 +390,7 @@
  {
   "name": "not_json",
   "stored": "{broken",
-  "terminal": {
+  "want": {
    "version": 1,
    "drawings": []
   }
@@ -398,7 +398,7 @@
  {
   "name": "not_a_drawings_payload",
   "stored": "{\"drawings\": \"none\"}",
-  "terminal": {
+  "want": {
    "version": 1,
    "drawings": []
   }
@@ -406,39 +406,8 @@
  {
   "name": "business_day_and_text_times",
   "stored": "[{\"kind\": \"vline\", \"id\": \"a\", \"time\": \"2026-12-07\"}, {\"kind\": \"trendline\", \"id\": \"b\", \"p1\": {\"time\": {\"year\": 2026, \"month\": 12, \"day\": 7}, \"price\": 1}, \"p2\": {\"time\": 1765079400, \"price\": 2.0}}, {\"kind\": \"hline\", \"id\": \"c\", \"price\": 4}]",
-  "terminal": {
-   "version": 1,
-   "drawings": [
-    {
-     "kind": "vline",
-     "id": "a",
-     "time": "2026-12-07"
-    },
-    {
-     "kind": "trendline",
-     "id": "b",
-     "p1": {
-      "time": {
-       "year": 2026,
-       "month": 12,
-       "day": 7
-      },
-      "price": 1
-     },
-     "p2": {
-      "time": 1765079400,
-      "price": 2
-     }
-    },
-    {
-     "kind": "hline",
-     "id": "c",
-     "price": 4
-    }
-   ]
-  },
-  "differs": "chart::drawing (times)",
-  "rust": {
+  "differs": true,
+  "want": {
    "version": 1,
    "drawings": [
     {
@@ -452,18 +421,8 @@
  {
   "name": "unknown_version",
   "stored": "{\"version\": 2, \"drawings\": [{\"kind\": \"hline\", \"id\": \"a\", \"price\": 4}]}",
-  "terminal": {
-   "version": 1,
-   "drawings": [
-    {
-     "kind": "hline",
-     "id": "a",
-     "price": 4
-    }
-   ]
-  },
-  "differs": "chart::drawing (version)",
-  "rust": {
+  "differs": true,
+  "want": {
    "version": 1,
    "drawings": []
   }

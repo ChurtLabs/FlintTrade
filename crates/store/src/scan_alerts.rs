@@ -95,7 +95,7 @@ pub struct ScanAlertDb {
 }
 
 impl ScanAlertDb {
-    /// Opens the database at `path` with the backend's pragmas, making its
+    /// Opens the database at `path` with the store's pragmas, making its
     /// parent directory and the tables if they are missing.
     ///
     /// # Errors

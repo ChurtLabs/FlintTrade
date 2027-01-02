@@ -1,8 +1,7 @@
 //! The typed order status.
 //!
 //! Brokers report an order's state in their own words. Every spelling maps
-//! onto one of these stable codes, the ones `normalise_order_status` in the
-//! gateway's reconciliation returns today: working aliases collapse to
+//! onto one of these stable codes: working aliases collapse to
 //! `OPEN`, partial fills to `PARTIALLY_FILLED`, a cancellation request stays
 //! `CANCEL_PENDING`, and `CLOSED` is not `COMPLETE`. Blank or unrecognised
 //! input is always `UNKNOWN`, which a caller must treat as "find out", never

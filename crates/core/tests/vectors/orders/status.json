@@ -1,5 +1,4 @@
 {
- "source": "flinttrade_gateway.reconciliation.normalise_order_status",
  "cases": [
   {"raw": "ACKED", "quantity": 0, "filled_quantity": 0, "status": "OPEN"},
   {"raw": "ACKED", "quantity": 100, "filled_quantity": 0, "status": "OPEN"},

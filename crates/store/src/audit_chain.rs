@@ -1,18 +1,14 @@
 //! The hash-chained audit log: one JSON line per event in
-//! `audit_<IST day>.jsonl`, shared with Python's `AuditLogger`.
+//! `audit_<IST day>.jsonl`.
 //!
 //! Every record holds its number (`seq`), the hash of the record before it
 //! (`prev_hash`, 64 zeros for the first) and its own `hash`: the SHA-256 of
 //! its canonical JSON without that field. The chain runs on across days and
-//! restarts, so a record edited, removed or put in later shows. Both writers
-//! take the same `.audit-chain.lock` for every append, and each checks the
-//! whole chain first: nothing is ever written behind a break.
-//!
-//! An append is flushed to the disk before it is answered. Python compresses
-//! older days (`.jsonl.gz`); they are read here and never written.
+//! restarts, so a record edited, removed or put in later shows. Every append
+//! takes `.audit-chain.lock` and checks the whole chain first: nothing is ever
+//! written behind a break. It is flushed to the disk before it is answered.
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
@@ -31,8 +27,6 @@ use crate::workspace::{self, Workspace};
 pub const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 const LOCK_FILE: &str = ".audit-chain.lock";
 const LOCK_WAIT: Duration = Duration::from_secs(10);
-/// The archive folder Python writes into the settings when none is chosen.
-const DEFAULT_ARCHIVE: &str = "~/.flinttrade/archive";
 /// The names every record carries, which an event's own fields may not use.
 const RESERVED: [&str; 5] = ["ts", "event_type", "seq", "prev_hash", "hash"];
 /// The id of an event that is recorded once.
@@ -60,7 +54,7 @@ pub enum AuditError {
     /// gone, so it cannot be told whether it is the newest.
     #[error("the audit chain's last record is missing the one before it")]
     NoPredecessor,
-    /// The log already holds a later day, or today's file was compressed.
+    /// The log already holds a later day.
     #[error("the audit log already holds {0}; the clock may be wrong")]
     LaterDay(String),
     /// A field uses a name the record keeps for itself, or one twice.
@@ -69,9 +63,6 @@ pub enum AuditError {
     /// The chain holds another event under this id, or the same one twice.
     #[error("the audit log already holds something else as event {0}")]
     Repeated(String),
-    /// The old audit folder has not been moved into this workspace yet.
-    #[error("the audit log in {0} has not been moved into this workspace yet")]
-    NotMoved(PathBuf),
     /// The workspace's settings could not be read.
     #[error("the workspace settings could not be read")]
     Settings,
@@ -125,27 +116,27 @@ impl AuditChain {
         Self { dir: dir.into() }
     }
 
-    /// The audit log Python's backend keeps for the workspace at `root`:
-    /// `AUDIT_LOG_DIR` when set, or `audit` in the settings' archive folder
-    /// (`<workspace>/archive` unless another was chosen).
+    /// The audit log of the workspace at `root`: `audit` in the settings'
+    /// archive folder (`<workspace>/archive` unless another was chosen).
     ///
     /// # Errors
     ///
-    /// When the settings cannot be read, or the workspace still waits for
-    /// Python to move the log of an older version into it.
+    /// When the settings cannot be read.
     pub fn for_workspace(root: &Path) -> Result<Self, AuditError> {
-        let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
-        let chosen_root = set("FLINTTRADE_WORKSPACE_DIR") || set("FLINTTRADE_HOME");
-        let older = if chosen_root {
-            None
-        } else {
-            workspace::home_dir().map(|home| home.join(".flinttrade").join("archive"))
+        let workspace = Workspace::at(root).map_err(|_| AuditError::Settings)?;
+        let settings: serde_json::Value = match fs::read(workspace.join("workspace.json")) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| AuditError::Settings)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => serde_json::Value::Null,
+            Err(_) => return Err(AuditError::Settings),
         };
-        Ok(Self::at(folder(
-            root,
-            std::env::var_os("AUDIT_LOG_DIR"),
-            older.as_deref(),
-        )?))
+        let archive = match settings.pointer("/storage/archive") {
+            None => workspace.join("archive"),
+            Some(chosen) => {
+                let chosen = chosen.as_str().ok_or(AuditError::Settings)?;
+                workspace::expand_user(PathBuf::from(chosen))
+            }
+        };
+        Ok(Self::at(archive.join("audit")))
     }
 
     /// The folder.
@@ -222,9 +213,7 @@ impl AuditChain {
         fs::create_dir_all(&self.dir)?;
         let _held = self.lock()?;
         let files = self.files()?;
-        if let Some((_, last)) = files.last_key_value()
-            && !compressed(last)
-        {
+        if let Some((_, last)) = files.last_key_value() {
             drop_torn_tail(last)?;
         }
         let (report, tail) = check(&files);
@@ -251,7 +240,7 @@ impl AuditChain {
         let now = now().to_offset(IST);
         let day = now.date();
         if let Some((last, path)) = files.last_key_value()
-            && (*last > day || (*last == day && compressed(path)))
+            && *last > day
         {
             return Err(AuditError::LaterDay(name_of(path)));
         }
@@ -321,12 +310,9 @@ impl AuditChain {
         let Some(path) = self.files()?.remove(&day) else {
             return Ok(Vec::new());
         };
-        let text = read(&path)?;
-        let whole = if compressed(&path) {
-            text.as_str()
-        } else {
-            text.rfind('\n').map_or("", |end| &text[..end])
-        };
+        let text = fs::read_to_string(&path)?;
+        // A half-written last line is not a record yet.
+        let whole = text.rfind('\n').map_or("", |end| &text[..end]);
         whole
             .lines()
             .filter(|line| !line.trim().is_empty())
@@ -348,65 +334,21 @@ impl AuditChain {
         for entry in fs::read_dir(&self.dir)? {
             let path = entry?.path();
             let name = name_of(&path);
-            let Some(rest) = name.strip_prefix("audit_") else {
+            let Some(day) = name
+                .strip_prefix("audit_")
+                .and_then(|rest| rest.strip_suffix(".jsonl"))
+            else {
                 continue;
-            };
-            let (day, plain) = match rest.strip_suffix(".jsonl") {
-                Some(day) => (day, true),
-                None => match rest.strip_suffix(".jsonl.gz") {
-                    Some(day) => (day, false),
-                    None => continue,
-                },
             };
             let Ok(date) = Date::parse(day, format_description!("[year]-[month]-[day]")) else {
                 continue;
             };
-            if day_text(date) == day && (plain || !days.contains_key(&date)) {
+            if day_text(date) == day {
                 days.insert(date, path);
             }
         }
         Ok(days)
     }
-}
-
-/// Where the log is. `older` is the archive folder of before the workspace
-/// moved, when the workspace is where it is by default.
-fn folder(
-    root: &Path,
-    chosen: Option<OsString>,
-    older: Option<&Path>,
-) -> Result<PathBuf, AuditError> {
-    if let Some(dir) = chosen.filter(|dir| !dir.is_empty()) {
-        return Ok(workspace::expand_user(PathBuf::from(dir)));
-    }
-    let workspace = Workspace::at(root).map_err(|_| AuditError::Settings)?;
-    let archive = match fs::read(workspace.join("workspace.json")) {
-        Ok(bytes) => {
-            let settings: serde_json::Value =
-                serde_json::from_slice(&bytes).map_err(|_| AuditError::Settings)?;
-            match settings.pointer("/storage/archive") {
-                None => None,
-                Some(value) => {
-                    let text = value.as_str().ok_or(AuditError::Settings)?;
-                    (text != DEFAULT_ARCHIVE).then(|| text.to_owned())
-                }
-            }
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(_) => return Err(AuditError::Settings),
-    };
-    if let Some(archive) = archive {
-        return Ok(workspace::expand_user(PathBuf::from(archive)).join("audit"));
-    }
-    let dir = workspace.join("archive").join("audit");
-    if let Some(older) = older.map(|older| older.join("audit"))
-        && older != dir
-        && older.is_dir()
-        && !dir.exists()
-    {
-        return Err(AuditError::NotMoved(older));
-    }
-    Ok(dir)
 }
 
 fn name_of(path: &Path) -> String {
@@ -416,16 +358,12 @@ fn name_of(path: &Path) -> String {
         .into_owned()
 }
 
-fn compressed(path: &Path) -> bool {
-    path.extension().is_some_and(|extension| extension == "gz")
-}
-
 fn day_text(day: Date) -> String {
     day.format(format_description!("[year]-[month]-[day]"))
         .unwrap_or_default()
 }
 
-/// Python's `datetime.isoformat()`: microseconds, left out when they are 0.
+/// An ISO 8601 time with microseconds, left out when they are 0.
 pub(crate) fn iso(at: OffsetDateTime) -> String {
     let format = if at.microsecond() == 0 {
         format_description!(
@@ -451,17 +389,6 @@ fn hash_of(entries: &[(String, Value)]) -> String {
         .collect()
 }
 
-fn read(path: &Path) -> io::Result<String> {
-    let mut text = String::new();
-    let mut file = File::open(path)?;
-    if compressed(path) {
-        flate2::read::MultiGzDecoder::new(file).read_to_string(&mut text)?;
-    } else {
-        file.read_to_string(&mut text)?;
-    }
-    Ok(text)
-}
-
 /// Checks the chain through `files` and answers where the next record goes.
 fn check(files: &BTreeMap<Date, PathBuf>) -> (ChainReport, Tail) {
     let mut report = ChainReport {
@@ -478,7 +405,7 @@ fn check(files: &BTreeMap<Date, PathBuf>) -> (ChainReport, Tail) {
                 reason,
             })
         };
-        let text = match read(path) {
+        let text = match fs::read_to_string(path) {
             Ok(text) => text,
             Err(error) => {
                 report.broken = broken(None, format!("unreadable: {error}"));
@@ -539,7 +466,10 @@ fn check(files: &BTreeMap<Date, PathBuf>) -> (ChainReport, Tail) {
 fn find(files: &BTreeMap<Date, PathBuf>, id: &str) -> Result<Option<(PathBuf, Value)>, AuditError> {
     let mut found = None;
     for path in files.values() {
-        for line in read(path)?.lines().filter(|line| line.contains(id)) {
+        for line in fs::read_to_string(path)?
+            .lines()
+            .filter(|line| line.contains(id))
+        {
             let Ok(record) = pyjson::parse_any_float(line) else {
                 continue;
             };
@@ -611,34 +541,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_folder_is_the_one_python_uses() {
+    fn the_log_is_in_the_archive_folder_the_settings_name() {
         let dir = tempfile::tempdir().expect("dir");
         let root = std::path::absolute(dir.path()).expect("absolute");
         let settings = |text: &str| fs::write(root.join("workspace.json"), text).expect("write");
-        let default = root.join("archive").join("audit");
-        let found = |older: Option<&Path>| folder(&root, None, older);
+        let found = || AuditChain::for_workspace(&root).map(|log| log.dir);
 
-        assert_eq!(found(None).expect("no settings"), default);
-        settings(r#"{"storage": {"archive": "~/.flinttrade/archive"}}"#);
-        assert_eq!(found(None).expect("default"), default);
-        settings(r#"{"storage": {"archive": "/srv/archive"}}"#);
-        assert_eq!(
-            found(None).expect("chosen"),
-            Path::new("/srv/archive/audit")
-        );
-        assert_eq!(
-            folder(&root, Some("/srv/log".into()), None).expect("override"),
-            Path::new("/srv/log")
-        );
-        settings("{");
-        assert!(matches!(found(None), Err(AuditError::Settings)));
-
+        assert_eq!(found().expect("none yet"), root.join("archive/audit"));
         settings("{}");
-        let older = root.join("older");
-        assert_eq!(found(Some(&older)).expect("nothing older"), default);
-        fs::create_dir_all(older.join("audit")).expect("older");
-        assert!(matches!(found(Some(&older)), Err(AuditError::NotMoved(_))));
-        fs::create_dir_all(&default).expect("moved");
-        assert_eq!(found(Some(&older)).expect("moved"), default);
+        assert_eq!(found().expect("not chosen"), root.join("archive/audit"));
+        settings(r#"{"storage": {"archive": "/srv/archive"}}"#);
+        assert_eq!(found().expect("chosen"), Path::new("/srv/archive/audit"));
+        settings("{");
+        assert!(matches!(found(), Err(AuditError::Settings)));
     }
 }

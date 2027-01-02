@@ -1,9 +1,5 @@
 //! The settings file, `workspace.json`, as far as an account change needs
-//! it: read under the settings' own lock, checked as
-//! `flinttrade_core.workspace_migrations` checks it, and replaced whole.
-//!
-//! Only current settings (version 1.4.0) are used. Python still moves older
-//! ones on, and finishes the clean-up it may have begun on them.
+//! it: read under the settings' own lock, checked, and replaced whole.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
@@ -22,11 +18,8 @@ const FILE: &str = "workspace.json";
 const VERSION: &str = "1.4.0";
 /// Where the settings keep the ledger's last change.
 const MARKER: &str = "_broker_account_store";
-/// Python's own unfinished work on the settings.
-const PENDING: &str = ".lmstudio-retirement.transaction.json";
-/// What a new workspace starts with: Python's `default_workspace_config`,
-/// without the workspace's identity.
-const FIRST: &str = include_str!("../../schemas/first_settings.json");
+/// What a new workspace starts with, without the workspace's identity.
+pub(crate) const FIRST: &str = include_str!("first_settings.json");
 const LOCK_WAIT: Duration = Duration::from_secs(10);
 const RENAME_TRIES: u32 = 3;
 
@@ -55,18 +48,7 @@ impl Settings {
             .filter(|id| is_canonical_uuid(id))
             .ok_or(REFUSED)?
             .to_owned();
-        let services = value.get("services").ok_or(REFUSED)?;
-        let object = |key: &str| matches!(services.get(key), Some(Value::Object(_)));
-        if value.get("version").and_then(Value::as_str) != Some(VERSION)
-            || !services
-                .get("connection_epoch")
-                .and_then(Value::as_i64)
-                .is_some_and(|epoch| epoch >= 0)
-            || !matches!(services.get("connections"), Some(Value::Array(_)))
-            || !object("routing")
-            || !object("budgets")
-            || !object("access_grants")
-        {
+        if value.get("version").and_then(Value::as_str) != Some(VERSION) {
             return Err(REFUSED);
         }
         Ok(Self {
@@ -228,19 +210,16 @@ fn object<'a>(value: &'a mut Value, key: &str) -> Result<&'a mut Value> {
         .ok_or(REFUSED)
 }
 
-/// Writes the settings of a new workspace, as Python does on its first
-/// start. Settings that are there, or work begun on them, are left as they
-/// are.
+/// Writes the settings of a new workspace. Settings that are there are left
+/// as they are.
 pub(super) fn begin(root: &Path) -> Result<bool> {
     let _lock =
         lease::lock_within(&root.join(".migration.lock"), LOCK_WAIT).map_err(|_| REFUSED)?;
     let path = root.join(FILE);
-    for found in [&path, &root.join(PENDING)] {
-        match found.symlink_metadata() {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(_) => return Err(REFUSED),
-            Ok(_) => return Ok(false),
-        }
+    match path.symlink_metadata() {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => return Err(REFUSED),
+        Ok(_) => return Ok(false),
     }
     let mut first = pyjson::parse(FIRST).map_err(|_| REFUSED)?;
     first.set("workspace_instance_id", text(&new_uuid()));
@@ -263,9 +242,6 @@ impl Held {
     pub(super) fn open(root: &Path) -> Result<Self> {
         let lock =
             lease::lock_within(&root.join(".migration.lock"), LOCK_WAIT).map_err(|_| REFUSED)?;
-        if root.join(PENDING).symlink_metadata().is_ok() {
-            return Err(REFUSED);
-        }
         let path = root.join(FILE);
         Ok(Self {
             settings: load(&path)?,
@@ -325,7 +301,7 @@ impl Held {
     }
 }
 
-/// What the broker section's revision follows, spelt as Python compares it.
+/// What the broker section's revision follows.
 fn authority(value: &Value) -> String {
     let sorted = Style {
         sort_keys: true,

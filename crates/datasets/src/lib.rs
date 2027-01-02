@@ -2,16 +2,12 @@
 //!
 //! A trading dataset is the signal model's training data for one instrument
 //! and one bar length: the 18 features and the SELL, HOLD or BUY label of
-//! each bar, made by the Python trainer's own rules as ported to
-//! [`flinttrade_models::features`], split into training, validation and test
+//! each bar, made by [`flinttrade_models::features`], split into training, validation and test
 //! rows by fixed IST dates, and written as three Parquet files with a JSON
 //! manifest. The manifest pins each file by its SHA-256, so whoever trains on
 //! the dataset (the Studio engine or FlintTrade's own tabular runner) can
 //! check it has exactly the rows that were built.
 //!
-//! - [`read_candles`] reads one instrument's bars from a market data table
-//!   (`ohlcv_1m` to `ohlcv_1d`) through a DuckDB connection, such as
-//!   `flinttrade_store::DuckDatabase::connection`.
 //! - [`build`] turns the bars into rows, splits them and writes the files.
 //! - [`train`] trains the signal model on a dataset's training rows with
 //!   Perpetual, in Rust, and scores it on the validation and test rows;
@@ -27,12 +23,11 @@
 //! test price. Features look only backwards, so they may use bars of an
 //! earlier split.
 //!
-//! **Times.** The candle tables keep each bar's open as a naive IST wall
-//! clock time, and so do the Parquet files; the manifest writes the first
+//! **Times.** Each bar's open is a naive IST wall clock time, here and in
+//! the Parquet files; the manifest writes the first
 //! and last bar with their +05:30 offset.
 //!
-//! **Numbers.** Prices come in as the tables keep them (DuckDB `DOUBLE`) and
-//! only become features, which are ratios and indicator values: model inputs,
+//! **Numbers.** Prices come in as floats and only become features, which are ratios and indicator values: model inputs,
 //! never money. The put-call ratio, max-pain distance and IV percentile
 //! columns are zero until the option-chain history feeds them.
 //!
@@ -42,19 +37,18 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use duckdb::{Connection, params};
+use duckdb::Connection;
 use flinttrade_models::features::{
     Bar, FEATURE_NAMES, FeatureError, Label, LabelRule, MarketData, WARM_UP, engineer_features,
     generate_labels,
 };
 use flinttrade_models::perpetual::{self, MANIFEST_SUFFIX, MODEL_SUFFIX};
 use flinttrade_models::{ModelError, TrainConfig, TrainedModel};
-use flinttrade_store::duck::OHLCV_TABLES;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 use time::macros::{format_description, offset};
-use time::{Date, OffsetDateTime, PrimitiveDateTime};
+use time::{Date, PrimitiveDateTime};
 
 /// The manifest schema this crate writes.
 pub const MANIFEST_SCHEMA: u32 = 1;
@@ -68,9 +62,6 @@ pub const CLASSES: [&str; 3] = ["SELL", "HOLD", "BUY"];
 /// What can stop a dataset from being read or built.
 #[derive(Debug, Error)]
 pub enum DatasetError {
-    /// The table is not one of the market data tables.
-    #[error("{0} is not a market data table")]
-    UnknownTable(String),
     /// The bars are not in strictly increasing time order.
     #[error("bar {index} is not after the bar before it")]
     NotInOrder {
@@ -111,26 +102,18 @@ pub enum DatasetError {
 
 type Result<T, E = DatasetError> = std::result::Result<T, E>;
 
-/// Which bars to read: one instrument in one market data table.
+/// What the bars are of: one instrument at one bar length.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Source {
-    /// The table, one of `flinttrade_store::duck::OHLCV_TABLES`.
-    pub table: String,
     /// The instrument's symbol.
     pub symbol: String,
     /// The instrument's exchange.
     pub exchange: String,
+    /// The bar length, such as `5m`.
+    pub bar_length: String,
 }
 
-impl Source {
-    /// The bar length the table holds, such as `5m` for `ohlcv_5m`.
-    #[must_use]
-    pub fn bar_length(&self) -> &str {
-        self.table.strip_prefix("ohlcv_").unwrap_or(&self.table)
-    }
-}
-
-/// One bar as the candle tables keep it.
+/// One bar to build from.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Candle {
     /// The bar's open, as a naive IST wall clock time.
@@ -155,49 +138,11 @@ impl Candle {
             high: self.high,
             low: self.low,
             close: self.close,
-            // Python's float(volume); exact below 2^53.
+            // Exact below 2^53.
             #[allow(clippy::cast_precision_loss)]
             volume: self.volume as f64,
         }
     }
-}
-
-/// Read every bar of `source` in time order, as the Python pipeline's
-/// `query_bars` does with no date range.
-///
-/// # Errors
-///
-/// When the table is not a market data table, or DuckDB fails.
-pub fn read_candles(connection: &Connection, source: &Source) -> Result<Vec<Candle>> {
-    let table = OHLCV_TABLES
-        .iter()
-        .find(|table| **table == source.table)
-        .ok_or_else(|| DatasetError::UnknownTable(source.table.clone()))?;
-    let mut statement = connection.prepare(&format!(
-        "SELECT epoch_us(timestamp), open, high, low, close, COALESCE(volume, 0) \
-         FROM {table} WHERE symbol = ? AND exchange = ? ORDER BY timestamp"
-    ))?;
-    let mut rows = statement.query(params![source.symbol, source.exchange])?;
-    let mut candles = Vec::new();
-    while let Some(row) = rows.next()? {
-        let micros: i64 = row.get(0)?;
-        candles.push(Candle {
-            at: wall_clock(micros)?,
-            open: row.get(1)?,
-            high: row.get(2)?,
-            low: row.get(3)?,
-            close: row.get(4)?,
-            volume: row.get(5)?,
-        });
-    }
-    Ok(candles)
-}
-
-/// The naive wall clock time `micros` microseconds after 1970-01-01 00:00.
-fn wall_clock(micros: i64) -> Result<PrimitiveDateTime> {
-    let at = OffsetDateTime::from_unix_timestamp_nanos(i128::from(micros) * 1_000)
-        .map_err(|_| DatasetError::Time(micros))?;
-    Ok(PrimitiveDateTime::new(at.date(), at.time()))
 }
 
 /// Microseconds from 1970-01-01 00:00 to the naive wall clock time `at`.
@@ -363,8 +308,6 @@ pub struct Manifest {
     pub kind: String,
     /// Where the bars came from.
     pub source: Source,
-    /// The bar length, such as `5m`.
-    pub bar_length: String,
     /// The time zone of every bar time: `Asia/Kolkata`.
     pub time_zone: String,
     /// The first bar read, with its +05:30 offset.
@@ -507,7 +450,6 @@ pub fn build(candles: &[Candle], spec: &Spec, out: &Path) -> Result<Manifest> {
         schema: MANIFEST_SCHEMA,
         kind: "trading_dataset".into(),
         source: spec.source.clone(),
-        bar_length: spec.source.bar_length().into(),
         time_zone: "Asia/Kolkata".into(),
         first_bar: ist_text(first.at)?,
         last_bar: ist_text(last.at)?,
@@ -707,20 +649,9 @@ mod tests {
     }
 
     #[test]
-    fn times_round_trip_through_microseconds_and_print_with_their_offset() {
+    fn times_print_with_their_offset() {
         let at = datetime!(2026-03-02 10:20:00);
-        assert_eq!(wall_clock(micros(at)).expect("time"), at);
         assert_eq!(ist_text(at).expect("text"), "2026-03-02T10:20:00+05:30");
-    }
-
-    #[test]
-    fn the_bar_length_comes_from_the_table() {
-        let source = Source {
-            table: "ohlcv_15m".into(),
-            symbol: "NIFTY".into(),
-            exchange: "NSE_INDEX".into(),
-        };
-        assert_eq!(source.bar_length(), "15m");
     }
 
     #[test]

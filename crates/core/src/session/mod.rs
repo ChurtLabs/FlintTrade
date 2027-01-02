@@ -2,10 +2,7 @@
 //!
 //! Every answer depends on the venue, the contract and the IST date, and
 //! every function takes the instant it is asked about: nothing here reads
-//! the clock. The rules were ported from the engine's Python market hours
-//! and the scheduler's calendar, which now call them through
-//! `flinttrade_native`; golden vectors recorded from the Python copy before
-//! the cut-over pin the answers.
+//! the clock.
 //!
 //! Dated changes:
 //!
@@ -36,9 +33,8 @@
 
 mod calendar;
 mod decision;
+mod holiday_list;
 mod hours;
-mod muhurat;
-pub mod payload;
 mod phase;
 mod special;
 mod venue;
@@ -52,15 +48,12 @@ pub use calendar::{Calendar, CalendarDay, CalendarSession};
 pub use decision::{
     OrderEntry, Reason, SessionDecision, admit_session, is_market_open, session_decision,
 };
+pub use holiday_list::{HolidayList, ListedDay, OpenSession};
 pub use hours::{
     Contract, FNO_CLOSE_BEFORE_AUCTION, FNO_CLOSE_BEFORE_REVISION, FNO_CLOSE_REVISED,
     FNO_EXPIRING_INDEX_CLOSE, FNO_OPEN, Instrument, MCX_AGRI_CLOSE, MCX_WINTER_2026,
     MCX_WINTER_CLOSE, NCO_NON_AGRI_WINTER_CLOSE, NCO_WINTER_2026, Underlying, authoritative_expiry,
     commodity_close, derivative_contract_close, fno_segment_close, market_hours, standard_hours,
-};
-pub use muhurat::{
-    AmoNote, AmoStage, FoSessionState, fo_session_state, muhurat_amo_note,
-    muhurat_funds_note_applies,
 };
 pub use phase::{
     CashPhase, cash_auction_entry, cash_auction_order_entry, muhurat_equity_phase, nse_cash_phase,

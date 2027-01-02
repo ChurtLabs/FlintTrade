@@ -7,13 +7,11 @@
 //! order's hash, the request's mode, token id (jti), actor type, intent
 //! source and external-nonce hash, the resolved adapter and account, the
 //! operator's failover allow list, the expiry (10 seconds by default) and
-//! the backend's incarnation. The gate id is consumed once
+//! the engine's incarnation. The gate id is consumed once
 //! ([`GateLedger`]).
 //!
-//! This module ports that contract byte for byte: a context minted here
-//! carries the same gate id, hash, expiry and signature as the engine's for
-//! the same inputs, so either side verifies the other's. The type system
-//! adds what Python could only check by grep:
+//! The same inputs always give the same gate id, hash, expiry and signature.
+//! The type system holds the rest:
 //!
 //! - A [`SafetyContext`] has private fields and no constructor; only
 //!   [`gate_order`] (and [`gate_broker_write`], which goes through it) can
@@ -30,7 +28,7 @@
 //!
 //! No input or output happens here. The caller passes the secret (loaded
 //! once at start, at least 32 bytes), the 18 random bytes of each gate id,
-//! the clock, and the backend's incarnation once its lease is proven
+//! the clock, and the engine's incarnation once its lease is proven
 //! (`None` when it is not held). Secrets are never read from the
 //! environment or files.
 
@@ -388,7 +386,7 @@ impl Default for GateOptions {
     }
 }
 
-/// What the process supplies to mint: the secret, the backend's proven
+/// What the process supplies to mint: the secret, the engine's proven
 /// incarnation, the gate id's random bytes and the clock.
 #[derive(Debug, Clone, Copy)]
 pub struct Minting<'a> {
@@ -631,8 +629,7 @@ fn signed_text(signed: &Signed<'_>) -> String {
     out
 }
 
-/// Python's `datetime.astimezone(UTC).isoformat()`: microseconds only when
-/// there are any.
+/// A time in UTC as it is signed: microseconds only when there are any.
 fn iso_utc(moment: OffsetDateTime) -> String {
     let utc = moment.to_offset(UtcOffset::UTC);
     let mut out = format!(
@@ -651,14 +648,13 @@ fn iso_utc(moment: OffsetDateTime) -> String {
     out
 }
 
-/// Python's clock has microseconds; finer time is dropped (never rounded
-/// up, so an expiry is never later than the engine's).
+/// Microseconds at most; finer time is dropped (never rounded up, so an expiry
+/// is never late).
 fn to_micros(moment: OffsetDateTime) -> OffsetDateTime {
     moment - Duration::nanoseconds(i64::from(moment.nanosecond() % 1_000))
 }
 
-/// The gate id: the bytes as URL-safe base64 with no padding, as Python's
-/// `secrets.token_urlsafe` writes them.
+/// The gate id: the bytes as URL-safe base64 with no padding.
 fn gate_id(bytes: &[u8; GATE_ID_BYTES]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::with_capacity(GATE_ID_BYTES / 3 * 4);
@@ -685,9 +681,9 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 }
 
 /// Mints the one-shot context for one broker write of `payload` to
-/// `adapter_id`, for `request`. The engine's `gate_order`, in its order:
+/// `adapter_id`, for `request`. In this order:
 ///
-/// 1. the backend's lease must be held;
+/// 1. the engine's lease must be held;
 /// 2. an actor type the caller names must be the request's;
 /// 3. an intent source the caller names must be the request's;
 /// 4. an external nonce's SHA-256 must be the request's hash, when the
@@ -962,7 +958,7 @@ pub struct GateCall<'a> {
     pub adapter_id: &'a str,
     /// The account and the caller's assertions.
     pub options: &'a GateOptions,
-    /// The secret, the backend's incarnation, the gate bytes and the clock.
+    /// The secret, the engine's incarnation, the gate bytes and the clock.
     pub minting: Minting<'a>,
 }
 

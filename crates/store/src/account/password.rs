@@ -1,9 +1,8 @@
 //! The account's password, backup codes and PIN as they are stored.
 //!
-//! The password and each backup code are Argon2id in the PHC text Python's
-//! `argon2-cffi` writes (`$argon2id$v=19$m=65536,t=3,p=4$…`); a check uses the
-//! settings in the stored text, so a hash either side made verifies here. The
-//! PIN is `"<salt hex>:<hash hex>"` with PBKDF2-HMAC-SHA256.
+//! The password and each backup code are Argon2id in PHC text
+//! (`$argon2id$v=19$m=65536,t=3,p=4$…`); a check uses the settings in the
+//! stored text. The PIN is `"<salt hex>:<hash hex>"` with PBKDF2-HMAC-SHA256.
 
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{Error, PasswordHasher as _, PasswordVerifier as _};
@@ -111,7 +110,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_new_hash_has_pythons_settings_and_verifies() {
+    fn a_new_hash_names_its_settings_and_verifies() {
         let stored = hash("a password ₹").expect("hash");
         assert!(
             stored.starts_with("$argon2id$v=19$m=65536,t=3,p=4$"),

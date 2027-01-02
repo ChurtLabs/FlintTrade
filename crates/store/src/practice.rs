@@ -1,30 +1,23 @@
-//! `sandbox/state.sqlite`: the Practice account, kept as Python's
-//! `SandboxEngine` keeps it.
+//! `sandbox/state.sqlite`: the Practice account.
 //!
 //! [`PracticeStore`] holds the account for the engine that trades it. Every
 //! change ([`PracticeStore::change`]) is one transaction: take the account's
-//! lock, read what the other engine wrote since, work the change on the
+//! lock, read what was written since, work the change on the
 //! [`PracticeBook`], write only the rows it touched and commit. When any of
 //! that fails nothing is kept and the book is put back as it was, so the
 //! book in memory never holds an order the file does not.
 //!
-//! [`read`] answers what `GET /v1/sandbox/...` shows, field for field as
-//! Python's routes do, from the file alone.
+//! [`read`] answers what `GET /v1/sandbox/...` shows, from the file
+//! alone.
 //!
-//! **Two engines, one account.** Until the Python engine is gone both work on
-//! this file: Rust places orders while Python still runs the server-side
-//! exits, reset and restore. Python decides from what it reads before it
-//! opens its transaction, so SQLite's own lock is not enough; both take
-//! `state.sqlite.lock` around the whole of each change (Python only while the
-//! Rust order routes are on).
+//! The account's lock, `state.sqlite.lock`, is held around the whole of each
+//! change, as the change is worked out before its transaction is opened.
 //!
-//! Where there is a Python engine the file and its schema are its to make and
-//! to upgrade; without one [`make`] makes a new account. An account that is not
-//! there yet, or holds a row this version cannot read, is refused, never
-//! changed.
+//! [`make`] makes a new account. One that is not there yet, or holds a row
+//! this version cannot read, is refused, never changed.
 //!
-//! Money in the file is SQLite `REAL`, as Python wrote it. A price read is
-//! the decimal Python would print for it.
+//! Money in the file is SQLite `REAL`. A price read is the shortest decimal
+//! that gives the same number.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -48,17 +41,15 @@ use time::{Date, OffsetDateTime, Time, UtcOffset};
 
 use crate::audit_chain::iso;
 use crate::files;
-use crate::journal::uuid4;
 use crate::lease::{self, LeaseError};
 use crate::pyjson::{self, Style, float_repr};
 use crate::sqlite::{self, OpenOptions};
-use crate::workspace;
 
 /// The account's file in the workspace.
 pub const PRACTICE_FILE: &str = "sandbox/state.sqlite";
 /// The tables of a new account.
 const SCHEMA: &str = include_str!("practice.sql");
-/// How long a change waits for the other engine's.
+/// How long a change waits for another.
 const LOCK_WAIT: Duration = Duration::from_secs(2);
 /// The ids of the instruments behind open positions and resting orders.
 const WATCHED_FILE: &str = "watched_instruments.json";
@@ -66,13 +57,13 @@ const WATCHED_FILE: &str = "watched_instruments.json";
 /// Why the account could not be used. Nothing was changed.
 #[derive(Debug, thiserror::Error)]
 pub enum PracticeStoreError {
-    /// Python has not made the account yet.
+    /// The account has not been made yet.
     #[error("the Practice account has not been made yet")]
     NotReady,
     /// A row this version cannot read.
     #[error("the Practice account holds a {0} that cannot be read")]
     Unreadable(&'static str),
-    /// The other engine held the account too long, or the lock is not
+    /// Another change held the account too long, or the lock is not
     /// usable.
     #[error(transparent)]
     Lock(#[from] LeaseError),
@@ -87,18 +78,10 @@ pub enum PracticeStoreError {
 type Result<T> = std::result::Result<T, PracticeStoreError>;
 use PracticeStoreError::{NotReady, Unreadable};
 
-/// The account's file for the workspace at `root`: `SANDBOX_STATE_PATH` or
-/// `SANDBOX_DB_PATH` when set, as Python reads them, else
-/// [`PRACTICE_FILE`].
+/// The account's file for the workspace at `root`.
 #[must_use]
 pub fn practice_path(root: &Path) -> PathBuf {
-    ["SANDBOX_STATE_PATH", "SANDBOX_DB_PATH"]
-        .iter()
-        .find_map(|name| std::env::var_os(name).filter(|value| !value.is_empty()))
-        .map_or_else(
-            || root.join(PRACTICE_FILE),
-            |chosen| workspace::expand_user(PathBuf::from(chosen)),
-        )
+    root.join(PRACTICE_FILE)
 }
 
 /// The ids the account knows its orders by, against the book's numbers for
@@ -219,9 +202,9 @@ impl PracticeStore {
     /// its orders. `mark` is the live price that brought the change, kept as
     /// the last mark of the contract's open positions.
     ///
-    /// The overtrading guard is not in the file (a restart starts it afresh,
-    /// as Python's does): `book` keeps its own, and it hears of the
-    /// positions the other engine closed. What it counted stays counted when
+    /// The overtrading guard is not in the file (a restart starts it afresh):
+    /// `book` keeps its own, and it hears of positions that were closed
+    /// elsewhere. What it counted stays counted when
     /// a change is not saved.
     ///
     /// # Errors
@@ -402,8 +385,8 @@ fn lock(account: &Path) -> Result<File> {
     )?)
 }
 
-/// Makes the account at `path` with its starting capital, where there is no
-/// Python engine to. One that is there is left as it is.
+/// Makes the account at `path` with its starting capital, where there is
+/// none. One that is there is left as it is.
 ///
 /// # Errors
 ///
@@ -504,7 +487,7 @@ fn catch_up(saved: &mut PracticeBook, book: &PracticeBook) {
 // Values
 // ---------------------------------------------------------------------------
 
-/// The decimal Python prints for this float. A number too small for a
+/// The shortest decimal that reads back to this float. A number too small for a
 /// decimal's 28 places is rounded to 20.
 fn decimal(value: f64, what: &'static str) -> Result<Decimal> {
     if !value.is_finite() {
@@ -524,8 +507,7 @@ fn real(value: Decimal) -> f64 {
     value.to_string().parse().unwrap_or_default()
 }
 
-/// The moment of a Unix time in seconds, to the microsecond, as Python's
-/// `datetime.fromtimestamp` rounds it.
+/// The moment of a Unix time in seconds, to the microsecond.
 fn moment(seconds: f64, what: &'static str) -> Result<OffsetDateTime> {
     if !seconds.is_finite() || seconds.abs() > 1e11 {
         return Err(Unreadable(what));
@@ -1136,6 +1118,17 @@ fn insert_order(db: &Connection, id: &str, order: &PracticeOrder) -> rusqlite::R
     .map(drop)
 }
 
+/// A random UUID, version 4.
+fn uuid4() -> String {
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes).expect("the operating system's random source");
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let [a, b, c, d, e] = [0..8, 8..12, 12..16, 16..20, 20..32].map(|part| &hex[part]);
+    format!("{a}-{b}-{c}-{d}-{e}")
+}
+
 fn update_order(db: &Connection, id: &str, order: &PracticeOrder) -> Result<()> {
     let changed = db
         .prepare_cached(
@@ -1341,8 +1334,7 @@ impl PracticeRead {
     }
 }
 
-/// Answers `what` from the account at `path`, as the `data` of Python's
-/// route, on one unchanging view of the file. `now` is the time, for today's
+/// Answers `what` from the account at `path`, on one unchanging view of the file. `now` is the time, for today's
 /// orders and what has expired.
 ///
 /// # Errors
@@ -1906,7 +1898,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn floats_become_the_decimal_python_prints_and_go_back_unchanged() {
+    fn floats_become_their_shortest_decimal_and_go_back_unchanged() {
         for value in [
             0.0,
             800.5,

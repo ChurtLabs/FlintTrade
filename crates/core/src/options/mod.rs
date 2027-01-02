@@ -3,7 +3,7 @@
 //! - [`black76`] prices a European option on its **forward** and gives its
 //!   Greeks. It is the model the desk uses.
 //! - [`black_scholes`] prices on **spot** with a rate and no dividends. It is
-//!   here only so today's spot-based callers can be checked for parity.
+//!   for payoffs, which start from the share's price.
 //! - [`implied`] solves for implied volatility and says why when there is none.
 //! - [`forward`] builds the forward from a future's price, from put-call
 //!   parity on the chain, or from spot and carry, and records which.
@@ -21,9 +21,8 @@
 //!   and at the first expiry its maximum profit and loss (bounded where they
 //!   are), breakevens and probability of profit, exact when every leg
 //!   expires then.
-//! - [`chain`] holds the screener's option-chain analytics: OI positioning,
-//!   the IV smile and term structure, straddle simulations, the futures
-//!   basis, gamma density and portfolio aggregates.
+//! - [`chain`] holds the option-chain analytics: OI positioning, the IV
+//!   smile, gamma density and portfolio aggregates.
 //!
 //! # Conventions
 //!

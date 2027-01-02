@@ -19,7 +19,7 @@ anyhow = "1.0.105"
 base64 = "0.23.1"
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive", "env"] }
-# Only the workspace's location, resolved as the backend resolves it.
+# Only the workspace's location, resolved as the engine resolves it.
 flinttrade-store = { workspace = true }
 getrandom = { version = "0.4.4", features = ["std"] }
 http = "1.6.0"

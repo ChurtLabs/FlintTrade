@@ -2,8 +2,7 @@
 //! the adapter is called, and the operator's decision on an attempt whose
 //! outcome is unknown.
 //!
-//! The rules of the engine's `OrderLifecycleLedger`
-//! (`local_state_provider.py`), as a value the caller owns:
+//! It is a value the caller owns:
 //!
 //! - **Attempts.** A write is *prepared* (its intent recorded) before the
 //!   adapter is called, *invoked* at the call, then *acknowledged*, *failed

@@ -1,15 +1,15 @@
 //! The Upstox adapter: place, modify and cancel over a [`Transport`].
 //!
-//! Ported from the gateway's `UpstoxAdapter` (`upstox.py`) and
-//! `upstox_mapping.py`. A place resolves the instrument first (Upstox trades
+//! A place resolves the instrument first (Upstox trades
 //! by `SEGMENT|TOKEN` key), then dispatches on the order's variety; see
 //! [`mapping::place_request`]. The emergency writes come from one read of
 //! the account (`flatten`). Upstox's GTT orders, but for their cancel,
-//! multi-orders and position conversion are not ported yet and are refused.
+//! multi-orders and position conversion are not written yet and are refused.
 //!
 //! [`UpstoxAccount`] signs an account in and reads it; it cannot write.
 
 mod account;
+mod book;
 mod contracts;
 mod flatten;
 pub mod mapping;
@@ -147,9 +147,8 @@ impl<T: Transport, R: InstrumentResolver> UpstoxAdapter<T, R> {
     }
 }
 
-/// The place request for `order` with the key `resolve` gives, checked as
-/// the gateway checks its resolver's answer. The resolver is asked first,
-/// as in the gateway.
+/// The place request for `order` with the key `resolve` gives, checked. The
+/// resolver is asked first.
 ///
 /// # Errors
 ///
@@ -174,8 +173,8 @@ impl<T: Transport, R: InstrumentResolver> Broker for UpstoxAdapter<T, R> {
     }
 
     fn supports_algo_tag(&self) -> bool {
-        // Upstox's order surface advertises no algo tag, so the gateway sends
-        // every Upstox order with an empty tag.
+        // Upstox's order surface advertises no algo tag, so every Upstox
+        // order goes with an empty tag.
         false
     }
 
@@ -221,8 +220,8 @@ impl<T: Transport, R: InstrumentResolver> Broker for UpstoxAdapter<T, R> {
     }
 
     async fn cancel(&self, order: GatedCancel) -> Result<(), WriteError> {
-        // Upstox's cancel takes the order id alone; the gateway's adapter
-        // fails on any extra. An exit it keeps is known by its id, which
+        // Upstox's cancel takes the order id alone; any extra
+        // fails. An exit it keeps is known by its id, which
         // must then be one of those.
         let kept = matches!(order.extras().get("variety"),
             Some(GateValue::Text(variety)) if variety == CANCEL_VARIETY);

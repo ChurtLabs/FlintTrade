@@ -3,8 +3,7 @@
 //! `agent_runs` holds one row for each time the agent was started: what it
 //! was told to do, how it stands and how it stood when it was last saved.
 //! `agent_run_events` is the record of a run, one row for each thing that
-//! happened, in order. The tables are those of the earlier Python engine, so
-//! a workspace that has them keeps its history.
+//! happened, in order.
 //!
 //! The database itself lets only one run be at work. Times come from the
 //! caller: the store reads no clock. Nothing here starts an agent or places
@@ -24,7 +23,7 @@ use time::format_description::well_known::Rfc3339;
 /// The database's file name in the workspace.
 pub const DB_NAME: &str = "practice_agent_runs.sqlite";
 
-/// The tables, letter for letter as the Python engine makes them.
+/// The tables.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS agent_runs (
                         run_id TEXT PRIMARY KEY,
