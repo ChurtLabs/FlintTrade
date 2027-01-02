@@ -109,6 +109,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # build-linux-installers.sh runs these in Ubuntu 22.04, which has 3.10.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: '3.10' }
+      - run: python -m py_compile scripts/build-desk-installers.py scripts/third_party_licences.py scripts/generate-sbom.py
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: '3.14' }
       - run: python scripts/scan-secrets.py
