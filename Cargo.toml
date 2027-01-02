@@ -57,7 +57,7 @@ tradesmart = { version = "=2.4.0", default-features = false }
 prost = "=0.14.6"
 # flinttrade-backtest only: parallel spread batches and its error type.
 rayon = "=1.12.0"
-thiserror = "=2.0.24"
+thiserror = "=2.0.27"
 # flinttrade-models only: ONNX inference for the tabular models exported from
 # Python (CatBoost, the scikit-learn forest), pure Rust. No default features:
 # the protobuf reader and the ONNX-ML tree operators need none of them.
@@ -85,7 +85,7 @@ ruff_text_size = "=0.0.25"
 wasmtime = { version = "=52.0.1", default-features = false, features = ["async", "cache", "cranelift", "gc-drc", "parallel-compilation", "runtime", "std"] }
 wasmtime-wasi = { version = "=52.0.1", default-features = false, features = ["p1"] }
 # flinttrade-sandbox's tests only: small hostile programs written as text.
-wat = "=1.253.0"
+wat = "=1.264.0"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

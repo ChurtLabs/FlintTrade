@@ -62,7 +62,7 @@ nsh-testing = { version = "=0.11.1", default-features = false }
 # 2026: GPUI Kit with NSH screens inside it until NSH proves itself). NSH
 # draws inside a GPUI window only on GPUI Fast, so the desk builds GPUI Kit
 # on it instead of Zed's official gpui; every import stays the same.
-gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11"] }
+gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11"] }
 # The same pins as the root workspace, so the shared crates build the same.
 rust_decimal = { version = "=1.43.0", default-features = false, features = ["serde-with-str", "std"] }
 serde = { version = "=1.0.230", features = ["derive"] }
