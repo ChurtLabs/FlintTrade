@@ -1,14 +1,6 @@
 //! The kill switch's durable audit: each change is a record in the
-//! hash-chained audit log the Python engine keeps too
-//! ([`flinttrade_store::audit_chain`]), on the disk before the change is
-//! answered.
-//!
-//! One press latches two switches while the Python engine owns the emergency
-//! writes: its own, which it records as `KILL_SWITCH_ACTIVATED` and
-//! `KILL_SWITCH_RESET`, and this host's. So the log counts one press once,
-//! the host's record is then `KILL_SWITCH_LATCHED` or
-//! `KILL_SWITCH_UNLATCHED`; when the Python engine did not record the
-//! change, the host's record takes the usual name.
+//! hash-chained audit log ([`flinttrade_store::audit_chain`]), on the disk
+//! before the change is answered.
 //!
 //! A record names when the switch was pressed (IST), the signed-in subject,
 //! the reason, whether it stops new
@@ -46,7 +38,7 @@ use flinttrade_store::pyjson::Value;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-/// The reason a reset is recorded with, as the Python engine words it.
+/// The reason a reset is recorded with.
 const RESET_REASON: &str = "Manual reset via API";
 
 /// The audit log of one workspace.
@@ -68,12 +60,10 @@ impl ChainAudit {
 
 /// The record's event type.
 #[must_use]
-pub const fn event_type(entry: &AuditEntry) -> &'static str {
-    match (entry.action, entry.recorded_by_owner) {
-        (AuditAction::Activated, false) => "KILL_SWITCH_ACTIVATED",
-        (AuditAction::Activated, true) => "KILL_SWITCH_LATCHED",
-        (AuditAction::Reset, false) => "KILL_SWITCH_RESET",
-        (AuditAction::Reset, true) => "KILL_SWITCH_UNLATCHED",
+pub const fn event_type(action: AuditAction) -> &'static str {
+    match action {
+        AuditAction::Activated => "KILL_SWITCH_ACTIVATED",
+        AuditAction::Reset => "KILL_SWITCH_RESET",
     }
 }
 
@@ -116,7 +106,7 @@ fn fields(entry: &AuditEntry) -> Vec<(String, Value)> {
 impl KillAudit for ChainAudit {
     fn record(&self, entry: &AuditEntry) -> bool {
         AuditChain::for_workspace(&self.workspace)
-            .and_then(|chain| chain.append(event_type(entry), fields(entry)))
+            .and_then(|chain| chain.append(event_type(entry.action), fields(entry)))
             .is_ok()
     }
 }
@@ -543,7 +533,7 @@ mod tests {
 
     use super::*;
 
-    fn entry(action: AuditAction, recorded_by_owner: bool) -> AuditEntry {
+    fn entry(action: AuditAction) -> AuditEntry {
         AuditEntry {
             action,
             at: IstDateTime::new(date!(2026 - 12 - 22), time!(10:30)),
@@ -552,22 +542,12 @@ mod tests {
             closing: true,
             emergency_complete: None,
             override_incomplete: true,
-            recorded_by_owner,
         }
     }
 
     #[test]
-    fn a_press_the_python_engine_recorded_is_not_counted_twice() {
-        let (on, off) = (AuditAction::Activated, AuditAction::Reset);
-        assert_eq!(event_type(&entry(on, false)), "KILL_SWITCH_ACTIVATED");
-        assert_eq!(event_type(&entry(off, false)), "KILL_SWITCH_RESET");
-        assert_eq!(event_type(&entry(on, true)), "KILL_SWITCH_LATCHED");
-        assert_eq!(event_type(&entry(off, true)), "KILL_SWITCH_UNLATCHED");
-    }
-
-    #[test]
     fn a_record_says_who_when_why_and_how_it_ended() {
-        let found = Value::Object(fields(&entry(AuditAction::Reset, false)));
+        let found = Value::Object(fields(&entry(AuditAction::Reset)));
         let text = |name| found.get(name).and_then(Value::as_str);
         assert_eq!(text("reason"), Some(RESET_REASON));
         assert_eq!(text("actor_id"), Some("owner"));
@@ -581,6 +561,6 @@ mod tests {
         let dir = tempfile::tempdir().expect("dir");
         std::fs::write(dir.path().join("workspace.json"), b"{").expect("write");
         let audit = ChainAudit::new(dir.path());
-        assert!(!audit.record(&entry(AuditAction::Reset, false)));
+        assert!(!audit.record(&entry(AuditAction::Reset)));
     }
 }

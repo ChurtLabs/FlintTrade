@@ -11,7 +11,6 @@
 //! widgets panel but disabled, and a layout that names one shows a
 //! placeholder that keeps its place; today every widget is built.
 
-use flinttrade_desk_core::engine::client::Missing;
 use flinttrade_view::words::{desk, glossary};
 use serde::{Deserialize, Serialize};
 
@@ -284,16 +283,6 @@ impl WidgetKind {
             Self::Payoff => desk::WIDGET_PAYOFF,
             Self::StrategyBuilder => desk::WIDGET_STRATEGY_BUILDER,
             Self::PnlDashboard => desk::WIDGET_PNL_DASHBOARD,
-        }
-    }
-
-    /// Whether this install has the engine part the widget shows.
-    #[must_use]
-    pub const fn there(self, missing: Missing) -> bool {
-        match self {
-            Self::Automation => !missing.automation,
-            Self::Agent => !missing.agent,
-            _ => true,
         }
     }
 

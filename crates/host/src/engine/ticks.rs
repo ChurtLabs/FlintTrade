@@ -206,7 +206,7 @@ mod subscribe_tests {
     use flinttrade_engine::TickFeed as _;
 
     use super::HubTicks;
-    use crate::link::{FlaskLink, LinkSecret};
+    use crate::link::NoAccounts;
     use crate::prices::hub::SystemClock;
     use crate::prices::upstox::{UpstoxConnector, UpstoxFeed};
     use crate::prices::{PriceService, ServiceConfig};
@@ -214,10 +214,7 @@ mod subscribe_tests {
     #[test]
     fn an_order_without_a_matching_instrument_or_a_signed_in_feed_is_refused() {
         let prices = PriceService::new(
-            Arc::new(FlaskLink::new(
-                "127.0.0.1:9".parse().expect("addr"),
-                LinkSecret::generate().expect("secret"),
-            )),
+            Arc::new(NoAccounts),
             UpstoxFeed::only(Arc::new(UpstoxConnector::default())),
             Arc::new(SystemClock),
             ServiceConfig::default(),

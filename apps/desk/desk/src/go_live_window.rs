@@ -26,7 +26,7 @@ use flinttrade_screens::tracking::{
     page::{Choice, Field, Look, Part},
 };
 use flinttrade_view::{
-    engine::ClockSection, evaluation::day_words, upkeep::AddressState, words::go_live as w,
+    en_in::day_words, engine::ClockSection, upkeep::AddressState, words::go_live as w,
 };
 use gpui_kit::*;
 use zeroize::Zeroize as _;

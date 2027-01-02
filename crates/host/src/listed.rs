@@ -54,8 +54,8 @@ use crate::nse_lists::NseLists;
 use crate::prices::greeks::{Chain, Chains, Strike};
 use crate::prices::hub::Clock;
 use crate::prices::{INSTRUMENTS_PATH, query};
-use crate::proxy::{self, Body};
 use crate::recorder::Recorder;
+use crate::reply::{self, Body};
 
 /// The shares' path.
 pub const SHARES_PATH: &str = "/api/v1/prices/shares";
@@ -582,7 +582,7 @@ impl ListedRoutes {
         tokio::task::spawn_blocking(move || routes.answer(&request, query.as_deref()))
             .await
             .map_or_else(
-                |_| proxy::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error"),
+                |_| reply::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error"),
                 engine::answer,
             )
     }

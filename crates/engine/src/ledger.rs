@@ -1,17 +1,14 @@
-//! The account state a session is checked against, read from the files the
-//! Python engine keeps it in.
+//! The account state a session is checked against, read from the workspace.
 //!
 //! - `auth_state.sqlite`, table `revoked_jtis`: the tokens signed out or
-//!   replaced (`AuthState.is_jti_revoked`).
+//!   replaced.
 //! - `auth.db`, table `account` row 1, `password_changed_at`
-//!   (`AuthService.get_password_changed_at`), and table `account_session`
-//!   row 1, `operator_id` and `epoch` (`AuthService.current_session_binding`).
+//!   and table `account_session`
+//!   row 1, `operator_id` and `epoch`.
 //!
 //! Both are opened read-only for each check, so a sign-out, a password
-//! change or a reset counts from the next order on, as it does in the
-//! Python. A file or table that cannot be read gives `None`, and the token
-//! is refused: the Python reads an unreadable password-change time as none,
-//! so here it is stricter.
+//! change or a reset counts from the next order on. A file or table that
+//! cannot be read gives `None`, and the token is refused.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -98,10 +95,7 @@ impl SessionLedger for WorkspaceLedger {
             None | Some(None | Some(rusqlite::types::Value::Null)) => Some(0.0),
             Some(Some(rusqlite::types::Value::Real(seconds))) => Some(seconds),
             Some(Some(rusqlite::types::Value::Integer(seconds))) => {
-                #[allow(
-                    clippy::cast_precision_loss,
-                    reason = "seconds since the epoch, as the Python's float"
-                )]
+                #[allow(clippy::cast_precision_loss, reason = "seconds since the epoch")]
                 let seconds = seconds as f64;
                 Some(seconds)
             }
@@ -113,7 +107,7 @@ impl SessionLedger for WorkspaceLedger {
     fn session_binding(&self) -> Option<Option<(String, i64)>> {
         let connection = open(&self.account)?;
         if !table_exists(&connection, "account_session")? {
-            // The Python reads a missing table as no binding issued yet.
+            // A missing table means no binding was issued yet.
             return Some(None);
         }
         connection

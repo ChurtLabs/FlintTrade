@@ -25,7 +25,7 @@ use crate::link::decode;
 use crate::listed::{refuse, success};
 use crate::local::SignedIn;
 use crate::prices::{PriceService, query};
-use crate::proxy::Body;
+use crate::reply::Body;
 
 /// The route's path.
 pub const FLOW_PATH: &str = "/api/v1/prices/flow";

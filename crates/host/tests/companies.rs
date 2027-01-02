@@ -95,7 +95,7 @@ async fn host(root: &Path, base: &str, clock: Arc<dyn Clock>) -> (SocketAddr, wa
         .expect("bind");
     let addr = listener.local_addr().expect("addr");
     let (shutdown, receiver) = watch::channel(false);
-    let host = Host::new(None, SocketAddr::from(([127, 0, 0, 1], 9))).with_companies(routes);
+    let host = Host::new().with_companies(routes);
     tokio::spawn(host.serve(listener, receiver));
     (addr, shutdown)
 }

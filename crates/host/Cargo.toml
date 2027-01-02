@@ -53,13 +53,12 @@ getrandom = { version = "0.4.4", features = ["std"] }
 http = "1.6.0"
 http-body-util = { version = "0.1.5", features = ["channel"] }
 httpdate = "1.0.3"
-hyper = { version = "1.13.1", features = ["server", "client", "http1"] }
-hyper-util = { version = "0.1.22", features = ["tokio", "client-legacy", "http1"] }
+hyper = { version = "1.13.1", features = ["server", "http1"] }
+hyper-util = { version = "0.1.22", features = ["tokio", "http1"] }
 # What the Mac's keychain is given, in hex. Already in the lock.
 data-encoding = "2.11.1"
 # Keeps the overnight run to half of the processor.
 rayon = { workspace = true }
-regex = "1.13.2"
 # The decision model's connection to Unsloth Studio. Already in the lock
 # through upstox-rust, with the same rustls and system certificates.
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls"] }
@@ -85,9 +84,6 @@ aws-lc-rs = "=1.20.0"
 prost = { workspace = true }
 # Unpacks NSE's daily futures and options file. Deflate only.
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
-
-[target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Secret Service (GNOME Keyring, KWallet) over D-Bus, in Rust alone.

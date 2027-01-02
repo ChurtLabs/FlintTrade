@@ -130,7 +130,7 @@ async fn host() -> Running {
         .expect("bind");
     let addr = listener.local_addr().expect("addr");
     let (shutdown, receiver) = watch::channel(false);
-    let host = Host::new(None, SocketAddr::from(([127, 0, 0, 1], 9))).with_daily(routes.clone());
+    let host = Host::new().with_daily(routes.clone());
     tokio::spawn(host.serve(listener, receiver));
     Running {
         addr,

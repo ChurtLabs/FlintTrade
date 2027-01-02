@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 
 use crate::engine;
 use crate::local::{SignedIn, refuse};
-use crate::proxy::Body;
+use crate::reply::Body;
 
 /// Where reports are sent: the project's receiving page, whose code is in
 /// `reports/` of the website's repository. It refuses a line it does not know,

@@ -51,7 +51,7 @@ use crate::listed::{refuse, success};
 use crate::nse_lists::NseArchive;
 use crate::prices::hub::Clock;
 use crate::prices::query;
-use crate::proxy::Body;
+use crate::reply::Body;
 
 /// Where BSE publishes its daily files.
 pub const BSE_FILES: &str = "https://www.bseindia.com";

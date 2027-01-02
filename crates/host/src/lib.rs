@@ -1,26 +1,12 @@
-//! `flinttrade-host`: the temporary host on port 5100.
+//! `flinttrade-host`: the engine's process, on port 5100.
 //!
-//! While the React terminal and the Python backend are still in use, this
-//! host owns port 5100. It serves the terminal's built files itself, with the
-//! same nonce and security headers Flask sends, and passes every other
-//! request to Flask, which it runs as a child on a private loopback port.
-//! Routes move from Flask into the host as later phases port them. The whole
-//! host is deleted in Phase 10, when the app becomes one process.
+//! The desk starts it and asks it for everything: signing in, broker
+//! accounts, prices, orders, strategies, records and settings. Each part has
+//! a module of its own that answers its routes; [`Host`] puts them together.
+//! What no part serves is answered with 503.
 //!
-//! It listens on loopback only: Flask trusts loopback callers, and behind the
-//! host every caller arrives from loopback.
-//!
-//! It also runs the engine's live prices ([`prices`]): the broker's own
-//! market data client, with the account's access token taken from Flask
-//! over a private link ([`link`]) and never passed on, streamed to the desk
-//! as FlintTrade's common price model. The public proxy refuses the private
-//! link's route and drops its header from every request it passes on.
-//! [`recorder`] keeps those prices on the disk, for replays and tests.
-//!
-//! Behind a switch that is off by default it also serves the engine's Rust
-//! order routes ([`engine`]); with it off every order request still goes
-//! to Flask. A second switch, also off by default, serves setup, sign-in,
-//! the PIN and sign-out ([`signin`]).
+//! It listens on loopback only ([`bind_loopback`]). Other devices reach it
+//! through `flinttrade-remote`, and only once the user turns that on.
 
 pub mod address;
 pub mod agent_runs;
@@ -32,7 +18,6 @@ pub mod brief;
 pub mod broker_charges;
 pub mod brokers;
 pub mod charges;
-pub mod child;
 pub mod clock_check;
 pub mod coming;
 pub mod companies;
@@ -58,8 +43,8 @@ pub mod overnight;
 pub mod previous_close;
 pub mod price_alerts;
 pub mod prices;
-pub mod proxy;
 pub mod recorder;
+pub mod reply;
 pub mod reports;
 pub mod results;
 pub mod scan;
@@ -67,7 +52,6 @@ pub mod signin;
 pub mod status;
 pub mod strategy_runs;
 pub mod strategy_tests;
-pub mod terminal;
 pub mod updates;
 mod upstox;
 
@@ -76,7 +60,6 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
-use flinttrade_engine::practice_account;
 use http::{Request, Response};
 use http_body_util::BodyExt as _;
 use hyper::body::Incoming;
@@ -103,15 +86,15 @@ use crate::erase::EraseRoutes;
 use crate::flow::FlowRoutes;
 use crate::history::HistoryRoutes;
 use crate::journal::JournalRoutes;
-use crate::link::{AccountRef, LINK_HEADER, is_private_path};
+use crate::link::AccountRef;
 use crate::listed::ListedRoutes;
 use crate::market::MarketRoutes;
 use crate::nse_days::DailyRoutes;
 use crate::overnight::Overnight;
 use crate::price_alerts::AlertRoutes;
 use crate::prices::PriceService;
-use crate::proxy::{Body, Upstream};
 use crate::recorder::RecorderRoutes;
+use crate::reply::Body;
 use crate::reports::ReportRoutes;
 use crate::results::ResultsRoutes;
 use crate::scan::ScanRoutes;
@@ -119,14 +102,11 @@ use crate::signin::SignInRoutes;
 use crate::status::StatusRoutes;
 use crate::strategy_runs::StrategyRuns;
 use crate::strategy_tests::StrategyTests;
-use crate::terminal::{Route, Terminal};
 use crate::updates::UpdateRoutes;
 
 /// What the host answers with.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Host {
-    terminal: Option<Arc<Terminal>>,
-    upstream: Upstream,
     prices: Option<Arc<PriceService>>,
     engine: Option<Arc<EngineRoutes>>,
     backups: Option<Arc<BackupRoutes>>,
@@ -163,65 +143,20 @@ pub struct Host {
 }
 
 impl Host {
-    /// A host that serves `terminal` (if built) and passes the rest to `upstream`.
-    pub fn new(terminal: Option<Terminal>, upstream: SocketAddr) -> Self {
-        Self::with_upstream(terminal, Upstream::new(upstream))
+    /// A host with no parts yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    /// A host with no Flask behind it: it answers what Rust serves, and 503
-    /// to the rest.
-    pub fn alone(terminal: Option<Terminal>) -> Self {
-        Self::with_upstream(terminal, Upstream::none())
-    }
-
-    fn with_upstream(terminal: Option<Terminal>, upstream: Upstream) -> Self {
-        Self {
-            terminal: terminal.map(Arc::new),
-            upstream,
-            prices: None,
-            engine: None,
-            backups: None,
-            reports: None,
-            address: None,
-            charges: None,
-            sign_in: None,
-            recorder: None,
-            brokers: None,
-            updates: None,
-            erase: None,
-            listed: None,
-            history: None,
-            daily: None,
-            results: None,
-            broker_charges: None,
-            coming: None,
-            companies: None,
-            scan: None,
-            market: None,
-            arbitrage: None,
-            flow: None,
-            crypto: None,
-            price_alerts: None,
-            brief: None,
-            strategy_tests: None,
-            strategy_runs: None,
-            agent_runs: None,
-            automation: None,
-            ai_models: None,
-            overnight: None,
-            status: None,
-            journal: None,
-        }
-    }
-
-    /// Serves the engine's Rust order routes from `engine` too.
+    /// Serves the order routes from `engine`.
     #[must_use]
     pub fn with_engine(mut self, engine: EngineRoutes) -> Self {
         self.engine = Some(Arc::new(engine));
         self
     }
 
-    /// Answers the sign-in routes with `routes` instead of Flask.
+    /// Answers the sign-in routes.
     #[must_use]
     pub fn with_sign_in(mut self, routes: SignInRoutes) -> Self {
         self.sign_in = Some(Arc::new(routes));
@@ -270,12 +205,6 @@ impl Host {
         self
     }
 
-    /// The upstream Flask client, to hand on what the engine does not answer.
-    #[must_use]
-    pub fn upstream(&self) -> Upstream {
-        self.upstream.clone()
-    }
-
     /// Serves "Delete everything" too.
     #[must_use]
     pub fn with_erase(mut self, routes: EraseRoutes) -> Self {
@@ -290,15 +219,14 @@ impl Host {
         self
     }
 
-    /// Answers how the engine stands with `routes` instead of Flask.
+    /// Answers how the engine stands.
     #[must_use]
     pub fn with_status(mut self, routes: StatusRoutes) -> Self {
         self.status = Some(Arc::new(routes));
         self
     }
 
-    /// Answers the trade journal and the audit log with `routes` instead of
-    /// Flask.
+    /// Answers the trade journal and the audit log.
     #[must_use]
     pub fn with_journal(mut self, routes: JournalRoutes) -> Self {
         self.journal = Some(Arc::new(routes));
@@ -312,7 +240,7 @@ impl Host {
         self
     }
 
-    /// Serves the price recorder's routes from `routes` instead of Flask.
+    /// Serves the price recorder's routes.
     #[must_use]
     pub fn with_recorder(mut self, routes: RecorderRoutes) -> Self {
         self.recorder = Some(routes);
@@ -424,15 +352,14 @@ impl Host {
         self
     }
 
-    /// Runs the Practice agent, which the backend would run otherwise.
+    /// Runs the Practice agent.
     #[must_use]
     pub fn with_agent_runs(mut self, routes: AgentRuns) -> Self {
         self.agent_runs = Some(routes);
         self
     }
 
-    /// Runs schedules, scan alerts and the day's report, which the backend
-    /// would run otherwise.
+    /// Runs schedules, scan alerts and the day's report.
     #[must_use]
     pub fn with_automation(mut self, routes: Automation) -> Self {
         self.automation = Some(routes);
@@ -476,22 +403,16 @@ impl Host {
         response
     }
 
-    async fn route(&self, mut request: Request<Incoming>, peer: SocketAddr) -> Response<Body> {
-        // Flask's private link is the host's own: never from a client.
-        if is_private_path(request.uri().path()) {
-            return proxy::json_error(http::StatusCode::NOT_FOUND, "Not found");
-        }
-        request.headers_mut().remove(LINK_HEADER);
-        // Before the engine, which would hand a mode change on to Flask.
+    async fn route(&self, request: Request<Incoming>, peer: SocketAddr) -> Response<Body> {
         if let Some(sign_in) = &self.sign_in
-            && sign_in.serves(request.method(), request.uri().path())
+            && SignInRoutes::serves(request.method(), request.uri().path())
         {
             return sign_in.handle(request, peer).await;
         }
         if let Some(brokers) = &self.brokers
             && brokers.serves(request.method(), request.uri().path())
         {
-            return brokers.handle(request, peer, &self.upstream).await;
+            return brokers.handle(request, peer).await;
         }
         if let Some(backups) = &self.backups
             && BackupRoutes::serves(request.uri().path())
@@ -535,9 +456,6 @@ impl Host {
         }
         if let Some(engine) = &self.engine
             && EngineRoutes::serves(request.method(), request.uri().path())
-            // Flask's own screen changes the Practice account where Flask runs.
-            && (self.upstream.addr().is_none()
-                || !practice_account::serves(request.method(), request.uri().path()))
         {
             return engine.handle(request, peer).await;
         }
@@ -658,13 +576,7 @@ impl Host {
                 )
                 .await;
         }
-        let route = self.terminal.as_ref().map_or(Route::Pass, |terminal| {
-            terminal.route(request.method(), request.uri().path())
-        });
-        match (route, &self.terminal) {
-            (Route::Pass, _) | (_, None) => self.upstream.forward(request).await,
-            (route, Some(terminal)) => serve_terminal(terminal, route, &request),
-        }
+        reply::not_served(&request)
     }
 
     /// Serves connections on `listener` until `shutdown` turns true.
@@ -691,31 +603,6 @@ impl Host {
             });
         }
     }
-}
-
-fn serve_terminal(
-    terminal: &Terminal,
-    route: Route,
-    request: &Request<Incoming>,
-) -> Response<Body> {
-    let Ok(nonce) = terminal::nonce() else {
-        return proxy::json_error(http::StatusCode::INTERNAL_SERVER_ERROR, "Internal error");
-    };
-    let method = request.method();
-    let answer = match route {
-        Route::Index => terminal
-            .index_html(&nonce)
-            .map(|html| terminal::index_response(html, method)),
-        Route::File(path) => terminal::file_response(&path, method, request.headers()),
-        Route::Missing => Ok(terminal::not_found()),
-        Route::Pass => Err(std::io::Error::other("not the terminal's")),
-    };
-    let mut response = match answer {
-        Ok(response) => response.map(proxy::full),
-        Err(_) => proxy::json_error(http::StatusCode::NOT_FOUND, "Not found"),
-    };
-    terminal::add_security_headers(response.headers_mut(), &nonce);
-    response
 }
 
 /// Binds `addr`, refusing anything but a loopback address.

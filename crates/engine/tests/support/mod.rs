@@ -26,9 +26,7 @@ use flinttrade_engine::crypto::CryptoPrices;
 use flinttrade_engine::day_limits::DayLimits;
 use flinttrade_engine::http::{InProcess, Request, Response};
 use flinttrade_engine::kept::{KeptOrder, WithEntry};
-use flinttrade_engine::kill::{
-    AuditEntry, EmergencyReport, EmergencyRunner, KillAudit, Principal, ResetAnswer,
-};
+use flinttrade_engine::kill::{AuditEntry, EmergencyReport, EmergencyRunner, KillAudit, Principal};
 use flinttrade_engine::live::{
     DecisionModel, LiveAccounts, LiveInputs, LivePosition, OpenOrder, OrderBody, Proposal, Unread,
     Verdict,
@@ -602,7 +600,7 @@ impl EmergencyRunner for Shared {
         self.with(|w| w.emergency_complete.is_some())
     }
 
-    fn run(&self, _principal: &Principal, _request: &Request) -> EmergencyReport {
+    fn run(&self, _principal: &Principal) -> EmergencyReport {
         self.with(|w| {
             w.emergency_runs += 1;
             w.order_of.push("emergency");
@@ -610,12 +608,11 @@ impl EmergencyRunner for Shared {
             EmergencyReport {
                 complete,
                 actions: json!({"complete": complete}),
-                recorded_by_owner: false,
             }
         })
     }
 
-    fn authorise_reset(&self, _principal: &Principal, _request: &Request) -> ResetAnswer {
+    fn authorise_reset(&self, _principal: &Principal) -> Authorisation {
         if let Some(meanwhile) = self.with(|w| w.at_reset.take()) {
             meanwhile();
         }
@@ -633,7 +630,6 @@ impl EmergencyRunner for Shared {
             }
             w.authorise.unwrap_or(Authorisation::Unverifiable)
         })
-        .into()
     }
 }
 

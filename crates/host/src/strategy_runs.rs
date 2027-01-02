@@ -55,7 +55,7 @@ use crate::engine;
 use crate::history::{History, order_code};
 use crate::listed::{refuse, success};
 use crate::prices::hub::Clock;
-use crate::proxy::Body;
+use crate::reply::Body;
 use crate::strategy_tests::ask::{
     Refused, latest, mistakes, name_for_rules, saved, with_settings, wrong,
 };

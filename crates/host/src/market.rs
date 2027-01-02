@@ -40,7 +40,7 @@ use crate::local::SignedIn;
 use crate::nse_days::DailyRoutes;
 use crate::prices::hub::Clock;
 use crate::prices::{PriceService, query};
-use crate::proxy::Body;
+use crate::reply::Body;
 use crate::scan::ScanRoutes;
 use crate::upstox::{Fault, Upstox, number, price};
 

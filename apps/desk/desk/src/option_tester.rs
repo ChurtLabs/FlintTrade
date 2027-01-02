@@ -20,8 +20,8 @@ use flinttrade_screens::tracking::{
     page::{Field, Look, NotedField},
 };
 use flinttrade_view::en_in;
+use flinttrade_view::en_in::day_words;
 use flinttrade_view::engine::{PriceShare, TestRefusal, TestState};
-use flinttrade_view::evaluation::day_words;
 use flinttrade_view::option_test::{Leg, OptionResult, Round, Rounds, Wheel};
 use flinttrade_view::system::{Line, Tone as Mark};
 use flinttrade_view::words::strategy_record::{between, of};

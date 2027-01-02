@@ -1,20 +1,17 @@
 //! The two tables of FlintTrade's account database the desk reads and the
 //! one row it writes.
 //!
-//! The database is `auth.db` in the workspace, owned by Python's
-//! `AuthService`, which opens it with `flinttrade_core.db.open_sqlite`
-//! (`durability="full"`). The desk opens it the same way as
-//! `flinttrade-store`'s `sqlite::open` with `strict_existing`: read and
-//! write, never created, WAL, `synchronous = FULL`, a five-second busy
+//! The database is `auth.db` in the workspace, owned by the engine.
+//! The desk opens it the same way as `flinttrade-store`'s `sqlite::open`
+//! with `strict_existing`: read and write, never created, WAL, `synchronous = FULL`, a five-second busy
 //! timeout. It changes no schema and runs no migration. It reads
 //! `account.pin_hash` and the failed rows of `login_attempts`, and appends
-//! one `login_attempts` row per try with the same statement Python uses.
+//! one `login_attempts` row per try.
 //!
 //! The desk does not take the workspace lease that `flinttrade-store` takes
-//! for maintenance, because the running Python backend holds it and the
-//! desk must work beside it. It opens a short-lived connection per read or
-//! try instead, as Python opens one per thread; SQLite's WAL locking makes
-//! that safe beside the backend.
+//! for maintenance, because the running engine holds it and the desk must
+//! work beside it. It opens a short-lived connection per read or try
+//! instead; SQLite's WAL locking makes that safe beside the engine.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -24,7 +21,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension as _, params};
 use super::hash::StoredPin;
 use super::lockout;
 
-/// The account database's file name in the workspace (`_DEFAULT_DB_PATH`).
+/// The account database's file name in the workspace.
 pub const FILE_NAME: &str = "auth.db";
 
 /// The account database could not be used.
@@ -78,15 +75,13 @@ impl AccountDb {
         &self.path
     }
 
-    /// Opens the existing file as `open_sqlite(strict_existing=True,
-    /// durability="full")` does. Nothing is created.
+    /// Opens the existing file with full durability. Nothing is created.
     fn connect(&self) -> Result<Connection, AccountError> {
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
             | OpenFlags::SQLITE_OPEN_URI
             | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let connection = Connection::open_with_flags(&self.path, flags)?;
-        // Python's sqlite3 timeout=10.0 governs the connect; the pragma then
-        // sets the five seconds every statement waits for a lock.
+        // Ten seconds for the connect; the pragma then sets the five seconds every statement waits for a lock.
         connection.busy_timeout(Duration::from_secs(10))?;
         connection.execute_batch(
             "PRAGMA journal_mode = WAL;

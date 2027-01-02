@@ -87,10 +87,9 @@ fn paths_are_read_the_way_the_engine_routes_them() {
         Ok("/api/v1/orders/place".into())
     );
     assert_eq!(
-        canonical_path("/ft-api/api/v1/orders/place/"),
+        canonical_path("/api/v1/orders/place/"),
         Ok("/api/v1/orders/place".into())
     );
-    assert_eq!(canonical_path("/ft-api"), Ok("/".into()));
     assert_eq!(canonical_path("/"), Ok("/".into()));
     assert_eq!(
         canonical_path("/api/v1/chart/NSE:M%26M"),
@@ -196,7 +195,6 @@ fn live_orders_are_refused_whatever_the_request_says() {
         "/api/v1/orders/modify",
         "/api/v1/orders/cancel",
         "/api/v1/orders/cancel-all",
-        "/ft-api/api/v1/orders/place",
     ] {
         // A Live session.
         assert_eq!(
@@ -287,9 +285,6 @@ fn every_live_route_is_refused() {
         ("POST", "/api/v1/safety/config"),
         ("DELETE", "/api/v1/safety/l4"),
         ("POST", "/api/v1/strategies/s1/start"),
-        ("POST", "/api/v1/ditto/mirror/start"),
-        ("POST", "/api/v1/ditto/kill-all"),
-        ("POST", "/api/v1/reconciliation/outcomes/a1/resolve"),
         ("POST", "/api/v1/native/accounts"),
         ("POST", "/v1/auth/pin/set"),
         ("PUT", "/api/v1/orders/place"),
@@ -416,39 +411,21 @@ fn the_mode_switch_goes_only_to_practice() {
 #[test]
 fn local_only_families_are_refused_for_every_method() {
     for path in [
-        "/v1/config/llm",
-        "/v1/config/telegram",
-        "/api/v1/backtest/runs",
-        "/api/v1/backtest/adoptions",
-        "/v1/model-runs/x",
-        "/api/v1/protection/grants",
-        "/api/v1/execution-sessions",
-        "/api/v1/practice/exit-feed",
-        "/v1/ai/local-runtime/status",
         "/v1/ai/models/connect",
         "/v1/ai/memory",
         "/v1/ai/documents/search",
-        "/v1/services/connections",
         "/v1/backups/restore",
         "/v1/reports/send",
         "/v1/updates/install",
         "/v1/erase/start",
         "/v1/address/look",
         "/v1/charges/rate",
-        "/v1/knowledge/x",
         "/api/v1/decision-model/studio",
-        "/v1/learning/permissions/preview",
-        "/admin/ip-whitelist",
-        "/v1/admin/x",
-        "/api/v1/security/events",
         "/api/v1/native/oauth/callback",
-        "/api/v1/native/postbacks/upstox",
         "/v1/auth/setup/vault",
         "/v1/auth/setup",
-        "/api/v1/native/accounts/upstox/main/host-feed-session",
         "/api/v1/remote/devices",
-        "/V1/Config/LLM",
-        "/ft-api/v1/config/llm",
+        "/V1/Backups/Restore",
     ] {
         for method in ["GET", "POST", "DELETE"] {
             assert_eq!(

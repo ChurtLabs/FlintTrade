@@ -17,7 +17,7 @@ use flinttrade_host::prices::hub::{Clock, HubConfig};
 use flinttrade_host::prices::source::{EventSink, SourceEvent};
 use flinttrade_host::prices::upstox::{KeyConnector, KeySocket, UpstoxFeed, heard};
 use flinttrade_host::prices::{PriceService, ServiceConfig};
-use flinttrade_host::proxy::Body;
+use flinttrade_host::reply::Body;
 use flinttrade_view::engine::{FeedState, PriceEvent, SseReader, StopReason, route};
 use http::{HeaderMap, Method, Response, StatusCode};
 use http_body_util::BodyExt;
@@ -50,7 +50,7 @@ impl Clock for FakeClock {
     }
 }
 
-/// Flask, as the private link sees it: the desk's session is good for
+/// The broker accounts: the desk's session is good for
 /// `upstox/main`; the outsider's is refused by the account's ACL.
 pub struct FakeLink {
     pub token: Mutex<String>,
@@ -129,8 +129,8 @@ impl EngineLink for FakeLink {
     }
 }
 
-/// Whether `desk` is the session sent as `header`, read back the way Flask
-/// would: from its Authorization header.
+/// Whether `desk` is the session sent as `header`, read from its
+/// Authorization header.
 pub fn desk_is(desk: &DeskSession, header: &str) -> bool {
     desk.get("authorization")
         .is_some_and(|value| value.as_bytes() == header.as_bytes())

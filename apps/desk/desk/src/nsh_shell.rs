@@ -63,7 +63,7 @@ use crate::{
     logbook,
     screen_host::{self, Feed},
     top_bar::{TopBarView, glyph},
-    workspace::{Workspace, missing, widget_items},
+    workspace::{Workspace, widget_items},
 };
 
 /// The id the shell runs under.
@@ -649,8 +649,8 @@ fn register(
                             .ghost()
                             .icon(glyph(Glyph::Plus))
                             .tooltip(desk::ADD_HERE)
-                            .dropdown_menu(move |menu, _, cx| {
-                                widget_items(menu, &workspace, Some(&key), missing(cx))
+                            .dropdown_menu(move |menu, _, _| {
+                                widget_items(menu, &workspace, Some(&key))
                             })
                     };
                     Some(

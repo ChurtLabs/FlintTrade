@@ -1,15 +1,15 @@
-//! What the host's route tests share: a stand-in Flask and a plain client.
+//! What the host's route tests share: a stand-in for the
+//! exchanges' and brokers' public files, and a plain client.
 #![allow(dead_code, reason = "each test file uses a part")]
 
 pub mod session;
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use flinttrade_host::proxy::{Body, full};
+use flinttrade_host::reply::{Body, full};
 use http::{Request, Response};
 use hyper::body::Incoming;
 use hyper::service::service_fn;
@@ -33,10 +33,9 @@ pub fn random_secret() -> String {
         .collect()
 }
 
-/// What the stand-in Flask was sent: method, path and authorization.
-pub type Seen = Arc<Mutex<Vec<(String, String, String)>>>;
-
-pub async fn flask(seen: Seen) -> SocketAddr {
+/// The public files, served on loopback: contracts, bans and candles. What it
+/// does not have is a 404.
+pub async fn public_files() -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
     tokio::spawn(async move {
@@ -44,11 +43,9 @@ pub async fn flask(seen: Seen) -> SocketAddr {
             let Ok((stream, _)) = listener.accept().await else {
                 return;
             };
-            let seen = Arc::clone(&seen);
             tokio::spawn(async move {
-                let service = service_fn(move |request: Request<Incoming>| {
-                    let seen = Arc::clone(&seen);
-                    async move { Ok::<_, Infallible>(answer(request, &seen)) }
+                let service = service_fn(|request: Request<Incoming>| async move {
+                    Ok::<_, Infallible>(answer(&request))
                 });
                 let _ = hyper::server::conn::http1::Builder::new()
                     .serve_connection(TokioIo::new(stream), service)
@@ -59,18 +56,8 @@ pub async fn flask(seen: Seen) -> SocketAddr {
     addr
 }
 
-fn answer(request: Request<Incoming>, seen: &Seen) -> Response<Body> {
-    let auth = request
-        .headers()
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_owned();
-    let method = request.method().to_string();
-    let path = request.uri().path().to_owned();
-    seen.lock()
-        .expect("seen")
-        .push((method.clone(), path.clone(), auth));
+fn answer(request: &Request<Incoming>) -> Response<Body> {
+    let path = request.uri().path();
     if path == "/files/NSE.json.gz" || path == "/files/NSE_MIS.json.gz" {
         // Upstox changed it on the day whose file is current: before 6:30 in
         // the morning in India, the day before.
@@ -104,56 +91,9 @@ fn answer(request: Request<Incoming>, seen: &Seen) -> Response<Body> {
         let answer = json!({"status": "success", "data": {"candles": candles}});
         return Response::new(full(Bytes::from(answer.to_string())));
     }
-    let body = match (method.as_str(), path.as_str()) {
-        ("POST", "/api/v1/safety/kill-switch") => json!({
-            "status": "success",
-            "data": {"is_active": true, "emergency_actions": {"complete": true, "accounts": []}}
-        }),
-        ("DELETE", "/api/v1/safety/kill-switch") => json!({"status": "success"}),
-        // What Flask knows of an Upstox account it cannot sign in.
-        ("GET", "/api/v1/native/accounts") => json!({"status": "success", "data": {"accounts": [
-            {"adapter_id": "upstox", "account_id": "main", "label": "Mine", "has_session": false,
-             "expires_at": null, "read_only": false, "read_smoke_ok": false, "needs_relogin": true,
-             "login_error": "old"},
-            {"adapter_id": "dhan", "account_id": "main", "label": "Other", "has_session": false},
-        ]}}),
-        // The brokers Flask knows, as it lists them.
-        ("GET", "/api/v1/native/brokers") => json!({"status": "success", "data": {"brokers": [
-            {"adapter_id": "kotakneo", "display_name": "Kotak Neo", "connectable": true,
-             "auth_methods": [{"id": "totp_mpin"}], "sdk_pin": "kotakneoapi",
-             "sdk_attestation": {"status": "ok"}},
-            {"adapter_id": "upstox", "display_name": "Upstox", "connectable": true,
-             "exchanges": ["NSE"], "requires_static_ip": true, "native_connect_blockers": [],
-             "auth_methods": [{"id": "oauth"}], "mcp": {"docs_url": "x"},
-             "postback_uri": "http://127.0.0.1/post", "sdk_pin": "upstox-python-sdk",
-             "sdk_attestation": {"status": "missing"}},
-            {"adapter_id": "groww", "display_name": "Groww", "connectable": false,
-             "exchanges": ["NSE", "MCX"], "requires_static_ip": true,
-             "native_connect_blockers": ["Live order-safety proof"],
-             "auth_methods": [{"id": "api_key_totp"}], "sdk_pin": "growwapi",
-             "sdk_attestation": {"status": "missing"}},
-        ]}}),
-        ("GET", "/api/v1/broker/mcp") => json!({"status": "success", "count": 2, "brokers": [
-            {"adapter_id": "groww", "connectable": false,
-             "native_connect_blockers": ["Live order-safety proof"]},
-            {"adapter_id": "else", "connectable": false, "native_connect_blockers": ["x"]},
-        ]}),
-        ("GET", "/api/v1/accounts/status") => json!({"status": "success", "data": {
-            "accounts": [
-                {"broker": "upstox", "account_id": "main", "enabled": false, "connected": false,
-                 "authenticated": false, "needs_reauth": true, "login_retryable": false,
-                 "error": "Needs fresh native broker login.", "expires_at": null},
-                {"broker": "dhan", "account_id": "main", "enabled": true, "connected": false,
-                 "authenticated": false, "needs_reauth": true, "error": "x"},
-            ],
-            "summary": {"total": 2, "connected": 0, "authenticated": 0, "needs_reauth": 2},
-        }}),
-        _ => json!({"from": "flask", "path": path}),
-    };
-    Response::builder()
-        .header("content-type", "application/json")
-        .body(full(Bytes::from(body.to_string())))
-        .expect("answer")
+    let mut missing = Response::new(full(Bytes::new()));
+    *missing.status_mut() = http::StatusCode::NOT_FOUND;
+    missing
 }
 
 /// Upstox's NSE file with one option in it.

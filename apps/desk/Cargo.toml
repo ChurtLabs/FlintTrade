@@ -25,8 +25,8 @@ flinttrade-feed = { path = "../../crates/feed", default-features = false }
 flinttrade-studio = { path = "../../crates/studio" }
 # The signal model scorer: the adopted signal model's Perpetual copy,
 # checked against its manifest and scored in Rust, for the calls on the
-# chart and the option chain (core/src/signals.rs). No Python, and without
-# the `onnx` feature no tract: the desk scores no ONNX model.
+# chart and the option chain (core/src/signals.rs). Without the
+# `onnx` feature there is no tract: the desk scores no ONNX model.
 flinttrade-models = { path = "../../crates/models", default-features = false }
 # Records a crash of the desk by where the code failed, without its message.
 flinttrade-report = { path = "../../crates/report" }

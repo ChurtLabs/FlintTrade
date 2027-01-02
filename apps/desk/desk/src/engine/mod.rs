@@ -1,18 +1,17 @@
 //! The desk's link to the engine on this computer.
 //!
-//! Until Phase 10 makes FlintTrade one process, the engine is Flask behind
-//! the Rust host on `127.0.0.1:5100`, and Flask holds the workspace lock and
-//! its stores. The desk never opens those files. It reads the engine over
-//! the host's loopback HTTP API, signed in exactly as the React terminal
-//! signs in: the account password (and authenticator code, when one is set
+//! The engine is `flinttrade-host`, a program of its own on
+//! `127.0.0.1:5100`, which holds the workspace lock and its stores. The
+//! desk never opens those files. It reads the engine over its loopback
+//! HTTP API, signed in with the account password (and authenticator code, when one is set
 //! up) to `POST /v1/auth/login`, which answers with a session. That session
 //! is kept in memory only, never written to disk or the log, and is retired
 //! (`POST /v1/auth/logout`) and wiped when the desk locks, quits or signs
 //! out. An account is made the same way, by the setup window, on an engine
 //! that has none. Apart from those and the writes the client's own tests
 //! list, every other request is a GET, but two: the Journal saves the day's
-//! note with `PUT /api/v1/journal/notes/<day>`, through the same session
-//! and route the React terminal uses, and the order gate sends a Practice
+//! note with `PUT /api/v1/journal/notes/<day>`, through the same
+//! session, and the order gate sends a Practice
 //! order to the engine's one place route, `POST /api/v1/orders/place`,
 //! marked `X-FlintTrade-Mode: practice` so the engine refuses it unless the
 //! session is Practice ([`crate::practice_order`]). The Agent widget's Start
@@ -44,7 +43,7 @@ use gpui_kit::{Context, Subscription, Task};
 use zeroize::Zeroizing;
 
 use crate::logbook;
-use client::{Client, LinkError, Missing, Session, SignInError, Snapshot};
+use client::{Client, LinkError, Session, SignInError, Snapshot};
 use first_run::Need;
 use flinttrade_desk_core::first_run;
 use http::{Address, AddressRefused};
@@ -66,9 +65,6 @@ pub struct EngineLink {
     generation: u64,
     busy: Option<Task<()>>,
     looking: Option<Task<()>>,
-    /// What this install does not have, asked once per sign-in.
-    missing: Missing,
-    asking_missing: Option<Task<()>>,
     /// A step to Live or back to Practice on its way.
     stepping: Option<Task<()>>,
     /// Why the last step was not made.
@@ -108,8 +104,6 @@ impl EngineLink {
             generation: 0,
             busy: None,
             looking: None,
-            missing: Missing::default(),
-            asking_missing: None,
             stepping: None,
             step_error: None,
             _on_quit: on_quit,
@@ -508,7 +502,6 @@ impl EngineLink {
                 self.session = Some(Arc::new(session));
                 self.generation += 1;
                 self.state = LinkState::Checking;
-                self.ask_missing(cx);
                 self.refresh(cx);
             }
             Err(error) => {
@@ -535,29 +528,6 @@ impl EngineLink {
                 };
             }
         }
-    }
-
-    /// The parts of FlintTrade this install does not have, as last asked.
-    #[must_use]
-    pub const fn missing(&self) -> Missing {
-        self.missing
-    }
-
-    fn ask_missing(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(reader) = self.reader() else {
-            return;
-        };
-        let job = cx
-            .background_executor()
-            .spawn(async move { reader.client.missing(&reader.session) });
-        self.asking_missing = Some(cx.spawn(async move |this, cx| {
-            let missing = job.await;
-            let _ = this.update(cx, |this, cx| {
-                this.asking_missing = None;
-                this.missing = missing;
-                cx.notify();
-            });
-        }));
     }
 
     /// Signs out: forgets the session at once and asks the engine to retire

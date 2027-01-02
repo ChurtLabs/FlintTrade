@@ -74,7 +74,6 @@ const DROPPED: &[&str] = &[
     DEVICE_HEADER,
     REMOTE_HEADER,
     REMOTE_DEVICE_HEADER,
-    "x-flinttrade-host-link",
     "x-api-key",
     "forwarded",
     "x-forwarded-for",
@@ -239,7 +238,6 @@ impl Gateway {
     pub async fn handle(&self, request: Request<Incoming>, peer: IpAddr) -> Response<Body> {
         let api = request.uri().path().starts_with("/api/")
             || request.uri().path().starts_with("/v1/")
-            || request.uri().path().starts_with("/ft-api/")
             || request.uri().path().starts_with("/remote/");
         let mut response = match self.answer(request, peer).await {
             Ok(response) => response,

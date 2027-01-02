@@ -1,35 +1,28 @@
-//! The session token check the order routes rely on, equal to the Python
-//! engine's `decode_token` and stricter where it can be.
+//! The session token check the order routes rely on.
 //!
-//! The Python engine signs every session with HS256 and the secret it keeps
-//! in `<workspace>/jwt_secret`, and checks a token with PyJWT's defaults and
-//! three account checks of its own. [`JwtVerifier`] reads the same file and
-//! makes the same checks, in the same order:
+//! Every session is signed with HS256 and the secret in
+//! `<workspace>/jwt_secret` ([`sign`]). [`JwtVerifier`] reads the same file
+//! and checks, in this order:
 //!
 //! 1. The token: three base64url parts, a JSON header with `alg` exactly
 //!    `HS256`, and an HMAC-SHA256 signature over the first two parts that
 //!    matches in constant time. No other algorithm is read, so `none` and
 //!    every key-confusion trick are refused before anything else.
-//! 2. The claims, as PyJWT checks them with no audience, issuer or leeway:
-//!    `exp` must be later than now, `nbf` and `iat` no later than now, `sub`
+//! 2. The claims, with no leeway: `exp` must be later than now, `nbf` and `iat` no later than now, `sub`
 //!    and `jti` text, and an `aud` refused.
 //! 3. The account (a [`SessionLedger`]): a revoked `jti` is refused; a token
 //!    issued more than two seconds before the last password change is
 //!    refused; and once an account exists, the token's `oid` and `epoch`
 //!    must name the current operator and account epoch.
 //!
-//! Stricter than the Python, on purpose:
+//! Also refused, on purpose:
 //!
-//! - `exp`, `iat` and a non-empty `jti` are required (every session the
-//!   Python mints carries them), and the time claims must be JSON numbers,
-//!   where PyJWT also reads digits in text.
-//! - Padding, a `crit` or `b64` header, a non-text `kid`, and an `aud` claim
-//!   of any value are refused.
-//! - A password-reset token (`type` `reset`) is refused: it is never a
-//!   session.
-//! - A ledger that cannot be read refuses the token, where the Python reads
-//!   an unreadable password-change time as none.
-//! - No secret file means no session is valid; the Python would make one.
+//! - a token with no `exp`, `iat` or `jti`, or whose time claims are not JSON
+//!   numbers;
+//! - padding, a `crit` or `b64` header, a non-text `kid`, and an `aud` claim
+//!   of any value;
+//! - a password-reset token (`type` `reset`): it is never a session;
+//! - every token, when the ledger cannot be read or there is no secret file.
 //!
 //! Nothing here logs or keeps a token: a refused one is simply `None`.
 //!
@@ -58,7 +51,7 @@ pub const SECRET_FILE: &str = "jwt_secret";
 pub const MOST_TOKEN_BYTES: usize = 8 * 1024;
 
 /// How far a token's `iat` may fall before the last password change and
-/// still count: the Python's two-second skew window.
+/// still count.
 pub const PASSWORD_CHANGE_SKEW_SECONDS: f64 = 2.0;
 
 /// The account state a session is checked against. Each read gives `None`
@@ -103,7 +96,7 @@ pub trait SecretSource: Send + Sync {
 pub struct Secret(String);
 
 impl Secret {
-    /// Wraps a secret, trimmed as the Python trims the file; `None` when
+    /// Wraps a secret, trimmed; `None` when
     /// nothing is left.
     #[must_use]
     pub fn new(text: &str) -> Option<Self> {
@@ -122,8 +115,7 @@ impl fmt::Debug for Secret {
     }
 }
 
-/// `<workspace>/jwt_secret`, read once it exists and kept for the process,
-/// as the Python keeps it.
+/// `<workspace>/jwt_secret`, read once it exists and kept for the process.
 #[derive(Debug)]
 pub struct WorkspaceSecret {
     path: PathBuf,
@@ -159,18 +151,16 @@ impl<T: SecretSource + ?Sized> SecretSource for std::sync::Arc<T> {
 }
 
 /// Makes `<workspace>/jwt_secret` where there is none: 64 random bytes as
-/// base64url text, as the Python makes it, readable by the user alone (on
+/// base64url text, readable by the user alone (on
 /// Windows the folder's own access list applies). One that is there is left
 /// as it is, unless it is empty.
-///
-/// Call it before the Python engine starts, so both sign with one secret.
 ///
 /// # Errors
 ///
 /// When the folder or the file cannot be made.
 pub fn ensure_secret(root: &std::path::Path) -> std::io::Result<()> {
     use std::io::Write as _;
-    // The whole workspace is the user's alone, as the Python makes it.
+    // The whole workspace is the user's alone.
     let mut folder = std::fs::DirBuilder::new();
     folder.recursive(true);
     #[cfg(unix)]
@@ -267,10 +257,7 @@ impl fmt::Debug for JwtVerifier {
 #[must_use]
 pub fn unix_now() -> f64 {
     let nanos = time::OffsetDateTime::now_utc().unix_timestamp_nanos();
-    #[allow(
-        clippy::cast_precision_loss,
-        reason = "a timestamp in seconds, as the Python's float"
-    )]
+    #[allow(clippy::cast_precision_loss, reason = "a timestamp in seconds")]
     let seconds = nanos as f64 / 1e9;
     seconds
 }
@@ -284,7 +271,7 @@ fn segment(text: &str) -> Result<Vec<u8>, JwtRefusal> {
         .map_err(|_| JwtRefusal::Malformed)
 }
 
-/// A time claim: a JSON number, truncated toward zero as Python's `int`.
+/// A time claim: a JSON number, truncated toward zero.
 fn time_claim(claims: &Map<String, Value>, name: &str) -> Result<Option<f64>, JwtRefusal> {
     match claims.get(name) {
         None => Ok(None),

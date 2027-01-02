@@ -216,12 +216,8 @@ pub mod glossary {
     pub const STOP_LOSS: &str = "Stop-loss";
     /// Money set aside to hold a position.
     pub const MARGIN: &str = "Margin";
-    /// Profit and loss.
-    pub const PNL: &str = "P&L";
     /// Marked-to-market profit and loss.
     pub const MTM: &str = "MTM";
-    /// Contracts open in the market.
-    pub const OPEN_INTEREST: &str = "Open interest";
     /// Last traded price.
     pub const LTP: &str = "LTP";
     /// Implied volatility.
@@ -234,8 +230,6 @@ pub mod glossary {
     pub const QUANTITY: &str = "Qty";
     /// The price an order asks for.
     pub const PRICE: &str = "Price";
-    /// The price that sets off a stop-loss.
-    pub const TRIGGER_PRICE: &str = "Trigger price";
     /// The expiry date of a contract.
     pub const EXPIRY: &str = "Expiry";
     /// Futures price less spot.
@@ -244,10 +238,6 @@ pub mod glossary {
     pub const OI: &str = "OI";
     /// An option's delta.
     pub const DELTA: &str = "Delta";
-    /// The average price of an open position.
-    pub const AVERAGE_PRICE: &str = "Avg";
-    /// The net quantity of a position, signed.
-    pub const NET_POSITION: &str = "Net";
 }
 
 /// Words for the top bar.
@@ -310,8 +300,6 @@ pub mod prices {
 
 /// Words for order outcomes.
 pub mod orders {
-    /// An order in Practice that filled in the simulator.
-    pub const SIMULATED_FILL: &str = "Simulated order filled. No order was sent to a broker.";
     /// An order the safety checks refused.
     pub const REFUSED: &str = "Order refused";
     /// Asks before an order is placed.
@@ -503,8 +491,6 @@ pub mod desk {
     pub const LATEST: &str = "Latest";
     /// Frames drawn per second, beside the chart's tools.
     pub const FRAMES_PER_SECOND: &str = "fps";
-    /// Closes the open position at the market.
-    pub const CLOSE_POSITION: &str = "Close position";
     /// A buy that filled, in the fills list.
     pub const BOUGHT: &str = "Bought";
     /// A sell that filled, in the fills list.
@@ -565,9 +551,6 @@ pub mod desk {
 
     /// The Settings window's title, and its item in the Tools menu and the tray.
     pub const SETTINGS: &str = "Settings";
-    /// Under Settings in the profile menu.
-    pub const SETTINGS_DETAIL: &str = "Profile, theme, text size, typefaces, link colour, \
-        shortcuts and hotkeys, sounds, the idle lock, logs and what the engine sets.";
     /// The Settings section for the theme, the text size, the typefaces and
     /// the link colour.
     pub const APPEARANCE: &str = "Appearance";
@@ -642,10 +625,6 @@ pub mod desk {
     pub const SHORTCUT_AUTOMATION: &str = "Open Automation";
     /// The shortcut list's line for closing the Automation window.
     pub const SHORTCUT_CLOSE_AUTOMATION: &str = "Close Automation (in Automation)";
-    /// The shortcut list's line for opening the Evaluation window.
-    pub const SHORTCUT_EVALUATION: &str = "Open Evaluation";
-    /// The shortcut list's line for closing the Evaluation window.
-    pub const SHORTCUT_CLOSE_EVALUATION: &str = "Close Evaluation (in Evaluation)";
     /// The shortcut list's line for opening the Strategies window.
     pub const SHORTCUT_STRATEGIES: &str = "Open Strategies";
     /// The Learn window's shortcut.
@@ -742,7 +721,6 @@ pub mod desk {
     pub const FILL_WINDOW: &str = "Fill the window";
     /// The menu of the layout on show.
     pub const THIS_LAYOUT: &str = "This layout";
-    pub const LAYOUTS: &str = "Layouts";
     /// A layout made from nothing, before it is named after a template.
     pub const NEW_LAYOUT: &str = "New layout";
     /// The name given to a layout saved by an earlier version of the desk.
@@ -807,7 +785,7 @@ pub mod desk {
     /// The helper widgets.
     pub const GROUP_UTILITIES: &str = "Utilities";
     /// A widget that is listed but not built yet.
-    pub const COMING_IN_PHASE_7: &str = "Coming in Phase 7";
+    pub const COMING_LATER: &str = "Coming later";
     /// The placeholder a layout shows for a widget that is not built yet.
     pub const COMING_DETAIL: &str =
         "This widget is not built yet. It keeps its place in the layout.";
@@ -899,8 +877,6 @@ pub mod desk {
     /// A press on a price of an underlying other than NIFTY, in a chain with
     /// no link colour.
     pub const LINK_TO_CHART: &str = "To see this option on a chart or in the order ticket, give them and the chain the same link colour. B and S add it to the basket.";
-    /// The underlying's name in a symbol.
-    pub const UNDERLYING: &str = "NIFTY";
     /// The future, as the chart's instrument menu names it.
     pub const FUTURE: &str = "FUT";
 
@@ -927,12 +903,6 @@ pub mod desk {
     pub const BUY_PUT: &str = "Buy put";
     /// Sells the put.
     pub const SELL_PUT: &str = "Sell put";
-    /// Closes every open position.
-    pub const EXIT_ALL: &str = "Exit all";
-    /// One lot fewer.
-    pub const LOT_LESS: &str = "One lot fewer";
-    /// One lot more.
-    pub const LOT_MORE: &str = "One lot more";
     /// The order's value: premium times quantity.
     pub const VALUE: &str = "Value";
     /// Under the order cards while the hotkeys are off.
@@ -1083,10 +1053,6 @@ pub mod desk {
     pub const RESISTANCE_TAG: &str = "SR";
     /// What that tag means.
     pub const RESISTANCE_NAME: &str = "Strong resistance: the most call OI";
-    /// The strike with the most call open interest.
-    pub const MOST_CALL_OI: &str = "Most call OI";
-    /// The strike with the most put open interest.
-    pub const MOST_PUT_OI: &str = "Most put OI";
     /// Fewer strikes shown.
     pub const FEWER_STRIKES: &str = "Fewer strikes";
     /// More strikes shown.
@@ -1101,8 +1067,6 @@ pub mod desk {
     /// What the GEX view shows.
     pub const GEX_DETAIL: &str = "Calls positive, puts negative, in rupees per 1% move. \
         Above the flip dealers are taken to be long gamma, below it short.";
-    /// The open interest figures' unit as shown.
-    pub const OI_IN_UNITS: &str = "Open interest in units of the underlying.";
     /// The tracker's view of calls.
     pub const CALLS: &str = "Calls";
     /// The tracker's view of puts.
@@ -1258,16 +1222,8 @@ pub mod desk {
     pub const SIDE: &str = "Side";
     /// A position with nothing open.
     pub const FLAT: &str = "Flat";
-    /// The open positions.
-    pub const OPEN_POSITIONS: &str = "Open";
-    /// The positions closed today.
-    pub const CLOSED_POSITIONS: &str = "Closed";
     /// The P&L of every position since it was opened.
     pub const TOTAL_PNL: &str = "Total P&L";
-    /// P&L on what is still open.
-    pub const UNREALISED_PNL: &str = "Unrealised P&L";
-    /// P&L booked by closing.
-    pub const REALISED_PNL: &str = "Realised P&L";
     /// The totals row.
     pub const TOTAL: &str = "Total";
     /// Closes one position.
@@ -1275,8 +1231,6 @@ pub mod desk {
     /// Where positions come from.
     pub const NO_POSITIONS_DETAIL: &str = "Positions show here in Practice, read from the \
         engine's Practice account. Practice needs the engine and a connected broker.";
-    /// The day P&L plot's heading.
-    pub const PNL_THROUGH_SESSION: &str = "Day P&L through the session";
     /// When an order was placed, as a column heading.
     pub const TIME: &str = "Time";
     /// Where an order stands, as a column heading.
@@ -1285,8 +1239,6 @@ pub mod desk {
     pub const REFUSED: &str = "Refused";
     /// Every filter's first choice.
     pub const ALL: &str = "All";
-    /// What a refused Exit all was for.
-    pub const ALL_POSITIONS: &str = "All positions";
     /// No order reached the desk order gate today.
     pub const NO_ORDERS: &str = "No orders today";
     /// Where orders come from.
@@ -1323,8 +1275,6 @@ pub mod desk {
     pub const CHANGE_PCT: &str = "Change %";
     /// The first watchlist's name.
     pub const MY_WATCHLIST: &str = "My watchlist";
-    /// The seeded watchlist of options.
-    pub const OPTIONS_WATCHLIST: &str = "Options";
     /// A new watchlist's name, before its number.
     pub const NEW_WATCHLIST: &str = "Watchlist";
     /// Adds a watchlist.
@@ -1356,8 +1306,6 @@ pub mod desk {
     pub const MOVE_UP: &str = "Move up";
     /// Moves a symbol one row down.
     pub const MOVE_DOWN: &str = "Move down";
-    /// The heading over the stocks in the add menu.
-    pub const STOCKS: &str = "Stocks";
     /// The heading over the options in the add menu.
     pub const OPTIONS: &str = "Options";
     /// The watchlist limit was reached.
@@ -1376,8 +1324,6 @@ pub mod desk {
     /// What clicking a row does.
     pub const WATCHLIST_DETAIL: &str =
         "Click a row to show it on the widget's link colour. Saved with the desk's settings.";
-    /// A watchlist that shows a scan's matches.
-    pub const SCAN_VIEW: &str = "Scan view";
     /// The scan a scan view shows.
     pub const SCAN: &str = "Scan";
     /// No symbol matches the scan.
@@ -1698,12 +1644,8 @@ pub mod desk {
     pub const OI_IN_LOTS: &str = "OI in lots";
     /// Open interest counted in units.
     pub const OI_IN_QUANTITY: &str = "OI in quantity";
-    /// A click on a price adds a bought leg.
-    pub const CLICK_ADDS_BUY: &str = "Click buys";
     /// A click on a price adds a sold leg.
     pub const CLICK_ADDS_SELL: &str = "Click sells";
-    /// The Greeks are for one unit of the underlying.
-    pub const PER_UNIT: &str = "per unit";
     /// The Greeks are for every leg together, lots and lot size included.
     pub const PER_POSITION: &str = "per position";
     /// Theta's unit.
@@ -1829,8 +1771,6 @@ pub mod desk {
     pub const POP: &str = "Probability of profit";
     /// The Greeks of every leg together.
     pub const NET_GREEKS: &str = "Net Greeks";
-    /// The payoff's x axis.
-    pub const FUTURE_AT_EXPIRY: &str = "Future at expiry";
     /// The payoff's empty state.
     pub const EMPTY_PAYOFF: &str = "No legs to price";
     /// How to fill it.
@@ -1889,30 +1829,12 @@ pub mod desk {
 
     /// Profit and loss for the day, by position.
     pub const BY_POSITION: &str = "By position";
-    /// Positions in profit.
-    pub const WINNERS: &str = "Winners";
-    /// Positions in loss.
-    pub const LOSERS: &str = "Losers";
-    /// The position that made the most.
-    pub const BEST_POSITION: &str = "Best position";
-    /// The position that lost the most.
-    pub const WORST_POSITION: &str = "Worst position";
     /// The day's highest P&L.
     pub const NO_BOOK: &str = "No bids or offers yet.";
     /// The day's lowest price, at the left of its range.
     pub const DAYS_LOW: &str = "Today's low";
     /// The day's highest price, at the right of its range.
     pub const DAYS_HIGH: &str = "Today's high";
-    /// The day's highest P&L.
-    pub const DAY_HIGH_PNL: &str = "Day's high";
-    /// The day's lowest P&L.
-    pub const DAY_LOW_PNL: &str = "Day's low";
-    /// Orders that filled.
-    pub const ORDERS_FILLED: &str = "Orders filled";
-    /// Orders that were refused.
-    pub const ORDERS_REFUSED: &str = "Orders refused";
-    /// The value of every fill.
-    pub const TURNOVER: &str = "Turnover";
     /// What the P&L dashboard shows.
     pub const PNL_DASHBOARD_DETAIL: &str = "In Practice, this shows the Practice \
         account's P&L, open and booked, how it moved today and what each position made.";
@@ -2276,8 +2198,6 @@ pub mod settings {
     pub const MAX_NET_VEGA: &str = "Largest net vega";
     /// Brokers: the accounts and their sign-in.
     pub const BROKER_ACCOUNTS: &str = "Broker accounts and sign-in";
-    /// Brokers: the rate limits and credential rotation.
-    pub const BROKER_LIMITS: &str = "Rate limits and credential rotation";
     /// Data: the heading over the desk's own files.
     pub const DESK_FILES: &str = "This desk's files";
     /// Data: under the desk's files.
@@ -2322,8 +2242,6 @@ pub mod settings {
     pub const ENGINE_HEALTH: &str = "Engine health";
     /// System: the broker, storage, disk, memory and processor.
     pub const HEALTH_FIGURES: &str = "Broker, storage, disk, memory and processor";
-    /// System: how long orders take at each broker.
-    pub const ORDER_LATENCY: &str = "Order latency by broker";
     /// About: the version's label.
     pub const VERSION: &str = "Version";
     /// About: the licence's label.
@@ -2489,8 +2407,6 @@ pub mod system {
     pub const NOT_CHECKED: &str = "Not checked";
     /// Stores that opened.
     pub const STORES_OPEN: &str = "files open";
-    /// The engine did not send its health.
-    pub const NO_HEALTH: &str = "The engine did not send its health.";
 
     // Conditions.
     /// Working.
@@ -2505,27 +2421,8 @@ pub mod system {
     // Order latency.
     /// The broker column.
     pub const BROKER: &str = "Broker";
-    /// The order count column.
-    pub const ORDERS: &str = "Orders";
-    /// The mean column.
-    pub const AVERAGE: &str = "Average";
-    /// The median column.
-    pub const P50: &str = "p50";
-    /// The 95th percentile column.
-    pub const P95: &str = "p95";
-    /// The 99th percentile column.
-    pub const P99: &str = "p99";
-    /// After a time in milliseconds.
-    pub const MS: &str = "ms";
-    /// No order timed yet.
-    pub const NO_LATENCY: &str = "No order has been timed since the engine started.";
 
     // The audit log.
-    /// The heading over the action log.
-    pub const ACTIONS: &str = "Recent actions";
-    /// Under the action log's heading.
-    pub const ACTIONS_DETAIL: &str = "Sign-ins, mode changes, the kill switch and other \
-        actions, newest first. Remote sign-ins and Live unlocks will show here too.";
     /// The heading over the order and safety audit.
     pub const ORDER_AUDIT: &str = "Today's order and safety audit";
     /// Under the order audit's heading.
@@ -2533,16 +2430,10 @@ pub mod system {
         hash-chained audit log, newest first.";
     /// The time column.
     pub const TIME: &str = "Time";
-    /// The action column.
-    pub const ACTION: &str = "Action";
-    /// The who column.
-    pub const WHO: &str = "By";
     /// The event column.
     pub const EVENT: &str = "Event";
     /// The details column.
     pub const DETAILS: &str = "Details";
-    /// Nothing logged.
-    pub const NO_ACTIONS: &str = "Nothing logged yet.";
     /// Nothing in today's audit.
     pub const NO_EVENTS: &str = "Nothing in today's audit yet.";
     /// The session may not read the audit log.
@@ -2551,7 +2442,7 @@ pub mod system {
     pub const AUDIT_NOT_OPEN: &str = "The engine's audit log is not open.";
     /// A time the desk could not read.
     pub const NO_TIME: &str = "Time not known";
-    /// The engine's own account in the action log.
+    /// The account a session without a name is shown as.
     pub const BY_ENGINE: &str = "Engine";
 
     // Audit verdicts.
@@ -2559,55 +2450,6 @@ pub mod system {
     pub const PASSED: &str = "passed";
     /// A check that stopped the order.
     pub const REFUSED: &str = "refused";
-
-    /// A dotted action code from the engine's action log, in words. A code the
-    /// desk does not know is shown as it is.
-    #[must_use]
-    pub fn action(code: &str) -> &str {
-        match code {
-            "auth.login" => "Signed in",
-            "auth.logout" => "Signed out",
-            "auth.failed_login" => "Sign-in refused",
-            "auth.pin_failed" => "Wrong PIN",
-            "auth.totp_failed" => "Wrong authenticator code",
-            "auth.rate_limit_hit" => "Too many sign-in tries",
-            "auth.password_changed" => "Password changed",
-            "auth.totp_regenerated" => "Authenticator replaced",
-            "auth.backup_codes_regenerated" => "Backup codes replaced",
-            "auth.dek_rotated" => "Vault key replaced",
-            "mode.transitioned" => "Mode changed",
-            "settings.changed" => "Setting changed",
-            "killswitch.engaged" => "Kill switch on",
-            "killswitch.released" => "Kill switch off",
-            "order.placed" => "Order placed",
-            "order.modified" => "Order changed",
-            "order.cancelled" => "Order cancelled",
-            "order.rejected" => "Order refused",
-            "position.opened" => "Position opened",
-            "position.closed" => "Position closed",
-            "position.adjusted" => "Position adjusted",
-            "strategy.started" => "Strategy started",
-            "strategy.stopped" => "Strategy stopped",
-            "strategy.errored" => "Strategy failed",
-            "bracket.created" => "Bracket order set",
-            "bracket.exited" => "Bracket order closed",
-            "sandbox.session_started" => "Practice started",
-            "sandbox.session_reset" => "Practice reset",
-            "gateway.credential.connect" => "Broker account added",
-            "gateway.credential.disconnect" => "Broker account removed",
-            "gateway.credential.rotate" | "gateway.credential.rotated" => "Broker key replaced",
-            "gateway.session.refresh" => "Broker session renewed",
-            "gateway.session.expire" => "Broker session ended",
-            "audit.chain_break" => "Audit chain broken",
-            "audit.chain_restored" => "Audit chain restored",
-            "audit.frozen" => "Audit log frozen",
-            "audit.unfrozen" => "Audit log unfrozen",
-            "mcp.tool.call" => "Assistant tool asked",
-            "mcp.tool.result" => "Assistant tool answered",
-            "mcp.tool.error" => "Assistant tool failed",
-            other => other,
-        }
-    }
 
     /// An event type from the engine's order and safety audit, in words. A type
     /// the desk does not know is shown as it is.
@@ -3361,8 +3203,6 @@ pub mod broker_sign_in {
     /// Stops waiting.
     pub const STOP_WAITING: &str = "Stop waiting";
 
-    /// The heading over what works.
-    pub const WORKS_HEADING: &str = "What works";
     /// While reading it.
     pub const CHECKING: &str = "Checking what works";
     /// It could not be read.
@@ -3696,50 +3536,16 @@ pub mod brokers {
              The ones in percent, lots and orders are."
         )
     }
-    /// The label before what keeps sign-in closed.
-    pub const WAITING_ON: &str = "Waiting on";
     /// The label before the login methods.
     pub const SIGN_IN_WITH: &str = "Sign in with";
-    /// The label before the exchanges.
-    pub const EXCHANGES: &str = "Exchanges";
-    /// The label before the SDK's state.
-    pub const SDK: &str = "SDK";
     /// A login method the broker approves on its own page.
     pub const IN_BROWSER: &str = "in the browser";
-    /// SDK: none needed.
-    pub const SDK_NOT_NEEDED: &str = "None needed: FlintTrade talks to the broker's API \
-        directly";
-    /// SDK: not checked.
-    pub const SDK_UNKNOWN: &str = "Not checked";
 
-    // The rate limits.
-    /// The heading over the rate limits.
-    pub const LIMITS_HEADING: &str = "API rate limits";
-    /// Under the heading.
-    pub const LIMITS_DETAIL: &str = "How fast FlintTrade lets itself call each broker, \
-        as the engine runs now. They only slow a call down; they never change an order's \
-        checks.";
-    /// No broker throttled.
-    pub const NO_LIMITS: &str = "No broker is rate limited right now. Limits show here \
-        once an account is signed in.";
-    /// The orders column.
-    pub const ORDERS: &str = "Orders";
-    /// The data column.
-    pub const DATA: &str = "Data";
-    /// The quotes column.
-    pub const QUOTES: &str = "Quotes";
-    /// A data or quote limit of 0.
-    pub const NO_LIMIT: &str = "No FlintTrade limit";
-    /// No figure.
-    pub const NOT_SET: &str = "Not set";
-    /// Under the rate limits: the order cap.
+    /// Under the brokers: the order cap.
     pub const ORDER_CAP_NOTE: &str = "Orders are held to at most 10 a second per exchange, \
         and that cannot be switched off. Higher rates need exchange registration.";
-    /// Under the rate limits: data at 0.
-    pub const DATA_OFF_NOTE: &str = "A data limit of 0 turns off FlintTrade's own limit. \
-        The broker's limits still apply.";
 
-    // What stays in the terminal.
+    // What is not in FlintTrade yet.
     /// The heading over what is not here yet.
     pub const LATER_HEADING: &str = "Not in FlintTrade yet";
     /// Under the heading.
@@ -3804,45 +3610,6 @@ pub mod brokers {
         )
     }
 
-    /// `10 a second`.
-    #[must_use]
-    pub fn per_second(figure: &str) -> String {
-        format!("{figure} a second")
-    }
-
-    /// `dhanhq 2.0.2, ready`.
-    #[must_use]
-    pub fn sdk_ready(package: &str) -> String {
-        format!("{package}, ready")
-    }
-
-    /// `growwapi 1.5.0, not installed`.
-    #[must_use]
-    pub fn sdk_missing(package: &str) -> String {
-        format!("{package}, not installed")
-    }
-
-    /// `kotakneoapi 2.0.0 wanted, 1.2.0 installed`.
-    #[must_use]
-    pub fn sdk_mismatch(package: &str, installed: Option<&str>) -> String {
-        match installed {
-            Some(version) => format!("{package} wanted, {version} installed"),
-            None => format!("{package} wanted, another version installed"),
-        }
-    }
-
-    /// `growwapi, not pinned yet`.
-    #[must_use]
-    pub fn sdk_not_pinned(package: &str) -> String {
-        format!("{package}, not pinned yet")
-    }
-
-    /// `growwapi, not checked`.
-    #[must_use]
-    pub fn sdk_not_checked(package: &str) -> String {
-        format!("{package}, not checked")
-    }
-
     /// `Read at 10:30:00 IST`.
     #[must_use]
     pub fn read_at(clock: &str) -> String {
@@ -3890,12 +3657,6 @@ pub mod data {
         nothing here sends an order.";
 
     // The figures.
-    /// A tile: bars in the local price store.
-    pub const BARS_KEPT: &str = "Bars in the price store";
-    /// A tile: ticks written to the store.
-    pub const TICKS_KEPT: &str = "Ticks kept";
-    /// A tile: recorded histories.
-    pub const HISTORIES: &str = "Recorded histories";
 
     // Storage.
     /// The heading over the stores and disk.
@@ -3905,54 +3666,8 @@ pub mod data {
         folder is on, as System shows them.";
 
     // Tick capture.
-    /// The heading over tick capture.
-    pub const TICKS_HEADING: &str = "Tick capture";
-    /// Under the heading.
-    pub const TICKS_DETAIL: &str = "The recorder that keeps every tick it receives in the \
-        engine's store.";
-    /// Tick capture: turned off.
-    pub const TICKS_UNAVAILABLE: &str = "Not available";
-    /// Tick capture: recording, with a fault.
-    pub const TICKS_DEGRADED: &str = "Recording with a fault";
-    /// Tick capture: recording.
-    pub const TICKS_RECORDING: &str = "Recording";
-    /// Tick capture: connecting again after a fault.
-    pub const TICKS_RECONNECTING: &str = "Reconnecting";
-    /// Tick capture: connecting.
-    pub const TICKS_CONNECTING: &str = "Connecting";
-    /// Tick capture: stopped by a fault.
-    pub const TICKS_FAULT: &str = "Stopped by a fault";
-    /// Tick capture: stopped.
-    pub const TICKS_STOPPED: &str = "Stopped";
-    /// Why capture is off.
-    pub const TICKS_OFF_DETAIL: &str = "FlintTrade's own tick capture waits for a native \
-        price source. Ticks already kept stay readable.";
-    /// A count: written to the store.
-    pub const TICKS_WRITTEN: &str = "Written";
-    /// A count: received.
-    pub const TICKS_RECEIVED: &str = "Received";
-    /// A count: waiting to be written.
-    pub const TICKS_WAITING: &str = "Waiting to be written";
-    /// A count: dropped.
-    pub const TICKS_DROPPED: &str = "Dropped";
-    /// A count: refused for their timestamps.
-    pub const TICKS_REFUSED: &str = "Refused for their time";
-    /// The symbols captured.
-    pub const CAPTURED: &str = "Symbols captured";
-    /// No symbol captured.
-    pub const NO_SYMBOLS: &str = "None";
-    /// A fault: the feed connection.
-    pub const FAULT_FEED: &str = "The feed connection reported a fault.";
-    /// A fault: writing ticks.
-    pub const FAULT_WRITE: &str = "Writing ticks to the store failed.";
-    /// A fault: unusable timestamps.
-    pub const FAULT_TIME: &str = "Ticks arrived with timestamps that could not be used.";
-    /// A fault: capture could not be set up.
-    pub const FAULT_SETUP: &str = "The engine could not set tick capture up.";
     /// A fault the engine did not name.
     pub const FAULT_OTHER: &str = "The recorder reported a fault.";
-    /// After the faults.
-    pub const FAULT_LOG: &str = "The engine's log has the detail.";
 
     // The price recorder.
     /// The heading over the recorder.
@@ -4044,65 +3759,12 @@ pub mod data {
     }
 
     // The local price store.
-    /// The heading over the store.
-    pub const STORE_HEADING: &str = "Local price store";
-    /// Under the heading.
-    pub const STORE_DETAIL: &str = "The bars kept on this computer, by bar length. They \
-        carry no record of their source, so they are not counted as recorded history.";
-    /// The store holds nothing.
-    pub const STORE_EMPTY: &str = "Nothing is kept in the local price store yet.";
-    /// A column: bar length.
-    pub const BAR_LENGTH: &str = "Bars";
-    /// A column: bars kept.
-    pub const ROWS: &str = "Kept";
-    /// A column: symbols.
-    pub const SYMBOLS: &str = "Symbols";
-    /// A column: first to last bar.
-    pub const SPAN: &str = "From and to";
-    /// One-minute bars.
-    pub const ONE_MINUTE: &str = "1 minute";
-    /// Five-minute bars.
-    pub const FIVE_MINUTES: &str = "5 minutes";
-    /// Fifteen-minute bars.
-    pub const FIFTEEN_MINUTES: &str = "15 minutes";
-    /// Hourly bars.
-    pub const ONE_HOUR: &str = "1 hour";
-    /// Daily bars.
-    pub const DAILY: &str = "Daily";
     /// A bar time the store wrote in a way the desk cannot read.
     pub const NO_DATE: &str = "Not dated";
 
     // Recorded datasets.
-    /// The heading over the datasets.
-    pub const DATASETS_HEADING: &str = "Recorded datasets";
-    /// Under the heading.
-    pub const DATASETS_DETAIL: &str = "Histories recorded with a manifest of where each bar \
-        came from, and FlintTrade's own feeds. Recorded history is not a live feed, and \
-        reading it never changes the account, the mode or the broker.";
-    /// No recorded history.
-    pub const NO_HISTORIES: &str = "No history has been recorded for this session yet.";
-    /// A history with every bar.
-    pub const COMPLETE: &str = "Complete";
-    /// A history with bars missing.
-    pub const PARTIAL: &str = "Bars missing";
-    /// Nothing to read.
-    pub const UNAVAILABLE: &str = "Not available";
-    /// A status the desk does not know.
-    pub const UNKNOWN: &str = "Not known";
-    /// A native feed: live quotes.
-    pub const NATIVE_QUOTES: &str = "Live quotes";
-    /// A native feed: broker history.
-    pub const NATIVE_HISTORY: &str = "Broker history";
-    /// A native feed: ticks.
-    pub const NATIVE_TICKS: &str = "Ticks";
-    /// A native feed this desk does not know.
-    pub const NATIVE_OTHER: &str = "Native feed";
-    /// Why a native feed is closed.
-    pub const NATIVE_DETAIL: &str = "FlintTrade's own feed, not open yet.";
-    /// A dataset kind this desk does not know.
-    pub const OTHER_DATASET: &str = "Dataset";
 
-    // What stays in the terminal.
+    // What is not in FlintTrade yet.
     /// The heading.
     pub const LATER_HEADING: &str = "Not in FlintTrade yet";
     /// Under the heading.
@@ -4117,30 +3779,6 @@ pub mod data {
     #[must_use]
     pub fn count(n: u64) -> String {
         en_in::quantity(i64::try_from(n).unwrap_or(i64::MAX))
-    }
-
-    /// `3 of 4 bars`.
-    #[must_use]
-    pub fn bars_of(observed: u64, expected: u64) -> String {
-        format!("{} of {} bars", count(observed), count(expected))
-    }
-
-    /// `1 bar missing`.
-    #[must_use]
-    pub fn missing(n: u64) -> String {
-        let unit = if n == 1 { "bar" } else { "bars" };
-        format!("{} {unit} missing", count(n))
-    }
-
-    /// `1-minute bars`, `daily bars`.
-    #[must_use]
-    pub fn bar_length(seconds: u64) -> String {
-        match seconds {
-            86_400 => "Daily bars".to_owned(),
-            s if s >= 3_600 && s % 3_600 == 0 => format!("{}-hour bars", count(s / 3_600)),
-            s if s >= 60 && s % 60 == 0 => format!("{}-minute bars", count(s / 60)),
-            s => format!("{}-second bars", count(s)),
-        }
     }
 
     /// `14 Dec 2026 to 16 Dec 2026`, or one date when both are the same.
@@ -4200,16 +3838,11 @@ pub mod automation {
     /// The engine has not opened a part, or could not read it.
     pub const NOT_OPEN: &str = "The engine could not read this part just now. Try again in \
         a moment.";
-    /// Above everything, where strategies start on a schedule.
+    /// Above everything.
     pub const SAFE_NOTE: &str = "A schedule trades only your Practice account, and a scan alert \
         only tells you. Nothing here places a real order.";
-    /// Above everything, where they don't.
-    pub const ALERTS_NOTE: &str = "A scan alert only tells you. Nothing here starts a strategy \
-        or sends an order.";
 
     // The tabs.
-    /// The strategies tab.
-    pub const STRATEGIES: &str = "Strategies";
     /// The scheduled jobs tab.
     pub const SCHEDULES: &str = "Schedules";
     /// The scan alerts tab.
@@ -4222,10 +3855,6 @@ pub mod automation {
     pub const EXECUTION_LOG: &str = "Execution log";
 
     // The figures.
-    /// A tile: uploaded strategies running.
-    pub const TILE_RUNNING: &str = "Strategies running";
-    /// A tile: uploaded strategies stopped by a fault.
-    pub const TILE_CRASHED: &str = "Stopped by a fault";
     /// A tile: strategy schedules switched on.
     pub const TILE_SCHEDULES: &str = "Strategy schedules on";
     /// A tile: jobs on their schedule.
@@ -4233,74 +3862,14 @@ pub mod automation {
     /// A tile: scan alerts switched on.
     pub const TILE_ALERTS: &str = "Scan alerts on";
 
-    // Uploaded strategies.
-    /// The heading over the uploaded strategies.
-    pub const UPLOADED_HEADING: &str = "Uploaded strategies";
-    /// Under the heading.
-    pub const UPLOADED_DETAIL: &str = "Python strategies uploaded to the engine, each run in \
-        its own process. Uploading, starting and stopping stay in the FlintTrade terminal.";
-    /// No strategy uploaded.
-    pub const NO_UPLOADED: &str = "No strategy has been uploaded yet.";
-    /// A process: not running.
-    pub const STOPPED: &str = "Stopped";
-    /// A process: running.
+    // How a thing stands.
+    /// It runs.
     pub const RUNNING: &str = "Running";
-    /// A process: ended with a fault.
-    pub const CRASHED: &str = "Crashed";
-    /// A process the runner could not read.
-    pub const UNREADABLE_PROCESS: &str = "Not readable";
     /// A state the desk does not know.
     pub const NOT_KNOWN: &str = "Not known";
-    /// Why: never started, or stopped by the operator.
-    pub const REASON_IDLE: &str = "Not running.";
-    /// Why: its first process ended, others still run.
-    pub const REASON_LEADER_EXITED: &str = "Its first process ended while others it started \
-        still run.";
-    /// Why: its process tree could not be read.
-    pub const REASON_TREE_UNREADABLE: &str = "The engine could not read its processes. Check \
-        this computer before starting it again.";
-    /// Why: it ended on its own without a fault.
-    pub const REASON_EXIT_CLEAN: &str = "It ended on its own.";
-    /// Why: it ended and how is not known.
-    pub const REASON_EXIT_MISSING: &str = "It ended; how is not known.";
-    /// Why: its clean-up could not be proven.
-    pub const REASON_CLEANUP_UNPROVEN: &str = "The engine could not prove its processes were \
-        cleaned up.";
-    /// Shows a strategy's log.
-    pub const SHOW_LOG: &str = "Show log";
-    /// Hides it.
-    pub const HIDE_LOG: &str = "Hide log";
-    /// While a log is read.
-    pub const READING_LOG: &str = "Reading the log";
-    /// An empty log.
-    pub const LOG_EMPTY: &str = "Nothing in its log yet.";
-    /// A log the engine no longer holds.
-    pub const LOG_GONE: &str = "The engine no longer holds this strategy.";
-    /// A log line's level: information.
-    pub const LEVEL_INFO: &str = "Info";
-    /// A log line's level: a warning.
-    pub const LEVEL_WARNING: &str = "Warning";
-    /// A log line's level: an error.
-    pub const LEVEL_ERROR: &str = "Error";
-    /// A log line's level: detail for debugging.
-    pub const LEVEL_DEBUG: &str = "Debug";
 
-    // In-process runners.
-    /// The heading over the runners.
-    pub const RUNNERS_HEADING: &str = "Strategy monitor";
-    /// Under the heading.
-    pub const RUNNERS_DETAIL: &str = "Strategies running inside the engine on live ticks, \
-        with the ticks each has processed.";
-    /// No runner.
-    pub const NO_RUNNERS: &str = "No strategy is running inside the engine.";
-    /// A lifecycle: taking ticks.
-    pub const ACTIVE: &str = "Active";
-    /// A lifecycle: held.
+    /// Held.
     pub const PAUSED: &str = "Paused";
-    /// A lifecycle: stopped by a fault.
-    pub const FAULT: &str = "Stopped by a fault";
-    /// A runner set aside after a fault.
-    pub const QUARANTINED: &str = "Set aside after a fault the engine could not clean up.";
 
     // Scheduled jobs.
     /// The heading over the jobs.
@@ -4727,18 +4296,7 @@ pub mod automation {
     /// None yet.
     pub const NO_NOTICES: &str = "Nothing yet.";
 
-    // What stays in the terminal.
-    /// The heading.
-    pub const LATER_HEADING: &str = "Not in the desk yet";
-    /// Under the heading.
-    pub const LATER_DETAIL: &str = "These start, stop or change something that can lead to \
-        an order, or wait on a decision, so they stay in the FlintTrade terminal for now.";
-    /// Later: strategy uploads and their process.
-    pub const LATER_STRATEGIES: &str = "Upload, start, stop and delete a strategy";
-    /// Later: stopping an in-process runner.
-    pub const LATER_RUNNERS: &str = "Stop a strategy running inside the engine";
-    /// Later: conditional triggers.
-    pub const LATER_TRIGGERS: &str = "Conditional triggers on a live broker";
+    // What is not in FlintTrade yet.
 
     // The widget.
     /// The widget's part read from the engine.
@@ -4762,38 +4320,6 @@ pub mod automation {
     pub fn failures(n: u64) -> String {
         let unit = if n == 1 { "failure" } else { "failures" };
         format!("{} {unit}", count(n))
-    }
-
-    /// `18,430 ticks`.
-    #[must_use]
-    pub fn ticks(n: u64) -> String {
-        let unit = if n == 1 { "tick" } else { "ticks" };
-        format!("{} {unit}", count(n))
-    }
-
-    /// `It ended with code 1.`
-    #[must_use]
-    pub fn exit_code(code: i64) -> String {
-        format!("It ended with code {code}.")
-    }
-
-    /// `212.4 MB`.
-    #[must_use]
-    pub fn memory(text: &str) -> String {
-        format!("{text} MB")
-    }
-
-    /// `Up 1 h 2 min`, `Up 45 s`.
-    #[must_use]
-    pub fn uptime(seconds: u64) -> String {
-        let (hours, minutes) = (seconds / 3_600, seconds % 3_600 / 60);
-        if hours > 0 {
-            format!("Up {} h {minutes} min", count(hours))
-        } else if minutes > 0 {
-            format!("Up {minutes} min")
-        } else {
-            format!("Up {seconds} s")
-        }
     }
 
     /// `Every 15 minutes`.
@@ -4865,12 +4391,6 @@ pub mod automation {
         format!("Showing {} of {}", count(shown), count(total))
     }
 
-    /// `2 of 4 running`.
-    #[must_use]
-    pub fn of_running(running: u64, total: u64) -> String {
-        format!("{} of {} running", count(running), count(total))
-    }
-
     /// `2 of 3 on`.
     #[must_use]
     pub fn of_on(on: u64, total: u64) -> String {
@@ -4889,9 +4409,8 @@ pub mod automation {
         format!("Read at {clock}")
     }
 
-    /// A scheduled job's name, as the terminal named it; a name it did not
-    /// know with its underscores and dashes as spaces and its first letter
-    /// a capital.
+    /// A scheduled job's name; one not known here with its underscores and
+    /// dashes as spaces and its first letter a capital.
     #[must_use]
     pub fn job_name(name: &str) -> String {
         let known = match name {
@@ -5328,10 +4847,6 @@ pub mod agent {
     /// Under it.
     pub const NEEDS_ENGINE_DETAIL: &str =
         "It runs in the engine, on this computer. Press Sign in at the top of the desk.";
-    /// This version has no agent.
-    pub const ABSENT: &str = "The agent is not in this version yet";
-    /// What to do instead.
-    pub const ABSENT_DETAIL: &str = "It comes with a later update.";
     /// The session is not Practice.
     pub const NEEDS_PRACTICE: &str = "The agent trades in Practice only";
     /// Under it.
@@ -5433,8 +4948,6 @@ pub mod agent {
     pub const TRADE_SHARES: &str = "Shares";
     /// Options on the two indices.
     pub const TRADE_OPTIONS: &str = "Index options";
-    /// The choice of indices.
-    pub const TRADE_INDICES: &str = "Indices";
     /// Under it.
     pub const NOTE_OPTIONS: &str = "It buys one lot of a call when its AI expects a rise, or of \
         a put when it expects a fall. It never sells an option it does not hold. The stop-loss and \
@@ -5978,8 +5491,6 @@ pub mod strategies {
     /// The model ran out of room.
     pub const DRAFT_CUT: &str = "The model ran out of room before it finished. Load it with a \
         longer context in Unsloth Studio, or send a shorter script.";
-    /// Over every draft's outcome, and beside a saved one's platform.
-    pub const DRAFT: &str = "Draft by an AI";
     /// A saved draft's platform.
     #[must_use]
     pub fn drafted_from(platform: &str) -> String {
@@ -7815,8 +7326,6 @@ pub mod strategy_record {
     /// A figure.
     pub const NET: &str = "Made or lost";
     /// A figure.
-    pub const TRADES: &str = "Trades";
-    /// A figure.
     pub const WINS: &str = "Made money";
     /// So many of so many.
     #[must_use]
@@ -8030,8 +7539,6 @@ pub mod option_test {
     pub const ENTER: &str = "Enter at";
     /// The exit's box.
     pub const LEAVE: &str = "Leave at";
-    /// How a time is written.
-    pub const TIME_HINT: &str = "09:20";
     /// It leaves the same day.
     pub const SAME_DAY: &str = "Leave the same day";
     /// It stays to the end.
@@ -11556,15 +11063,6 @@ pub mod study {
     pub const GAP_MEANS: &str = "times its usual size";
     /// How soon a gap halves.
     pub const HALVES: &str = "Half a gap closes in";
-    /// Trading days.
-    #[must_use]
-    pub fn trading_days(days: &str) -> String {
-        if days == "1" {
-            "1 day".to_owned()
-        } else {
-            format!("{days} days")
-        }
-    }
     /// It did not.
     pub const NOT_CLOSING: &str = "Not closing";
     /// Trading days are meant.
@@ -12583,8 +12081,6 @@ pub mod strategy_test {
     }
     /// Over the trades that differ.
     pub const DIFFERENCES: &str = "Trades that differ";
-    /// Over all trades.
-    pub const ALL_TRADES: &str = "Trades";
     /// What differs about a trade, by the engine's code.
     #[must_use]
     pub fn differs(kind: &str) -> &'static str {
@@ -13845,8 +13341,6 @@ pub mod ticket {
     /// Why Live is locked, beside the lock.
     pub const LIVE_LOCKED_REASON: &str = "Live unlocks after the Rust order path passes its \
         checks. Nothing on the desk unlocks it.";
-    /// The instrument's label.
-    pub const INSTRUMENT: &str = "Instrument";
     /// The contract has not been named by the engine.
     pub const CONTRACT_NOT_NAMED: &str = "The engine has not named this contract yet.";
     /// The contract and its lot: `NIFTY22DEC2626000CE · lot of 65`.
@@ -14611,8 +14105,6 @@ pub mod decision_model {
     pub const LICENCE: &str = "Licence";
     /// A licence the catalog does not mark.
     pub const LICENCE_NOT_MARKED: &str = "See the model's card";
-    /// Never a default.
-    pub const NOT_DEFAULT: &str = "Never chosen for you";
 
     // The lines about the model in use.
     /// The model in use.
@@ -15473,694 +14965,6 @@ pub mod training {
     }
 }
 
-/// The Evaluation window: the decision model's state, model runs with their
-/// backtests and forward tests side by side, and adoptions. Read only.
-pub mod evaluation {
-    use crate::en_in;
-
-    /// The window's title and menu item.
-    pub const TITLE: &str = "Evaluation";
-    /// Opens the window.
-    pub const OPEN: &str = "Open Evaluation";
-
-    // Why there is nothing to show.
-    /// The heading when the engine is not signed in.
-    pub const NEEDS_ENGINE: &str = "Evaluation needs a sign-in to the engine";
-    /// Under [`NEEDS_ENGINE`].
-    pub const NEEDS_ENGINE_DETAIL: &str = "This window shows the decision model's state, the \
-        engine's model runs with their backtests and forward tests, and its adoptions. Press Sign in at the top of the desk to read them.";
-    /// Opens Settings at System.
-    pub const OPEN_SYSTEM: &str = "Open System settings";
-    /// The engine stopped answering.
-    pub const NOT_RUNNING: &str = "The engine is not running";
-    /// Under [`NOT_RUNNING`].
-    pub const NOT_RUNNING_DETAIL: &str = "Start FlintTrade on this computer, then press \
-        Sign in at the top of the desk.";
-    /// The session ran out.
-    pub const SESSION_ENDED: &str = "The engine session ended";
-    /// Under [`SESSION_ENDED`].
-    pub const SESSION_ENDED_DETAIL: &str = "Press Sign in at the top of the desk to read \
-        the engine's evaluations.";
-    /// While reading.
-    pub const READING: &str = "Reading the engine's evaluations";
-    /// Reads again.
-    pub const REFRESH: &str = "Refresh";
-    /// The engine answered something the desk cannot read.
-    pub const UNREADABLE: &str = "This could not be read. The desk log has the detail.";
-    /// Above everything.
-    pub const READ_ONLY_NOTE: &str = "Read only. Nothing here trains, grades, qualifies or \
-        adopts a model.";
-    /// Where adopting happens for now.
-    pub const ADOPT_ELSEWHERE: &str = "Adopting a model for Practice happens in the terminal \
-        for now. This window shows what was adopted, and on what evidence.";
-
-    // The decision model.
-    /// The section's heading.
-    pub const DECISION_MODEL: &str = "Decision model (Laya)";
-    /// The Practice model's state.
-    pub const PRACTICE_MODEL: &str = "Practice";
-    /// The Live model's state.
-    pub const LIVE_MODEL: &str = "Live";
-    /// Whether a Live qualification record exists.
-    pub const LIVE_QUALIFICATION: &str = "Live qualification record";
-    /// Why it is not ready.
-    pub const WHY_NOT_READY: &str = "Why not ready";
-    /// The engine's answer time.
-    pub const READ_AT: &str = "Read at";
-    /// The model answers.
-    pub const READY: &str = "Ready";
-    /// The model answers with a fault.
-    pub const DEGRADED: &str = "Working with a fault";
-    /// The model does not answer.
-    pub const DOWN: &str = "Not running";
-    /// A state or code the desk does not know.
-    pub const UNKNOWN: &str = "Unknown";
-    /// A Live qualification record exists.
-    pub const RECORD_EXISTS: &str = "On record";
-    /// No Live qualification record exists.
-    pub const NO_RECORD: &str = "None";
-    /// Under the Live lines: the gate stays shut on the desk.
-    pub const LIVE_LOCKED: &str = "Live stays locked on this desk, whatever this record says.";
-
-    /// Why the decision model is not ready, from its code.
-    #[must_use]
-    pub fn reason(code: &str) -> &'static str {
-        match code {
-            "not_started" => "Not started",
-            "stopped" => "Stopped",
-            "port_in_use" => "Its port is taken by another program",
-            "still_loading" => "Still loading",
-            "downloading" => "Downloading the model",
-            "download_failed" => "The download failed",
-            "unreachable" => "Not answering on its port",
-            "wrong_revision" => "A different model revision is running",
-            "unverified" => "The model files could not be verified",
-            "key_rejected" => "The engine key was refused",
-            "key_missing" => "No engine key is set",
-            _ => UNKNOWN,
-        }
-    }
-
-    // Looking up a model run or an adoption.
-    /// The model run section's heading.
-    pub const MODEL_RUN: &str = "Model run";
-    /// The adoption section's heading.
-    pub const ADOPTION: &str = "Adoption";
-    /// The model run field's placeholder.
-    pub const RUN_ID_HINT: &str = "Model run id";
-    /// The adoption field's placeholder.
-    pub const ADOPTION_ID_HINT: &str = "Adoption id";
-    /// Reads the id typed.
-    pub const SHOW: &str = "Show";
-    /// The id typed is not one the engine could hold.
-    pub const BAD_ID: &str = "An id is 1 to 128 letters, digits and . _ : - with no spaces.";
-    /// The engine holds no model run with that id.
-    pub const NO_RUN: &str = "The engine has no model run with this id.";
-    /// The engine holds no adoption with that id.
-    pub const NO_ADOPTION: &str = "The engine has no adoption with this id.";
-    /// The session may not read the run's data.
-    pub const RUN_NOT_ALLOWED: &str = "This engine session may not read this model run's data.";
-    /// The session may not read the adoption.
-    pub const ADOPTION_NOT_ALLOWED: &str = "This engine session may not read this adoption.";
-    /// The engine runs no adoption owner.
-    pub const ADOPTIONS_NOT_OPEN: &str = "The engine is not keeping adoptions just now.";
-    /// The engine could not read a part.
-    pub const NOT_OPEN: &str = "The engine could not read this just now. Try again in a \
-        moment.";
-
-    // A model run.
-    /// The model.
-    pub const MODEL: &str = "Model";
-    /// The model's role.
-    pub const ROLE: &str = "Role";
-    /// What made the run.
-    pub const MADE_BY: &str = "Made by";
-    /// The strategy the model serves.
-    pub const STRATEGY: &str = "Strategy";
-    /// The data it ran on.
-    pub const DATA: &str = "Data";
-    /// Who grades the forward test.
-    pub const GRADER: &str = "Graded by";
-    /// The training job that made the model.
-    pub const TRAINING_JOB: &str = "Training job";
-    /// How many trials.
-    pub const TRIALS: &str = "Trials";
-    /// A value the engine did not give.
-    pub const NOT_GIVEN: &str = "Not given";
-
-    /// What made a model run, from its code.
-    #[must_use]
-    pub fn producer(code: &str) -> String {
-        match code {
-            "training" => "Training".to_owned(),
-            "backtest" => "Backtest".to_owned(),
-            other => plain(other),
-        }
-    }
-
-    /// A model's role, from its code.
-    #[must_use]
-    pub fn role(code: &str) -> String {
-        match code {
-            "signal" => "Signal".to_owned(),
-            "decision" => "Decision".to_owned(),
-            "trading" => "Trading".to_owned(),
-            "reasoning" => "Reasoning".to_owned(),
-            other => plain(other),
-        }
-    }
-
-    /// `history, qualified provenance`.
-    #[must_use]
-    pub fn data(source: &str, provenance: Option<&str>) -> String {
-        let source = match source {
-            "history" => "Recorded history".to_owned(),
-            other => plain(other),
-        };
-        match provenance {
-            Some("qualified") => format!("{source}, provenance qualified"),
-            Some(other) => format!("{source}, provenance {}", plain(other)),
-            None => source,
-        }
-    }
-
-    /// An engine code as words: `max_drawdown` is `max drawdown`.
-    #[must_use]
-    pub fn plain(code: &str) -> String {
-        code.replace(['_', '-'], " ").trim().to_owned()
-    }
-
-    /// `3 trials`.
-    #[must_use]
-    pub fn trials(n: usize) -> String {
-        let unit = if n == 1 { "trial" } else { "trials" };
-        format!(
-            "{} {unit}",
-            en_in::quantity(i64::try_from(n).unwrap_or(i64::MAX))
-        )
-    }
-
-    /// `2 trials could not be read.`
-    #[must_use]
-    pub fn trials_unread(n: usize) -> String {
-        let verb = if n == 1 { "trial" } else { "trials" };
-        format!(
-            "{} {verb} could not be read.",
-            en_in::quantity(i64::try_from(n).unwrap_or(i64::MAX))
-        )
-    }
-
-    /// `Read at 10:30:00 IST`.
-    #[must_use]
-    pub fn read_at(clock: &str) -> String {
-        format!("Read at {clock}")
-    }
-
-    /// `Showing 12 of 15 trials.`
-    #[must_use]
-    pub fn trials_shown(shown: usize, total: usize) -> String {
-        format!(
-            "Showing the first {} of {}.",
-            en_in::quantity(i64::try_from(shown).unwrap_or(i64::MAX)),
-            trials(total)
-        )
-    }
-
-    // Trials side by side.
-    /// The heading over the trials.
-    pub const SIDE_BY_SIDE: &str = "Backtest and forward test, side by side";
-    /// A backtest's column.
-    pub const BACKTEST: &str = "Backtest";
-    /// A graded forward test's column.
-    pub const FORWARD_TEST: &str = "Forward test (held-out, graded)";
-    /// A trial with no evidence yet.
-    pub const UNFINISHED: &str = "Not finished";
-    /// A trial the desk could not read.
-    pub const NOT_READ: &str = "Not read";
-    /// The trial's state row.
-    pub const STATE: &str = "State";
-    /// The qualification row.
-    pub const QUALIFIES: &str = "Qualifies";
-    /// The suite row.
-    pub const SUITE: &str = "Suite";
-    /// The receipt row.
-    pub const RECEIPT: &str = "Receipt";
-    /// A metric a trial did not give.
-    pub const NO_FIGURE: &str = "Not given";
-    /// The trial qualifies.
-    pub const YES: &str = "Yes";
-    /// The trial does not qualify.
-    pub const NO: &str = "No";
-    /// No trial was read.
-    pub const NO_TRIALS: &str = "This model run has no trials yet.";
-    /// Walk-forward results.
-    pub const WALK_FORWARD_NOTE: &str = "Walk-forward results are not shown: the engine \
-        stores none. The terminal computes them when asked.";
-
-    /// A trial's state, from its code.
-    #[must_use]
-    pub fn trial_status(code: &str) -> &'static str {
-        match code {
-            "completed" => "Completed",
-            "partial" => "Partly done",
-            "failed" => "Failed",
-            "cancelled" => "Cancelled",
-            "unknown" => "No result yet",
-            _ => UNKNOWN,
-        }
-    }
-
-    /// A metric's label, from its code.
-    #[must_use]
-    pub fn metric(code: &str) -> String {
-        match code {
-            "total_return" => "Total return".to_owned(),
-            "cagr" => "CAGR".to_owned(),
-            "sharpe_ratio" => "Sharpe ratio".to_owned(),
-            "sortino_ratio" => "Sortino ratio".to_owned(),
-            "max_drawdown" => "Max drawdown".to_owned(),
-            "win_rate" => "Win rate".to_owned(),
-            "profit_factor" => "Profit factor".to_owned(),
-            "total_trades" => "Trades".to_owned(),
-            "expectancy" => "Expectancy per trade".to_owned(),
-            other => {
-                let mut words = plain(other);
-                if let Some(first) = words.get_mut(..1) {
-                    first.make_ascii_uppercase();
-                }
-                words
-            }
-        }
-    }
-
-    // An adoption.
-    /// The model it adopts.
-    pub const CANDIDATE: &str = "Model";
-    /// What was asked.
-    pub const KIND: &str = "Asked to";
-    /// The run it binds.
-    pub const RUN: &str = "Run";
-    /// Where it ended.
-    pub const OUTCOME: &str = "Outcome";
-    /// The last step it reached.
-    pub const STEP: &str = "Last step";
-    /// Why it was refused.
-    pub const REASON: &str = "Engine's reason";
-    /// The run before.
-    pub const BEFORE: &str = "Before";
-    /// The run after.
-    pub const AFTER: &str = "After";
-    /// The qualification heading.
-    pub const QUALIFICATION: &str = "Qualification evidence";
-    /// Whether an independent grader made it.
-    pub const INDEPENDENT: &str = "Independent grader";
-    /// The policy.
-    pub const POLICY: &str = "Policy";
-    /// When it stops counting.
-    pub const VALID_UNTIL: &str = "Valid until";
-    /// No qualification was attached.
-    pub const NO_QUALIFICATION: &str = "No qualification evidence was attached.";
-    /// The adopted-for-Practice line.
-    pub const ADOPTED_FOR_PRACTICE: &str = "Adopted for Practice";
-
-    /// What an adoption asked, from its code.
-    #[must_use]
-    pub fn kind(code: &str) -> String {
-        match code {
-            "adopt" => "Adopt".to_owned(),
-            "rollback" => "Roll back".to_owned(),
-            other => plain(other),
-        }
-    }
-
-    /// Where an adoption ended, from its code.
-    #[must_use]
-    pub fn outcome(code: &str) -> &'static str {
-        match code {
-            "completed" => "Adopted",
-            "refused" => "Refused",
-            "failed" => "Failed",
-            "rolled_back" => "Rolled back",
-            "pending" | "unknown" => "Not finished",
-            _ => UNKNOWN,
-        }
-    }
-
-    /// A step of an adoption, from its code.
-    #[must_use]
-    pub fn step(code: &str) -> String {
-        match code {
-            "commit_intent" => "Recorded the intent".to_owned(),
-            "verified" => "Verified".to_owned(),
-            other => plain(other),
-        }
-    }
-
-    /// An environment, from its code: `paper` is Practice.
-    #[must_use]
-    pub fn environment(code: &str) -> String {
-        match code {
-            "paper" => "Practice".to_owned(),
-            "live" => "Live".to_owned(),
-            other => plain(other),
-        }
-    }
-
-    /// `nifty-signal-v3 in Practice, generation 5`.
-    #[must_use]
-    pub fn bound(binding: Option<&str>, environment: &str, generation: i64) -> String {
-        format!(
-            "{} in {}, generation {}",
-            binding.unwrap_or(NOT_GIVEN),
-            self::environment(environment),
-            en_in::quantity(generation)
-        )
-    }
-
-    // The lists.
-    /// The model runs list's heading.
-    pub const RUNS: &str = "Runs";
-    /// The adoptions list's heading.
-    pub const ADOPTIONS: &str = "Adoptions";
-    /// Under the lists' headings.
-    pub const PICK_TO_SHOW: &str = "Newest first. Pick one to show it in full below.";
-    /// Reads the next page.
-    pub const MORE: &str = "More";
-    /// Shows a row in full.
-    pub const SHOW_ROW: &str = "Show";
-    /// The engine holds no model run this session may read.
-    pub const NO_RUNS: &str = "The engine holds no model run this session may read.";
-    /// The engine holds no adoption this session may read.
-    pub const NO_ADOPTIONS: &str = "The engine holds no adoption this session may read.";
-    /// The session may not read the list.
-    pub const LIST_NOT_ALLOWED: &str = "This engine session may not read this list. Sign out \
-        in Settings, under System, then sign in again with the account password.";
-    /// Under the id boxes.
-    pub const BY_ID: &str = "Or type an id the terminal shows.";
-    /// A model run with no trials yet.
-    pub const NO_TRIALS_YET: &str = "No trials yet";
-
-    /// `Showing 20 of 45.`
-    #[must_use]
-    pub fn shown_of(shown: usize, total: u64) -> String {
-        format!(
-            "Showing {} of {}.",
-            en_in::quantity(i64::try_from(shown).unwrap_or(i64::MAX)),
-            en_in::quantity(i64::try_from(total).unwrap_or(i64::MAX))
-        )
-    }
-
-    /// `NIFTY on NSE`, or the symbol alone.
-    #[must_use]
-    pub fn instrument(symbol: &str, exchange: Option<&str>) -> String {
-        match exchange {
-            Some(exchange) => format!("{symbol} on {exchange}"),
-            None => symbol.to_owned(),
-        }
-    }
-
-    /// `5m bars`.
-    #[must_use]
-    pub fn bars(interval: &str) -> String {
-        format!("{interval} bars")
-    }
-
-    /// `2 Nov 2026 to 27 Nov 2026`.
-    #[must_use]
-    pub fn days(from: &str, to: &str) -> String {
-        format!("{from} to {to}")
-    }
-
-    /// `From 2 Nov 2026`.
-    #[must_use]
-    pub fn from_day(from: &str) -> String {
-        format!("From {from}")
-    }
-
-    /// `Up to 27 Nov 2026`.
-    #[must_use]
-    pub fn to_day(to: &str) -> String {
-        format!("Up to {to}")
-    }
-
-    /// `₹2,50,000.00 to start`.
-    #[must_use]
-    pub fn capital(amount: &str) -> String {
-        format!("{amount} to start")
-    }
-
-    /// `Newest trial: Completed`.
-    #[must_use]
-    pub fn newest_trial(status: &str) -> String {
-        format!("Newest trial: {status}")
-    }
-
-    /// `nifty-signal-v3 for practice-signal`.
-    #[must_use]
-    pub fn adoption_title(candidate: &str, run: &str) -> String {
-        format!("{candidate} for {run}")
-    }
-
-    /// `expected generation 4`, after what was asked.
-    #[must_use]
-    pub fn expected_generation(generation: i64) -> String {
-        format!("expected generation {}", en_in::quantity(generation))
-    }
-
-    /// `last step Verified`, after what was asked.
-    #[must_use]
-    pub fn last_step(step: &str) -> String {
-        format!("last step {step}")
-    }
-
-    // Saved model files.
-    /// The section's heading.
-    pub const MODEL_FILES: &str = "Model files";
-    /// Under the heading.
-    pub const MODEL_FILES_NOTE: &str = "Each saved model in the engine's model folders, and \
-        whether its ONNX copy and manifest are beside it and match. Read only.";
-    /// No saved model was found.
-    pub const NO_MODEL_FILES: &str = "The engine found no saved model.";
-    /// The ONNX copy and a matching manifest are beside the model.
-    pub const FILES_READY: &str = "Ready";
-    /// No model copy (Perpetual or ONNX) is beside the model.
-    pub const MISSING_COPY: &str = "Missing model copy";
-    /// A model copy but no manifest.
-    pub const MISSING_MANIFEST: &str = "Missing manifest";
-    /// The manifest does not match the export or the model copy.
-    pub const MANIFEST_MISMATCH: &str = "Manifest does not match";
-    /// Under [`MISSING_COPY`] when no manifest is there either.
-    pub const NO_MANIFEST_EITHER: &str = "No manifest is beside it either.";
-    /// Under [`MISSING_MANIFEST`].
-    pub const COPY_WITHOUT_MANIFEST: &str = "The model copy has no manifest beside it.";
-    /// A retrained signal bundle.
-    pub const BUNDLE: &str = "Retrained signal bundle";
-    /// A saved model.
-    pub const SAVED_MODEL: &str = "Saved model";
-    /// The model files summary line's label.
-    pub const READY_COUNT: &str = "Ready";
-
-    /// Why a manifest does not match, from the engine's code.
-    #[must_use]
-    pub fn manifest_reason(code: &str) -> String {
-        match code {
-            "schema" => "The manifest is not in the format the engine writes.".to_owned(),
-            "name" => "The manifest names a different model.".to_owned(),
-            "kind" => "The manifest gives a model kind the engine does not write.".to_owned(),
-            "input" => "The manifest's input does not match the export: its name, type or \
-                features."
-                .to_owned(),
-            "output" => "The manifest's output does not match the export: its probabilities \
-                or labels."
-                .to_owned(),
-            "onnx_sha256" => {
-                "The manifest's checksum for the ONNX copy is not a SHA-256.".to_owned()
-            }
-            "onnx_missing" => "The ONNX copy the manifest names is not there.".to_owned(),
-            "onnx_sha256_mismatch" => {
-                "The ONNX copy changed after the manifest was written.".to_owned()
-            }
-            "training" => "The manifest's training record is not one the engine writes: its \
-                Perpetual version, budget or seed."
-                .to_owned(),
-            "model_sha256" => {
-                "The manifest's checksum for the Perpetual copy is not a SHA-256.".to_owned()
-            }
-            "model_missing" => "The Perpetual copy the manifest names is not there.".to_owned(),
-            "model_sha256_mismatch" => {
-                "The Perpetual copy changed after the manifest was written.".to_owned()
-            }
-            "not_json" => "The manifest is not JSON.".to_owned(),
-            "too_large" => "The manifest is too large to be one the engine wrote, so it was \
-                not read."
-                .to_owned(),
-            "unreadable" => "The manifest could not be read.".to_owned(),
-            other => format!("The manifest does not match the export ({}).", plain(other)),
-        }
-    }
-
-    /// `Perpetual, 18 features, labels SELL, HOLD, BUY`.
-    #[must_use]
-    pub fn model_shape(
-        kind: Option<&str>,
-        features: Option<u64>,
-        labels: Option<&[String]>,
-    ) -> String {
-        let mut parts = Vec::new();
-        if let Some(kind) = kind {
-            parts.push(match kind {
-                "perpetual" => "Perpetual".to_owned(),
-                "catboost" => "CatBoost".to_owned(),
-                "random_forest" => "Random forest".to_owned(),
-                other => plain(other),
-            });
-        }
-        if let Some(n) = features {
-            let unit = if n == 1 { "feature" } else { "features" };
-            parts.push(format!(
-                "{} {unit}",
-                en_in::quantity(i64::try_from(n).unwrap_or(i64::MAX))
-            ));
-        }
-        if let Some(labels) = labels.filter(|l| !l.is_empty()) {
-            parts.push(format!("labels {}", labels.join(", ")));
-        }
-        parts.join(", ")
-    }
-
-    /// `Saved model, written 15 Dec 2026, 10:14:00 IST`.
-    #[must_use]
-    pub fn written(kind: &str, at: Option<&str>) -> String {
-        match at {
-            Some(at) => format!("{kind}, written {at}"),
-            None => kind.to_owned(),
-        }
-    }
-
-    /// `1 of 5 ready`.
-    #[must_use]
-    pub fn ready_of(ready: usize, total: u64) -> String {
-        format!(
-            "{} of {} ready",
-            en_in::quantity(i64::try_from(ready).unwrap_or(i64::MAX)),
-            en_in::quantity(i64::try_from(total).unwrap_or(i64::MAX))
-        )
-    }
-
-    // Signal retraining.
-    /// The section's heading.
-    pub const RETRAINING: &str = "Retraining";
-    /// Under the heading.
-    pub const RETRAINING_NOTE: &str = "Signal model retraining attempts the engine holds since \
-        it started, newest first. Older ones are only in the engine's retraining log.";
-    /// No attempt yet.
-    pub const NO_RETRAINING: &str = "No retraining attempt since the engine started.";
-    /// The engine does not retrain signal models.
-    pub const RETRAINING_NOT_OPEN: &str = "Signal retraining is not running in the engine.";
-    /// The new model replaced the old one.
-    pub const ACCEPTED: &str = "Accepted";
-    /// The old model was kept.
-    pub const KEPT_OLD: &str = "Old model kept";
-    /// The attempt did not run to its end.
-    pub const NOT_COMPLETED: &str = "Did not finish";
-
-    /// `Test accuracy 58.74%, training 61.23%`.
-    #[must_use]
-    pub fn accuracy(test: &str, train: &str) -> String {
-        format!("Test accuracy {test}, training {train}")
-    }
-
-    /// `Drift 0.21, drifted` or `Drift 0.04`.
-    #[must_use]
-    pub fn drift(score: &str, drifted: bool) -> String {
-        if drifted {
-            format!("Drift {score}, drifted")
-        } else {
-            format!("Drift {score}")
-        }
-    }
-
-    /// `Took 42.4 seconds`.
-    #[must_use]
-    pub fn took(seconds: &str) -> String {
-        format!("Took {seconds} seconds")
-    }
-
-    // The Live qualification record.
-    /// The heading.
-    pub const LIVE_RECORD: &str = "Live qualification";
-    /// The suite line.
-    pub const SUITE_LINE: &str = "Qualification suite";
-    /// No suite is set up.
-    pub const NOT_SET_UP: &str = "Not set up";
-    /// The record line.
-    pub const RECORD_HELD: &str = "Record held";
-    /// No record is held.
-    pub const NONE_HELD: &str = "None held";
-    /// The record qualified.
-    pub const QUALIFIED: &str = "Qualified";
-    /// The record did not qualify.
-    pub const NOT_QUALIFIED: &str = "Did not qualify";
-    /// The model revision line.
-    pub const MODEL_REVISION: &str = "Model revision";
-    /// The policy revision line.
-    pub const POLICY_REVISION: &str = "Policy revision";
-    /// The expiry line.
-    pub const EXPIRES: &str = "Counts until";
-    /// The record ran out.
-    pub const RAN_OUT: &str = "Ran out";
-    /// Under [`RAN_OUT`].
-    pub const RAN_OUT_DETAIL: &str = "The engine checks the record again before Live uses it.";
-    /// The engine has no qualification owner.
-    pub const LIVE_RECORD_NOT_OPEN: &str = "The engine is not keeping a Live qualification \
-        record just now.";
-
-    /// `4 cases, a record counts for 10 minutes`.
-    #[must_use]
-    pub fn suite(cases: u64, lifetime: Option<&str>) -> String {
-        let unit = if cases == 1 { "case" } else { "cases" };
-        let count = en_in::quantity(i64::try_from(cases).unwrap_or(i64::MAX));
-        match lifetime {
-            Some(lifetime) => format!("{count} {unit}, a record counts for {lifetime}"),
-            None => format!("{count} {unit}"),
-        }
-    }
-
-    /// `On 4 cases`.
-    #[must_use]
-    pub fn on_cases(cases: u64) -> String {
-        let unit = if cases == 1 { "case" } else { "cases" };
-        format!(
-            "On {} {unit}",
-            en_in::quantity(i64::try_from(cases).unwrap_or(i64::MAX))
-        )
-    }
-
-    /// A span of seconds in words: `10 minutes`, `2 hours`, `45 seconds`.
-    #[must_use]
-    pub fn lifetime(seconds: u64) -> String {
-        let (n, unit) = if seconds >= 3600 && seconds.is_multiple_of(3600) {
-            (seconds / 3600, "hour")
-        } else if seconds >= 60 && seconds.is_multiple_of(60) {
-            (seconds / 60, "minute")
-        } else {
-            (seconds, "second")
-        };
-        let plural = if n == 1 { "" } else { "s" };
-        format!(
-            "{} {unit}{plural}",
-            en_in::quantity(i64::try_from(n).unwrap_or(i64::MAX))
-        )
-    }
-
-    // Later.
-    /// The heading of what the engine does not answer yet.
-    pub const LATER: &str = "Not shown";
-    /// What the engine does not answer yet.
-    pub const LATER_ITEMS: [&str; 1] =
-        ["Walk-forward results. The engine computes them when asked and stores none."];
-}
-
 /// Settings, Security: the password, the PIN and the authenticator.
 pub mod security {
     /// Without a session.
@@ -16783,7 +15587,6 @@ mod tests {
         assert!(desk::TYPEFACE_DETAIL.ends_with('.'));
         assert!(desk::TYPEFACE_DETAIL.contains("Barlow"));
         assert!(desk::TYPEFACE_DETAIL.contains("Geist Mono"));
-        assert!(desk::SETTINGS_DETAIL.contains("typefaces"));
         // Indian English: "colour", "centre"; no American spellings.
         for word in [
             desk::INTERFACE_TEXT,
@@ -16864,7 +15667,6 @@ mod tests {
             desk::CLEAR_DRAWINGS,
             desk::LATEST,
             desk::FRAMES_PER_SECOND,
-            desk::CLOSE_POSITION,
             desk::BOUGHT,
             desk::SOLD,
             desk::AT,
@@ -16883,7 +15685,6 @@ mod tests {
             desk::PIN_UNREADABLE,
             desk::NOT_PIN_LOCKED,
             desk::SETTINGS,
-            desk::SETTINGS_DETAIL,
             desk::APPEARANCE,
             desk::SHORTCUTS,
             desk::LOGS,
@@ -16925,8 +15726,6 @@ mod tests {
             desk::NO_GPU_DETAIL,
             glossary::OI,
             glossary::DELTA,
-            glossary::AVERAGE_PRICE,
-            glossary::NET_POSITION,
         ];
         for word in all {
             assert!(!word.is_empty());
@@ -16987,7 +15786,6 @@ mod tests {
     #[test]
     fn settings_tray_and_quit_words_read_as_one_set() {
         for sentence in [
-            desk::SETTINGS_DETAIL,
             desk::LINK_COLOUR_DETAIL,
             desk::APPEARANCE_DETAIL,
             desk::TYPEFACE_DETAIL,
@@ -17072,7 +15870,6 @@ mod tests {
             s::DAY_CLOSED,
             s::DESK_FILES_DETAIL,
             s::ABOUT_DETAIL,
-            desk::SETTINGS_DETAIL,
         ];
         for sentence in sentences {
             assert!(sentence.ends_with('.'), "{sentence}");
@@ -17141,7 +15938,6 @@ mod tests {
             s::MAX_NET_DELTA,
             s::MAX_NET_VEGA,
             s::BROKER_ACCOUNTS,
-            s::BROKER_LIMITS,
             s::DESK_FILES,
             s::FILE_LAYOUTS,
             s::FILE_LOOK,
@@ -17162,7 +15958,6 @@ mod tests {
             s::GRAPHICS_NOT_CHECKED,
             s::ENGINE_HEALTH,
             s::HEALTH_FIGURES,
-            s::ORDER_LATENCY,
             s::VERSION,
             s::LICENCE,
             s::LICENCE_NAME,
@@ -17236,7 +16031,6 @@ mod tests {
     #[test]
     fn phase_seven_words_read_as_one_set() {
         let labels = [
-            desk::LAYOUTS,
             desk::NEW_LAYOUT,
             desk::MY_LAYOUT,
             desk::ADD_LAYOUT,
@@ -17254,7 +16048,7 @@ mod tests {
             desk::GROUP_TRADING,
             desk::GROUP_TRACKING,
             desk::GROUP_UTILITIES,
-            desk::COMING_IN_PHASE_7,
+            desk::COMING_LATER,
             desk::WIDGET_OPEN_INTEREST,
             desk::WIDGET_STRADDLE,
             desk::WIDGET_DEPTH,
@@ -17294,7 +16088,6 @@ mod tests {
             desk::WIDGET_ADDED,
             desk::LINK_WIDGET,
             desk::INSTRUMENT,
-            desk::UNDERLYING,
             desk::FUTURE,
             desk::SPOT,
             desk::ATM,
@@ -17307,9 +16100,6 @@ mod tests {
             desk::SELL_CALL,
             desk::BUY_PUT,
             desk::SELL_PUT,
-            desk::EXIT_ALL,
-            desk::LOT_LESS,
-            desk::LOT_MORE,
             desk::VALUE,
             desk::ORDER_NOT_PLACED,
             desk::SCALPER_HOTKEYS,
@@ -17349,7 +16139,6 @@ mod tests {
             desk::SOUNDS_DETAIL,
             desk::SOUNDS_UNAVAILABLE,
             desk::LINK_COLOUR_DETAIL,
-            desk::SETTINGS_DETAIL,
         ];
         for word in labels.iter().chain(sentences.iter()) {
             assert!(!word.is_empty());
@@ -17399,8 +16188,8 @@ mod tests {
         assert!(desk::REFUSED_LOTS.contains("from 1"));
         assert!(desk::REFUSED_NO_MODE.contains("Live stays locked"));
         assert!(desk::REFUSED_NO_MODE.contains("broker"));
-        assert!(desk::COMING_IN_PHASE_7.contains("Phase 7"));
-        for word in [desk::ON, desk::OFF, desk::EXIT_ALL, desk::SPOT] {
+        assert!(desk::COMING_LATER.contains("later"));
+        for word in [desk::ON, desk::OFF, desk::SPOT] {
             for &value in Mode::ALL {
                 assert_ne!(word, mode(value));
             }
@@ -17519,8 +16308,6 @@ mod tests {
             desk::GAMMA_DENSITY,
             desk::PEAK_GAMMA,
             desk::EXPECTED_MOVE,
-            desk::MOST_CALL_OI,
-            desk::MOST_PUT_OI,
             desk::FEWER_STRIKES,
             desk::MORE_STRIKES,
             desk::STRIKES_EACH_SIDE,
@@ -17566,7 +16353,6 @@ mod tests {
         let sentences = [
             desk::OI_UNIT_UNKNOWN,
             desk::GEX_DETAIL,
-            desk::OI_IN_UNITS,
             desk::TRACKER_DETAIL,
             desk::DAY_PNL_DETAIL,
             desk::FORWARD_NOTE,
@@ -17659,20 +16445,14 @@ mod tests {
             desk::TO,
             desk::SIDE,
             desk::FLAT,
-            desk::OPEN_POSITIONS,
-            desk::CLOSED_POSITIONS,
             desk::TOTAL_PNL,
-            desk::UNREALISED_PNL,
-            desk::REALISED_PNL,
             desk::TOTAL,
             desk::EXIT,
             desk::NO_MODE,
-            desk::PNL_THROUGH_SESSION,
             desk::TIME,
             desk::STATUS,
             desk::REFUSED,
             desk::ALL,
-            desk::ALL_POSITIONS,
             desk::NO_ORDERS,
             desk::PLACED_WITH,
             desk::FROM_BUTTON,
@@ -17681,7 +16461,6 @@ mod tests {
             desk::CHANGE,
             desk::CHANGE_PCT,
             desk::MY_WATCHLIST,
-            desk::OPTIONS_WATCHLIST,
             desk::NEW_WATCHLIST,
             desk::ADD_WATCHLIST,
             desk::ADD_SCAN_VIEW,
@@ -17693,9 +16472,7 @@ mod tests {
             desk::REMOVE_SYMBOL,
             desk::MOVE_UP,
             desk::MOVE_DOWN,
-            desk::STOCKS,
             desk::OPTIONS,
-            desk::SCAN_VIEW,
             desk::SCAN,
             desk::SCAN_RSI_STRONG,
             desk::SCAN_RSI_WEAK,
@@ -17939,9 +16716,7 @@ mod tests {
             desk::TIME_VALUE,
             desk::OI_IN_LOTS,
             desk::OI_IN_QUANTITY,
-            desk::CLICK_ADDS_BUY,
             desk::CLICK_ADDS_SELL,
-            desk::PER_UNIT,
             desk::PER_POSITION,
             desk::PER_DAY,
             desk::PER_IV_POINT,
@@ -17971,7 +16746,6 @@ mod tests {
             desk::UNLIMITED,
             desk::POP,
             desk::NET_GREEKS,
-            desk::FUTURE_AT_EXPIRY,
             desk::EMPTY_PAYOFF,
             desk::BULLISH,
             desk::BEARISH,
@@ -17990,15 +16764,6 @@ mod tests {
             desk::ADD_TO_BASKET,
             desk::STRIKE_GAP,
             desk::BY_POSITION,
-            desk::WINNERS,
-            desk::LOSERS,
-            desk::BEST_POSITION,
-            desk::WORST_POSITION,
-            desk::DAY_HIGH_PNL,
-            desk::DAY_LOW_PNL,
-            desk::ORDERS_FILLED,
-            desk::ORDERS_REFUSED,
-            desk::TURNOVER,
         ];
         let sentences = [
             desk::CHAIN_DETAIL,
@@ -18228,11 +16993,7 @@ mod tests {
             s::WRONG_SIGN_IN,
             s::TOO_MANY_TRIES,
             s::SIGN_IN_FAILED,
-            s::NO_HEALTH,
-            s::NO_LATENCY,
-            s::ACTIONS_DETAIL,
             s::ORDER_AUDIT_DETAIL,
-            s::NO_ACTIONS,
             s::NO_EVENTS,
             s::AUDIT_NOT_ALLOWED,
             s::AUDIT_NOT_OPEN,
@@ -18288,17 +17049,8 @@ mod tests {
             s::FAULT,
             s::UNKNOWN,
             s::BROKER,
-            s::ORDERS,
-            s::AVERAGE,
-            s::P50,
-            s::P95,
-            s::P99,
-            s::MS,
-            s::ACTIONS,
             s::ORDER_AUDIT,
             s::TIME,
-            s::ACTION,
-            s::WHO,
             s::EVENT,
             s::DETAILS,
             s::NO_TIME,
@@ -18322,13 +17074,6 @@ mod tests {
         assert!(s::SIGNED_OUT_DETAIL.contains("memory only"));
         assert!(s::SIGNED_OUT_DETAIL.contains("never saved"));
         // Known codes read as words; unknown codes pass through.
-        assert_eq!(s::action("auth.login"), "Signed in");
-        assert_eq!(
-            s::action("gateway.session.refresh"),
-            "Broker session renewed"
-        );
-        assert_eq!(s::action("order.cancelled"), "Order cancelled");
-        assert_eq!(s::action("brand.new"), "brand.new");
         assert_eq!(s::audit_event("SAFETY_CHECK"), "Safety check");
         assert_eq!(s::audit_event("SOMETHING_NEW"), "SOMETHING_NEW");
     }
@@ -18463,8 +17208,6 @@ mod tests {
             desk::SHORTCUT_CLOSE_JOURNAL,
             desk::SHORTCUT_AUTOMATION,
             desk::SHORTCUT_CLOSE_AUTOMATION,
-            desk::SHORTCUT_EVALUATION,
-            desk::SHORTCUT_CLOSE_EVALUATION,
         ];
         for label in labels {
             assert!(!label.is_empty());
@@ -18598,10 +17341,7 @@ mod tests {
             b::SIGN_IN_AGAIN_LINE,
             b::BROKERS_DETAIL,
             b::NO_BROKERS,
-            b::LIMITS_DETAIL,
-            b::NO_LIMITS,
             b::ORDER_CAP_NOTE,
-            b::DATA_OFF_NOTE,
             b::LATER_DETAIL,
         ];
         for sentence in sentences {
@@ -18634,19 +17374,8 @@ mod tests {
             b::BROKERS_HEADING,
             b::SIGN_IN_OPEN,
             b::STATIC_IP,
-            b::WAITING_ON,
             b::SIGN_IN_WITH,
-            b::EXCHANGES,
-            b::SDK,
             b::IN_BROWSER,
-            b::SDK_NOT_NEEDED,
-            b::SDK_UNKNOWN,
-            b::LIMITS_HEADING,
-            b::ORDERS,
-            b::DATA,
-            b::QUOTES,
-            b::NO_LIMIT,
-            b::NOT_SET,
             b::LATER_HEADING,
             b::LATER_PRIMARY,
             b::LATER_LIMITS,
@@ -18675,11 +17404,6 @@ mod tests {
         assert_eq!(b::of(2, 5), "2 of 5");
         assert_eq!(b::accounts(1), "1 account");
         assert_eq!(b::accounts(12_345), "12,345 accounts");
-        assert_eq!(b::per_second("2.5"), "2.5 a second");
-        assert_eq!(
-            b::sdk_mismatch("pkg 1.0", None),
-            "pkg 1.0 wanted, another version installed"
-        );
     }
 
     #[test]
@@ -18694,8 +17418,6 @@ mod tests {
             d::NOT_OPEN,
             d::READ_ONLY_NOTE,
             d::STORAGE_DETAIL,
-            d::TICKS_DETAIL,
-            d::TICKS_OFF_DETAIL,
             d::RECORDER_DETAIL,
             d::RECORDER_DISK_LOW,
             d::RECORDER_FULL,
@@ -18704,17 +17426,7 @@ mod tests {
             d::RECORDER_SETTINGS,
             d::RECORDER_LIMIT_DETAIL,
             d::RECORDER_NOT_CHANGED,
-            d::FAULT_FEED,
-            d::FAULT_WRITE,
-            d::FAULT_TIME,
-            d::FAULT_SETUP,
             d::FAULT_OTHER,
-            d::FAULT_LOG,
-            d::STORE_DETAIL,
-            d::STORE_EMPTY,
-            d::DATASETS_DETAIL,
-            d::NO_HISTORIES,
-            d::NATIVE_DETAIL,
             d::LATER_DETAIL,
         ];
         for sentence in sentences {
@@ -18728,46 +17440,8 @@ mod tests {
             d::SESSION_ENDED,
             d::READING,
             d::REFRESH,
-            d::BARS_KEPT,
-            d::TICKS_KEPT,
-            d::HISTORIES,
             d::STORAGE_HEADING,
-            d::TICKS_HEADING,
-            d::TICKS_UNAVAILABLE,
-            d::TICKS_DEGRADED,
-            d::TICKS_RECORDING,
-            d::TICKS_RECONNECTING,
-            d::TICKS_CONNECTING,
-            d::TICKS_FAULT,
-            d::TICKS_STOPPED,
-            d::TICKS_WRITTEN,
-            d::TICKS_RECEIVED,
-            d::TICKS_WAITING,
-            d::TICKS_DROPPED,
-            d::TICKS_REFUSED,
-            d::CAPTURED,
-            d::NO_SYMBOLS,
-            d::STORE_HEADING,
-            d::BAR_LENGTH,
-            d::ROWS,
-            d::SYMBOLS,
-            d::SPAN,
-            d::ONE_MINUTE,
-            d::FIVE_MINUTES,
-            d::FIFTEEN_MINUTES,
-            d::ONE_HOUR,
-            d::DAILY,
             d::NO_DATE,
-            d::DATASETS_HEADING,
-            d::COMPLETE,
-            d::PARTIAL,
-            d::UNAVAILABLE,
-            d::UNKNOWN,
-            d::NATIVE_QUOTES,
-            d::NATIVE_HISTORY,
-            d::NATIVE_TICKS,
-            d::NATIVE_OTHER,
-            d::OTHER_DATASET,
             d::LATER_HEADING,
             d::LATER_FOLDERS,
             d::LATER_DOWNLOADS,
@@ -18792,13 +17466,6 @@ mod tests {
         assert_eq!(d::gigabytes(9_000_000), "Under 0.1 GB");
         assert_eq!(d::room(1_240_000_000, 20_000_000_000), "1.2 GB of 20 GB");
         assert_eq!(d::days_kept(1, "29 Dec 2026"), "1 day, 29 Dec 2026");
-        assert_eq!(d::bars_of(3, 4), "3 of 4 bars");
-        assert_eq!(d::missing(1), "1 bar missing");
-        assert_eq!(d::missing(2), "2 bars missing");
-        assert_eq!(d::bar_length(60), "1-minute bars");
-        assert_eq!(d::bar_length(3_600), "1-hour bars");
-        assert_eq!(d::bar_length(86_400), "Daily bars");
-        assert_eq!(d::bar_length(30), "30-second bars");
         assert_eq!(d::span("16 Dec 2026", "16 Dec 2026"), "16 Dec 2026");
     }
 
@@ -19058,7 +17725,6 @@ mod tests {
         let labels = [
             t::MODE,
             t::LIVE_LOCKED,
-            t::INSTRUMENT,
             t::SIDE,
             t::PRODUCT,
             t::ORDER_TYPE,

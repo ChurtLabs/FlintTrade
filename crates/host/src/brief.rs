@@ -41,7 +41,7 @@ use crate::listed::{ListedBook, refuse, success};
 use crate::nse_days::{DailyRoutes, changes_shares};
 use crate::prices::PriceService;
 use crate::prices::hub::Clock;
-use crate::proxy::Body;
+use crate::reply::Body;
 use crate::upstox::{Fault, Upstox};
 
 /// Where the routes are.

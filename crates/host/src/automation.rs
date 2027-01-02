@@ -1,15 +1,13 @@
-//! What FlintTrade does by itself at set times, where no Python runs it:
-//! strategy schedules, scan alerts, the day's report and a few warnings.
+//! What FlintTrade does by itself at set times: strategy schedules, scan alerts, the day's report and a few warnings.
 //!
 //! - `/api/v1/automation/schedules`: a saved strategy that starts and stops
 //!   on the Practice account at set times ([`schedules`]).
 //! - `/v1/scan-alerts`: scans that run while NSE trades and tell of new
-//!   matches ([`scans`]), as Flask's routes.
+//!   matches ([`scans`]).
 //! - `/api/v1/automation/report?day=2026-12-18`: a day's results, from the
 //!   journal ([`report`]).
 //! - `/api/v1/automation/notices`: what the user was told, the newest first.
-//! - `/api/v1/cron/jobs`: the jobs, each with `/pause` and `/resume`, as
-//!   Flask's routes.
+//! - `/api/v1/cron/jobs`: the jobs, each with `/pause` and `/resume`.
 //!
 //! All of it is kept in the workspace and looked at again every few seconds,
 //! so that a computer that slept or was off is caught up with, or the missed
@@ -51,7 +49,7 @@ use crate::listed::ListedBook;
 use crate::local::{SignedIn, refuse};
 use crate::prices::PriceService;
 use crate::prices::hub::Clock;
-use crate::proxy::Body;
+use crate::reply::Body;
 use crate::strategy_runs::StrategyRuns;
 use crate::upstox::Upstox;
 

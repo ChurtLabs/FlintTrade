@@ -39,7 +39,7 @@ use crate::listed::{ListedBook, refuse, success};
 use crate::local::SignedIn;
 use crate::prices::hub::Clock;
 use crate::prices::{PriceService, query};
-use crate::proxy::Body;
+use crate::reply::Body;
 use crate::scan::unread;
 use crate::upstox::{Fault, Upstox, price, traded};
 

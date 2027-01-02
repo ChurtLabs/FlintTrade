@@ -1,4 +1,4 @@
-//! The PIN lock against a real SQLite file built as Python builds it.
+//! The PIN lock against a real SQLite file built as the engine builds it.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -75,7 +75,7 @@ impl Drop for TempDir {
     }
 }
 
-/// A workspace whose account has `pin_hash`, in WAL as Python leaves it.
+/// A workspace whose account has `pin_hash`, in WAL.
 fn workspace(pin_hash: &str) -> TempDir {
     let dir = TempDir::new();
     let db = Connection::open(dir.db()).expect("open");
@@ -125,8 +125,8 @@ fn schema(dir: &TempDir) -> Vec<(String, Option<String>)> {
         .expect("rows")
 }
 
-/// Adds a failed row as Python's `_record_attempt(success=False)` would.
-fn python_failure(dir: &TempDir, at: f64) {
+/// Adds a failed row as the engine does for a wrong password.
+fn engine_failure(dir: &TempDir, at: f64) {
     let db = Connection::open(dir.db()).expect("open");
     db.execute(
         "INSERT INTO login_attempts (timestamp, success) VALUES (?, ?)",
@@ -191,7 +191,7 @@ fn a_pin_that_cannot_be_read_keeps_the_desk_locked() {
 }
 
 #[test]
-fn the_right_pin_unlocks_and_is_recorded_as_python_records_it() {
+fn the_right_pin_unlocks_and_is_recorded() {
     let dir = workspace(PIN_246810);
     let before = schema(&dir);
     let lock = pin_lock(&dir);
@@ -255,17 +255,17 @@ fn five_failures_lock_and_the_right_pin_is_then_refused_unrecorded() {
 }
 
 #[test]
-fn failures_python_recorded_count_and_a_success_does_not_reset_them() {
+fn failures_the_engine_recorded_count_and_a_success_does_not_reset_them() {
     let dir = workspace(PIN_246810);
     let lock = pin_lock(&dir);
     let now = 1_800_000_000.0;
-    // Wrong passwords in the Python app, then a right PIN on the desk.
+    // Wrong passwords at the engine, then a right PIN on the desk.
     for i in 0..4 {
-        python_failure(&dir, now - 100.0 + f64::from(i));
+        engine_failure(&dir, now - 100.0 + f64::from(i));
     }
     assert_eq!(lock.try_pin(b"246810", || now), Ok(Outcome::Unlocked));
     // One more failure anywhere locks: the success did not clear the four.
-    python_failure(&dir, now + 1.0);
+    engine_failure(&dir, now + 1.0);
     assert_eq!(
         lock.lockout(now + 2.0),
         Ok(Lockout::Until(now - 100.0 + 900.0))
@@ -273,9 +273,9 @@ fn failures_python_recorded_count_and_a_success_does_not_reset_them() {
     // A failure older than the window does not count.
     let old = workspace(PIN_246810);
     for i in 0..4 {
-        python_failure(&old, now - f64::from(i));
+        engine_failure(&old, now - f64::from(i));
     }
-    python_failure(&old, now - 900.0);
+    engine_failure(&old, now - 900.0);
     assert_eq!(pin_lock(&old).lockout(now), Ok(Lockout::Open));
 }
 

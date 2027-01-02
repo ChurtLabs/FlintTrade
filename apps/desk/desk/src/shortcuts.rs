@@ -45,10 +45,6 @@ gpui_kit::actions!(
         OpenAutomation,
         /// Closes the Automation window.
         CloseAutomation,
-        /// Opens the Evaluation window, or brings it to the front.
-        OpenEvaluation,
-        /// Closes the Evaluation window.
-        CloseEvaluation,
         /// Opens the Strategies window, or brings it to the front.
         OpenStrategies,
         /// Closes the Strategies window.
@@ -74,9 +70,6 @@ pub const JOURNAL_CONTEXT: &str = "DeskJournal";
 
 /// The key context of the Automation window.
 pub const AUTOMATION_CONTEXT: &str = "DeskAutomation";
-
-/// The key context of the Evaluation window.
-pub const EVALUATION_CONTEXT: &str = "DeskEvaluation";
 
 /// The key context of the Strategies window.
 pub const STRATEGIES_CONTEXT: &str = "DeskStrategies";
@@ -122,12 +115,6 @@ pub const SHORTCUTS: &[Shortcut] = &[
         keys: "secondary-shift-a",
         what: desk::SHORTCUT_AUTOMATION,
         action: Some(|| Box::new(OpenAutomation)),
-        context: None,
-    },
-    Shortcut {
-        keys: "secondary-shift-e",
-        what: desk::SHORTCUT_EVALUATION,
-        action: Some(|| Box::new(OpenEvaluation)),
         context: None,
     },
     Shortcut {
@@ -195,12 +182,6 @@ pub const SHORTCUTS: &[Shortcut] = &[
         what: desk::SHORTCUT_CLOSE_AUTOMATION,
         action: Some(|| Box::new(CloseAutomation)),
         context: Some(AUTOMATION_CONTEXT),
-    },
-    Shortcut {
-        keys: "escape",
-        what: desk::SHORTCUT_CLOSE_EVALUATION,
-        action: Some(|| Box::new(CloseEvaluation)),
-        context: Some(EVALUATION_CONTEXT),
     },
     Shortcut {
         keys: "escape",

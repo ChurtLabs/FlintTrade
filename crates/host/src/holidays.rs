@@ -14,7 +14,7 @@
 //! ([`flinttrade_store::calendars`]).
 //!
 //! Upstox's SDK describes the call as open to anyone and its pages show it
-//! with a token. It is sent without one, as the Python backend sends it.
+//! with a token. It is sent without one.
 
 use std::collections::BTreeSet;
 use std::path::Path;

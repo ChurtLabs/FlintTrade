@@ -743,8 +743,7 @@ mod tests {
         serde_json::from_slice(&ticket.body()).expect("json")
     }
 
-    /// The same bodies `packages/core/core/tests/test_desk_practice_place.py`
-    /// sends to the engine's place route, which places them in Practice.
+    /// What the engine's place route is sent.
     #[test]
     fn bodies_are_what_the_engine_reads() {
         let fut = Ticket::new(&future(), Side::Buy, 1, d("24012.50"));

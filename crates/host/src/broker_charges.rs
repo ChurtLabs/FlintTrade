@@ -32,7 +32,7 @@ use crate::link::{AccessToken, AccountRef, decode};
 use crate::listed::{refuse, success};
 use crate::prices::hub::Clock;
 use crate::prices::{PriceService, query, upstox};
-use crate::proxy::Body;
+use crate::reply::Body;
 use crate::upstox::{Fault, Upstox, number};
 
 /// The charges' path.

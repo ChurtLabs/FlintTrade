@@ -1,23 +1,20 @@
 //! Settings, Brokers: the broker accounts kept in the engine's vault and
-//! whether each is signed in, the brokers FlintTrade has adapters for, and
-//! their API rate limits, read from the engine on this computer while the
-//! section is open. Connecting an account, signing in again and removing
-//! one are in [`super::broker_sign_in`].
+//! whether each is signed in, and the brokers FlintTrade has adapters for,
+//! read from the engine on this computer while the section is open.
+//! Connecting an account, signing in again and removing one are in
+//! [`super::broker_sign_in`].
 //!
-//! Four reads, with the session the System
-//! section signs in with:
+//! Three reads, with the session the System section signs in with:
 //!
 //! - `GET /api/v1/native/brokers`: the brokers and which are open for
 //!   sign-in;
 //! - `GET /api/v1/native/accounts`: the vault's accounts;
-//! - `GET /api/v1/accounts/status`: each account's sign-in state;
-//! - `GET /v1/rate-limits`: the limits in force.
+//! - `GET /api/v1/accounts/status`: each account's sign-in state.
 //!
 //! None of these answers carries a credential, a broker session or a
 //! secret, and the desk reads no field that could. Account ids are shown by
-//! their last characters only. Setting the primary account and changing
-//! limits stay in the terminal for now, and nothing here sends, changes or
-//! cancels an order. Without a session (signed out, engine not running) the
+//! their last characters only. Nothing here sends, changes
+//! or cancels an order. Without a session (signed out, engine not running) the
 //! section says so and shows no account at all; it never makes one up.
 
 use flinttrade_desk_core::held_since;
@@ -26,12 +23,9 @@ use flinttrade_screens::tracking::{
     board::{Cell, Table},
     page::Look,
 };
-use flinttrade_view::brokers::{
-    AccountRow, BrokerRow, Brokers, LimitRow, broker_name, holds_dollars,
-};
+use flinttrade_view::brokers::{AccountRow, BrokerRow, Brokers, broker_name, holds_dollars};
 use flinttrade_view::en_in;
 use flinttrade_view::engine::VaultAccounts;
-use flinttrade_view::system::Tone;
 use flinttrade_view::words::{
     self, broker_sign_in as sign_in, brokers as w, charges, held_since as since_words, selling,
 };
@@ -270,7 +264,6 @@ fn snapshot_parts(b: &mut Builder, snapshot: &BrokerSnapshot, since: &[held_sinc
         catalogue: snapshot.catalogue.read(),
         accounts: snapshot.accounts.read(),
         status: snapshot.status.read(),
-        limits: snapshot.limits.read(),
     };
     let tiles = model.tiles();
     if !tiles.is_empty() {
@@ -324,26 +317,7 @@ fn snapshot_parts(b: &mut Builder, snapshot: &BrokerSnapshot, since: &[held_sinc
         }
     }
 
-    b.heading("limits", w::LIMITS_HEADING, None)
-        .quiet("limits-detail", w::LIMITS_DETAIL);
-    match &snapshot.limits {
-        Part::Read(_) => {
-            let rows = model.limit_rows();
-            if rows.is_empty() {
-                b.quiet("limits-none", w::NO_LIMITS);
-            } else {
-                limit_table(b, &rows);
-            }
-        }
-        Part::NotAllowed => {
-            b.quiet("limits-refused", w::NOT_ALLOWED);
-        }
-        Part::NotOpen => {
-            b.quiet("limits-closed", w::NOT_OPEN);
-        }
-    }
-    b.quiet("order-cap", w::ORDER_CAP_NOTE)
-        .quiet("data-off", w::DATA_OFF_NOTE);
+    b.quiet("order-cap", w::ORDER_CAP_NOTE);
 }
 
 /// What changed on each account while FlintTrade was not looking.
@@ -456,9 +430,7 @@ fn broker_list(b: &mut Builder, rows: &[BrokerRow]) {
                     let ways = if row.open {
                         noted(row.methods.join(", "), None, PageTone::Plain)
                     } else {
-                        let waiting = (!row.waiting_on.is_empty())
-                            .then(|| format!("{} {}", w::WAITING_ON, row.waiting_on.join("; ")));
-                        noted(row.state, waiting, state_tone(row.tone))
+                        noted(row.state, None, state_tone(row.tone))
                     };
                     vec![
                         noted(
@@ -469,15 +441,7 @@ fn broker_list(b: &mut Builder, rows: &[BrokerRow]) {
                         ways,
                         noted(
                             row.tags.join(", "),
-                            // The SDK is said only when it stands in the way.
-                            joined([
-                                if row.untried { w::NOT_TRIED } else { "" },
-                                if matches!(row.sdk_tone, Tone::Warn | Tone::Bad) {
-                                    row.sdk.as_str()
-                                } else {
-                                    ""
-                                },
-                            ]),
+                            row.untried.then(|| w::NOT_TRIED.to_owned()),
                             PageTone::Muted,
                         ),
                         if row.open {
@@ -486,39 +450,6 @@ fn broker_list(b: &mut Builder, rows: &[BrokerRow]) {
                             Cell::default()
                         },
                     ]
-                })
-                .collect(),
-        },
-    );
-}
-
-/// Orders, data and quotes a second, by broker.
-fn limit_table(b: &mut Builder, rows: &[LimitRow]) {
-    let quotes = rows.iter().any(|r| r.quotes.is_some());
-    let mut columns = vec![
-        column(words::system::BROKER, 160.0, false),
-        column(w::ORDERS, 170.0, false),
-        column(w::DATA, 170.0, false),
-    ];
-    if quotes {
-        columns.push(column(w::QUOTES, 170.0, false));
-    }
-    b.table(
-        "limits-rows",
-        Table {
-            columns,
-            rows: rows
-                .iter()
-                .map(|row| {
-                    let mut cells = vec![
-                        Cell::plain(row.broker.clone()),
-                        Cell::plain(row.orders.clone()),
-                        Cell::plain(row.data.clone()),
-                    ];
-                    if quotes {
-                        cells.push(Cell::plain(row.quotes.clone().unwrap_or_default()));
-                    }
-                    cells
                 })
                 .collect(),
         },

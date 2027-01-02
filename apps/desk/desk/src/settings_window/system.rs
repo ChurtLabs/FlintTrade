@@ -1,6 +1,6 @@
-//! Settings, System: the graphics check, then the engine's health, order
-//! latency by broker and the audit log, read from the engine on this
-//! computer while the section is open.
+//! Settings, System: the graphics check, then the engine's health and
+//! the order audit, read from the engine on this computer while the section
+//! is open.
 //!
 //! Read only. Without a session it shows how the link stands and the
 //! sign-in form of [`crate::sign_in_window`], which is emptied whenever
@@ -12,7 +12,7 @@ use flinttrade_screens::tracking::{
     board::{Cell, Column, Table},
     page::Look,
 };
-use flinttrade_view::system::{self as model, LatencyRow, Tone};
+use flinttrade_view::system::{self as model, Tone};
 use flinttrade_view::words::{first_run as fw, settings as sw, system as w};
 use gpui_kit::*;
 
@@ -205,68 +205,13 @@ impl LinkView {
     }
 }
 
-/// Health, latency, the action log and the order audit, as read.
+/// The health check and the order audit, as read.
 fn snapshot_parts(b: &mut Builder, snapshot: &Snapshot) {
     let health = model::health(&snapshot.health);
     let mut lines = vec![health.overall.clone()];
     lines.extend(health.lines.iter().cloned());
     b.heading("health", sw::ENGINE_HEALTH, None)
         .line_list("health-lines", &lines);
-
-    if snapshot.latency != Part::NotOpen {
-        b.heading("latency", sw::ORDER_LATENCY, None);
-    }
-    match &snapshot.latency {
-        Part::Read(latency) if latency.is_empty() => {
-            b.quiet("latency-none", w::NO_LATENCY);
-        }
-        Part::Read(latency) => latency_table(b, &model::latency(latency)),
-        Part::NotAllowed => {
-            b.quiet("latency-refused", w::AUDIT_NOT_ALLOWED);
-        }
-        // This version does not measure it.
-        Part::NotOpen => {}
-    }
-
-    if snapshot.actions != Part::NotOpen {
-        b.heading("actions", w::ACTIONS, None)
-            .quiet("actions-detail", w::ACTIONS_DETAIL);
-    }
-    match &snapshot.actions {
-        Part::Read(page) if page.entries.is_empty() => {
-            b.quiet("actions-none", w::NO_ACTIONS);
-        }
-        Part::Read(page) => {
-            let rows = model::actions(page)
-                .into_iter()
-                .map(|r| {
-                    vec![
-                        Cell::toned(r.time, PageTone::Muted),
-                        Cell::toned(r.action, state_tone(r.tone)),
-                        Cell::plain(r.by),
-                        Cell::plain(r.details),
-                    ]
-                })
-                .collect();
-            b.table(
-                "actions-rows",
-                Table {
-                    columns: vec![
-                        small(column(w::TIME, 170.0, false)),
-                        column(w::ACTION, 170.0, false),
-                        column(w::WHO, 90.0, false),
-                        small(column(w::DETAILS, 200.0, true)),
-                    ],
-                    rows,
-                },
-            );
-        }
-        Part::NotAllowed => {
-            b.quiet("actions-refused", w::AUDIT_NOT_ALLOWED);
-        }
-        // This version keeps no such log.
-        Part::NotOpen => {}
-    }
 
     b.heading("audit", w::ORDER_AUDIT, None)
         .quiet("audit-detail", w::ORDER_AUDIT_DETAIL);
@@ -309,38 +254,4 @@ fn snapshot_parts(b: &mut Builder, snapshot: &Snapshot) {
 /// A column in the small size.
 fn small(c: Column) -> Column {
     Column { small: true, ..c }
-}
-
-/// A column of figures.
-fn figures(c: Column) -> Column {
-    Column { numbers: true, ..c }
-}
-
-fn latency_table(b: &mut Builder, rows: &[LatencyRow]) {
-    b.table(
-        "latency-rows",
-        Table {
-            columns: vec![
-                column(w::BROKER, 140.0, false),
-                figures(column(w::ORDERS, 70.0, false)),
-                figures(column(w::AVERAGE, 90.0, false)),
-                figures(column(w::P50, 90.0, false)),
-                figures(column(w::P95, 90.0, false)),
-                figures(column(w::P99, 90.0, false)),
-            ],
-            rows: rows
-                .iter()
-                .map(|row| {
-                    vec![
-                        Cell::plain(row.broker.clone()),
-                        Cell::plain(row.orders.clone()),
-                        Cell::plain(row.average.clone()),
-                        Cell::plain(row.p50.clone()),
-                        Cell::plain(row.p95.clone()),
-                        Cell::toned(row.p99.clone(), state_tone(row.tone)),
-                    ]
-                })
-                .collect(),
-        },
-    );
 }

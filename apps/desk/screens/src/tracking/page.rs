@@ -1,5 +1,5 @@
-//! A page of blocks: what the desk's windows (Automation, Evaluation,
-//! Journal, Settings and Studio) and its simplest widgets
+//! A page of blocks: what the desk's windows (Automation, Journal,
+//! Settings and Studio) and its simplest widgets
 //! (automation, video, and the placeholder for a widget this desk does not
 //! know) show, built by the host from its view models.
 //!

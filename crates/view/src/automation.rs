@@ -1,21 +1,17 @@
-//! The Automation window's view model: the strategies, scheduled jobs and
-//! scan alerts the engine keeps, and the day's order audit, in words.
+//! The Automation window's view model: the strategy schedules, scheduled jobs
+//! and scan alerts the engine keeps, how the day went, and its order audit,
+//! in words.
 //!
-//! Built from the answers in [`crate::engine`]: the uploaded strategies
-//! ([`StrategyList`]) and a strategy's log ([`StrategyLog`]), the in-process
-//! runners ([`RunnerList`]), the scheduled jobs ([`JobList`]), the scan
-//! alerts ([`ScanAlertList`]) and a page of the order audit
-//! ([`AuditDay`], worded as System words it). It replaces the React
-//! terminal's Automate page (Monitors, Strategies, Schedules and Logs) and
-//! its Strategy Monitor widget.
-//!
-//! An engine without Python also has the strategy schedules
-//! ([`ScheduleList`]) and the day's report ([`DayReport`]).
+//! Built from the answers in [`crate::engine`]: the strategy schedules
+//! ([`ScheduleList`]), the scheduled jobs ([`JobList`]), the scan alerts
+//! ([`ScanAlertList`]), the day's report ([`DayReport`]) and a page of the
+//! order audit ([`AuditDay`], worded as System words it).
 //!
 //! The engine's own English is not shown, but for a job's description and
 //! problem, which are the job's own (the engine's built-in jobs describe
-//! themselves in IST), and a scan alert's problem. Each state is worded from the answer's fields, every
-//! count is grouped the Indian way, and every time is shown in IST.
+//! themselves in IST), and a scan alert's problem. Each state is worded from
+//! the answer's fields, every count is grouped the Indian way, and every
+//! time is shown in IST.
 
 use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
@@ -25,15 +21,13 @@ use time::OffsetDateTime;
 
 use crate::en_in;
 use crate::engine::{
-    AuditDay, DayReport, DaySide, JobList, JobStatus, Lifecycle, ProcessState, RunnerList,
-    ScanAlert, ScanAlertList, ScanCondition, ScanLevel, ScheduleList, ScheduledJob, StrategyList,
-    StrategyLog, StrategyRunner, StrategySchedule, UploadedStrategy,
+    AuditDay, DayReport, DaySide, JobList, JobStatus, ScanAlert, ScanAlertList, ScanCondition,
+    ScanLevel, ScheduleList, ScheduledJob, StrategySchedule,
 };
 use crate::system::{self, AuditRow, Line, Tone};
 use crate::words::{self, automation as w};
 
-/// The engine's own housekeeping jobs, hidden until asked for, as the
-/// terminal hid them.
+/// The engine's own housekeeping jobs, hidden until asked for.
 pub const SYSTEM_JOBS: [&str; 7] = [
     "health_check_job",
     "health_check",
@@ -43,40 +37,6 @@ pub const SYSTEM_JOBS: [&str; 7] = [
     "tick_retention_job",
     "webhook_nonce_gc_job",
 ];
-
-/// An uploaded strategy, as the list shows it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StrategyRow {
-    /// The runner's id, to read its log with.
-    pub id: String,
-    /// Its name.
-    pub name: String,
-    /// Its process: running, stopped, crashed.
-    pub state: &'static str,
-    /// How that looks.
-    pub tone: Tone,
-    /// Why, when there is more to say than the state.
-    pub detail: Option<String>,
-    /// Memory and time up, while it runs: `212.4 MB · Up 1 h 2 min`.
-    pub figures: Option<String>,
-}
-
-/// A strategy running inside the engine.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RunnerRow {
-    /// Its name.
-    pub name: String,
-    /// The exchange segment it trades.
-    pub exchange: String,
-    /// Its lifecycle.
-    pub state: &'static str,
-    /// How that looks.
-    pub tone: Tone,
-    /// `18,430 ticks`.
-    pub ticks: String,
-    /// Why it is set aside, when it is.
-    pub warning: Option<&'static str>,
-}
 
 /// A strategy that starts and stops on a schedule.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,7 +81,7 @@ pub struct ReportSide {
 pub struct JobRow {
     /// Its name as the engine knows it.
     pub id: String,
-    /// Its name, as the terminal named it.
+    /// Its name in words.
     pub name: String,
     /// What it does and when, as it was registered.
     pub description: String,
@@ -171,26 +131,9 @@ pub struct AlertRow {
     pub last_run: String,
 }
 
-/// One line of a strategy's log.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LogLine {
-    /// When, as the strategy wrote it, when the line carries a time.
-    pub time: Option<String>,
-    /// Info, warning, error, when the line carries a level.
-    pub level: Option<&'static str>,
-    /// How it looks: warnings and errors stand out.
-    pub tone: Tone,
-    /// The message, or the whole line when it has no time and level.
-    pub message: String,
-}
-
 /// What the window shows, from what was read. A part not read is `None`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Automation<'a> {
-    /// The uploaded strategies.
-    pub strategies: Option<&'a StrategyList>,
-    /// The in-process runners.
-    pub runners: Option<&'a RunnerList>,
     /// The scheduled jobs.
     pub jobs: Option<&'a JobList>,
     /// The scan alerts.
@@ -200,29 +143,11 @@ pub struct Automation<'a> {
 }
 
 impl Automation<'_> {
-    /// The figures over the tabs: strategies running and stopped by a fault,
-    /// jobs on schedule and scan alerts on. A figure not read is left out.
+    /// The figures over the tabs: schedules on, jobs on schedule and scan
+    /// alerts on. A figure not read is left out.
     #[must_use]
     pub fn tiles(&self) -> Vec<Line> {
         let mut tiles = Vec::new();
-        if let Some(list) = self.strategies {
-            let running = count(
-                list.strategies
-                    .iter()
-                    .filter(|s| s.state == ProcessState::Running),
-            );
-            let crashed = count(
-                list.strategies
-                    .iter()
-                    .filter(|s| s.state == ProcessState::Crashed),
-            );
-            tiles.push(tile(w::TILE_RUNNING, w::count(running), Tone::Plain));
-            tiles.push(tile(
-                w::TILE_CRASHED,
-                w::count(crashed),
-                if crashed > 0 { Tone::Bad } else { Tone::Plain },
-            ));
-        }
         if let Some(list) = self.schedules {
             let on = count(list.schedules.iter().filter(|s| s.enabled));
             tiles.push(tile(w::TILE_SCHEDULES, w::count(on), Tone::Plain));
@@ -236,22 +161,6 @@ impl Automation<'_> {
             tiles.push(tile(w::TILE_ALERTS, w::count(on), Tone::Plain));
         }
         tiles
-    }
-
-    /// The uploaded strategies, in the engine's order.
-    #[must_use]
-    pub fn strategy_rows(&self) -> Vec<StrategyRow> {
-        self.strategies
-            .map(|list| list.strategies.iter().map(strategy_row).collect())
-            .unwrap_or_default()
-    }
-
-    /// The in-process runners, in the engine's order.
-    #[must_use]
-    pub fn runner_rows(&self) -> Vec<RunnerRow> {
-        self.runners
-            .map(|list| list.strategies.iter().map(runner_row).collect())
-            .unwrap_or_default()
     }
 
     /// The scheduled jobs in the engine's order, the engine's own
@@ -293,22 +202,10 @@ impl Automation<'_> {
             .unwrap_or_default()
     }
 
-    /// The widget's summary of what the engine runs: `1 of 4 running`, `2
-    /// of 3 on`. A part not read is left out.
+    /// The widget's summary of what the engine runs: `2 of 3 on`. A part not read is left out.
     #[must_use]
     pub fn summary(&self) -> Vec<(&'static str, String)> {
         let mut lines = Vec::new();
-        if let Some(list) = self.strategies {
-            let running = count(
-                list.strategies
-                    .iter()
-                    .filter(|s| s.state == ProcessState::Running),
-            );
-            lines.push((
-                w::STRATEGIES,
-                w::of_running(running, count(list.strategies.iter())),
-            ));
-        }
         if let Some(list) = self.schedules {
             let on = count(list.schedules.iter().filter(|s| s.enabled));
             lines.push((w::ON_A_SCHEDULE, w::of_on(on, count(list.schedules.iter()))));
@@ -333,14 +230,6 @@ pub fn report(day: &DayReport) -> Vec<ReportSide> {
     day.sides.iter().map(report_side).collect()
 }
 
-/// A strategy's log, oldest first. A line written as `2026-12-16 10:20:01
-/// [INFO] Strategy started` is split into its time, level and message, as
-/// the terminal split it; any other line is shown whole.
-#[must_use]
-pub fn log_lines(log: &StrategyLog) -> Vec<LogLine> {
-    log.lines.iter().map(|line| log_line(line)).collect()
-}
-
 /// The order audit page's rows, as System words them, newest first.
 #[must_use]
 pub fn audit(day: &AuditDay) -> Vec<AuditRow> {
@@ -363,76 +252,6 @@ fn tile(label: &'static str, value: String, tone: Tone) -> Line {
         value,
         detail: None,
         tone,
-    }
-}
-
-fn strategy_row(strategy: &UploadedStrategy) -> StrategyRow {
-    let (state, tone) = match strategy.state {
-        ProcessState::Running => (w::RUNNING, Tone::Good),
-        ProcessState::Stopped => (w::STOPPED, Tone::Plain),
-        ProcessState::Crashed => (w::CRASHED, Tone::Bad),
-        ProcessState::Unreadable => (w::UNREADABLE_PROCESS, Tone::Warn),
-        ProcessState::Other => (w::NOT_KNOWN, Tone::Plain),
-    };
-    let detail = match strategy.reason.as_deref() {
-        Some("leader_exited") => Some(w::REASON_LEADER_EXITED.to_owned()),
-        Some("tree_unreadable") => Some(w::REASON_TREE_UNREADABLE.to_owned()),
-        Some("exit_nonzero") => Some(
-            strategy
-                .exit_code
-                .map_or_else(|| w::REASON_EXIT_MISSING.to_owned(), w::exit_code),
-        ),
-        Some("exit_clean") => Some(w::REASON_EXIT_CLEAN.to_owned()),
-        Some("exit_missing") => Some(w::REASON_EXIT_MISSING.to_owned()),
-        Some("cleanup_unproven") => Some(w::REASON_CLEANUP_UNPROVEN.to_owned()),
-        _ => None,
-    };
-    let figures = (strategy.state == ProcessState::Running)
-        .then(|| {
-            let mut parts = Vec::new();
-            if let Some(mb) = strategy.memory_mb.and_then(Decimal::from_f64_retain) {
-                parts.push(w::memory(&en_in::number(mb.round_dp(1), 1)));
-            }
-            if let Some(seconds) = strategy
-                .uptime_seconds
-                .filter(|s| s.is_finite() && *s >= 0.0)
-            {
-                // Whole seconds: the engine measures to a fraction.
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                parts.push(w::uptime(seconds as u64));
-            }
-            parts.join(" · ")
-        })
-        .filter(|f| !f.is_empty());
-    StrategyRow {
-        id: strategy.strategy_id.clone(),
-        name: strategy.name.clone(),
-        state,
-        tone,
-        detail,
-        figures,
-    }
-}
-
-fn lifecycle(state: Lifecycle) -> (&'static str, Tone) {
-    match state {
-        Lifecycle::Active => (w::ACTIVE, Tone::Good),
-        Lifecycle::Paused => (w::PAUSED, Tone::Warn),
-        Lifecycle::Stopped => (w::STOPPED, Tone::Plain),
-        Lifecycle::Error => (w::FAULT, Tone::Bad),
-        Lifecycle::Other => (w::NOT_KNOWN, Tone::Plain),
-    }
-}
-
-fn runner_row(runner: &StrategyRunner) -> RunnerRow {
-    let (state, tone) = lifecycle(runner.state);
-    RunnerRow {
-        name: runner.name.clone(),
-        exchange: runner.exchange.clone(),
-        state,
-        tone: if runner.quarantined { Tone::Bad } else { tone },
-        ticks: w::ticks(runner.tick_count),
-        warning: runner.quarantined.then_some(w::QUARANTINED),
     }
 }
 
@@ -749,74 +568,9 @@ pub fn condition(condition: &ScanCondition) -> String {
     )
 }
 
-fn log_line(line: &str) -> LogLine {
-    // `date time [LEVEL] message`, as the terminal's pattern read it.
-    let parsed = (|| {
-        let mut words = line.splitn(3, ' ');
-        let date = words.next()?;
-        let time = words.next()?;
-        let rest = words.next()?.trim_start();
-        let rest = rest.strip_prefix('[')?;
-        let close = rest.find(']')?;
-        let level = &rest[..close];
-        if date.is_empty() || time.is_empty() || level.is_empty() {
-            return None;
-        }
-        if !level.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            return None;
-        }
-        Some((format!("{date} {time}"), level, rest[close + 1..].trim()))
-    })();
-    match parsed {
-        Some((time, level, message)) => {
-            let (level, tone) = match level.to_ascii_uppercase().as_str() {
-                "INFO" => (Some(w::LEVEL_INFO), Tone::Plain),
-                "WARNING" | "WARN" => (Some(w::LEVEL_WARNING), Tone::Warn),
-                "ERROR" | "CRITICAL" => (Some(w::LEVEL_ERROR), Tone::Bad),
-                "DEBUG" => (Some(w::LEVEL_DEBUG), Tone::Plain),
-                _ => (None, Tone::Plain),
-            };
-            LogLine {
-                time: Some(time),
-                level,
-                tone,
-                message: message.to_owned(),
-            }
-        }
-        None => LogLine {
-            time: None,
-            level: None,
-            tone: Tone::Plain,
-            message: line.to_owned(),
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_log_line_splits_as_the_terminal_split_it() {
-        let line = log_line("2026-12-16 10:24:40 [WARNING] Quote 3 seconds old");
-        assert_eq!(line.time.as_deref(), Some("2026-12-16 10:24:40"));
-        assert_eq!(line.level, Some(w::LEVEL_WARNING));
-        assert_eq!(line.tone, Tone::Warn);
-        assert_eq!(line.message, "Quote 3 seconds old");
-
-        for whole in [
-            "a line with no time or level",
-            "2026-12-16 10:24:40 no level",
-            "",
-        ] {
-            let line = log_line(whole);
-            assert_eq!((line.time, line.level), (None, None));
-            assert_eq!(line.message, whole);
-        }
-        let odd = log_line("2026-12-16 10:24:40 [NOTICE] Something");
-        assert_eq!((odd.level, odd.tone), (None, Tone::Plain));
-        assert_eq!(odd.message, "Something");
-    }
 
     #[test]
     fn levels_and_bar_lengths_read_as_the_desk_writes_them() {
@@ -828,9 +582,6 @@ mod tests {
         assert_eq!(w::timeframe("1m"), "1-minute bars");
         assert_eq!(w::timeframe("1h"), "Hourly bars");
         assert_eq!(w::timeframe("odd"), "odd bars");
-        assert_eq!(w::uptime(3_725), "Up 1 h 2 min");
-        assert_eq!(w::uptime(125), "Up 2 min");
-        assert_eq!(w::uptime(45), "Up 45 s");
         assert_eq!(w::every(1), "Every minute");
         assert_eq!(w::job_name("weekly_review"), "Weekly review");
         assert_eq!(w::job_name("nightly-sync_job"), "Nightly sync");

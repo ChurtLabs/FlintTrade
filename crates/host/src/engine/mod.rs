@@ -1,52 +1,30 @@
-//! The engine's Rust order routes, served by the host behind a switch.
-//!
-//! The switch ([`SWITCH_ENV`]) is on by default on Linux and macOS. With it
-//! off the host does not build the engine at all and every order request goes
-//! to Flask. With it on, the routes the Rust engine answers ([`Engine::routes`]) are
-//! answered here and never reach Flask:
+//! The engine's order routes ([`Engine::routes`]), served by the host:
 //!
 //! - place, modify, cancel and cancel-all, the routed writes, a bracket,
 //!   the smart-route start, the named option strategies and exit-all: a
-//!   Practice order goes to the Rust Practice book; a Live one runs its
-//!   whole admission and stops with 403 `live_path_locked`. The host's
-//!   sender ([`LiveWriter`]) is not bound while [`LIVE_ORDERS_OPEN`] is
-//!   false.
-//! - the mode switch (`POST /v1/auth/mode`, `/v1/auth/live`): the Rust
-//!   screen-only guard runs first, and a request from a screen then goes to
-//!   Flask unchanged, which mints the new session.
-//! - the kill switch: the Rust Layer 5 latches, then the Python engine's
-//!   kill switch is pressed with the same request ([`emergency`]). The latch
-//!   is kept in the emergency journal the Python engine uses too, so it
-//!   outlives a restart, and each change is written to the hash-chained
+//!   Practice order goes to the Practice book; a Live one runs its whole
+//!   admission and stops with 403 `live_path_locked`. The host's sender
+//!   ([`LiveWriter`]) is not bound while [`LIVE_ORDERS_OPEN`] is false.
+//! - the kill switch: Layer 5 latches, then every account signed in here is
+//!   closed ([`emergency`]). The latch is kept in the emergency journal, so
+//!   it outlives a restart, and each change is written to the hash-chained
 //!   audit log ([`audit`]).
-//!
 //! - the Practice account's reads (`GET /v1/sandbox/` `config`, `capital`,
 //!   `funds`, `status`, `positions`, `orders`, `trades`, `pnl` and
-//!   `pnl/history`) for a signed-in session; a request with anything else
-//!   (an API key, no sign-in) goes to Flask, which decides on it. With no
-//!   Flask it is refused here.
-//!
+//!   `pnl/history`) for a signed-in session.
 //! - the order limits (`GET` and `PUT /api/v1/safety/limits`), kept in the
 //!   workspace's `order_limits.sqlite` and changed only with the PIN. The
 //!   Practice account's day of loss is checked on every tick it holds and
 //!   with the square-off.
-//!
 //! - AI's Live permission (`GET`, `PUT` and `DELETE
 //!   /api/v1/safety/ai-permission`), kept in the same file, given only with
 //!   the PIN and ended by the kill switch.
-//!
 //! - the stops for groups of Practice positions (`/api/v1/group-stops`),
 //!   kept in the same file and watched with the day's loss.
-//!
 //! - what closes a Practice position by itself, a stop, a target or a time
 //!   (`/api/v1/position-exits`), kept and watched the same way.
-//!
 //! - the user's strategies (`/api/v1/strategy-files`), kept in the
 //!   workspace's `strategies.db`. Saving one never starts it.
-//!
-//! Every other route (GTT, forever and super orders, triggers, baskets, the
-//! Live order and position reads, Practice's server-side exits, policy,
-//! reset and restore) stays with Flask.
 //!
 //! The engine's services, bound here:
 //!
@@ -55,27 +33,24 @@
 //! - the clock: [`SystemClock`];
 //! - the calendar: [`LoadedMarket`], kept loaded with the host's holiday list
 //!   ([`calendar`]);
-//! - each contract's lot size and freeze: [`LoadedListings`], kept loaded
-//!   with Upstox's daily files ([`contracts`]);
+//! - each contract's lot size and freeze: each broker's daily files
+//!   ([`contracts`]);
 //! - the margin a broker blocks for a contract Practice sells first:
 //!   [`AnyMargins`], its own calculator ([`margins`]);
 //! - the closing prices expired Practice contracts settle at:
-//!   [`UpstoxCloses`], Upstox's public daily candles ([`closes`]), looked for every
-//!   [`SETTLE_EVERY`] while something has expired;
+//!   [`UpstoxCloses`], Upstox's public daily candles ([`closes`]), looked for
+//!   every [`SETTLE_EVERY`] while something has expired;
 //! - ticks: the host's own price hubs ([`ticks`]), with a square-off check
 //!   every [`SQUARE_OFF_EVERY`];
 //! - the decision model: [`NoteModel`] on the Unsloth Studio the desk
 //!   connected ([`studio`]). Until the desk hands one over, and whenever it
 //!   is not ready, a new AI entry is refused ("Decision model is down") while
 //!   a Practice exit goes on;
-//! - Live account reads: [`LiveReads`], over the accounts signed in here;
-//! - the screen mode switch keeps its refusing default.
+//! - Live account reads: [`LiveReads`], over the accounts signed in here.
 //!
-//! The Practice book is the saved account Flask keeps
-//! (`sandbox/state.sqlite`), so an order placed here is on every screen, a
-//! restart keeps it, and what Flask still does to the account (an exit, a
-//! reset) is seen here. Flask is told so ([`crate::child::SHARED_ENV`]) and
-//! takes the account's lock around each of its changes, as the engine does.
+//! The Practice book is the saved account (`sandbox/state.sqlite`), so an
+//! order placed here is on every screen and a restart keeps it. The engine
+//! takes the account's lock around each of its changes.
 
 pub mod audit;
 pub mod calendar;
@@ -110,9 +85,7 @@ use flinttrade_engine::jwt::{JwtVerifier, WorkspaceSecret};
 use flinttrade_engine::ledger::WorkspaceLedger;
 use flinttrade_engine::live_orders::LiveOrders;
 use flinttrade_engine::market::{Exchange, LoadedMarket, SystemClock};
-use flinttrade_engine::mode_switch::{LIVE_PATH, MODE_PATH, screen_switch_refusal};
 use flinttrade_engine::pin::WorkspacePin;
-use flinttrade_engine::practice::read_of;
 use flinttrade_engine::strategies;
 use flinttrade_engine::{Engine, Services};
 use flinttrade_store::live_attempts;
@@ -130,7 +103,7 @@ use self::audit::{AuditedOrders, ChainAudit, keep_one, loss_close};
 use self::closes::UpstoxCloses;
 use self::contracts::{ContractFiles, WholeFile};
 use self::day_limits::HostDayLimits;
-use self::emergency::{EveryAccount, FlaskEmergency};
+use self::emergency::EveryAccount;
 use self::margins::{AnyMargins, UpstoxMargins};
 use self::studio::StudioModel;
 use self::ticks::HubTicks;
@@ -153,14 +126,10 @@ use crate::previous_close::PreviousCloses;
 use crate::price_alerts::PriceAlerts;
 use crate::prices::PriceService;
 use crate::prices::hub::{Clock, SystemClock as HostClock};
-use crate::proxy::{self, Body, Upstream};
+use crate::reply::{self, Body};
 use crate::strategy_tests::StrategyTests;
 use crate::updates::NoticeHolds;
 use flinttrade_update::notices::SafetyNotices;
-
-/// The switch: `0`, `false`, `no` or `off` leaves the order routes to Flask;
-/// `1`, `true`, `yes` or `on` serves them here.
-pub const SWITCH_ENV: &str = "FLINTTRADE_RUST_ORDER_ROUTES";
 
 /// The largest request body an order route reads.
 pub const MOST_BODY_BYTES: usize = 1 << 20;
@@ -171,10 +140,9 @@ pub const SQUARE_OFF_EVERY: Duration = Duration::from_secs(30);
 /// How often Practice contracts past their expiry day are looked for.
 pub const SETTLE_EVERY: Duration = Duration::from_secs(60);
 
-/// The engine and what it hands on to Flask.
+/// The engine, and the decision model it asks.
 pub struct EngineRoutes {
     engine: Arc<Engine>,
-    upstream: Upstream,
     studio: Arc<StudioModel>,
     verifier: Arc<JwtVerifier>,
 }
@@ -185,31 +153,13 @@ impl std::fmt::Debug for EngineRoutes {
     }
 }
 
-/// Whether the switch's text turns it on.
-#[must_use]
-pub fn switched_on(value: Option<&str>) -> bool {
-    value.is_some_and(|text| {
-        matches!(
-            text.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes" | "on"
-        )
-    })
-}
-
 impl EngineRoutes {
-    /// Routes `engine`, handing the mode switch on to `upstream`, and the
-    /// decision model's connection in `studio` for sessions `verifier`
-    /// vouches for.
+    /// Routes `engine`, and the decision model's connection in `studio` for
+    /// sessions `verifier` vouches for.
     #[must_use]
-    pub fn new(
-        engine: Arc<Engine>,
-        upstream: Upstream,
-        studio: Arc<StudioModel>,
-        verifier: JwtVerifier,
-    ) -> Self {
+    pub fn new(engine: Arc<Engine>, studio: Arc<StudioModel>, verifier: JwtVerifier) -> Self {
         Self {
             engine,
-            upstream,
             studio,
             verifier: Arc::new(verifier),
         }
@@ -235,29 +185,7 @@ impl EngineRoutes {
 
     /// Answers one of the engine's routes for a client at `peer`.
     pub async fn handle(&self, request: Request<Incoming>, peer: SocketAddr) -> Response<Body> {
-        let method = request.method().clone();
-        let path = request.uri().path().to_owned();
         let peer = peer.ip().to_string();
-        if method == Method::POST && (path == MODE_PATH || path == LIVE_PATH) {
-            let probe = flinttrade_engine::Request::new(
-                method,
-                &path,
-                request.headers().clone(),
-                Vec::new(),
-                &peer,
-            );
-            if let Some(refused) = screen_switch_refusal(&probe) {
-                return answer(refused);
-            }
-            return self.upstream.forward(request).await;
-        }
-        if method == Method::GET
-            && read_of(&path).is_some()
-            && self.upstream.addr().is_some()
-            && !self.signed_in(&request, &path, &peer).await
-        {
-            return self.upstream.forward(request).await;
-        }
         let request = match read(request, &peer).await {
             Ok(request) => request,
             Err(refused) => return *refused,
@@ -265,7 +193,7 @@ impl EngineRoutes {
         let engine = Arc::clone(&self.engine);
         let studio = Arc::clone(&self.studio);
         let verifier = Arc::clone(&self.verifier);
-        // The routes block (the kill switch waits on the Python engine, an
+        // The routes block (the kill switch waits on the brokers, an
         // order on its decision), so they run off the runtime's own threads.
         let run = move || {
             if studio::serves(&request.method, &request.path) {
@@ -276,28 +204,8 @@ impl EngineRoutes {
         };
         match tokio::task::spawn_blocking(run).await {
             Ok(response) => answer(response),
-            Err(_) => proxy::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error"),
+            Err(_) => reply::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error"),
         }
-    }
-}
-
-impl EngineRoutes {
-    /// Whether `request` carries a signed-in session.
-    async fn signed_in(&self, request: &Request<Incoming>, path: &str, peer: &str) -> bool {
-        let probe = flinttrade_engine::Request::new(
-            Method::GET,
-            path,
-            request.headers().clone(),
-            Vec::new(),
-            peer,
-        );
-        let verifier = Arc::clone(&self.verifier);
-        tokio::task::spawn_blocking(move || {
-            flinttrade_engine::session::session(verifier.as_ref(), &probe)
-                .is_some_and(|session| session.is_full_session())
-        })
-        .await
-        .unwrap_or_default()
     }
 }
 
@@ -307,7 +215,7 @@ pub(crate) async fn read(
     peer: &str,
 ) -> Result<flinttrade_engine::Request, Box<Response<Body>>> {
     let (parts, body) = request.into_parts();
-    let refused = |status, message| Err(Box::new(proxy::json_error(status, message)));
+    let refused = |status, message| Err(Box::new(reply::json_error(status, message)));
     let path = parts.uri.path();
     let most = if strategies::is_ours(path) || StrategyTests::serves(path) {
         strategies::MOST_BODY_BYTES
@@ -335,7 +243,7 @@ pub(crate) async fn read(
 pub fn answer(response: flinttrade_engine::Response) -> Response<Body> {
     let mut text = response.body.to_string();
     text.push('\n');
-    let mut out = Response::new(proxy::full(Bytes::from(text)));
+    let mut out = Response::new(reply::full(Bytes::from(text)));
     *out.status_mut() = response.status;
     let headers = out.headers_mut();
     headers.insert(
@@ -366,8 +274,6 @@ pub struct Wiring {
     /// The workspace the session secret, the account files, the emergency
     /// journal and the audit log are in.
     pub workspace: std::path::PathBuf,
-    /// Flask's private loopback address; `None` when there is no Flask.
-    pub flask: Option<SocketAddr>,
     /// The host's price service, for ticks.
     pub prices: Arc<PriceService>,
     /// The exchanges' holidays, which the host keeps loaded.
@@ -410,7 +316,7 @@ pub struct Wiring {
     /// ([`SETTLE_EVERY`]).
     pub settle_every: Duration,
     /// The broker accounts signed in here, for the checks on a Live order;
-    /// `None` where Flask keeps them, and then no Live order passes.
+    /// with `None` no Live order passes.
     pub accounts: Option<Arc<Accounts>>,
 }
 
@@ -545,12 +451,6 @@ pub fn services(
     services.market = Box::new(Arc::clone(&market));
     services.feed = Box::new(Arc::clone(&ticks));
     services.contracts = Box::new(Arc::clone(&names.upstox));
-    let flask = wiring
-        .flask
-        .map(|flask| FlaskEmergency::new(flask, runtime.clone()));
-    if let Some(flask) = &flask {
-        services.emergency = Box::new(flask.clone());
-    }
     let mut signed_in = None;
     if let Some(accounts) = &wiring.accounts {
         let mut reads = LiveReads::new(
@@ -566,11 +466,8 @@ pub fn services(
         }
         let reads = Arc::new(reads);
         signed_in = Some(Arc::clone(&reads));
-        if flask.is_none() {
-            // Flask keeps a journal of its own.
-            runtime.spawn(keep_trades(TradeKeeper::new(Arc::clone(&reads), root)));
-            services.emergency = Box::new(EveryAccount::new(None, Arc::clone(&reads), None));
-        }
+        runtime.spawn(keep_trades(TradeKeeper::new(Arc::clone(&reads), root)));
+        services.emergency = Box::new(EveryAccount::new(Arc::clone(&reads), None));
         if LIVE_ORDERS_OPEN {
             let writer = LiveWriter::new(
                 Arc::clone(&reads),
@@ -622,7 +519,6 @@ pub fn services(
             ));
             services.live_orders = Box::new(kept);
             services.emergency = Box::new(EveryAccount::new(
-                flask,
                 Arc::clone(&reads),
                 Some(Arc::clone(&writer)),
             ));
@@ -657,9 +553,7 @@ pub fn services(
     services.audit = Box::new(ChainAudit::new(root));
     services.journal = Some(EmergencyJournal::new(root));
     let account = practice_path(root);
-    if wiring.flask.is_none()
-        && let Err(error) = practice::make(&account, HostClock.now())
-    {
+    if let Err(error) = practice::make(&account, HostClock.now()) {
         // Its routes then say that it is not available.
         eprintln!("flinttrade-host: the Practice account could not be made: {error}");
     }
@@ -679,7 +573,7 @@ pub fn services(
 ///
 /// When the Practice book cannot be made on the default configuration, or
 /// a secure connection (the decision model's, the contract files') cannot be set up.
-pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes> {
+pub fn start(wiring: &Wiring) -> anyhow::Result<EngineRoutes> {
     let runtime = Handle::current();
     let studio = Arc::new(StudioModel::new(runtime.clone())?);
     let (services, ticks, quotes, market, names) = services(wiring, runtime, Arc::clone(&studio))?;
@@ -839,31 +733,7 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
     }
     Ok(EngineRoutes::new(
         engine,
-        upstream,
         studio,
         verifier(&wiring.workspace),
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_switch_is_off_unless_plainly_on() {
-        for on in ["1", "true", "TRUE", " yes ", "on"] {
-            assert!(switched_on(Some(on)), "{on}");
-        }
-        for off in [
-            None,
-            Some(""),
-            Some("0"),
-            Some("false"),
-            Some("off"),
-            Some("2"),
-            Some("enable"),
-        ] {
-            assert!(!switched_on(off), "{off:?}");
-        }
-    }
 }

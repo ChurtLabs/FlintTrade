@@ -1,29 +1,27 @@
-//! The stored PIN and the check against it, exactly as
-//! `flinttrade_core.auth_service` makes and checks it.
+//! The stored PIN and the check against it, as the engine makes and checks
+//! it.
 //!
-//! Python keeps the PIN as `"<salt hex>:<hash hex>"`, where the hash is
+//! The PIN is kept as `"<salt hex>:<hash hex>"`, where the hash is
 //! PBKDF2-HMAC-SHA256 of the PIN's UTF-8 bytes with a 16-byte random salt and
-//! 390,000 iterations, 32 bytes long (`hashlib.pbkdf2_hmac`'s default). It
-//! compares with `hmac.compare_digest`. The desk only checks a PIN against
+//! 390,000 iterations, 32 bytes long, compared in
+//! constant time. The desk only checks a PIN against
 //! that value; it never makes one.
 
 use sha2::Sha256;
 use subtle::ConstantTimeEq as _;
 use zeroize::Zeroizing;
 
-/// PBKDF2 iterations, `_KDF_ITERATIONS` and `_hash_pin` in Python.
+/// PBKDF2 iterations.
 pub const ITERATIONS: u32 = 390_000;
 
-/// The PIN's length: `_PIN_RE = ^[0-9]{6}$`.
+/// The PIN's length.
 pub const PIN_LENGTH: usize = 6;
 
-/// The hash's length in bytes: SHA-256's digest size, Python's default.
+/// The hash's length in bytes: SHA-256's digest size.
 const HASH_LENGTH: usize = 32;
 
-/// Whether `pin` is exactly six ASCII digits, as `_is_six_digit_pin`.
-///
-/// ASCII only: Python's pattern is `[0-9]`, so full-width or other Unicode
-/// digits are refused.
+/// Whether `pin` is exactly six ASCII digits. Full-width and other
+/// Unicode digits are refused.
 #[must_use]
 pub fn is_six_digit_pin(pin: &[u8]) -> bool {
     pin.len() == PIN_LENGTH && pin.iter().all(u8::is_ascii_digit)
@@ -72,8 +70,7 @@ impl StoredPin {
     }
 }
 
-/// Hex digits to bytes, either case, as `bytes.fromhex` for the values Python
-/// writes (`bytes.hex()` is lower case and has no spaces).
+/// Hex digits to bytes, either case, with no spaces.
 fn from_hex(text: &str) -> Option<Vec<u8>> {
     let (pairs, rest) = text.as_bytes().as_chunks::<2>();
     if !rest.is_empty() {
@@ -98,8 +95,7 @@ fn nibble(digit: u8) -> Option<u8> {
 pub(crate) mod tests {
     use super::*;
 
-    /// Made with Python's hashlib, exactly as `_hash_pin` composes it but with
-    /// a fixed salt:
+    /// Worked out apart from this code, with a fixed salt:
     ///
     /// ```text
     /// python3 -c "import hashlib; s=bytes.fromhex('00112233445566778899aabbccddeeff'); \
@@ -113,7 +109,7 @@ pub(crate) mod tests {
         09254725598cc47381827fc92b5567cd1885baf5b46bd2cadb46621593af82f6";
 
     #[test]
-    fn python_vectors_match() {
+    fn hashes_worked_out_elsewhere_match() {
         let stored = StoredPin::parse(PIN_246810).expect("parses");
         assert!(stored.matches(b"246810"));
         assert!(!stored.matches(b"246811"));
@@ -144,7 +140,7 @@ pub(crate) mod tests {
         ] {
             assert!(StoredPin::parse(bad).is_none(), "{bad:?}");
         }
-        // An empty salt is a value Python could read; it parses, and the
+        // An empty salt parses, and the
         // hash of the right length decides.
         assert!(StoredPin::parse(":00").is_some());
     }

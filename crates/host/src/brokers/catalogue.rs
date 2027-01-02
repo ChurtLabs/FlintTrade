@@ -1,17 +1,13 @@
-//! What a person is told of the brokers signed in to here: their names, the
-//! ways in and what each asks for, written into Flask's list of brokers.
-//!
-//! Flask's list says which brokers its own Python adapters reach. Here a row
-//! of a broker in [`Accounts`](super::Accounts) is opened, and a broker Flask
-//! does not know is added after the rest. The names of the fields come from
-//! the broker's own [`Way`]s, so a form cannot ask for something its sign-in
-//! does not take.
+//! What a person is told of the brokers they can sign in to: their names, the
+//! ways in and what each asks for. The names of the fields come from the
+//! broker's own [`Way`]s, so a form cannot ask for something its sign-in does
+//! not take.
 
 use std::sync::Arc;
 
 use flinttrade_brokers::BrokerAccount;
 use flinttrade_brokers::signin::{Field, Way};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::accounts::PAGE;
 
@@ -264,77 +260,21 @@ fn forms(broker: &dyn BrokerAccount, words: Option<&Words>) -> Vec<Value> {
     forms
 }
 
-/// Opens `row`: nothing of Flask's stands between a person and the sign-in.
-fn open(row: &mut Map<String, Value>) {
-    row.insert("connectable".into(), json!(true));
-    row.insert("native_connect_blockers".into(), json!([]));
-    row.insert("sdk_pin".into(), Value::Null);
-    row.insert(
-        "sdk_attestation".into(),
-        json!({"pin": null, "pinned_version": null, "installed_version": null,
-               "status": "not_required"}),
-    );
-}
-
-/// Writes `brokers` into Flask's list of brokers to connect, or into its
-/// list of brokers with tools of their own; `false` when it is neither.
-pub(super) fn tell(list: &mut Value, brokers: &[Arc<dyn BrokerAccount>], redirect: &str) -> bool {
-    if let Some(rows) = list
-        .pointer_mut("/data/brokers")
-        .and_then(Value::as_array_mut)
-    {
-        for broker in brokers {
-            connect_row(rows, broker.as_ref(), redirect);
-        }
-        return true;
-    }
-    let Some(rows) = list.get_mut("brokers").and_then(Value::as_array_mut) else {
-        return false;
-    };
-    for row in rows.iter_mut().filter_map(Value::as_object_mut) {
-        if brokers
-            .iter()
-            .any(|broker| is_row_of(row, broker.broker().code()))
-        {
-            open(row);
-        }
-    }
-    true
-}
-
-fn is_row_of(row: &Map<String, Value>, code: &str) -> bool {
-    row.get("adapter_id").and_then(Value::as_str) == Some(code)
-}
-
-fn connect_row(rows: &mut Vec<Value>, broker: &dyn BrokerAccount, redirect: &str) {
-    let code = broker.broker().code();
-    let words = words(code);
-    let known = rows
-        .iter()
-        .position(|row| row.as_object().is_some_and(|row| is_row_of(row, code)));
-    let at = known.unwrap_or_else(|| {
-        rows.push(json!({
+/// A row for each of `brokers`, as the desk's sign-in form reads it.
+pub(super) fn rows(brokers: &[Arc<dyn BrokerAccount>], redirect: &str) -> Vec<Value> {
+    let row = |broker: &Arc<dyn BrokerAccount>| {
+        let code = broker.broker().code();
+        let words = words(code);
+        json!({
             "adapter_id": code,
             "display_name": name(code),
+            "connectable": true,
             "requires_static_ip": words.is_some_and(|words| words.fixed_address),
-            "mcp": null,
-            // No order updates are taken from these brokers.
-            "postback_uri": "",
-        }));
-        rows.len() - 1
-    });
-    let Some(row) = rows.get_mut(at).and_then(Value::as_object_mut) else {
-        return;
+            "exchanges": words.map_or(&[][..], |words| words.exchanges),
+            "auth_methods": forms(broker.as_ref(), words),
+            "oauth_redirect_uri": redirect,
+            "tried_with_real_money": tried_with_real_money(code),
+        })
     };
-    open(row);
-    row.insert("auth_methods".into(), json!(forms(broker, words)));
-    row.insert("oauth_redirect_uri".into(), json!(redirect));
-    row.insert(
-        "tried_with_real_money".into(),
-        json!(tried_with_real_money(code)),
-    );
-    if let Some(words) = words {
-        // Flask's list is of its own adapters, such as Groww's with MCX.
-        row.insert("exchanges".into(), json!(words.exchanges));
-    }
+    brokers.iter().map(row).collect()
 }

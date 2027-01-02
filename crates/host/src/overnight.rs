@@ -36,7 +36,7 @@ use crate::engine;
 use crate::history::History;
 use crate::listed::{refuse, success};
 use crate::prices::hub::Clock;
-use crate::proxy::Body;
+use crate::reply::Body;
 
 /// Where the routes are.
 pub const OVERNIGHT_PATH: &str = "/api/v1/overnight";

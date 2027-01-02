@@ -1,13 +1,10 @@
-//! The engine's local HTTP API, as a client reads it until the app is one
-//! process.
+//! The engine's local HTTP API, as a client reads it.
 //!
-//! Until Phase 10 the engine is Flask behind the temporary Rust host on
-//! `127.0.0.1:5100`. The desk reads it over that loopback HTTP API with the
-//! same session the React terminal uses; the web client will reuse these
+//! The engine is `flinttrade-host` on `127.0.0.1:5100`, and the desk reads
+//! it over that loopback HTTP API; a client on another device reads the same
 //! shapes through the gateway. Every type here is what a route answers,
-//! field for field, recorded from the real handlers in
-//! `crates/view/tests/vectors/engine/` by
-//! `scripts/record_view_vectors/engine_routes.py`.
+//! field for field; recorded answers are in
+//! `crates/view/tests/vectors/engine/`.
 //!
 //! The answers are read, never trusted: every field the engine may leave
 //! out is optional, an unknown status reads as [`Condition::Unknown`], and
@@ -18,14 +15,9 @@
 //! exactly into a [`Decimal`] on arrival through its shortest text
 //! ([`flinttrade_core::journal::money::wire`]), so no float reaches a sum.
 //!
-//! The data routes ([`TickStatus`], [`StoreSummary`], [`DatasetCatalogue`])
-//! read what the engine keeps; the catalogue's scope, which names the
-//! session's principal, is not read.
-//!
 //! The broker routes ([`BrokerCatalogue`], [`VaultAccounts`],
-//! [`AccountStatusPage`], [`RateLimits`]) carry no credential: the catalogue
-//! names the fields each login method asks for, and those are not read
-//! here at all, nor are its setup notes for broker MCP servers.
+//! [`AccountStatusPage`]) carry no credential: the catalogue names the fields each login method asks for, and those are not read
+//! here at all.
 //!
 //! The live price routes ([`route::PRICE_STREAM`], [`PriceEvent`],
 //! [`PriceInstruments`]) are the engine host's own: it runs the broker's
@@ -35,26 +27,8 @@
 //! exact decimal text, IST times. [`SseReader`] splits the stream's bytes
 //! into events with no input or output of its own.
 //!
-//! The automation routes ([`StrategyList`], [`StrategyLog`],
-//! [`RunnerList`], [`JobList`], [`ScanAlertList`]) are read only: what was
-//! uploaded and how its process is doing, the in-process runners, the
-//! scheduled jobs and the scan alerts. Nothing here starts, stops, pauses,
-//! arms or changes any of them. An uploaded strategy's process id and log
-//! path are not read.
-//!
-//! The evaluation routes ([`Ping`], [`Experiment`], [`Trial`], [`Adoption`])
-//! are read only: the decision model's state and whether a Live
-//! qualification record exists, then a model run, its trials and an
-//! adoption, each by its exact id, because the engine keeps no list of
-//! them. Nothing here trains, grades, qualifies or adopts. Digests, the
-//! data scope's principal, grants and protection ids are not read.
-//!
-//! The evaluation lists and checks ([`ExperimentPage`], [`AdoptionPage`],
-//! [`RetrainingPage`], [`ModelFilePage`], [`LiveQualification`]) are read
-//! only too: model runs and adoptions newest first a page at a time, the
-//! signal retraining attempts the engine holds, whether each saved model's
-//! ONNX copy and manifest are beside it and check out, and the Live
-//! qualification record the engine holds. No path is read.
+//! The automation routes ([`ScheduleList`], [`JobList`], [`ScanAlertList`])
+//! say what is on a schedule, which jobs run and which scans are watched.
 
 use std::collections::BTreeMap;
 
@@ -71,7 +45,7 @@ pub mod route {
     /// public, read before a session exists.
     pub const AUTH_STATUS: &str = "/v1/auth/status";
     /// Signing in with the account password (and authenticator code): mints
-    /// the session. The same route the React terminal signs in with.
+    /// the session.
     pub const SIGN_IN: &str = "/v1/auth/login";
     /// Retires the presented session at once.
     pub const SIGN_OUT: &str = "/v1/auth/logout";
@@ -111,11 +85,6 @@ pub mod route {
     /// processor, graphics card and network. Needs a session. Answers 503
     /// with the same body when anything is degraded.
     pub const HEALTH: &str = "/api/v1/health";
-    /// Order latency by broker. Needs a session.
-    pub const LATENCY: &str = "/api/v1/latency/stats";
-    /// The newest ten entries of the operator's action log: sign-ins, mode
-    /// changes, the kill switch. Needs a session with `admin.audit.read`.
-    pub const ACTION_LOG: &str = "/v1/audit/log?per_page=10";
     /// The newest ten events of today's order and safety audit (IST). Needs a
     /// session with `admin.audit.read`.
     pub const ORDER_AUDIT: &str = "/v1/audit/events?limit=10";
@@ -132,7 +101,7 @@ pub mod route {
     pub const JOURNAL_NOTE: &str = "/api/v1/journal/notes/";
 
     /// The native broker catalogue: each broker FlintTrade has an adapter
-    /// for, whether sign-in to it is open, its login methods and its SDK.
+    /// for, whether sign-in to it is open, and its login methods.
     /// Needs a session. Reads nothing from a broker.
     pub const BROKER_CATALOGUE: &str = "/api/v1/native/brokers";
     /// The broker accounts in the credential vault, with each one's session
@@ -272,29 +241,10 @@ pub mod route {
     /// Each broker account's sign-in state and the counts over them, as
     /// the Accounts screen read it. Needs a session.
     pub const ACCOUNT_STATUS: &str = "/api/v1/accounts/status";
-    /// The live per-broker API rate limits, in requests a second. Needs a
-    /// session. Answers a bare document (`{"status", "limits"}`), not an
-    /// [`super::Answer`].
-    pub const RATE_LIMITS: &str = "/v1/rate-limits";
-    /// The tick recorder's state: whether it records, its counters and the
-    /// symbols it captures. Needs a session. Reads nothing from a broker.
-    pub const TICK_STATUS: &str = "/api/v1/data/ticks/status";
     /// The price recorder: read with GET, turned on or off or given more
     /// room with PUT. Needs the session of the person at the screen.
     pub const RECORDER: &str = "/api/v1/data/recorder";
-    /// The local price store's tables: bars, symbols and the first and last
-    /// bar in each. Needs a session; answers 500 when the store cannot be
-    /// read. Downloads nothing.
-    pub const STORE_SUMMARY: &str = "/v1/historify/bars/summary";
-    /// The recorded datasets this session may read, with their coverage,
-    /// beside the native feeds that are not open yet. Needs a session.
-    /// Acquires nothing.
-    pub const DATASETS: &str = "/api/v1/data/datasets";
 
-    /// The strategies the operator uploaded, with each one's process state.
-    /// Needs a session; answers 503 when the engine runs no strategy
-    /// runner. Starts nothing.
-    pub const STRATEGIES: &str = "/api/v1/strategies";
     /// The user's saved strategies, every version of each; a new one is
     /// posted here. Saving never starts one. An engine without them has no
     /// such path.
@@ -328,7 +278,7 @@ pub mod route {
     pub const BACKUPS: &str = "/v1/backups";
     /// A Live account's orders the broker gave no clear answer to (POST, with
     /// the account). Needs a Live session; nothing is sent to the broker but
-    /// a read. The Python has no such route.
+    /// a read.
     pub const UNCLEAR_ORDERS: &str = "/api/v1/orders/unclear";
     /// A person's word on what became of one of them, as [`UNCLEAR_ORDERS`].
     pub const SETTLE_ORDER: &str = "/api/v1/orders/settle";
@@ -416,26 +366,19 @@ pub mod route {
     /// Goes back to the broker's own brokerage. Posted `account` and
     /// `segment`; answers as [`CHARGES_ACCOUNT`] does.
     pub const CHARGES_RATE_BACK: &str = "/v1/charges/rate/back";
-    /// The most log lines one read returns.
-    pub const STRATEGY_LOG_LINES: u32 = 100;
-    /// The strategies registered with the engine's in-process scheduler, with
-    /// ticks seen and whether each is quarantined. Needs a session.
-    pub const STRATEGY_RUNNERS: &str = "/api/v1/backtest/strategies/running";
     /// The scheduled jobs: each one's state, runs, failures and last run.
     /// Needs a session. `/<name>/pause` and `/<name>/resume` (POST) hold one
     /// and let it go on.
     pub const SCHEDULED_JOBS: &str = "/api/v1/cron/jobs";
     /// The strategies that start and stop on a schedule
     /// ([`super::ScheduleList`]); one more (POST), and `/<id>` to change
-    /// (PUT) or remove (DELETE) one. Practice only. An engine with Python
-    /// has none.
+    /// (PUT) or remove (DELETE) one. Practice only.
     pub const SCHEDULES: &str = "/api/v1/automation/schedules";
     /// What automation told the user, the newest first
-    /// ([`super::AutomationNotices`]). An engine with Python has none.
+    /// ([`super::AutomationNotices`]).
     pub const AUTOMATION_NOTICES: &str = "/api/v1/automation/notices";
 
-    /// How `day` went ([`super::DayReport`]). An engine with Python has
-    /// none.
+    /// How `day` went ([`super::DayReport`]).
     #[must_use]
     pub fn day_report(day: time::Date) -> String {
         format!("/api/v1/automation/report?day={}", iso_date(day))
@@ -540,41 +483,6 @@ pub mod route {
         )
     }
 
-    /// The engine's liveness with the decision model's state: Practice and
-    /// Live, why it is not ready, and whether a Live qualification record
-    /// exists. Public. Starts and changes nothing.
-    pub const PING: &str = "/api/v1/ping";
-    /// One model run's record and its trials, read by its exact id. The
-    /// engine keeps no list. Needs a session that owns the run's data scope:
-    /// 403 otherwise, 400 for an id it does not hold.
-    pub const EXPERIMENTS: &str = "/api/v1/backtest/experiments";
-    /// One trial of a model run, read by its exact id: a backtest's metrics
-    /// or a graded forward test. 403 and 400 as [`EXPERIMENTS`].
-    pub const TRIALS: &str = "/api/v1/backtest/trials";
-    /// One adoption of a model into a run, read by its exact id: what was
-    /// asked, the qualification it rested on and what the run was bound to.
-    /// Needs a session; 404 for an id it does not hold, 503 when the engine
-    /// runs no adoption owner. Adopts nothing.
-    pub const ADOPTIONS: &str = "/api/v1/backtest/adoptions";
-    /// The signal-model retraining attempts the engine holds since it
-    /// started, newest first, a page at a time. Needs an operator session;
-    /// 503 when retraining is not wired. Retrains nothing.
-    pub const RETRAINING: &str = "/api/v1/backtest/evaluation/retraining";
-    /// Each saved model and whether its ONNX copy and manifest are beside it
-    /// and match, a page at a time. Needs an operator session. Writes
-    /// nothing and gives no path.
-    pub const MODEL_FILES: &str = "/api/v1/backtest/evaluation/model-files";
-    /// The Live qualification record the engine holds, read without checking
-    /// it again. Needs an operator session; 503 when the engine has no
-    /// qualification owner. Qualifies nothing.
-    pub const LIVE_QUALIFICATION: &str = "/api/v1/backtest/evaluation/live-qualification";
-    /// The rows one page of an evaluation list asks for: the engine's own
-    /// default.
-    pub const EVALUATION_PAGE: u32 = 20;
-    /// The most rows one page of an evaluation list may hold: the engine's
-    /// own cap.
-    pub const EVALUATION_MOST: u32 = 100;
-
     /// [`JOURNAL_FILLS`] for the IST days `start` to `end`, both included,
     /// for one strategy when given, at most [`JOURNAL_LIMIT`] fills, of the
     /// Practice account or of the brokers.
@@ -598,16 +506,6 @@ pub mod route {
         path
     }
 
-    /// The last [`STRATEGY_LOG_LINES`] lines of one uploaded strategy's log.
-    /// Answers 404 for a strategy the runner does not hold.
-    #[must_use]
-    pub fn strategy_log(strategy_id: &str) -> String {
-        format!(
-            "{STRATEGIES}/{}/logs?lines={STRATEGY_LOG_LINES}",
-            query_text(strategy_id)
-        )
-    }
-
     /// [`AUDIT_EVENTS`] for one IST day, [`AUDIT_PAGE`] events from
     /// `offset`, newest first.
     #[must_use]
@@ -616,24 +514,6 @@ pub mod route {
             "{AUDIT_EVENTS}?date={}&limit={AUDIT_PAGE}&offset={offset}",
             iso_date(day)
         )
-    }
-
-    /// [`EXPERIMENTS`] for one model run.
-    #[must_use]
-    pub fn experiment(id: &str) -> String {
-        format!("{EXPERIMENTS}/{}", query_text(id))
-    }
-
-    /// [`TRIALS`] for one trial.
-    #[must_use]
-    pub fn trial(id: &str) -> String {
-        format!("{TRIALS}/{}", query_text(id))
-    }
-
-    /// [`ADOPTIONS`] for one adoption.
-    #[must_use]
-    pub fn adoption(id: &str) -> String {
-        format!("{ADOPTIONS}/{}", query_text(id))
     }
 
     /// One page of a list route: `limit` rows from `offset`, newest first.
@@ -1070,9 +950,6 @@ pub struct Answer<T> {
     /// What was asked for.
     pub data: T,
 }
-
-/// What the host says for a part this version does not have, with a 503.
-pub const NOT_IN_THIS_VERSION: &str = "This part of FlintTrade is not in this version yet";
 
 /// A refusal: `{"status": "error", "message": "..."}`. The message is the
 /// engine's own English, kept for the log; a client words the refusal from
@@ -2228,59 +2105,6 @@ pub struct NetworkReading {
     pub note: Option<String>,
 }
 
-/// [`route::LATENCY`]'s data: each broker's order round trips since the
-/// engine started, by the broker's name.
-pub type Latency = BTreeMap<String, BrokerLatency>;
-
-/// One broker's order round trips.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BrokerLatency {
-    /// Orders timed.
-    pub count: u64,
-    /// Mean, milliseconds.
-    pub avg_ms: f64,
-    /// Median, milliseconds.
-    pub p50_ms: f64,
-    /// 95th percentile, milliseconds.
-    pub p95_ms: f64,
-    /// 99th percentile, milliseconds.
-    pub p99_ms: f64,
-}
-
-/// [`route::ACTION_LOG`]'s data.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ActionLogPage {
-    /// Newest first.
-    pub entries: Vec<ActionEntry>,
-    /// Entries in the log.
-    pub total: u64,
-    /// This page, from 1.
-    pub page: u32,
-    /// Entries a page.
-    pub per_page: u32,
-    /// Pages.
-    pub pages: u32,
-}
-
-/// One action the operator or the engine took.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ActionEntry {
-    /// The entry's id.
-    pub log_id: String,
-    /// When, as Flask writes a time: `Wed, 16 Dec 2026 05:00:08 GMT`.
-    pub timestamp: String,
-    /// A dotted code, such as `auth.login`.
-    pub action: String,
-    /// Who: the account's name, or `system`.
-    pub user: String,
-    /// Where from, when known.
-    #[serde(default)]
-    pub ip: Option<String>,
-    /// What else was recorded, as the engine wrote it.
-    #[serde(default)]
-    pub details: serde_json::Value,
-}
-
 /// [`route::ORDER_AUDIT`]'s data.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AuditDay {
@@ -2480,9 +2304,6 @@ pub struct CatalogueBroker {
     /// there with real money. An engine that does not say has not heard so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tried_with_real_money: bool,
-    /// What still keeps sign-in closed, in the engine's words.
-    #[serde(default)]
-    pub native_connect_blockers: Vec<String>,
     /// The exchanges the adapter knows: `NSE`, `NFO`.
     #[serde(default)]
     pub exchanges: Vec<String>,
@@ -2493,12 +2314,6 @@ pub struct CatalogueBroker {
     /// register with the app made at the broker.
     #[serde(default)]
     pub oauth_redirect_uri: Option<String>,
-    /// The broker's own SDK package, when the adapter uses one.
-    #[serde(default)]
-    pub sdk_pin: Option<String>,
-    /// Whether that SDK is installed at the pinned version.
-    #[serde(default)]
-    pub sdk_attestation: Option<SdkAttestation>,
 }
 
 /// One way to sign in to a broker, with the boxes its form has.
@@ -2554,42 +2369,6 @@ pub enum LoginKind {
     /// A kind this client does not know.
     #[serde(other)]
     Other,
-}
-
-/// Whether a broker's SDK is installed as pinned.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SdkAttestation {
-    /// The package.
-    #[serde(default)]
-    pub pin: Option<String>,
-    /// The version FlintTrade pins.
-    #[serde(default)]
-    pub pinned_version: Option<String>,
-    /// The version installed.
-    #[serde(default)]
-    pub installed_version: Option<String>,
-    /// What the check found.
-    pub status: SdkStatus,
-}
-
-/// What the SDK check found.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SdkStatus {
-    /// Installed at the pinned version.
-    Ok,
-    /// Installed at another version.
-    Mismatch,
-    /// Not installed.
-    Missing,
-    /// Not pinned yet.
-    Skipped,
-    /// The adapter talks to the broker's API directly.
-    NotRequired,
-    /// Not checked, or a status this client does not know.
-    #[default]
-    #[serde(other)]
-    Unknown,
 }
 
 /// [`route::BROKER_PAGE`]'s data: the broker's own page to open.
@@ -2762,31 +2541,6 @@ pub struct AccountSummary {
     pub needs_reauth: u32,
 }
 
-/// [`route::RATE_LIMITS`]'s answer (a bare document, not an [`Answer`]).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RateLimits {
-    /// `success`.
-    pub status: String,
-    /// By broker id. Empty when no broker is throttled.
-    #[serde(default)]
-    pub limits: BTreeMap<String, RateLimit>,
-}
-
-/// One broker's limits, in requests a second. A data or quote limit of 0
-/// is no limit of FlintTrade's own; the broker's still apply.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct RateLimit {
-    /// Orders.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub order: Option<f64>,
-    /// Data reads.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub data: Option<f64>,
-    /// Quote reads, where the broker counts them apart.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub quote: Option<f64>,
-}
-
 /// [`route::RECORDER`]'s data.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Recorder {
@@ -2826,183 +2580,6 @@ pub enum RecorderState {
     Paused,
     /// Turned off.
     Off,
-}
-
-/// [`route::TICK_STATUS`]'s data. The three flags are false while the
-/// engine has no native price source to record from; the counters are the
-/// recorder's own, kept while it runs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TickStatus {
-    /// Whether capture is turned on.
-    pub enabled: bool,
-    /// Whether the recorder runs.
-    pub running: bool,
-    /// Whether it is connected to its source.
-    pub connected: bool,
-    /// Ticks received.
-    pub tick_count: u64,
-    /// Ticks written to the store.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub persisted_tick_count: Option<u64>,
-    /// Ticks waiting to be written.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pending_tick_count: Option<u64>,
-    /// Ticks dropped before they were written.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dropped_tick_count: Option<u64>,
-    /// Ticks refused for a timestamp older than the last.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stale_source_timestamp_rejections: Option<u64>,
-    /// Ticks refused for a timestamp in the future.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub future_source_timestamp_rejections: Option<u64>,
-    /// Ticks refused for a timestamp that could not be read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub invalid_source_timestamp_rejections: Option<u64>,
-    /// The symbols captured, by kind of feed (`ltp`, `quote`, `depth`).
-    #[serde(default)]
-    pub watchlist: BTreeMap<String, Vec<TickInstrument>>,
-    /// Why capture is off, in the engine's words. Not shown.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hint: Option<String>,
-    /// Every fault together, in the engine's words. Not shown.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_error: Option<String>,
-    /// The feed connection's fault. Not shown; its presence is.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub transport_error: Option<String>,
-    /// Writing to the store failed. Not shown; its presence is.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub persistence_error: Option<String>,
-    /// Ticks arrived with timestamps that could not be used. Not shown;
-    /// its presence is.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_timestamp_error: Option<String>,
-    /// The engine could not set capture up. Not shown; its presence is.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub integration_error: Option<String>,
-}
-
-/// One captured symbol.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TickInstrument {
-    /// `NSE`, `NFO`.
-    pub exchange: String,
-    /// `NIFTY`.
-    pub symbol: String,
-}
-
-/// [`route::STORE_SUMMARY`]'s data: one entry a table of the local price
-/// store, by table name (`ohlcv_1d`, `ohlcv_5m`). A table not made yet
-/// reads as empty.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StoreSummary {
-    /// By table name.
-    pub tables: BTreeMap<String, StoreTable>,
-}
-
-/// One table of the local price store.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StoreTable {
-    /// Bars kept.
-    pub rows: u64,
-    /// Symbols with a bar.
-    pub symbols: u64,
-    /// The first bar's time, as the store writes it (`2026-12-14
-    /// 00:00:00`); `None` when the table is empty.
-    pub first: Option<String>,
-    /// The last bar's time.
-    pub last: Option<String>,
-}
-
-/// [`route::DATASETS`]'s data. The scope (the session's principal and
-/// environment) is not read.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DatasetCatalogue {
-    /// Recorded histories first, then the native feeds.
-    pub datasets: Vec<Dataset>,
-    /// What the local price store's bars count as: `unqualified_legacy`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub legacy_history: Option<String>,
-}
-
-/// One dataset in the catalogue.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Dataset {
-    /// `history:<snapshot>` or `native:quote`.
-    pub dataset_id: String,
-    /// Where it comes from.
-    pub source_kind: SourceKind,
-    /// Whether it can be read.
-    pub status: DatasetStatus,
-    /// A recorded history's content hash.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub snapshot_id: Option<String>,
-    /// What a recorded history is of.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub identity: Option<DatasetIdentity>,
-    /// How much of its sessions a recorded history holds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub coverage: Option<Coverage>,
-    /// Why a native feed cannot be read: a code.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-}
-
-/// Where a dataset comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SourceKind {
-    /// Bars recorded into the store, with a manifest.
-    RecordedHistory,
-    /// A feed of FlintTrade's own, not open yet.
-    Native,
-    /// A kind this client does not know.
-    #[serde(other)]
-    Other,
-}
-
-/// Whether a dataset can be read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DatasetStatus {
-    /// Every bar its sessions call for.
-    Available,
-    /// Some bars missing.
-    Partial,
-    /// Nothing to read.
-    Unavailable,
-    /// A status this client does not know.
-    #[serde(other)]
-    Other,
-}
-
-/// What a recorded history is of. Its units, calendar and adjustment are
-/// not read.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DatasetIdentity {
-    /// The instrument: `NIFTY26DECFUT`.
-    pub instrument_id: String,
-    /// The exchange segment: `NFO`.
-    pub venue: String,
-    /// `future`, `equity`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub asset_class: Option<String>,
-    /// The bar length, in seconds.
-    pub interval_seconds: u64,
-}
-
-/// How many bars a recorded history's sessions call for, and how many it
-/// holds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Coverage {
-    /// Bars its sessions call for.
-    pub expected: u64,
-    /// Bars it holds.
-    pub observed: u64,
-    /// The bars it lacks, by time (RFC 3339).
-    #[serde(default)]
-    pub missing: Vec<String>,
 }
 
 /// [`route::STRATEGY_FILES`]'s data.
@@ -3577,133 +3154,6 @@ pub struct OvernightFinding {
     pub checks: Vec<(String, bool)>,
 }
 
-/// [`route::STRATEGIES`]'s data.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct StrategyList {
-    /// By id.
-    pub strategies: Vec<UploadedStrategy>,
-}
-
-/// A strategy the operator uploaded, and how its process is doing. The
-/// process id and the log's path are not read.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct UploadedStrategy {
-    /// The runner's id for it, used to read its log.
-    pub strategy_id: String,
-    /// The name it was uploaded with.
-    pub name: String,
-    /// Its process.
-    pub state: ProcessState,
-    /// Why it is in that state: `idle`, `running`, `exit_nonzero` and the
-    /// like.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    /// Memory its process tree uses, in MB, while it runs.
-    #[serde(default)]
-    pub memory_mb: Option<f64>,
-    /// How long it has run, in seconds.
-    #[serde(default)]
-    pub uptime_seconds: Option<f64>,
-    /// How its process ended, when it crashed or stopped.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exit_code: Option<i64>,
-    /// Whether its first process ended while others it started still run.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub leader_exited: Option<bool>,
-    /// Whether the runner still answers for a process tree it could not
-    /// read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ownership_retained: Option<bool>,
-    /// The strategy's own lifecycle, when the runner holds one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lifecycle: Option<Lifecycle>,
-}
-
-/// An uploaded strategy's process.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProcessState {
-    /// Not running.
-    Stopped,
-    /// Running.
-    Running,
-    /// Ended on its own with a fault.
-    Crashed,
-    /// The runner could not read its process tree.
-    #[serde(rename = "unknown")]
-    Unreadable,
-    /// A state this client does not know.
-    #[serde(other)]
-    Other,
-}
-
-/// A strategy's lifecycle, as the engine's strategy base class keeps it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum Lifecycle {
-    /// Taking ticks.
-    Active,
-    /// Held: takes no ticks until resumed.
-    Paused,
-    /// Stopped.
-    Stopped,
-    /// Stopped by a fault.
-    Error,
-    /// A state this client does not know.
-    #[serde(other)]
-    Other,
-}
-
-/// [`route::strategy_log`]'s data.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StrategyLog {
-    /// Whose log.
-    pub strategy_id: String,
-    /// Oldest first, as the strategy wrote them.
-    pub lines: Vec<String>,
-}
-
-/// [`route::STRATEGY_RUNNERS`]'s data.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RunnerList {
-    /// In the scheduler's order.
-    pub strategies: Vec<StrategyRunner>,
-}
-
-/// A strategy registered with the engine's in-process scheduler.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StrategyRunner {
-    /// Its name.
-    pub name: String,
-    /// Its lifecycle.
-    pub state: Lifecycle,
-    /// Whether its runner is going.
-    pub is_running: bool,
-    /// The exchange segment it trades.
-    #[serde(default)]
-    pub exchange: String,
-    /// Ticks it has processed.
-    #[serde(default)]
-    pub tick_count: u64,
-    /// Whether the scheduler set it aside after a fault it could not clean
-    /// up.
-    #[serde(default)]
-    pub quarantined: bool,
-    /// Why it is in that state.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    /// Its lifecycle again, as the process supervisor reports it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lifecycle: Option<Lifecycle>,
-    /// `running`, `stopped`, `unknown`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub process_state: Option<String>,
-    /// Whether the scheduler still answers for a process it could not
-    /// read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ownership_retained: Option<bool>,
-}
-
 /// [`route::SCHEDULED_JOBS`]'s data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobList {
@@ -4237,441 +3687,6 @@ impl PracticeOrder {
     pub fn liquidated(&self) -> bool {
         self.strategy == flinttrade_core::practice::crypto::LIQUIDATION_STRATEGY
     }
-}
-
-/// [`route::PING`]'s answer: a bare document, not an [`Answer`]. The
-/// download counters and the Ollama route's fields are not read.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Ping {
-    /// `ok` while the process answers.
-    pub status: String,
-    /// When the engine answered (RFC 3339, IST).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timestamp: Option<String>,
-    /// The Live-facing decision model: `ready`, `degraded` or `down`.
-    pub decision_model: String,
-    /// The Practice decision model, the same three words.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub decision_model_practice: Option<String>,
-    /// Whether a Live qualification record exists for the model.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub decision_model_live_qualified: Option<bool>,
-    /// Why the decision model is not ready, as a code.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub decision_model_reason: Option<String>,
-}
-
-/// [`route::EXPERIMENTS`]'s data: one model run.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Experiment {
-    /// The run's id.
-    pub id: String,
-    /// What was run, on which data, graded by whom.
-    pub manifest: ExperimentManifest,
-    /// Its trials' ids, oldest first.
-    #[serde(default)]
-    pub trials: Vec<String>,
-}
-
-/// What a model run ran. Its config, digests and the data scope are not
-/// read.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ExperimentManifest {
-    /// What made the run: `training`, `backtest` and others.
-    pub producer: String,
-    /// The model's role: `signal` and others.
-    pub role: String,
-    /// The model the run is about.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    /// The training job that made the model, when one did.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub training_job: Option<String>,
-    /// Who grades the forward test.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub evaluator: Option<String>,
-    /// The strategy the model serves.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub strategy: Option<ExperimentStrategy>,
-    /// The data it ran on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub data: Option<ExperimentData>,
-}
-
-/// The strategy in an [`ExperimentManifest`]; its source digest is not
-/// read.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExperimentStrategy {
-    /// Its name.
-    pub name: String,
-}
-
-/// The data in an [`ExperimentManifest`]; its digest and scope are not
-/// read.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExperimentData {
-    /// Where it came from: `history` and others.
-    pub source: String,
-    /// Whether its provenance qualifies: `qualified` and others.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provenance_status: Option<String>,
-}
-
-/// [`route::TRIALS`]'s data: one trial of a model run.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Trial {
-    /// The trial's id.
-    pub id: String,
-    /// The model run it belongs to.
-    pub experiment_id: String,
-    /// `completed`, `partial`, `failed`, `cancelled` or `unknown`.
-    pub status: String,
-    /// What it found.
-    #[serde(default)]
-    pub evidence: TrialEvidence,
-}
-
-/// A trial's evidence: a backtest's metrics (`stage` is `metrics`), a graded
-/// forward test on the held-out window (`suite` is named), or why there is
-/// none. The candidate's manifest repeated inside is not read.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct TrialEvidence {
-    /// `metrics` for a backtest's figures.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stage: Option<String>,
-    /// The figures, by name, as the engine sent each number.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub metrics: Option<BTreeMap<String, serde_json::Number>>,
-    /// Whether the evidence qualifies the model.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualified: Option<bool>,
-    /// The frozen suite a forward test was graded on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub suite: Option<String>,
-    /// The figures the engine could not read as numbers.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub nonfinite_metrics: Option<Vec<String>>,
-    /// The forward test's receipt.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prospective: Option<Prospective>,
-    /// Why there is no evidence.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-}
-
-/// The receipt of a graded forward test; the candidate inside is not read.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Prospective {
-    /// The grader's receipt.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receipt: Option<String>,
-}
-
-/// [`route::ADOPTIONS`]'s data: one adoption and where it ended. The grant
-/// and the event history are not read.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Adoption {
-    /// The adoption's id.
-    pub id: String,
-    /// What was asked.
-    pub request: AdoptionRequest,
-    /// `completed`, `refused`, `failed`, `unknown` and others.
-    pub status: String,
-    /// The last step it reached, such as `verified`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub phase: Option<String>,
-    /// Why it was refused or failed, in the engine's English.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    /// The qualification it rested on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualification: Option<Qualification>,
-    /// The run before.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prior: Option<RunState>,
-    /// The run after, once bound.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bound: Option<RunState>,
-}
-
-/// What an [`Adoption`] asked for.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AdoptionRequest {
-    /// The run to bind.
-    pub run_id: String,
-    /// The model's role.
-    pub role: String,
-    /// The model to bind.
-    pub candidate: String,
-    /// `adopt` or `rollback`.
-    pub kind: String,
-    /// The run's generation it expected.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected_generation: Option<i64>,
-}
-
-/// The qualification an [`Adoption`] rested on. Its identities are not
-/// read.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Qualification {
-    /// The model it qualifies.
-    pub candidate: String,
-    /// For which role.
-    pub role: String,
-    /// Whether it qualifies.
-    pub qualified: bool,
-    /// Whether an independent grader made it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub independent: Option<bool>,
-    /// The policy it was graded against.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub policy: Option<String>,
-    /// The grader's receipt.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receipt: Option<String>,
-    /// When it stops counting (seconds since the Unix epoch).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub valid_until: Option<f64>,
-}
-
-/// A run's state around an [`Adoption`]. Its risk fingerprint, frontier
-/// and protection id are not read.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RunState {
-    /// The run.
-    pub run_id: String,
-    /// The model's role.
-    pub role: String,
-    /// `paper` for Practice, `live` for Live.
-    pub environment: String,
-    /// The run's generation.
-    pub generation: i64,
-    /// The model bound to it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub binding: Option<String>,
-    /// Whether it may enter new positions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entries_armed: Option<bool>,
-}
-
-/// One page of [`route::EXPERIMENTS`] as a list: model runs, newest first.
-/// The engine lists only the runs this session may read.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ExperimentPage {
-    /// The page's runs.
-    pub experiments: Vec<ExperimentSummary>,
-    /// How many runs the session may read in all.
-    pub total: u64,
-    /// The most rows the page could hold.
-    pub limit: u64,
-    /// Where the page starts.
-    pub offset: u64,
-}
-
-/// One model run in [`ExperimentPage`]. Every field but the id may be
-/// missing; the engine sends each as `null` then.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExperimentSummary {
-    /// The run's id, the one [`route::experiment`] reads.
-    pub id: String,
-    /// What made the run: `training`, `backtest` and others.
-    pub producer: Option<String>,
-    /// The model's role.
-    pub role: Option<String>,
-    /// The strategy's name.
-    pub strategy: Option<String>,
-    /// The model, or `none` for a backtest of a plain strategy.
-    pub model: Option<String>,
-    /// The Practice run it was made for.
-    pub run_id: Option<String>,
-    /// The instrument.
-    pub symbol: Option<String>,
-    /// Its exchange.
-    pub exchange: Option<String>,
-    /// The bar interval, such as `5m`.
-    pub interval: Option<String>,
-    /// The first day (`YYYY-MM-DD`).
-    pub start_date: Option<String>,
-    /// The last day (`YYYY-MM-DD`).
-    pub end_date: Option<String>,
-    /// The capital it started with, as the engine's decimal text.
-    pub initial_capital: Option<String>,
-    /// Where the data came from.
-    pub data_source: Option<String>,
-    /// The recorded dataset's manifest, when it ran on one.
-    pub data_manifest_id: Option<String>,
-    /// Whether the data's provenance qualifies.
-    pub provenance_status: Option<String>,
-    /// How many trials it has.
-    pub trial_count: u64,
-    /// Its newest trial, when it has one.
-    pub latest_trial: Option<LatestTrial>,
-}
-
-/// The newest trial of an [`ExperimentSummary`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LatestTrial {
-    /// Its id.
-    pub id: String,
-    /// `completed`, `partial`, `failed`, `cancelled` or `unknown`.
-    pub status: String,
-}
-
-/// One page of [`route::ADOPTIONS`] as a list: adoptions, newest first.
-/// The engine lists only the adoptions this session may read.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AdoptionPage {
-    /// The page's adoptions.
-    pub adoptions: Vec<AdoptionSummary>,
-    /// How many adoptions the session may read in all.
-    pub total: u64,
-    /// The most rows the page could hold.
-    pub limit: u64,
-    /// Where the page starts.
-    pub offset: u64,
-}
-
-/// One adoption in [`AdoptionPage`]. Every field but the id may be `null`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AdoptionSummary {
-    /// The adoption's id, the one [`route::adoption`] reads.
-    pub id: String,
-    /// The run it binds.
-    pub run_id: Option<String>,
-    /// The model's role.
-    pub role: Option<String>,
-    /// The model it binds.
-    pub candidate: Option<String>,
-    /// `adopt` or `rollback`.
-    pub kind: Option<String>,
-    /// The run's generation it expected.
-    pub expected_generation: Option<i64>,
-    /// `completed`, `refused`, `failed`, `unknown` and others.
-    pub status: Option<String>,
-    /// The last step it reached.
-    pub phase: Option<String>,
-    /// Why it was refused or failed, in the engine's English, at most 240
-    /// characters.
-    pub reason: Option<String>,
-}
-
-/// One page of [`route::RETRAINING`]: retraining attempts, newest first.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RetrainingPage {
-    /// The page's attempts.
-    pub attempts: Vec<RetrainAttempt>,
-    /// How many attempts the engine holds.
-    pub total: u64,
-    /// The most rows the page could hold.
-    pub limit: u64,
-    /// Where the page starts.
-    pub offset: u64,
-}
-
-/// One signal-model retraining attempt.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RetrainAttempt {
-    /// When it ran (RFC 3339, IST).
-    pub timestamp: String,
-    /// The instrument.
-    pub symbol: String,
-    /// Its exchange.
-    pub exchange: String,
-    /// Accuracy on the training rows, 0 to 1, to four places.
-    pub train_accuracy: serde_json::Number,
-    /// Accuracy on the held-back rows, 0 to 1, to four places.
-    pub test_accuracy: serde_json::Number,
-    /// Whether the new model replaced the old one.
-    pub accepted: bool,
-    /// Why, in the engine's English.
-    pub reason: String,
-    /// How long it took, in seconds.
-    pub duration_seconds: serde_json::Number,
-    /// Whether the data had drifted.
-    pub drift_detected: bool,
-    /// How far, 0 to 1.
-    pub drift_score: serde_json::Number,
-    /// Whether the attempt ran to its end.
-    pub completed: bool,
-}
-
-/// One page of [`route::MODEL_FILES`]: saved models by file name.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ModelFilePage {
-    /// The page's models.
-    pub models: Vec<ModelFile>,
-    /// How many saved models the engine found.
-    pub total: u64,
-    /// The most rows the page could hold.
-    pub limit: u64,
-    /// Where the page starts.
-    pub offset: u64,
-}
-
-/// One saved model and what is beside it. No path is given.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ModelFile {
-    /// The file's name.
-    pub name: String,
-    /// `joblib` for a saved model, `bundle` for a retrained signal bundle.
-    pub kind: String,
-    /// When the file was last written (RFC 3339, IST).
-    pub modified_at: Option<String>,
-    /// Whether `<name>.onnx` is beside it.
-    pub onnx: bool,
-    /// The model copy beside it: `perpetual` (`<name>.perpetual.json`, the
-    /// signal model's own text), `onnx`, or none. Absent from engines that
-    /// wrote only ONNX copies.
-    #[serde(default)]
-    pub copy: Option<String>,
-    /// Whether `<name>.manifest.json` is beside it.
-    pub manifest: bool,
-    /// `ok`, `missing` or `invalid`.
-    pub manifest_check: String,
-    /// Why an invalid manifest failed, as a code.
-    pub reason: Option<String>,
-    /// The model's kind, from an `ok` manifest.
-    pub model_kind: Option<String>,
-    /// How many features it reads, from an `ok` manifest.
-    pub feature_count: Option<u64>,
-    /// The labels it gives, from an `ok` manifest.
-    pub labels: Option<Vec<String>>,
-}
-
-/// [`route::LIVE_QUALIFICATION`]'s data: the record the engine holds and
-/// whether it ran out. Whether Live is admitted now is [`Ping`]'s
-/// `decision_model_live_qualified`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct LiveQualification {
-    /// Whether a qualification suite is set up.
-    pub configured: bool,
-    /// How many cases the suite has.
-    pub case_count: u64,
-    /// How long a record counts, in seconds, when a suite is set up.
-    pub max_age_seconds: Option<serde_json::Number>,
-    /// The record held, if any.
-    pub record: Option<HeldQualification>,
-    /// Whether the record ran out; `null` with no record.
-    pub expired: Option<bool>,
-    /// When it runs out (RFC 3339, IST), while it has not.
-    pub expires_at: Option<String>,
-}
-
-/// The record in [`LiveQualification`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HeldQualification {
-    /// The decision model's revision it qualified.
-    pub model_revision: Option<String>,
-    /// The policy's revision.
-    pub policy_revision: Option<String>,
-    /// The source's revision.
-    pub source_revision: Option<String>,
-    /// The configuration's revision.
-    pub config_revision: Option<String>,
-    /// Whether it qualified.
-    pub qualified: bool,
-    /// How many cases it ran.
-    pub case_count: Option<u64>,
 }
 
 /// [`route::KILL_SWITCH`]'s data.

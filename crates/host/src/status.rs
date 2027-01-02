@@ -1,6 +1,6 @@
-//! What the desk asks to know how the engine stands, where no Flask runs:
-//! the signed-in user's mode, the kill switch and the decision model, and how this computer and
-//! its broker sessions are doing. The answers have the shape of Flask's.
+//! What the desk asks to know how the engine stands: the signed-in user's
+//! mode, the kill switch and the decision model, and how this computer and
+//! its broker sessions are doing.
 //!
 //! What can't be read is said to be unknown, never fine.
 
@@ -24,7 +24,7 @@ use crate::clock_check::HostClockCheck;
 use crate::engine;
 use crate::engine::studio::StudioModel;
 use crate::local::{SignedIn, refuse};
-use crate::proxy::Body;
+use crate::reply::Body;
 
 const OPERATOR_STATUS: &str = "/api/v1/operator/status";
 const HEALTH: &str = "/api/v1/health";

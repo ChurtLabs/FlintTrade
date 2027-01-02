@@ -59,7 +59,7 @@ use crate::engine;
 use crate::history::{Chains, History};
 use crate::listed::{ListedBook, refuse, success};
 use crate::nse_days::DailyRoutes;
-use crate::proxy::Body;
+use crate::reply::Body;
 
 /// Where the routes are.
 pub const TESTS_PATH: &str = "/api/v1/strategy-tests";

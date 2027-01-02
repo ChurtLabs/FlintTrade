@@ -1,21 +1,12 @@
 //! Signing in: the first-run setup, the daily sign-in, the PIN, the
 //! authenticator, the mode change and signing out.
 //!
-//! [`SignIn`] answers the `/v1/auth` routes ([`SignIn::routes`]) with the statuses,
-//! messages and fields the Python backend's `auth_routes` gives, on the files
-//! it keeps: the account ([`AccountStore`]), the ended sessions and the rate
-//! budgets ([`AuthState`]) and the signing secret ([`crate::jwt`]). A session
-//! made here is good in the Python and the other way round, so the two can
-//! serve different routes of one workspace.
+//! [`SignIn`] answers the `/v1/auth` routes ([`SignIn::routes`]) on the
+//! workspace's files: the account ([`AccountStore`]), the ended sessions and
+//! the rate budgets ([`AuthState`]) and the signing secret ([`crate::jwt`]).
 //!
-//! Where the Python runs, `setup/vault` belongs to it, because it unlocks the
-//! Python process itself ([`SETUP_VAULT_PATH`]). The password reset by email
-//! is always the Python's. An account with an authenticator can't reset its password
-//! there after signing in here, because the Python never saw the
-//! authenticator's secret: it refuses.
-//!
-//! Stricter than the Python, on purpose:
-//!
+//! - The first change to Live needs the risk notice accepted
+//!   ([`crate::risk_notice`]).
 //! - A mode change that doesn't come from a screen is refused before it
 //!   spends any budget ([`screen_switch_refusal`]).
 //! - A wrong authenticator or backup code counts towards the lockout, and a
@@ -47,7 +38,7 @@ use crate::mode_switch::screen_switch_refusal;
 use crate::risk_notice;
 
 /// One route: its method, its path, the name its rate budget is kept under
-/// (shared with the Python) and the budget, calls in seconds.
+/// and the budget, calls in seconds.
 struct Route {
     method: Method,
     path: &'static str,
@@ -143,7 +134,6 @@ pub struct SignIn {
     secret: Arc<WorkspaceSecret>,
     verifier: JwtVerifier,
     now: Arc<dyn Fn() -> f64 + Send + Sync>,
-    asks_risk_notice: bool,
 }
 
 impl fmt::Debug for SignIn {
@@ -208,16 +198,7 @@ impl SignIn {
             ),
             secret,
             now,
-            asks_risk_notice: false,
         })
-    }
-
-    /// The same, going Live only once the risk notice was accepted. Beside
-    /// Flask its own page asks for that.
-    #[must_use]
-    pub fn asking_risk_notice(mut self) -> Self {
-        self.asks_risk_notice = true;
-        self
     }
 
     /// Whether `method` on `path` is answered here.
@@ -931,7 +912,7 @@ impl SignIn {
     /// takes the date of the words that were shown and a yes or no on the
     /// broker's undertaking.
     fn needs_risk_notice(&self, request: &Request, now: f64) -> Result<(), Box<Response>> {
-        if !self.asks_risk_notice || risk_notice::accepted(&self.root) {
+        if risk_notice::accepted(&self.root) {
             return Ok(());
         }
         let body = request.json_object();
@@ -1139,7 +1120,7 @@ fn session_end(now: f64) -> i64 {
     }
 }
 
-/// Unix seconds as the Python writes them: `2026-12-28T02:30:00+00:00`.
+/// Unix seconds as the files keep them: `2026-12-28T02:30:00+00:00`.
 fn iso(seconds: i64) -> String {
     OffsetDateTime::from_unix_timestamp(seconds)
         .unwrap_or(OffsetDateTime::UNIX_EPOCH)

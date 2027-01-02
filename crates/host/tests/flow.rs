@@ -78,8 +78,7 @@ async fn counts_what_is_bought_and_sold_while_the_five_levels_stream() {
         .expect("bind");
     let addr = listener.local_addr().expect("addr");
     let (_shutdown, receiver) = watch::channel(false);
-    let host = Host::new(None, SocketAddr::from(([127, 0, 0, 1], 9)))
-        .with_flow(FlowRoutes::new(Arc::clone(&rig.service), dir.path()));
+    let host = Host::new().with_flow(FlowRoutes::new(Arc::clone(&rig.service), dir.path()));
     tokio::spawn(host.serve(listener, receiver));
 
     let asked = "instrument=NFO:35000";

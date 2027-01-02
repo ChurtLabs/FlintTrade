@@ -83,7 +83,7 @@ impl Running {
         let rig = rig();
         rig.clock.set(trading());
         let (address, upstox) = upstox().await;
-        let host = Host::new(None, SocketAddr::from(([127, 0, 0, 1], 9)));
+        let host = Host::new();
         let host = with(host, &format!("http://{address}"), &rig, dir.path());
         let listener = bind_loopback(SocketAddr::from(([127, 0, 0, 1], 0)))
             .await

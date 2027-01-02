@@ -32,11 +32,6 @@
 //!   at each price, the trades and the five levels over time.
 //! - [`practice`]: Practice on the desk: whether the engine's session is
 //!   Practice, and the Practice account's funds, positions and orders.
-//! - [`evaluation`]: the Evaluation window's view model: the decision
-//!   model's state, the model runs and adoptions listed, a model run's
-//!   backtest and forward test side by side, an adoption with its
-//!   qualification evidence, the saved models' ONNX copies and manifests,
-//!   signal retraining and the Live qualification record, read only.
 //! - [`live_orders`]: a Live account's orders that need the person: those with
 //!   no clear answer, and those whose stop or target is not at the exchange.
 //! - [`studio`]: the Studio window's view model: the desk's connection to
@@ -86,7 +81,6 @@ pub mod decision_model;
 pub mod documents;
 pub mod en_in;
 pub mod engine;
-pub mod evaluation;
 pub mod flow;
 pub mod group_stops;
 pub mod helper;

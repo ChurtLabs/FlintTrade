@@ -3,8 +3,7 @@
 //! The limit closes an account only when something measures its day. Every
 //! [`EVERY`], while a market is open, [`LossWatch::round`] measures each
 //! account FlintTrade has sent a Live order to, and closes one whose loss
-//! has reached the limit the user saved. The rules of the Python
-//! `live_loss_watch`:
+//! has reached the limit the user saved. The rules:
 //!
 //! - An account FlintTrade never sent a Live order to is neither read nor
 //!   closed.

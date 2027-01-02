@@ -1,6 +1,6 @@
-//! The price service's way to an account's token: from the session held here
-//! for a broker signed in to here, and from Flask for the others.
+//! The price service's way to an account's token: the session held here.
 
+use std::future::ready;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -15,12 +15,11 @@ use crate::link::{
 };
 use crate::prices::hub::Clock;
 
-/// [`EngineLink`] over [`Accounts`], with Flask's link behind it.
+/// [`EngineLink`] over [`Accounts`].
 pub struct BrokerLink {
     accounts: Arc<Accounts>,
     verifier: Arc<dyn TokenVerifier>,
     clock: Arc<dyn Clock>,
-    flask: Arc<dyn EngineLink>,
 }
 
 impl std::fmt::Debug for BrokerLink {
@@ -45,19 +44,17 @@ fn credential(session: &BrokerSession) -> FeedCredential {
 }
 
 impl BrokerLink {
-    /// A link over `accounts`, asking `flask` about every other broker.
+    /// A link over `accounts`.
     #[must_use]
     pub fn new(
         accounts: Arc<Accounts>,
         verifier: Arc<dyn TokenVerifier>,
         clock: Arc<dyn Clock>,
-        flask: Arc<dyn EngineLink>,
     ) -> Self {
         Self {
             accounts,
             verifier,
             clock,
-            flask,
         }
     }
 
@@ -82,7 +79,7 @@ impl EngineLink for BrokerLink {
         account: &'a AccountRef,
     ) -> LinkFuture<'a, FeedCredential> {
         if self.accounts.broker(&account.adapter).is_none() {
-            return self.flask.feed_session(desk, account);
+            return Box::pin(ready(Err(LinkRefusal::Unreachable)));
         }
         Box::pin(async move {
             self.check(desk)?;
@@ -98,7 +95,7 @@ impl EngineLink for BrokerLink {
         underlying: &'a str,
     ) -> LinkFuture<'a, Bytes> {
         let Some(broker) = self.accounts.broker(&account.adapter) else {
-            return self.flask.feed_instruments(desk, account, underlying);
+            return Box::pin(ready(Err(LinkRefusal::Unreachable)));
         };
         Box::pin(async move {
             self.check(desk)?;

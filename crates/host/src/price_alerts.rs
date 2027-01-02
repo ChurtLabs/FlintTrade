@@ -36,7 +36,7 @@ use crate::engine;
 use crate::engine::ticks::HubTicks;
 use crate::local::{SignedIn, refuse};
 use crate::prices::hub::Clock;
-use crate::proxy::Body;
+use crate::reply::Body;
 
 /// The list, and where a new alert is posted.
 pub const PATH: &str = "/api/v1/price-alerts";

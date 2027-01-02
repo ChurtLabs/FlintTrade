@@ -1,7 +1,5 @@
-//! What the journal and the safety log read, where no Flask runs: the
-//! Practice account's fills, those made at the brokers, the note of each day
-//! and the audit log. The
-//! answers have the shape of Flask's.
+//! What the journal and the safety log read: the Practice account's fills,
+//! those made at the brokers, the note of each day and the audit log.
 //!
 //! What can't be read is refused, never answered as an empty list.
 
@@ -30,7 +28,7 @@ use crate::engine;
 use crate::link::decode;
 use crate::local::{SignedIn, refuse};
 use crate::prices::query;
-use crate::proxy::Body;
+use crate::reply::Body;
 
 const FILLS: &str = "/api/v1/trades/journal";
 const NOTES: &str = "/api/v1/journal/notes/";
@@ -360,7 +358,7 @@ mod tests {
         (status.as_u16(), message)
     }
 
-    /// The Practice account Python left in the store's tests.
+    /// The Practice account of the store's tests.
     fn with_practice(root: &Path) {
         let kept = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../store/tests/fixtures/practice/state.sqlite");

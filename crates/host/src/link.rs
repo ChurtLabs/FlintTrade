@@ -1,79 +1,19 @@
-//! The host's private link to Flask.
+//! How the price service gets at a broker account: who asks, for which
+//! account, and the sign-in it may use.
 //!
-//! The host starts Flask with a random secret of its own in
-//! [`LINK_ENV`] and sends it back in [`LINK_HEADER`] on the calls only it
-//! makes. Flask compares it in constant time and answers its private route
-//! ([`PRIVATE_ROUTE`], the access token for the engine's market feed) with a
-//! plain 404 without it. The public proxy refuses that route from any
-//! client ([`is_private_path`]) and drops the header from every request it
-//! passes on, so the secret and the token never cross port 5100.
-//!
-//! Everything that holds a secret here ([`LinkSecret`], [`AccessToken`],
-//! [`DeskSession`]) prints as `..` in `Debug`, is kept in memory only and is
-//! never logged or written anywhere.
+//! What holds a secret here ([`AccessToken`], [`DeskSession`]) prints as `..`
+//! in `Debug`, is kept in memory only and is never logged.
 
 use std::fmt;
 use std::future::Future;
-use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
 
-use anyhow::{Context, Result};
 use bytes::Bytes;
-use http::{HeaderMap, HeaderName, HeaderValue, Request, StatusCode};
-use http_body_util::{BodyExt as _, Empty, Limited};
-use hyper_util::client::legacy::Client;
-use hyper_util::client::legacy::connect::HttpConnector;
-use serde::Deserialize;
-
-use crate::proxy::flask_client;
-
-/// The environment variable the secret reaches Flask in.
-pub const LINK_ENV: &str = "FLINTTRADE_HOST_LINK_SECRET";
-/// The header the host sends the secret back in.
-pub const LINK_HEADER: &str = "x-flinttrade-host-link";
-/// The last part of Flask's private route, which no client may reach.
-pub const PRIVATE_ROUTE: &str = "host-feed-session";
+use http::{HeaderMap, HeaderName, HeaderValue};
 
 /// The headers that carry the desk's FlintTrade session.
 const SESSION_HEADERS: [&str; 3] = ["authorization", "x-flinttrade-token", "cookie"];
-/// How long one private call may take.
-const CALL_LIMIT: Duration = Duration::from_secs(20);
-/// The most bytes read of a private answer.
-const ANSWER_LIMIT: usize = 1 << 20;
-
-/// The secret the host shares with the Flask it started.
-#[derive(Clone)]
-pub struct LinkSecret(Arc<str>);
-
-impl LinkSecret {
-    /// A new secret: 32 random bytes from the operating system, as 64 hex
-    /// digits.
-    ///
-    /// # Errors
-    ///
-    /// When the operating system gives no randomness.
-    pub fn generate() -> Result<Self> {
-        let mut bytes = [0_u8; 32];
-        getrandom::fill(&mut bytes).map_err(|error| anyhow::anyhow!("no randomness: {error}"))?;
-        let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-        Ok(Self(hex.into()))
-    }
-
-    /// The secret itself, to hand to Flask's environment or a private call.
-    #[must_use]
-    pub fn expose(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Debug for LinkSecret {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("LinkSecret(..)")
-    }
-}
-
 /// A broker account's access token, held in the host's memory only.
 #[derive(Clone, PartialEq, Eq)]
 pub struct AccessToken(Arc<str>);
@@ -119,8 +59,7 @@ impl fmt::Debug for FeedCredential {
     }
 }
 
-/// The desk's FlintTrade session, as the headers it came in, to forward on
-/// the private link so Flask checks it exactly as it checks any request.
+/// The desk's FlintTrade session, as the headers it came in.
 #[derive(Clone)]
 pub struct DeskSession(Vec<(HeaderName, HeaderValue)>);
 
@@ -148,12 +87,6 @@ impl DeskSession {
             .find(|(header, _)| header.as_str().eq_ignore_ascii_case(name))
             .map(|(_, value)| value)
     }
-
-    fn apply(&self, headers: &mut HeaderMap) {
-        for (name, value) in &self.0 {
-            headers.append(name.clone(), value.clone());
-        }
-    }
 }
 
 impl fmt::Debug for DeskSession {
@@ -174,7 +107,7 @@ pub struct AccountRef {
 impl AccountRef {
     /// Reads `adapter/account`: the adapter in lower-case letters, digits
     /// and `_`, up to 32; the account up to 128 characters with no `/` or
-    /// control character. Flask checks both again.
+    /// control character.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         let (adapter, account) = text.split_once('/')?;
@@ -198,20 +131,9 @@ impl AccountRef {
         if method != http::Method::DELETE {
             return None;
         }
-        let path = path.strip_prefix("/ft-api").unwrap_or(path);
         let named = path.strip_prefix("/api/v1/native/accounts/")?;
         let (adapter, account) = named.split_once('/')?;
         Self::parse(&format!("{adapter}/{}", decode(account, false)?))
-    }
-
-    /// The account's path on Flask: `/api/v1/native/accounts/<adapter>/<account>/<last>`.
-    #[must_use]
-    pub fn path(&self, last: &str) -> String {
-        format!(
-            "/api/v1/native/accounts/{}/{}/{last}",
-            encode(&self.adapter),
-            encode(&self.account)
-        )
     }
 }
 
@@ -221,10 +143,10 @@ impl fmt::Display for AccountRef {
     }
 }
 
-/// Why a private call gave nothing.
+/// Why an account gave nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkRefusal {
-    /// Flask refused, with its status and its stable code when it gave one
+    /// Refused, with an HTTP status and a stable code when there is one
     /// (`account_read_unavailable`).
     Refused {
         /// The HTTP status.
@@ -232,7 +154,7 @@ pub enum LinkRefusal {
         /// The code, when the answer carried one.
         code: Option<String>,
     },
-    /// Flask could not be reached, or answered out of shape.
+    /// There is no such account here.
     Unreachable,
 }
 
@@ -257,7 +179,7 @@ pub type LinkFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, LinkRefusal>>
 pub type KeptSessions<'a> =
     Pin<Box<dyn Future<Output = Option<Vec<(AccountRef, FeedCredential)>>> + Send + 'a>>;
 
-/// The private calls the price service makes.
+/// What the price service asks of the broker accounts.
 pub trait EngineLink: Send + Sync + 'static {
     /// Checks the desk's session for `account` (the operator session,
     /// `admin.accounts.read`, the account's ACL) and gives the account's
@@ -268,8 +190,7 @@ pub trait EngineLink: Send + Sync + 'static {
         account: &'a AccountRef,
     ) -> LinkFuture<'a, FeedCredential>;
 
-    /// Flask's `feed-instruments` answer for `account` and `underlying`, as
-    /// the JSON body it sent.
+    /// The contracts of `underlying` that `account`'s broker streams, as JSON.
     fn feed_instruments<'a>(
         &'a self,
         desk: &'a DeskSession,
@@ -278,19 +199,18 @@ pub trait EngineLink: Send + Sync + 'static {
     ) -> LinkFuture<'a, Bytes>;
 
     /// The feed credentials of every account signed in to here, for the
-    /// host's own work, which has no desk session to show. `None` when the
-    /// accounts are kept elsewhere.
+    /// host's own work, which has no desk session to show. `None` when
+    /// no accounts are kept.
     fn kept_sessions(&self) -> KeptSessions<'_> {
         Box::pin(async { None })
     }
 }
 
-/// The link when no Flask runs: an account Rust does not keep cannot be
-/// reached.
+/// No accounts at all.
 #[derive(Debug, Clone, Copy)]
-pub struct NoFlask;
+pub struct NoAccounts;
 
-impl EngineLink for NoFlask {
+impl EngineLink for NoAccounts {
     fn feed_session<'a>(
         &'a self,
         _desk: &'a DeskSession,
@@ -306,156 +226,6 @@ impl EngineLink for NoFlask {
         _underlying: &'a str,
     ) -> LinkFuture<'a, Bytes> {
         Box::pin(std::future::ready(Err(LinkRefusal::Unreachable)))
-    }
-}
-
-/// The link to the Flask child on its private loopback port.
-#[derive(Clone)]
-pub struct FlaskLink {
-    addr: SocketAddr,
-    secret: LinkSecret,
-    client: Client<HttpConnector, Empty<Bytes>>,
-}
-
-impl fmt::Debug for FlaskLink {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("FlaskLink")
-            .field("addr", &self.addr)
-            .finish_non_exhaustive()
-    }
-}
-
-#[derive(Deserialize)]
-struct SessionAnswer {
-    data: SessionData,
-}
-
-#[derive(Deserialize)]
-struct SessionData {
-    access_token: String,
-    expires_at: i64,
-}
-
-#[derive(Deserialize)]
-struct CodeAnswer {
-    error: Option<String>,
-}
-
-impl FlaskLink {
-    /// A link to Flask at `addr` with `secret`.
-    #[must_use]
-    pub fn new(addr: SocketAddr, secret: LinkSecret) -> Self {
-        Self {
-            addr,
-            secret,
-            client: flask_client(),
-        }
-    }
-
-    async fn get(
-        &self,
-        path: &str,
-        desk: &DeskSession,
-        private: bool,
-    ) -> Result<(StatusCode, Bytes), LinkRefusal> {
-        let request = self
-            .request(path, desk, private)
-            .map_err(|_| LinkRefusal::Unreachable)?;
-        let call = async {
-            let response = self.client.request(request).await.ok()?;
-            let status = response.status();
-            let body = Limited::new(response.into_body(), ANSWER_LIMIT)
-                .collect()
-                .await
-                .ok()?
-                .to_bytes();
-            Some((status, body))
-        };
-        tokio::time::timeout(CALL_LIMIT, call)
-            .await
-            .ok()
-            .flatten()
-            .ok_or(LinkRefusal::Unreachable)
-    }
-
-    fn request(
-        &self,
-        path: &str,
-        desk: &DeskSession,
-        private: bool,
-    ) -> Result<Request<Empty<Bytes>>> {
-        let uri: http::Uri = format!("http://{}{path}", self.addr)
-            .parse()
-            .context("private link address")?;
-        let mut request = Request::get(uri)
-            .header(http::header::HOST, self.addr.to_string())
-            .body(Empty::new())?;
-        desk.apply(request.headers_mut());
-        if private {
-            let mut value = HeaderValue::from_str(self.secret.expose())?;
-            value.set_sensitive(true);
-            request.headers_mut().insert(LINK_HEADER, value);
-        }
-        Ok(request)
-    }
-}
-
-fn refusal(status: StatusCode, body: &[u8]) -> LinkRefusal {
-    let code = serde_json::from_slice::<CodeAnswer>(body)
-        .ok()
-        .and_then(|answer| answer.error)
-        .filter(|code| {
-            code.len() <= 64 && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
-        });
-    LinkRefusal::Refused {
-        status: status.as_u16(),
-        code,
-    }
-}
-
-impl EngineLink for FlaskLink {
-    fn feed_session<'a>(
-        &'a self,
-        desk: &'a DeskSession,
-        account: &'a AccountRef,
-    ) -> LinkFuture<'a, FeedCredential> {
-        Box::pin(async move {
-            let (status, body) = self.get(&account.path(PRIVATE_ROUTE), desk, true).await?;
-            if status != StatusCode::OK {
-                return Err(refusal(status, &body));
-            }
-            let answer: SessionAnswer =
-                serde_json::from_slice(&body).map_err(|_| LinkRefusal::Unreachable)?;
-            if answer.data.access_token.is_empty() {
-                return Err(LinkRefusal::Unreachable);
-            }
-            Ok(FeedCredential {
-                token: AccessToken::new(&answer.data.access_token),
-                user: String::new(),
-                expires_at: answer.data.expires_at,
-            })
-        })
-    }
-
-    fn feed_instruments<'a>(
-        &'a self,
-        desk: &'a DeskSession,
-        account: &'a AccountRef,
-        underlying: &'a str,
-    ) -> LinkFuture<'a, Bytes> {
-        Box::pin(async move {
-            let path = format!(
-                "{}?underlying={}",
-                account.path("feed-instruments"),
-                encode(underlying)
-            );
-            let (status, body) = self.get(&path, desk, false).await?;
-            if status == StatusCode::OK {
-                Ok(body)
-            } else {
-                Err(refusal(status, &body))
-            }
-        })
     }
 }
 
@@ -502,36 +272,12 @@ pub fn decode(text: &str, plus: bool) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// Whether a public request's path names Flask's private route, however it
-/// is spelt: percent-escapes are undone (twice over), case is ignored, and a
-/// path that cannot be read counts as private. Flask's own secret check
-/// stands behind this either way.
-#[must_use]
-pub fn is_private_path(path: &str) -> bool {
-    let mut text = path.to_owned();
-    for _ in 0..3 {
-        match decode(&text, false) {
-            Some(next) if next == text => break,
-            Some(next) => text = next,
-            None => return true,
-        }
-    }
-    text.to_ascii_lowercase().contains(PRIVATE_ROUTE)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn secrets_never_print() {
-        let secret = LinkSecret::generate().expect("secret");
-        assert_eq!(secret.expose().len(), 64);
-        assert_ne!(
-            secret.expose(),
-            LinkSecret::generate().expect("another").expose()
-        );
-        assert_eq!(format!("{secret:?}"), "LinkSecret(..)");
         let token = AccessToken::new("synthetic-token");
         assert_eq!(format!("{token:?}"), "AccessToken(..)");
         let credential = FeedCredential {
@@ -548,34 +294,13 @@ mod tests {
     }
 
     #[test]
-    fn spots_the_private_route_however_spelt() {
-        for path in [
-            "/api/v1/native/accounts/upstox/main/host-feed-session",
-            "/api/v1/native/accounts/upstox/main/HOST-FEED-SESSION",
-            "/api/v1/native/accounts/upstox/main/host%2Dfeed%2Dsession",
-            "/api/v1/native/accounts/upstox/main/host%252Dfeed-session",
-            "/api/v1/native/accounts/upstox/main/host-feed-session/",
-            "//api/v1/native/accounts/upstox/main/host-feed-session",
-            "/api/v1/native/accounts/upstox/main/%zz",
-        ] {
-            assert!(is_private_path(path), "{path}");
-        }
-        for path in [
-            "/api/v1/native/accounts/upstox/main/feed-instruments",
-            "/api/v1/prices/stream",
-            "/",
-        ] {
-            assert!(!is_private_path(path), "{path}");
-        }
-    }
-
-    #[test]
     fn reads_and_writes_accounts() {
         let account = AccountRef::parse("upstox/my account").expect("account");
-        assert_eq!(
-            account.path(PRIVATE_ROUTE),
-            "/api/v1/native/accounts/upstox/my%20account/host-feed-session"
-        );
+        assert_eq!(account.to_string(), "upstox/my account");
+        let path = "/api/v1/native/accounts/upstox/my%20account";
+        let removed = AccountRef::removed_by(&http::Method::DELETE, path);
+        assert_eq!(removed, Some(account));
+        assert_eq!(AccountRef::removed_by(&http::Method::GET, path), None);
         for bad in [
             "upstox",
             "/main",

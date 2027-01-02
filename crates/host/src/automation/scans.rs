@@ -1,6 +1,6 @@
 //! Scan alerts at work: each saved scan runs over its shares while NSE
 //! trades, and tells of those that begin to match. The rules are in
-//! [`flinttrade_automation::scan_alert`]; the routes answer as Flask's do.
+//! [`flinttrade_automation::scan_alert`].
 //!
 //! The candles are the ones charts show ([`crate::history`]), kept in the
 //! workspace. A daily scan adds the day so far: from the broker's quotes, or
@@ -601,9 +601,8 @@ impl Scans {
 
     // ---- Routes ----
 
-    /// Answers `method` on the alerts, or on the one at `rest`. The answers
-    /// are those of Flask's `scan_alert_routes.py`, and each alert also says
-    /// how its last run went.
+    /// Answers `method` on the alerts, or on the one at `rest`. Each
+    /// alert also says how its last run went.
     pub fn answer(&self, method: &Method, rest: &str, body: &Value, at: IstDateTime) -> Answer {
         let Some(db) = &self.db else {
             return refuse(

@@ -2098,8 +2098,6 @@ dependencies = [
  "flinttrade-desk-core",
  "flinttrade-view",
  "gpui-kit",
- "rust_decimal",
- "serde_json",
  "time",
 ]
 
