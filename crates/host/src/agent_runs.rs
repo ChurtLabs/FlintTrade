@@ -56,7 +56,7 @@ use self::work::{End, Ledger, Look, Why, Work, later};
 use crate::engine;
 use crate::history::History;
 use crate::prices::hub::Clock;
-use crate::proxy::Body;
+use crate::reply::Body;
 use crate::strategy_runs::desk::{Contract, net};
 use crate::strategy_tests::{candle, first_day};
 

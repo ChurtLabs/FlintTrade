@@ -19,11 +19,11 @@ use flinttrade_screens::tracking::{
     page::{BarRow, Field, Look, NotedField, Part},
 };
 use flinttrade_view::en_in;
+use flinttrade_view::en_in::day_words;
 use flinttrade_view::engine::{
     DownloadState, PriceShare, ScriptDownload, ScriptEnd, TestComparison, TestLabel, TestRefusal,
     TestResult, TestSide, TestState, TestTrade,
 };
-use flinttrade_view::evaluation::day_words;
 use flinttrade_view::words::strategy_test as w;
 use gpui_kit::*;
 

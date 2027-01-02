@@ -36,7 +36,7 @@ use time::{Date, OffsetDateTime};
 use crate::brokers;
 use crate::engine;
 use crate::local::{SignedIn, refuse};
-use crate::proxy::Body;
+use crate::reply::Body;
 
 /// The file with the user's own prices, in the workspace.
 const FILE: &str = "own-brokerage.json";

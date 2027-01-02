@@ -28,7 +28,7 @@ impl Computer {
             .await
             .expect("listen");
         let addr = listener.local_addr().expect("addr");
-        let host = Host::alone(None)
+        let host = Host::new()
             .with_sign_in(SignInRoutes::open(dir.path()).expect("sign-in"))
             .with_updates(UpdateRoutes::new(
                 &workspace,

@@ -16,8 +16,8 @@ use flinttrade_view::engine::{Ai, Condition, DecisionLink, Traded};
 use serde_json::Value;
 
 use super::client::{
-    AccountId, Change, Client, Kept, KillAnswer, LimitsChange, LinkError, Listed, Lookup,
-    NewAccount, Part, Session, SetupError, SignInError,
+    AccountId, Change, Client, Kept, KillAnswer, LimitsChange, LinkError, NewAccount, Part,
+    Session, SetupError, SignInError,
 };
 use super::http::{Address, Limits};
 use super::mode_step::StepError;
@@ -221,17 +221,6 @@ fn nothing_listening_reads_as_not_running() {
 }
 
 #[test]
-fn the_host_without_flask_reads_as_not_running() {
-    let fake = Fake::start(vec![Reply::Sized(
-        502,
-        "{\"message\":\"Backend unavailable\",\"status\":\"error\"}".into(),
-    )]);
-    assert_eq!(fake.client().status(), Err(LinkError::NotRunning));
-    let (_, connections) = fake.finish();
-    assert_eq!(connections, 1);
-}
-
-#[test]
 fn the_sign_in_state_is_read_without_a_session() {
     let fake = Fake::start(vec![recorded("alive"), recorded("auth_status")]);
     let status = fake.client().status().expect("status");
@@ -249,7 +238,7 @@ fn the_sign_in_state_is_read_without_a_session() {
 }
 
 #[test]
-fn signing_in_sends_the_same_request_as_the_terminal() {
+fn signing_in_sends_the_name_the_password_and_the_code() {
     let fake = Fake::start(vec![recorded("sign_in")]);
     let session = fake
         .client()
@@ -314,13 +303,11 @@ fn sign_in_refusals_are_told_apart() {
 }
 
 #[test]
-fn the_snapshot_reads_four_routes_with_the_session() {
+fn the_snapshot_reads_two_routes_with_the_session() {
     let (_, health) = vector("health");
     let fake = Fake::start(vec![
-        // The host may pass Flask's answer on chunked.
+        // An answer may come chunked.
         Reply::Chunked(503, health),
-        recorded("latency"),
-        recorded("action_log"),
         recorded("audit_events"),
     ]);
     let session = recorded_session();
@@ -329,20 +316,12 @@ fn the_snapshot_reads_four_routes_with_the_session() {
         .snapshot(&session, now_ist())
         .expect("snapshot");
     assert_eq!(snapshot.health.status, Condition::Degraded);
-    let Part::Read(latency) = &snapshot.latency else {
-        panic!("latency: {:?}", snapshot.latency);
-    };
-    assert_eq!(latency.len(), 2);
-    let Part::Read(actions) = &snapshot.actions else {
-        panic!("actions");
-    };
-    assert_eq!(actions.entries.len(), 4);
     let Part::Read(audit) = &snapshot.audit else {
         panic!("audit");
     };
     assert_eq!(audit.logs.len(), 4);
     let (seen, connections) = fake.finish();
-    assert_eq!(connections, 4);
+    assert_eq!(connections, 2);
     let paths: Vec<&str> = seen
         .iter()
         .map(|r| r.lines().next().unwrap_or_default())
@@ -351,8 +330,6 @@ fn the_snapshot_reads_four_routes_with_the_session() {
         paths,
         vec![
             "GET /api/v1/health HTTP/1.1",
-            "GET /api/v1/latency/stats HTTP/1.1",
-            "GET /v1/audit/log?per_page=10 HTTP/1.1",
             "GET /v1/audit/events?limit=10 HTTP/1.1",
         ],
         "reads only, nothing written"
@@ -369,23 +346,23 @@ fn the_snapshot_reads_four_routes_with_the_session() {
 fn parts_the_session_may_not_read_are_marked() {
     let fake = Fake::start(vec![
         recorded("health"),
-        recorded("latency_empty"),
         Reply::Sized(
             403,
             "{\"status\":\"error\",\"message\":\"Forbidden\"}".into(),
         ),
+        recorded("health"),
         Reply::Sized(
             503,
             "{\"status\":\"error\",\"message\":\"Audit log not initialised\"}".into(),
         ),
     ]);
-    let snapshot = fake
-        .client()
-        .snapshot(&recorded_session(), now_ist())
-        .expect("snapshot");
-    assert_eq!(snapshot.latency, Part::Read(Default::default()));
-    assert_eq!(snapshot.actions, Part::NotAllowed);
-    assert_eq!(snapshot.audit, Part::NotOpen);
+    let client = fake.client();
+    let audit = || {
+        let read = client.snapshot(&recorded_session(), now_ist());
+        read.expect("snapshot").audit
+    };
+    assert_eq!(audit(), Part::NotAllowed);
+    assert_eq!(audit(), Part::NotOpen);
     fake.finish();
 }
 
@@ -818,7 +795,6 @@ fn the_brokers_section_reads_four_routes_and_writes_nothing() {
         recorded("broker_catalogue"),
         recorded("broker_accounts"),
         recorded("account_status"),
-        recorded("rate_limits"),
     ]);
     let snapshot = fake
         .client()
@@ -836,12 +812,8 @@ fn the_brokers_section_reads_four_routes_and_writes_nothing() {
         panic!("status");
     };
     assert_eq!(status.summary.total, 5);
-    let Part::Read(limits) = &snapshot.limits else {
-        panic!("limits");
-    };
-    assert_eq!(limits.limits.len(), 2);
     let (seen, connections) = fake.finish();
-    assert_eq!(connections, 4);
+    assert_eq!(connections, 3);
     let lines: Vec<&str> = seen
         .iter()
         .map(|r| r.lines().next().unwrap_or_default())
@@ -852,7 +824,6 @@ fn the_brokers_section_reads_four_routes_and_writes_nothing() {
             "GET /api/v1/native/brokers HTTP/1.1",
             "GET /api/v1/native/accounts HTTP/1.1",
             "GET /api/v1/accounts/status HTTP/1.1",
-            "GET /v1/rate-limits HTTP/1.1",
         ],
         "reads only, nothing written"
     );
@@ -866,12 +837,11 @@ fn the_brokers_section_reads_four_routes_and_writes_nothing() {
 }
 
 #[test]
-fn a_closed_vault_and_no_limiter_read_as_such() {
+fn a_closed_vault_reads_as_such() {
     let fake = Fake::start(vec![
         recorded("broker_catalogue"),
         recorded("broker_accounts_no_vault"),
         recorded("account_status_empty"),
-        recorded("rate_limits_empty"),
     ]);
     let snapshot = fake
         .client()
@@ -883,10 +853,6 @@ fn a_closed_vault_and_no_limiter_read_as_such() {
         panic!("status");
     };
     assert!(status.accounts.is_empty());
-    let Part::Read(limits) = &snapshot.limits else {
-        panic!("limits");
-    };
-    assert!(limits.limits.is_empty());
     fake.finish();
 }
 
@@ -897,22 +863,20 @@ fn broker_refusals_are_told_apart() {
             403,
             r#"{"status":"error","message":"Forbidden"}"#.to_owned(),
         ),
-        Reply::Sized(200, r#"{"status":"error","message":"busy"}"#.to_owned()),
         Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
         recorded("session_ended"),
     ]);
     let client = fake.client();
     let session = recorded_session();
     assert_eq!(client.broker_catalogue(&session), Ok(Part::NotAllowed));
-    assert_eq!(client.rate_limits(&session), Ok(Part::NotOpen));
-    assert_eq!(client.rate_limits(&session), Ok(Part::NotOpen));
+    assert_eq!(client.broker_catalogue(&session), Ok(Part::NotOpen));
     assert_eq!(
         client.brokers(&session, now_ist()),
         Err(LinkError::SessionEnded)
     );
     let (_, connections) = fake.finish();
     assert_eq!(
-        connections, 4,
+        connections, 3,
         "nothing more is asked once the session ends"
     );
 }
@@ -944,34 +908,26 @@ fn the_price_recorder_is_changed_one_setting_at_a_time() {
 }
 
 #[test]
-fn the_data_section_reads_five_routes_and_writes_nothing() {
+fn the_data_section_reads_two_routes_and_writes_nothing() {
     let fake = Fake::start(vec![
         recorded("health"),
-        recorded("data_ticks"),
-        // An engine with no recorder of its own.
-        Reply::Sized(404, r#"{"status":"error"}"#.to_owned()),
-        recorded("data_store"),
-        recorded("data_datasets"),
+        Reply::Sized(
+            200,
+            r#"{"status":"success","data":{"enabled":true,"limit_bytes":20000000000,
+            "state":"recording","written":5,"dropped":0,"used_bytes":9,"days":["2026-12-29"]}}"#
+                .to_owned(),
+        ),
     ]);
     let snapshot = fake
         .client()
         .data(&recorded_session(), now_ist())
         .expect("data");
-    let Part::Read(ticks) = &snapshot.ticks else {
-        panic!("ticks: {:?}", snapshot.ticks);
+    let Part::Read(recorder) = &snapshot.recorder else {
+        panic!("recorder: {:?}", snapshot.recorder);
     };
-    assert_eq!(ticks.persisted_tick_count, Some(147_900));
-    assert_eq!(snapshot.recorder, None);
-    let Part::Read(store) = &snapshot.store else {
-        panic!("store");
-    };
-    assert_eq!(store.tables.len(), 5);
-    let Part::Read(datasets) = &snapshot.datasets else {
-        panic!("datasets");
-    };
-    assert_eq!(datasets.datasets.len(), 5);
+    assert_eq!(recorder.written, 5);
     let (seen, connections) = fake.finish();
-    assert_eq!(connections, 5);
+    assert_eq!(connections, 2);
     let lines: Vec<&str> = seen
         .iter()
         .map(|r| r.lines().next().unwrap_or_default())
@@ -980,10 +936,7 @@ fn the_data_section_reads_five_routes_and_writes_nothing() {
         lines,
         vec![
             "GET /api/v1/health HTTP/1.1",
-            "GET /api/v1/data/ticks/status HTTP/1.1",
             "GET /api/v1/data/recorder HTTP/1.1",
-            "GET /v1/historify/bars/summary HTTP/1.1",
-            "GET /api/v1/data/datasets HTTP/1.1",
         ],
         "reads only, nothing written"
     );
@@ -997,62 +950,27 @@ fn the_data_section_reads_five_routes_and_writes_nothing() {
 }
 
 #[test]
-fn data_refusals_are_told_apart() {
+fn the_automation_window_reads_its_lists_and_writes_nothing() {
+    let told = |data: &str| Reply::Sized(200, format!(r#"{{"status":"success","data":{data}}}"#));
     let fake = Fake::start(vec![
-        Reply::Sized(
-            403,
-            r#"{"status":"error","code":"data_scope_unavailable"}"#.to_owned(),
-        ),
-        Reply::Sized(
-            503,
-            r#"{"status":"unavailable","code":"data_runtime_unavailable"}"#.to_owned(),
-        ),
-        Reply::Sized(
-            500,
-            r#"{"status":"error","message":"Local store summary failed"}"#.to_owned(),
-        ),
-        Reply::Sized(
-            401,
-            r#"{"status":"error","code":"operator_session_required"}"#.to_owned(),
-        ),
-    ]);
-    let client = fake.client();
-    let session = recorded_session();
-    assert_eq!(client.tick_status(&session), Ok(Part::NotAllowed));
-    assert_eq!(client.datasets(&session), Ok(Part::NotOpen));
-    assert_eq!(client.store_summary(&session), Ok(Part::NotOpen));
-    assert_eq!(
-        client.data(&session, now_ist()),
-        Err(LinkError::SessionEnded)
-    );
-    let (_, connections) = fake.finish();
-    assert_eq!(
-        connections, 4,
-        "nothing more is asked once the session ends"
-    );
-}
-
-#[test]
-fn the_automation_window_reads_four_routes_and_writes_nothing() {
-    let fake = Fake::start(vec![
-        recorded("automation_strategies_states"),
-        recorded("automation_monitors"),
         recorded("automation_jobs"),
         recorded("automation_scan_alerts"),
-        recorded("automation_strategy_log"),
+        told(
+            r#"{"schedules":[{"id":1,"enabled":true,"since":"2026-12-31T09:00:00+05:30","strategy":7,
+            "exchange":"NSE","symbol":"ITC","product":null,"settings":{},"money":"100000","understood":[],
+            "start":"09:20","stop":"15:15","close":true,"days":["mon"],"last":null,"name":"Cross","run":null,
+            "waits_for":null}]}"#,
+        ),
+        told(
+            r#"{"notices":[{"id":1,"at":"2026-12-31T15:45:00+05:30","about":"report","warning":false,
+            "title":"The report is ready","body":"Practice: 1 trade closed."}]}"#,
+        ),
+        told(r#"{"day":"2026-12-31","sides":[]}"#),
         recorded("automation_audit_page"),
     ]);
     let client = fake.client();
     let session = recorded_session();
     let snapshot = client.automation(&session, now_ist()).expect("automation");
-    let Some(Part::Read(strategies)) = &snapshot.strategies else {
-        panic!("strategies: {:?}", snapshot.strategies);
-    };
-    assert_eq!(strategies.strategies.len(), 4);
-    let Some(Part::Read(runners)) = &snapshot.runners else {
-        panic!("runners");
-    };
-    assert_eq!(runners.strategies.len(), 3);
     let Part::Read(jobs) = &snapshot.jobs else {
         panic!("jobs");
     };
@@ -1061,11 +979,19 @@ fn the_automation_window_reads_four_routes_and_writes_nothing() {
         panic!("alerts");
     };
     assert_eq!(alerts.alerts.len(), 3);
-    let id = strategies.strategies[0].strategy_id.clone();
-    let Ok(Some(Part::Read(log))) = client.strategy_log(&session, &id) else {
-        panic!("log");
+    let Part::Read(list) = snapshot.schedules else {
+        panic!("schedules");
     };
-    assert_eq!(log.lines.len(), 5);
+    assert_eq!(list.schedules[0].name.as_deref(), Some("Cross"));
+    let Part::Read(list) = snapshot.notices else {
+        panic!("notices");
+    };
+    assert_eq!(list.notices.len(), 1);
+    let day = time::Date::from_calendar_date(2026, time::Month::December, 31).expect("day");
+    assert!(matches!(
+        client.day_report(&session, day),
+        Ok(Part::Read(_))
+    ));
     let day = time::Date::from_calendar_date(2026, time::Month::December, 16).expect("day");
     let Ok(Part::Read(page)) = client.audit_page(&session, day, 2) else {
         panic!("audit page");
@@ -1080,11 +1006,11 @@ fn the_automation_window_reads_four_routes_and_writes_nothing() {
     assert_eq!(
         lines,
         vec![
-            "GET /api/v1/strategies HTTP/1.1",
-            "GET /api/v1/backtest/strategies/running HTTP/1.1",
             "GET /api/v1/cron/jobs HTTP/1.1",
             "GET /v1/scan-alerts HTTP/1.1",
-            "GET /api/v1/strategies/00000000-0000-4000-8000-000000000001/logs?lines=100 HTTP/1.1",
+            "GET /api/v1/automation/schedules HTTP/1.1",
+            "GET /api/v1/automation/notices HTTP/1.1",
+            "GET /api/v1/automation/report?day=2026-12-31 HTTP/1.1",
             "GET /v1/audit/events?date=2026-12-16&limit=50&offset=2 HTTP/1.1",
         ],
         "reads only, nothing written"
@@ -1096,56 +1022,6 @@ fn the_automation_window_reads_four_routes_and_writes_nothing() {
         );
         assert!(!request.contains("Content-Length: "), "no body sent");
     }
-}
-
-#[test]
-fn without_python_the_window_reads_the_schedules_and_notices_instead() {
-    use flinttrade_view::engine::NOT_IN_THIS_VERSION;
-    let told = |data: &str| Reply::Sized(200, format!(r#"{{"status":"success","data":{data}}}"#));
-    let absent = format!(r#"{{"message":"{NOT_IN_THIS_VERSION}","status":"error"}}"#);
-    let fake = Fake::start(vec![
-        Reply::Sized(503, absent),
-        told(r#"{"jobs":[]}"#),
-        told(r#"{"alerts":[]}"#),
-        told(
-            r#"{"schedules":[{"id":1,"enabled":true,"since":"2026-12-31T09:00:00+05:30","strategy":7,
-            "exchange":"NSE","symbol":"ITC","product":null,"settings":{},"money":"100000","understood":[],
-            "start":"09:20","stop":"15:15","close":true,"days":["mon"],"last":null,"name":"Cross","run":null,
-            "waits_for":null}]}"#,
-        ),
-        told(
-            r#"{"notices":[{"id":1,"at":"2026-12-31T15:45:00+05:30","about":"report","warning":false,
-            "title":"The report is ready","body":"Practice: 1 trade closed."}]}"#,
-        ),
-        told(r#"{"day":"2026-12-31","sides":[]}"#),
-        // An engine with Python has no such path.
-        Reply::Sized(
-            404,
-            r#"{"status":"error","message":"Not found"}"#.to_owned(),
-        ),
-    ]);
-    let client = fake.client();
-    let session = recorded_session();
-    let snapshot = client.automation(&session, now_ist()).expect("automation");
-    assert_eq!((snapshot.strategies, snapshot.runners), (None, None));
-    let Some(Part::Read(list)) = snapshot.schedules else {
-        panic!("schedules");
-    };
-    assert_eq!(list.schedules[0].name.as_deref(), Some("Cross"));
-    let Some(Part::Read(list)) = snapshot.notices else {
-        panic!("notices");
-    };
-    assert_eq!(list.notices.len(), 1);
-    let day = time::Date::from_calendar_date(2026, time::Month::December, 31).expect("day");
-    assert!(matches!(
-        client.day_report(&session, day),
-        Ok(Some(Part::Read(_)))
-    ));
-    assert_eq!(client.day_report(&session, day), Ok(None));
-    let (seen, _) = fake.finish();
-    assert!(seen[3].starts_with("GET /api/v1/automation/schedules "));
-    assert!(seen[4].starts_with("GET /api/v1/automation/notices "));
-    assert!(seen[5].starts_with("GET /api/v1/automation/report?day=2026-12-31 "));
 }
 
 #[test]
@@ -1211,9 +1087,7 @@ fn a_change_to_automation_is_sent_once_and_its_refusal_is_told_in_words() {
 #[test]
 fn automation_refusals_are_told_apart() {
     let fake = Fake::start(vec![
-        recorded("automation_strategies_off"),
         recorded("automation_scan_alerts_off"),
-        recorded("automation_strategy_log_gone"),
         Reply::Sized(
             403,
             r#"{"status":"error","message":"Insufficient permissions"}"#.to_owned(),
@@ -1225,9 +1099,7 @@ fn automation_refusals_are_told_apart() {
     ]);
     let client = fake.client();
     let session = recorded_session();
-    assert_eq!(client.strategies(&session), Ok(Part::NotOpen));
     assert_eq!(client.scan_alerts(&session), Ok(Part::NotOpen));
-    assert_eq!(client.strategy_log(&session, "gone"), Ok(None));
     let day = time::Date::from_calendar_date(2026, time::Month::December, 16).expect("day");
     assert_eq!(client.audit_page(&session, day, 0), Ok(Part::NotAllowed));
     assert_eq!(
@@ -1236,7 +1108,7 @@ fn automation_refusals_are_told_apart() {
     );
     let (_, connections) = fake.finish();
     assert_eq!(
-        connections, 5,
+        connections, 3,
         "nothing more is asked once the session ends"
     );
 }
@@ -1499,207 +1371,6 @@ fn an_unreadable_mode_never_reads_as_practice() {
     assert_eq!(snapshot.exits, Part::NotOpen);
     let (_, connections) = fake.finish();
     assert_eq!(connections, 8);
-}
-
-#[test]
-fn the_evaluation_window_reads_by_id_and_writes_nothing() {
-    use flinttrade_view::evaluation;
-
-    let fake = Fake::start(vec![
-        recorded("evaluation_ping_qualified"),
-        recorded("evaluation_experiment"),
-        recorded("evaluation_trial_backtest"),
-        recorded("evaluation_trial_forward"),
-        recorded("evaluation_trial_unfinished"),
-        recorded("evaluation_adoption"),
-    ]);
-    let client = fake.client();
-    let session = recorded_session();
-    let ping = client.ping(&session).expect("ping");
-    assert_eq!(ping.decision_model_live_qualified, Some(true));
-    let run_id = "e".repeat(32);
-    let Ok(Lookup::Found(reading)) = client.run(&session, &run_id) else {
-        panic!("run");
-    };
-    assert_eq!((reading.trials.len(), reading.unread), (3, 0));
-    assert_eq!(
-        reading.run.manifest.model.as_deref(),
-        Some("nifty-signal-v3")
-    );
-    let Ok(Lookup::Found(adoption)) = client.adoption(&session, "adopt-practice-signal-1") else {
-        panic!("adoption");
-    };
-    assert_eq!(
-        evaluation::adopted_for_practice(&adoption),
-        Some("nifty-signal-v3")
-    );
-    let (seen, connections) = fake.finish();
-    assert_eq!(connections, 6);
-    let lines: Vec<String> = seen
-        .iter()
-        .map(|r| r.lines().next().unwrap_or_default().to_owned())
-        .collect();
-    let trial = |c: char| {
-        format!(
-            "GET /api/v1/backtest/trials/{} HTTP/1.1",
-            c.to_string().repeat(32)
-        )
-    };
-    assert_eq!(
-        lines,
-        vec![
-            "GET /api/v1/ping HTTP/1.1".to_owned(),
-            format!("GET /api/v1/backtest/experiments/{run_id} HTTP/1.1"),
-            trial('a'),
-            trial('b'),
-            trial('c'),
-            "GET /api/v1/backtest/adoptions/adopt-practice-signal-1 HTTP/1.1".to_owned(),
-        ],
-        "reads only, nothing written"
-    );
-    for request in &seen {
-        assert!(
-            request.contains("\r\nAuthorization: Bearer recorded-session\r\n"),
-            "{request}"
-        );
-        assert!(!request.contains("Content-Length: "), "no body sent");
-    }
-}
-
-#[test]
-fn evaluation_refusals_are_told_apart() {
-    let fake = Fake::start(vec![
-        recorded("evaluation_experiment_unknown"),
-        recorded("evaluation_experiment_refused"),
-        recorded("evaluation_adoption_unknown"),
-        recorded("evaluation_adoption_off"),
-        Reply::Sized(
-            401,
-            r#"{"status":"error","code":"operator_session_required"}"#.to_owned(),
-        ),
-    ]);
-    let client = fake.client();
-    let session = recorded_session();
-    assert_eq!(client.run(&session, "unknown-run"), Ok(Lookup::Unknown));
-    assert_eq!(
-        client.run(&session, "someone-elses"),
-        Ok(Lookup::NotAllowed)
-    );
-    assert_eq!(client.adoption(&session, "unknown"), Ok(Lookup::Unknown));
-    assert_eq!(client.adoption(&session, "any"), Ok(Lookup::NotOpen));
-    assert_eq!(client.ping(&session), Err(LinkError::SessionEnded));
-    let (_, connections) = fake.finish();
-    assert_eq!(connections, 5, "an unknown run reads no trial");
-}
-
-#[test]
-fn the_evaluation_lists_are_read_a_page_at_a_time_and_write_nothing() {
-    let fake = Fake::start(vec![
-        recorded("evaluation_experiments"),
-        recorded("evaluation_adoptions"),
-        recorded("evaluation_retraining"),
-        recorded("evaluation_model_files"),
-        recorded("evaluation_live_qualification"),
-        recorded("evaluation_experiments_more"),
-        recorded("evaluation_adoptions_empty"),
-    ]);
-    let client = fake.client();
-    let session = recorded_session();
-    let lists = client.evaluation_lists(&session).expect("lists");
-    let Listed::Found(runs) = &lists.runs else {
-        panic!("runs");
-    };
-    assert_eq!((runs.total, runs.experiments.len()), (2, 1));
-    let Listed::Found(adoptions) = &lists.adoptions else {
-        panic!("adoptions");
-    };
-    assert_eq!(adoptions.adoptions[1].id, "adopt-practice-signal-1");
-    let Listed::Found(retraining) = &lists.retraining else {
-        panic!("retraining");
-    };
-    assert_eq!(retraining.attempts.len(), 2);
-    let Listed::Found(files) = &lists.model_files else {
-        panic!("model files");
-    };
-    assert_eq!(files.total, 5);
-    let Listed::Found(live) = &lists.live_qualification else {
-        panic!("live qualification");
-    };
-    assert_eq!(live.expired, Some(false));
-    let Ok(Listed::Found(more)) = client.experiments(&session, 1) else {
-        panic!("more runs");
-    };
-    assert_eq!(more.experiments[0].id, "e".repeat(32));
-    let Ok(Listed::Found(empty)) = client.adoptions(&session, 20) else {
-        panic!("more adoptions");
-    };
-    assert!(empty.adoptions.is_empty());
-    let (seen, connections) = fake.finish();
-    assert_eq!(connections, 7);
-    let lines: Vec<String> = seen
-        .iter()
-        .map(|r| r.lines().next().unwrap_or_default().to_owned())
-        .collect();
-    assert_eq!(
-        lines,
-        [
-            "GET /api/v1/backtest/experiments?limit=20&offset=0 HTTP/1.1",
-            "GET /api/v1/backtest/adoptions?limit=20&offset=0 HTTP/1.1",
-            "GET /api/v1/backtest/evaluation/retraining?limit=100&offset=0 HTTP/1.1",
-            "GET /api/v1/backtest/evaluation/model-files?limit=100&offset=0 HTTP/1.1",
-            "GET /api/v1/backtest/evaluation/live-qualification HTTP/1.1",
-            "GET /api/v1/backtest/experiments?limit=20&offset=1 HTTP/1.1",
-            "GET /api/v1/backtest/adoptions?limit=20&offset=20 HTTP/1.1",
-        ],
-        "reads only, nothing written"
-    );
-    for request in &seen {
-        assert!(
-            request.contains("\r\nAuthorization: Bearer recorded-session\r\n"),
-            "{request}"
-        );
-        assert!(!request.contains("Content-Length: "), "no body sent");
-    }
-}
-
-#[test]
-fn evaluation_list_refusals_are_told_apart() {
-    let fake = Fake::start(vec![
-        recorded("evaluation_experiments_refused"),
-        Reply::Sized(
-            403,
-            r#"{"status":"error","code":"model_services_closed"}"#.to_owned(),
-        ),
-        recorded("evaluation_retraining_off"),
-        Reply::Sized(
-            503,
-            r#"{"status":"unavailable","message":"Model files unavailable"}"#.to_owned(),
-        ),
-        recorded("evaluation_live_qualification_none"),
-        recorded("evaluation_experiments_bad_limit"),
-        Reply::Sized(
-            401,
-            r#"{"status":"error","code":"operator_session_required"}"#.to_owned(),
-        ),
-    ]);
-    let client = fake.client();
-    let session = recorded_session();
-    let lists = client.evaluation_lists(&session).expect("lists");
-    assert_eq!(lists.runs, Listed::NotAllowed);
-    assert_eq!(lists.adoptions, Listed::NotOpen, "services closing");
-    assert_eq!(lists.retraining, Listed::NotOpen);
-    assert_eq!(lists.model_files, Listed::NotOpen);
-    let Listed::Found(none) = lists.live_qualification else {
-        panic!("no record");
-    };
-    assert!(none.record.is_none() && !none.configured);
-    assert!(matches!(
-        client.experiments(&session, 0),
-        Err(LinkError::Unreadable(_))
-    ));
-    assert_eq!(client.adoptions(&session, 0), Err(LinkError::SessionEnded));
-    let (_, connections) = fake.finish();
-    assert_eq!(connections, 7);
 }
 
 #[test]
@@ -3218,25 +2889,6 @@ fn backups_updates_and_reports_are_read_and_acted_on() {
     assert!(seen[1].starts_with("POST /v1/updates/install "));
     assert!(seen[1].contains("application/json"));
     assert!(seen[4].starts_with("GET /v1/backups "));
-}
-
-#[test]
-fn a_part_is_missing_only_when_the_host_says_this_version_has_none() {
-    use flinttrade_view::engine::NOT_IN_THIS_VERSION;
-    // The words are the host's own.
-    let host = include_str!("../../../../../crates/host/src/proxy.rs");
-    assert!(host.contains(NOT_IN_THIS_VERSION));
-    let absent = format!(r#"{{"message":"{NOT_IN_THIS_VERSION}","status":"error"}}"#);
-    let fake = Fake::start(vec![
-        Reply::Sized(503, absent.clone()),
-        // Closed for a moment, and an engine that has it.
-        Reply::Sized(503, r#"{"status":"error","message":"Closing"}"#.to_owned()),
-        Reply::Sized(403, absent),
-    ]);
-    let missing = fake.client().missing(&recorded_session());
-    assert!(missing.automation);
-    assert!(!missing.evaluation && !missing.agent);
-    fake.finish();
 }
 
 const VAULT: &str = r#"{"status":"success","data":{"accounts":[{"adapter_id":"upstox","account_id":"AB1234567","label":"upstox","has_session":true,"is_primary":true},{"adapter_id":"dhan","account_id":"99","has_session":false}]}}"#;

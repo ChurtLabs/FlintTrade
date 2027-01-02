@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use super::accounts::new_operation_id;
 use super::{BrokerRoutes, READ_SCOPE, Refusal, WRITE_SCOPE, answer, refuse, refused, told};
 use crate::link::AccountRef;
-use crate::proxy::{self, Body};
+use crate::reply::{self, Body};
 
 /// The address of a kept form, before its key.
 pub(super) const FORMS: &str = "/api/v1/native/accounts/approval/";
@@ -59,7 +59,7 @@ impl Forms {
         let Some((_, form)) = form else {
             return refuse(StatusCode::NOT_FOUND, "approval_page_expired");
         };
-        let mut response = Response::new(proxy::full(form.clone()));
+        let mut response = Response::new(reply::full(form.clone()));
         let headers = response.headers_mut();
         for (name, value) in [
             ("content-type", "text/html; charset=utf-8"),

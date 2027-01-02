@@ -290,7 +290,7 @@ async fn host(workspace: &Path) -> Rig {
         .expect("bind");
     let addr = listener.local_addr().expect("addr");
     let (shutdown, receiver) = watch::channel(false);
-    let host = Host::new(None, SocketAddr::from(([127, 0, 0, 1], 9))).with_agent_runs(agent);
+    let host = Host::new().with_agent_runs(agent);
     tokio::spawn(host.serve(listener, receiver));
     let rig = Rig {
         addr,

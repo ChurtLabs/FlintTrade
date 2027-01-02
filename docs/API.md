@@ -48,8 +48,9 @@ A token ends at the next 08:00. One made in the hour before lasts until 08:00 th
 day after. It says its `mode`, and every order route reads the mode from there. If you
 also send `X-FlintTrade-Mode`, it must say the same, or the answer is HTTP 403.
 
-**API key.** Start the engine with `FLINTTRADE_API_KEY` set and send the key as
-`X-API-Key`. It can read, and trade in Practice. It can't trade Live, change a
+**Programs.** A program of yours signs in the same way; there is no separate API key
+yet. If it also sends an `X-API-Key` header, whatever its value, the request counts as
+a program's: it can read and trade in Practice, but it can't trade Live, change a
 limit, turn off the kill switch or reach the routes that need a signed-in screen.
 
 ## Orders
@@ -194,7 +195,6 @@ Under `/api/v1/`. All need a full session. Keys go in and never come out.
 | `native/accounts/<adapter>/<account>/approval` (**GET**) | Which shares held the depository lets the broker sell. Same session and scope as the account list. `data` is `{needed, way, pin, shares}`: `needed` is `false` with a DDPI or power of attorney and `null` when the broker does not say; `way` is `page` (Dhan, Zerodha) or `brokers_app` (the broker's API has no way, so the person approves in its own app); `pin` says whether `approval/pin` works; `shares` is `null` or `{rows: [{isin, held, approved}], unread}`. `409 account_approval_unavailable` with a `reason` when it cannot be read. |
 | `native/accounts/<adapter>/<account>/approval/pin` (**POST**) | Has the depository (CDSL) send the person their TPIN. Dhan only. Needs an operator session with `admin.accounts.write`, as the next does. FlintTrade never sees the TPIN. |
 | `native/accounts/<adapter>/<account>/approval/page` (**POST**) | Body `{"shares": [{"isin", "quantity"}]}`, at most 100. Answers `{"url"}`, the page to open in the person's browser: the broker's own, or `native/accounts/approval/<key>` on this host, which shows the depository's form for five minutes in an origin of its own (a `sandbox` policy). Dhan's form takes no quantity. Nothing is sold. |
-| `broker/mcp` (**GET**) | How to set up the brokers' own MCP servers. FlintTrade passes no MCP calls on. |
 
 ## Prices
 
@@ -240,7 +240,6 @@ For the screen the user signed in on: no full session is a 401, an API key a 403
 |---|---|
 | `data/recorder` (**GET**) | `{"status": "success", "data": {"enabled", "limit_bytes", "instruments": {"NSE_INDEX:Nifty 50": "last"}, "state", "faults", "received", "written", "waiting", "dropped", "used_bytes", "days": ["2026-12-29"]}}`. `state` is `recording`, `waiting` (no feed is connected), `paused` or `off`. `faults` holds `disk_low`, `limit_reached` or `write_failed`, which pause it, and `pack_failed` or `settings_unreadable`, which don't. The counts are quotes since the start. |
 | `data/recorder` (**PUT**) | Changes `enabled`, `limit_bytes` (at least 1,000,000,000) or `instruments` (each with `last`, `greeks` or `depth`, together within one connection); one left out stays. Answers as GET. A value that does not read is a 400 and changes nothing. |
-| `data/ticks/status` (**GET**) | The same recorder in a shorter shape: `enabled`, `running`, `connected`, `tick_count`, `persisted_tick_count`, `pending_tick_count`, `dropped_tick_count`, `watchlist` and the `*_error` fields. |
 
 ## Journal and charges
 
@@ -674,7 +673,7 @@ For the screen you signed in on. An API key and a remote device are refused.
 | `/v1/updates` | Looking for, fetching and installing a new version. See [Install](INSTALL.md#update). |
 | `/v1/reports` | [Problem reports](guide/problem-reports.md): what would be sent, and sending it. |
 | `/v1/erase` | Delete everything. Needs the PIN. |
-| `/v1/audit/events`, `/v1/rate-limits`, `/api/v1/operator/status` | The record of what was done, how near each broker's request limit is, and how the engine stands. |
+| `/v1/audit/events`, `/api/v1/operator/status` | The record of what was done, and how the engine stands. |
 | `/api/v1/health`, `/api/v1/ping` | Whether the engine answers. |
 
 Remote devices have two routes of their own, `/remote/v1/pair` and

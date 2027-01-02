@@ -301,7 +301,7 @@ async fn host(workspace: &Path) -> Running {
         .expect("bind");
     let addr = listener.local_addr().expect("addr");
     let (shutdown, receiver) = watch::channel(false);
-    let host = Host::alone(None)
+    let host = Host::new()
         .with_strategy_runs(runs)
         .with_automation(automation.clone());
     tokio::spawn(host.serve(listener, receiver));
@@ -935,7 +935,7 @@ async fn shorter_candles_are_scanned_and_kept_to_a_short_list() {
 
 // ---- The report, the warnings and the jobs ----
 
-/// The Practice account Python left in the store's tests: it traded on
+/// The Practice account of the store's tests: it traded on
 /// Monday 21 December 2026.
 fn with_practice(root: &Path) {
     let kept =

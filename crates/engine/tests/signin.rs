@@ -1,5 +1,5 @@
-//! The sign-in routes on a real workspace folder: each status and message is
-//! the Python route's, and where Rust is stricter the test says so.
+//! The sign-in routes on a real workspace folder, each with its status and
+//! message.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -296,7 +296,7 @@ fn wrong_passwords_and_wrong_codes_lock_the_account() {
         "asking for the code was no failure"
     );
     desk.wait(61.0);
-    // Stricter than the Python: codes count too.
+    // Codes count too.
     for _ in 0..3 {
         refused(
             &desk.login(Some(&desk.wrong_code(&secret))),
@@ -366,7 +366,8 @@ fn live_needs_the_pin_and_an_authenticator() {
 
     let code = desk.code(&secret(&data["totp_uri"]));
     desk.post("totp/enable", Some(&session), &json!({"totp_code": code}));
-    let live = desk.post("live", Some(&session), &json!({"pin": desk.pin}));
+    let accepting = json!({"pin": desk.pin, "risk_notice": DATE, "undertaking_signed": true});
+    let live = desk.post("live", Some(&session), &accepting);
     assert_eq!(live.status, StatusCode::OK, "{:?}", live.body);
     assert_eq!(live.body["data"]["mode"], "live");
     assert_eq!(live.body["data"]["live_mode_unlocked"], true);
@@ -408,7 +409,7 @@ fn the_first_live_needs_the_risk_notice_as_it_reads_now() {
     let mut session = token(&data);
     let code = desk.code(&secret(&data["totp_uri"]));
     desk.post("totp/enable", Some(&session), &json!({"totp_code": code}));
-    desk.signin = open(desk.dir.path(), &desk.now).asking_risk_notice();
+    desk.signin = open(desk.dir.path(), &desk.now);
     let live = |session: &str, extra: Value| {
         let mut body = json!({"pin": desk.pin});
         for (key, value) in extra.as_object().expect("object") {
@@ -682,7 +683,7 @@ fn the_secret_is_made_once_and_private() {
     let file = root.join("jwt_secret");
     flinttrade_engine::jwt::ensure_secret(&root).expect("made");
     let first = std::fs::read_to_string(&file).expect("read");
-    assert_eq!(first.len(), 86, "64 bytes, as the Python makes them");
+    assert_eq!(first.len(), 86, "64 bytes");
     let mode = |path: &Path| {
         let metadata = std::fs::metadata(path).expect("metadata");
         metadata.permissions().mode() & 0o777

@@ -43,7 +43,7 @@ impl Computer {
             .await
             .expect("listen");
         let addr = listener.local_addr().expect("addr");
-        let host = Host::alone(None)
+        let host = Host::new()
             .with_sign_in(SignInRoutes::open(&root).expect("sign-in"))
             .with_erase(EraseRoutes::with(&workspace, everything, mark));
         let (shutdown, receiver) = watch::channel(false);

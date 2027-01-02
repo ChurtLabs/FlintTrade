@@ -16,8 +16,7 @@
 //!   option market order there is refused and the MIS square-off waits. The
 //!   crypto exchange (CRYPTO) has no list and never closes.
 //! - A venue whose exchange has no holiday list for the year asked about
-//!   reads the same way, as the Python's scheduler does before its calendar
-//!   loads and after the year turns.
+//!   reads the same way.
 //! - An empty holiday list is never taken as the year's: every year has
 //!   holidays, and an empty one is what a failed fetch looks like.
 

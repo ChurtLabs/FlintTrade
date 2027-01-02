@@ -34,7 +34,7 @@ use crate::nse_days::{DailyRoutes, told};
 use crate::prices::PriceService;
 use crate::prices::hub::Clock;
 use crate::prices::query;
-use crate::proxy::Body;
+use crate::reply::Body;
 use crate::upstox::{Fault, Upstox, number};
 
 /// The calendar's path.

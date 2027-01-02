@@ -82,7 +82,7 @@ passed on, and passed to the host on loopback marked
 | Request | From a remote device |
 |---|---|
 | Without a FlintTrade session | Only `POST /v1/auth/login`, `GET /v1/auth/status`, `GET /api/v1/ping` and the web client's own files. Everything else is 401 `remote_sign_in_required`. |
-| `X-API-Key` | 401 `remote_api_key_refused`: API keys are for this computer. |
+| `X-API-Key` | 401 `remote_api_key_refused`: programs work on this computer only. |
 | Two different session tokens | 401 `remote_session_conflict`. |
 | Reads (`GET`, `HEAD`) | Passed on. |
 | `POST /api/v1/orders/place`, `modify`, `cancel`, `cancel-all`, the Practice sandbox (`/v1/sandbox/*`) and Quick Unlock (`POST /v1/auth/pin`) | Passed on only when every session token says `mode: practice` (and not `live_mode_unlocked`) and any mode in `X-FlintTrade-Mode`, the query or the JSON body says Practice. Anything else, an unreadable mode included, is 403 `remote_live_refused`. |
@@ -91,7 +91,7 @@ passed on, and passed to the host on loopback marked
 | `POST /v1/auth/live`, `POST /v1/auth/mode` other than `{"mode": "practice"}` | 403 `remote_live_refused`. The downgrade to Practice passes. |
 | Every other write under orders, positions, safety, strategies, native accounts and the PIN | 403 `remote_live_refused`. |
 | Any other write | 403 `remote_write_refused`. Routes join the allowed list one at a time, after review. |
-| The engine's loopback-only families (model control and evaluation, execution sessions, protection grants, the Practice exit feed, the decision model's connection, the local AI runtime, LLM and Telegram settings, service connections, knowledge and learning, admin, security, broker sign-in callbacks and postbacks, first-run setup with the vault) and the host's private link | 403 `remote_local_only`, for every method. Behind the gateway every request reaches the engine from loopback, so these are never passed on. |
+| What is done only on this computer (the decision model's connection, the AI models, memory and documents, backups, problem reports, updates, deleting everything, the computer's address, charges, a broker's sign-in page, first-run setup with the vault) | 403 `remote_local_only`, for every method. Behind the gateway every request reaches the engine from loopback, so these are never passed on. |
 | Other methods, connection upgrades | 405 `remote_method_refused`, 403 `remote_upgrade_refused`. |
 | A path that could route differently once decoded (an escaped `/`, `\` or `.`, a `.` or `..` segment, an empty segment) | 400 `remote_path_refused`. |
 
@@ -100,8 +100,7 @@ A forged Practice claim still fails the engine's own signature check, which
 every route makes.
 
 Broker tokens and the vault never pass through: the engine sends no token to
-any client, the host's private link (`host-feed-session`) is refused, and
-the vault's setup route is local only.
+any client, and the vault's setup route is local only.
 
 ## Limits and headers
 
@@ -117,8 +116,7 @@ the vault's setup route is local only.
   the engine's permissions policy, a locked-down content policy where the
   engine sent none, `Cache-Control: no-store` on the API, and no `Server`.
 - Dropped before passing on: the device credential, `X-Forwarded-*`,
-  `Forwarded`, `X-Real-IP`, the host's private link header and any remote
-  mark the client sent itself.
+  `Forwarded`, `X-Real-IP` and any remote mark the client sent itself.
 - The gateway writes no log, and no credential, pairing code or session token
   is printed or kept beyond the request.
 

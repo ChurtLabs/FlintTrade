@@ -1,16 +1,15 @@
-//! The lockout after too many wrong tries, exactly as
-//! `AuthService.is_locked` decides it.
+//! The lockout after too many wrong tries, as the engine decides it.
 //!
-//! Python counts the rows of `login_attempts` with `success = 0` and
+//! It counts the rows of `login_attempts` with `success = 0` and
 //! `timestamp > now - 900`; five or more lock the account. Wrong passwords
-//! and wrong PINs share the table, so the desk and the Python app lock and
+//! and wrong PINs share the table, so the desk and the engine lock and
 //! unlock together. A right PIN or password adds a row with `success = 1`
 //! but does not clear the count.
 
-/// `_MAX_LOGIN_ATTEMPTS`.
+/// The failures that lock.
 pub const MAX_FAILURES: usize = 5;
 
-/// `_LOCKOUT_DURATION_SECONDS`.
+/// How long a failure counts.
 pub const WINDOW_SECONDS: f64 = 900.0;
 
 /// Whether a try is allowed now.
@@ -22,14 +21,14 @@ pub enum Lockout {
     Until(f64),
 }
 
-/// The cutoff Python counts failures after: `time.time() - 900`.
+/// The moment failures count from, 900 seconds ago.
 #[must_use]
 pub fn cutoff(now: f64) -> f64 {
     now - WINDOW_SECONDS
 }
 
 /// Decides the lockout at `now` (Unix seconds) from the timestamps of the
-/// failed tries. Only those after [`cutoff`] count, as in Python.
+/// failed tries. Only those after [`cutoff`] count.
 ///
 /// While locked, the lockout lifts once fewer than five failures are newer
 /// than the cutoff: when the fifth-newest of them is 900 seconds old.
@@ -79,8 +78,7 @@ mod tests {
         };
         // Six failures: the lock lasts until the fifth-newest is 900 s old.
         assert_eq!(until, NOW - 5.0 + 900.0);
-        // Python's test is `timestamp > cutoff`: at that very moment the
-        // fifth-newest no longer counts.
+        // At that very moment the fifth-newest no longer counts.
         assert_eq!(lockout(&failures, until), Lockout::Open);
         assert!(matches!(
             lockout(&failures, until - 0.25),

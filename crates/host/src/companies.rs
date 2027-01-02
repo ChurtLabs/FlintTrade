@@ -32,7 +32,7 @@ use crate::listed::{refuse, success};
 use crate::nse_days::{MADE_FROM, PACKED, pr_file, unpack, unread};
 use crate::nse_lists::NseArchive;
 use crate::prices::hub::Clock;
-use crate::proxy::Body;
+use crate::reply::Body;
 
 /// The companies' path.
 pub const COMPANIES_PATH: &str = "/api/v1/prices/companies";

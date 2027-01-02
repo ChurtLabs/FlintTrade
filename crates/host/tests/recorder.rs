@@ -20,7 +20,7 @@ use flinttrade_host::prices::source::SourceEvent;
 use flinttrade_host::recorder::{Recorder, RecorderConfig, RecorderRoutes};
 use flinttrade_host::{Host, bind_loopback};
 use flinttrade_recordings::{Event, Recorded, Recordings};
-use flinttrade_view::engine::{Answer, FeedState, StopReason, TickStatus};
+use flinttrade_view::engine::{FeedState, StopReason};
 use serde_json::{Value, json};
 use support::send;
 use support::session::{mint, secret, session, signed_in_workspace};
@@ -444,14 +444,11 @@ async fn a_queue_that_overflows_marks_the_gap_and_never_waits() {
 struct Served {
     recording: Recording,
     addr: std::net::SocketAddr,
-    seen: support::Seen,
     _stop: watch::Sender<bool>,
 }
 
 async fn served() -> Served {
     let recording = recording();
-    let seen: support::Seen = Arc::default();
-    let flask = support::flask(Arc::clone(&seen)).await;
     let listener = bind_loopback("127.0.0.1:0".parse().expect("addr"))
         .await
         .expect("listen");
@@ -461,7 +458,7 @@ async fn served() -> Served {
         Arc::clone(&recording.rig.service),
         recording.dir.path(),
     );
-    let host = Host::new(None, flask)
+    let host = Host::new()
         .with_prices(Arc::clone(&recording.rig.service))
         .with_recorder(routes);
     let (stop, receiver) = watch::channel(false);
@@ -469,7 +466,6 @@ async fn served() -> Served {
     Served {
         recording,
         addr,
-        seen,
         _stop: stop,
     }
 }
@@ -489,22 +485,16 @@ async fn the_desk_reads_the_recorders_state_from_the_host() {
     let _desk = s.recording.desk(&["NFO:35000"]).await;
     s.recording.quote("NSE_FO|35000", 101.05);
     s.recording.written(1).await;
-    let (status, body) = s
-        .send("GET", "/api/v1/data/ticks/status", &json!(null))
-        .await;
-    assert_eq!(status, 200);
-    let answer: Answer<TickStatus> = serde_json::from_value(body).expect("tick status");
-    assert_eq!(answer.status, "success");
-    let ticks = answer.data;
-    assert!(ticks.enabled && ticks.running && ticks.connected);
-    assert_eq!((ticks.tick_count, ticks.persisted_tick_count), (1, Some(1)));
-    assert_eq!(ticks.last_error, None);
-    assert_eq!(ticks.watchlist["ltp"].len(), 4);
-
     let (status, body) = s.send("GET", RECORDER, &json!(null)).await;
     assert_eq!(status, 200);
     let data = &body["data"];
+    assert_eq!(body["status"], "success");
     assert_eq!(data["state"], "recording");
+    assert_eq!(
+        (&data["received"], &data["written"]),
+        (&json!(1), &json!(1))
+    );
+    assert_eq!(data["faults"], json!([]));
     assert_eq!(data["enabled"], true);
     assert_eq!(data["limit_bytes"], 20_000_000_000_u64);
     assert_eq!(data["instruments"]["NSE_INDEX:Nifty 50"], "last");
@@ -585,11 +575,7 @@ async fn only_a_signed_in_screen_reaches_the_routes() {
         secret(),
     );
     for token in ["", "Bearer nonsense", &format!("Bearer {unlock}")] {
-        for (method, path) in [
-            ("GET", "/api/v1/data/ticks/status"),
-            ("GET", RECORDER),
-            ("PUT", RECORDER),
-        ] {
+        for (method, path) in [("GET", RECORDER), ("PUT", RECORDER)] {
             let (status, _) = send(
                 s.addr,
                 method,
@@ -612,23 +598,14 @@ async fn only_a_signed_in_screen_reaches_the_routes() {
     .await;
     assert_eq!(status, 403);
     assert!(s.recording.recorder.settings().enabled);
-    // Flask never saw one.
-    assert!(s.seen.lock().expect("seen").is_empty());
 }
 
 #[tokio::test]
 async fn a_removed_account_is_not_recorded_any_more() {
     let s = served().await;
     let _desk = s.recording.desk(&["NFO:35000"]).await;
-    let (status, _) = s
-        .send(
-            "DELETE",
-            "/api/v1/native/accounts/upstox/main",
-            &json!(null),
-        )
-        .await;
-    assert_eq!(status, 200);
     let account = AccountRef::parse("upstox/main").expect("account");
+    s.recording.rig.service.forget(&account);
     assert!(s.recording.rig.service.hub(&account).is_none());
     assert!(
         s.recording

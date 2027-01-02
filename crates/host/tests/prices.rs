@@ -5,19 +5,16 @@
 mod feed;
 
 use std::collections::BTreeMap;
-use std::convert::Infallible;
-use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bytes::Bytes;
 use feed::*;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_engine::TickFeed as _;
 use flinttrade_feed::model::{Detail, Frame, FrameKind, InstrumentId, Quote};
 use flinttrade_feed::subscribe::Mode;
 use flinttrade_host::engine::ticks::HubTicks;
-use flinttrade_host::link::{AccessToken, AccountRef, EngineLink, FeedCredential, LINK_HEADER};
+use flinttrade_host::link::{AccessToken, AccountRef, EngineLink, FeedCredential};
 use flinttrade_host::prices::greeks::{Chain, Strike};
 use flinttrade_host::prices::hub::{Clock, HubConfig};
 use flinttrade_host::prices::source::{
@@ -25,18 +22,10 @@ use flinttrade_host::prices::source::{
 };
 use flinttrade_host::prices::upstox::{UpstoxFeed, heard};
 use flinttrade_host::prices::{PriceService, ServiceConfig};
-use flinttrade_host::proxy::full;
-use flinttrade_host::{Host, bind_loopback};
 use flinttrade_view::engine::{FeedState, PriceEvent, PriceInstruments, StopReason, route};
-use http::{HeaderMap, Method, Request, Response, StatusCode};
+use http::{Method, StatusCode};
 use http_body_util::BodyExt;
-use hyper::body::Incoming;
-use hyper::service::service_fn;
-use hyper_util::rt::TokioIo;
 use time::macros::{date, time};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::watch;
 use upstox_client::feeder::proto::{
     Feed, FeedResponse, Ltpc, MarketInfo, RequestMode, Type, feed::FeedUnion,
 };
@@ -566,98 +555,6 @@ async fn records_the_stream_the_desk_reads() {
         .map(|event| format!("{event}\n\n"))
         .collect();
     check_vector("price_stream.sse", &recorded);
-}
-
-// ---- The host itself: the private route is never reachable ----
-
-/// A stand-in for Flask that records every request it gets.
-async fn recording_backend() -> (SocketAddr, Arc<Mutex<Vec<(String, HeaderMap)>>>) {
-    let seen: Arc<Mutex<Vec<(String, HeaderMap)>>> = Arc::default();
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    let record = Arc::clone(&seen);
-    tokio::spawn(async move {
-        loop {
-            let Ok((stream, _)) = listener.accept().await else {
-                return;
-            };
-            let record = Arc::clone(&record);
-            tokio::spawn(async move {
-                let service = service_fn(move |request: Request<Incoming>| {
-                    let record = Arc::clone(&record);
-                    async move {
-                        record
-                            .lock()
-                            .expect("seen")
-                            .push((request.uri().to_string(), request.headers().clone()));
-                        Ok::<_, Infallible>(Response::new(full(Bytes::from_static(b"{}"))))
-                    }
-                });
-                let _ = hyper::server::conn::http1::Builder::new()
-                    .serve_connection(TokioIo::new(stream), service)
-                    .await;
-            });
-        }
-    });
-    (addr, seen)
-}
-
-async fn raw_get(addr: SocketAddr, path: &str, extra: &str) -> String {
-    let mut stream = TcpStream::connect(addr).await.expect("connect");
-    let request = format!(
-        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: {DESK}\r\n{extra}Connection: close\r\n\r\n"
-    );
-    stream.write_all(request.as_bytes()).await.expect("write");
-    let mut answer = String::new();
-    let _ = tokio::time::timeout(Duration::from_secs(5), stream.read_to_string(&mut answer)).await;
-    answer
-}
-
-#[tokio::test]
-async fn the_private_route_is_refused_from_any_client_and_its_header_dropped() {
-    let (backend, seen) = recording_backend().await;
-    let rig = rig();
-    let listener = bind_loopback("127.0.0.1:0".parse().expect("addr"))
-        .await
-        .expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    let (_stop, stopped) = watch::channel(false);
-    tokio::spawn(
-        Host::new(None, backend)
-            .with_prices(Arc::clone(&rig.service))
-            .serve(listener, stopped),
-    );
-
-    for path in [
-        "/api/v1/native/accounts/upstox/main/host-feed-session",
-        "/api/v1/native/accounts/upstox/main/Host-Feed-Session",
-        "/api/v1/native/accounts/upstox/main/host%2Dfeed%2Dsession",
-        "/api/v1/native/accounts/upstox/main/host-feed-session?x=1",
-        "/api/v1/native/accounts/upstox/main/host%252dfeed-session",
-    ] {
-        let answer = raw_get(addr, path, &format!("{LINK_HEADER}: guessed\r\n")).await;
-        assert!(answer.starts_with("HTTP/1.1 404"), "{path}: {answer}");
-    }
-    assert!(
-        seen.lock().expect("seen").is_empty(),
-        "nothing reached Flask"
-    );
-
-    // Any other request is passed on, without the link header.
-    let answer = raw_get(
-        addr,
-        "/api/v1/native/accounts/upstox/main/feed-instruments",
-        &format!("{LINK_HEADER}: guessed\r\n"),
-    )
-    .await;
-    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
-    let seen = seen.lock().expect("seen");
-    let [(path, headers)] = seen.as_slice() else {
-        panic!("one request: {seen:?}")
-    };
-    assert!(path.ends_with("/feed-instruments"));
-    assert!(!headers.contains_key(LINK_HEADER));
-    assert_eq!(headers["authorization"], DESK);
 }
 
 // ---- Recorded vectors ----

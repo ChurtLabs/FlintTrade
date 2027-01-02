@@ -26,7 +26,7 @@ use serde_json::{Map, Value, json};
 use crate::brokers;
 use crate::engine;
 use crate::local::{SignedIn, refuse};
-use crate::proxy::Body;
+use crate::reply::Body;
 
 /// Says the address a request came from, as plain text. IPv4 only, as the
 /// addresses registered with brokers are.

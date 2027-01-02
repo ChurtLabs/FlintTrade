@@ -7,8 +7,8 @@
 //!   computer itself (model control, execution sessions, protection grants,
 //!   the Practice exit feed, the local AI runtime, LLM and Telegram
 //!   configuration, service connections, knowledge and learning, admin and
-//!   security, broker sign-in callbacks, first-run setup with the vault,
-//!   and the host's private link) are refused for every method. Behind the
+//!   security, broker sign-in callbacks, first-run setup with the vault)
+//!   are refused for every method. Behind the
 //!   gateway every request reaches the engine from loopback, so these must
 //!   never be passed on.
 //! - **Sign in first.** Pairing alone opens nothing: without a FlintTrade
@@ -110,38 +110,21 @@ refusals! {
 
 /// Families open only on the computer itself, for every method.
 const LOCAL_FAMILIES: &[&str] = &[
-    "/api/v1/backtest",
-    "/v1/model-runs",
-    "/api/v1/protection",
-    "/api/v1/execution-sessions",
-    "/api/v1/practice/exit-feed",
     "/api/v1/decision-model",
-    "/v1/ai/local-runtime",
     "/v1/ai/models",
     "/v1/ai/memory",
     "/v1/ai/documents",
-    "/v1/config",
     "/v1/backups",
     "/v1/reports",
     "/v1/address",
     "/v1/charges",
-    "/v1/services",
     "/v1/updates",
     "/v1/erase",
-    "/v1/knowledge",
-    "/v1/learning",
-    "/admin",
-    "/v1/admin",
-    "/api/v1/security",
     "/api/v1/native/oauth",
-    "/api/v1/native/postbacks",
     "/v1/auth/setup",
     "/api/v1/remote",
     "/remote",
 ];
-
-/// The host's private link to the engine: never from a client.
-const PRIVATE_SEGMENT: &str = "host-feed-session";
 
 /// What may be asked without a FlintTrade session.
 const WITHOUT_SESSION: &[(&str, &str)] = &[
@@ -206,8 +189,6 @@ const LIVE_FAMILIES: &[&str] = &[
     "/api/v1/position",
     "/api/v1/safety",
     "/api/v1/strategies",
-    "/api/v1/ditto",
-    "/api/v1/reconciliation",
     "/api/v1/native",
     "/v1/auth/live",
     "/v1/auth/mode",
@@ -235,10 +216,9 @@ pub struct Asked<'a> {
 }
 
 /// Reads a request path into the form the engine routes on: percent-escapes
-/// decoded, the dev proxy's `/ft-api` prefix dropped and any trailing `/`
-/// removed. A path that could route differently once decoded (an escaped
-/// `/`, `\` or `.`, a `.` or `..` segment, an empty segment, a control
-/// character or bytes that are not UTF-8) is refused.
+/// decoded and any trailing `/` removed. A path that could route differently
+/// once decoded (an escaped `/`, `\` or `.`, a `.` or `..` segment, an empty
+/// segment, a control character or bytes that are not UTF-8) is refused.
 ///
 /// # Errors
 ///
@@ -269,11 +249,6 @@ pub fn canonical_path(raw: &str) -> Result<String, Refusal> {
     if path.chars().any(|c| c.is_control() || c == '\\') {
         return Err(PATH);
     }
-    let path = match path.strip_prefix("/ft-api") {
-        Some("") => "/".to_owned(),
-        Some(rest) if rest.starts_with('/') => rest.to_owned(),
-        _ => path,
-    };
     let trimmed = if path.len() > 1 {
         path.trim_end_matches('/')
     } else {
@@ -312,7 +287,7 @@ fn in_any(path: &str, families: &[&str]) -> bool {
     families.iter().any(|family| under(path, family))
 }
 
-/// The session tokens a request carries, as Flask finds them: a bearer
+/// The session tokens a request carries, wherever the engine looks for them: a bearer
 /// `Authorization`, `X-FlintTrade-Token` and the session cookie.
 fn session_tokens(headers: &HeaderMap) -> Result<Vec<String>, Refusal> {
     let mut tokens = Vec::new();
@@ -430,8 +405,7 @@ fn asks_downgrade(body: &[u8]) -> bool {
 pub fn judge(asked: &Asked<'_>) -> Result<(), Refusal> {
     let path = canonical_path(asked.path)?;
     let lower = path.to_ascii_lowercase();
-    if lower.split('/').any(|segment| segment == PRIVATE_SEGMENT) || in_any(&lower, LOCAL_FAMILIES)
-    {
+    if in_any(&lower, LOCAL_FAMILIES) {
         return Err(LOCAL_ONLY);
     }
     if asked.headers.contains_key("x-api-key") {

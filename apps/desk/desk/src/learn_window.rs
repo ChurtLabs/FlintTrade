@@ -21,7 +21,7 @@ use flinttrade_screens::tracking::{
     page::{BarRow, Field, Look, MenuGroup, MenuItem, Page, Part},
     prose,
 };
-use flinttrade_view::evaluation::day_words;
+use flinttrade_view::en_in::day_words;
 use flinttrade_view::words::{helper as helper_words, learn as w};
 use gpui_kit::*;
 

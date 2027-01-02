@@ -65,7 +65,7 @@ use crate::agent_runs::{ChatHost, Picked, Unanswered};
 use crate::engine;
 use crate::local::{SignedIn, refuse};
 use crate::prices::hub::Clock;
-use crate::proxy::Body;
+use crate::reply::Body;
 
 /// The user's choices, in the workspace.
 pub const FILE: &str = "ai-models.json";

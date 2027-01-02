@@ -42,7 +42,7 @@ use crate::nse_days::{DailyRoutes, changes_shares};
 use crate::nse_lists::NseArchive;
 use crate::prices::hub::Clock;
 use crate::prices::{PriceService, query};
-use crate::proxy::Body;
+use crate::reply::Body;
 use crate::upstox::{Fault, Upstox, price, traded};
 
 /// The lists' path.

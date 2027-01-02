@@ -343,12 +343,9 @@ impl SettingsView {
                     connectable: false,
                     requires_static_ip: false,
                     tried_with_real_money: false,
-                    native_connect_blockers: Vec::new(),
                     exchanges: Vec::new(),
                     auth_methods: Vec::new(),
                     oauth_redirect_uri: None,
-                    sdk_pin: None,
-                    sdk_attestation: None,
                 });
                 self.sign_in = Some(SignIn::new(broker, Some(account), Step::Removing));
             }
@@ -993,7 +990,7 @@ mod tests {
     fn groww() -> CatalogueBroker {
         serde_json::from_value(serde_json::json!({
             "adapter_id": "groww", "display_name": "Groww", "connectable": true,
-            "requires_static_ip": true, "native_connect_blockers": [],
+            "requires_static_ip": true,
             "exchanges": ["NSE"],
             "auth_methods": [{
                 "id": "token", "label": "Access token", "kind": "direct",

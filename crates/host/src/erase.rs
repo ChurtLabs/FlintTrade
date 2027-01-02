@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::engine;
 use crate::keychain::SystemKeychain;
 use crate::local::{SignedIn, refuse};
-use crate::proxy::Body;
+use crate::reply::Body;
 
 /// What the helper is started with, before the workspace.
 const HELPER_ARGUMENT: &str = "--erase-everything";

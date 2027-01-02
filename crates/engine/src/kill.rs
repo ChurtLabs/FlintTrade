@@ -25,12 +25,11 @@
 //! in on.
 //!
 //! The latch outlives a restart: with an emergency journal bound
-//! ([`EmergencyJournal`], the file the Python engine keeps too), an
+//! ([`EmergencyJournal`]), an
 //! activation also makes a durable Layer 5 episode there, every ordinary
 //! Live write and every Practice entry asks the journal first
 //! ([`KillState::admit`]), and a reset ends the episode before it unlatches.
-//! The journal says whether the switch is on, so one turned off in the
-//! Python engine goes off here too. A journal that cannot be read refuses
+//! The journal says whether the switch is on. A journal that cannot be read refuses
 //! the write and the reset; one that cannot be written never holds back an
 //! activation, and the answer says so (`journal_recorded`). The press itself
 //! is kept beside the order limits ([`KillPress`]): what it closes, and a
@@ -86,9 +85,6 @@ pub struct EmergencyReport {
     pub complete: bool,
     /// Per-verb outcomes, bounded codes only.
     pub actions: Value,
-    /// The writes have an owner of their own, and it wrote this activation
-    /// to the audit already.
-    pub recorded_by_owner: bool,
 }
 
 impl EmergencyReport {
@@ -98,26 +94,6 @@ impl EmergencyReport {
         Self {
             complete: false,
             actions: json!({"complete": false, "failure": code}),
-            recorded_by_owner: false,
-        }
-    }
-}
-
-/// What the emergency path answers a reset with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ResetAnswer {
-    /// Whether the principal may reset every affected account.
-    pub authorisation: Authorisation,
-    /// The writes have an owner of their own, and it wrote this reset to
-    /// the audit already.
-    pub recorded_by_owner: bool,
-}
-
-impl From<Authorisation> for ResetAnswer {
-    fn from(authorisation: Authorisation) -> Self {
-        Self {
-            authorisation,
-            recorded_by_owner: false,
         }
     }
 }
@@ -133,19 +109,14 @@ pub struct Principal {
 
 /// The emergency path: the gated reducing writes on every account. It never
 /// releases this route's latch.
-///
-/// Each call gets the request it serves, so a runner that hands the writes
-/// to their owner can send the same signed session with them.
 pub trait EmergencyRunner: Send + Sync {
     /// Whether a dispatcher is bound at all.
     fn bound(&self) -> bool;
     /// Cancel every resting order and close every position, as `principal`.
-    fn run(&self, principal: &Principal, request: &Request) -> EmergencyReport;
+    fn run(&self, principal: &Principal) -> EmergencyReport;
     /// Whether `principal` may reset every account the last activation
-    /// touched. A runner whose writes have an owner of their own resets it
-    /// there first and answers [`Authorisation::Granted`] only once that
-    /// reset held.
-    fn authorise_reset(&self, principal: &Principal, request: &Request) -> ResetAnswer;
+    /// touched.
+    fn authorise_reset(&self, principal: &Principal) -> Authorisation;
 }
 
 /// No dispatcher bound: an activation latches and sends nothing, and a
@@ -158,12 +129,12 @@ impl EmergencyRunner for NoEmergency {
         false
     }
 
-    fn run(&self, _principal: &Principal, _request: &Request) -> EmergencyReport {
+    fn run(&self, _principal: &Principal) -> EmergencyReport {
         EmergencyReport::not_run("dispatcher_unavailable")
     }
 
-    fn authorise_reset(&self, _principal: &Principal, _request: &Request) -> ResetAnswer {
-        Authorisation::Unverifiable.into()
+    fn authorise_reset(&self, _principal: &Principal) -> Authorisation {
+        Authorisation::Unverifiable
     }
 }
 
@@ -207,8 +178,6 @@ pub struct AuditEntry {
     pub emergency_complete: Option<bool>,
     /// A reset confirmed with open exposure.
     pub override_incomplete: bool,
-    /// The emergency writes' owner wrote the same change to the audit.
-    pub recorded_by_owner: bool,
 }
 
 /// The durable audit of kill-switch changes.
@@ -247,8 +216,8 @@ impl KillState {
         self.press = Some(press);
     }
 
-    /// The journal has no latch. One that was there has been ended by the
-    /// Python engine; one that never was still holds.
+    /// The journal has no latch. One that was there has been ended outside
+    /// this process; one that never was still holds.
     fn ended_elsewhere(&mut self) {
         if self.working > 0 {
             return;
@@ -324,8 +293,7 @@ impl KillState {
 
     /// Whether an ordinary Live write or a Practice entry may start: not
     /// while the switch is latched, and the journal is asked first, so a
-    /// latch from before a restart or one the Python engine made holds here
-    /// too, and one it ended does not.
+    /// latch from before a restart holds here too.
     ///
     /// # Errors
     ///
@@ -363,7 +331,7 @@ impl State {
     }
 
     /// Whether the kill switch was pressed after the AI permission was given,
-    /// here or by the Python engine, even if it is off again. `None` when the
+    /// even if it is off again. `None` when the
     /// journal can't be read.
     pub(crate) fn pressed_since_given(&self, journal: Option<&EmergencyJournal>) -> Option<bool> {
         let Some(given) = self.remembered.ai_permission() else {
@@ -617,7 +585,7 @@ pub fn activate(state: &mut Held<'_>, services: &Services, request: &Request) ->
         let sent = state.unlocked(|| services.turns.finished(WRITES_FINISH));
         let report = match activation_failure(true, sent, runner.bound()) {
             Some(failure) => EmergencyReport::not_run(failure.code()),
-            None => state.unlocked(|| runner.run(&principal, request)),
+            None => state.unlocked(|| runner.run(&principal)),
         };
         state.kill.working -= 1;
         state.kill.last = Some(report.clone());
@@ -635,7 +603,6 @@ pub fn activate(state: &mut Held<'_>, services: &Services, request: &Request) ->
         closing,
         emergency_complete: ran.map(|report| report.complete),
         override_incomplete: false,
-        recorded_by_owner: report.as_ref().is_some_and(|r| r.recorded_by_owner),
     });
     let message = pressed_words(state, closing, kept, practice_done, report.as_ref());
     Response::new(
@@ -846,17 +813,14 @@ pub fn reset(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
         },
         authorisation: None,
     };
-    // The owner of the emergency writes resets its own switch when asked, so
-    // it is asked only once everything here allows the reset, and only when
-    // it had a part in the press.
-    let mut recorded_by_owner = false;
+    // The emergency path is asked last, and only when it had a part in the
+    // press.
     let mut checked = state.kill.switch.check_reset(&inputs).map(|_| ());
     if checked.is_ok() && live {
         state.kill.working += 1;
-        let answer = state.unlocked(|| services.emergency.authorise_reset(&principal, request));
+        let answer = state.unlocked(|| services.emergency.authorise_reset(&principal));
         state.kill.working -= 1;
-        recorded_by_owner = answer.recorded_by_owner;
-        inputs.authorisation = Some(answer.authorisation);
+        inputs.authorisation = Some(answer);
         if state.kill.switch.activation_sequence() != sequence {
             return keep_on(state, journal);
         }
@@ -882,7 +846,6 @@ pub fn reset(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
         closing: false,
         emergency_complete: last_complete,
         override_incomplete,
-        recorded_by_owner,
     });
     if !recorded {
         // The switch stays latched, so its durable record is made again.

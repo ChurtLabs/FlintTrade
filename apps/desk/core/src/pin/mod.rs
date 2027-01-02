@@ -1,19 +1,19 @@
 //! The desk's PIN lock: FlintTrade's own 6-digit quick-unlock PIN, checked
-//! exactly as the Python app checks it, with the same lockout.
+//! as the engine checks it, with the same lockout.
 //!
 //! The desk reads the PIN's hash from the workspace's account database and
 //! records each try there, so a wrong PIN on the desk counts towards the
-//! Python app's lockout and the other way round. It never creates, changes
+//! engine's lockout and the other way round. It never creates, changes
 //! or stores a PIN, a password or a hash, and never logs a PIN.
 //!
 //! - [`hash`]: the stored value and the PBKDF2 check.
 //! - [`lockout`]: five failures in fifteen minutes.
-//! - [`account`]: the database, opened beside the running backend.
+//! - [`account`]: the database, opened beside the running engine.
 //! - [`place`]: where the workspace is.
 //!
 //! This is a small module of its own rather than a use of `flinttrade-store`:
 //! the store builds DuckDB from source, which the desk does not need, and its
-//! `Database::open` needs the workspace lease, which the running backend
+//! `Database::open` needs the workspace lease, which the running engine
 //! holds. See README.md.
 
 pub mod account;
@@ -116,10 +116,10 @@ impl PinLock {
         Ok(lockout::lockout(&self.db.recent_failures(now)?, now))
     }
 
-    /// Checks `pin` in the order `AuthService.verify_pin` does: refuse while
+    /// Checks `pin` in this order: refuse while
     /// locked, read the stored PIN, check it, record the try. `clock` gives
     /// the time in Unix seconds and is read when the lockout is checked and
-    /// again when the try is recorded, as Python reads `time.time()` twice.
+    /// again when the try is recorded.
     ///
     /// # Errors
     ///
@@ -148,7 +148,7 @@ impl PinLock {
     }
 }
 
-/// The wall clock in Unix seconds, as Python's `time.time()`.
+/// The wall clock in Unix seconds.
 #[must_use]
 pub fn unix_now() -> f64 {
     SystemTime::now()

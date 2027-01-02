@@ -1,4 +1,4 @@
-//! The host with no Python behind it, run as the user's computer runs it.
+//! The host's program, run as the user's computer runs it.
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::TcpStream;
@@ -84,7 +84,7 @@ fn it_starts_on_a_new_computer_and_says_what_is_not_there_yet() {
     let (status, answer) = ask(&address, "GET /api/v1/positions", "");
     assert_eq!(status, 503, "{answer}");
     assert!(answer.contains("not in this version yet"), "{answer}");
-    // The broker accounts are Rust's, and want a session.
+    // The broker accounts want a session.
     let upstox = r#"{"adapter_id":"upstox","account_id":"main"}"#;
     let (status, answer) = ask(&address, "POST /api/v1/native/oauth/start", upstox);
     assert_eq!(status, 401, "{answer}");
@@ -113,7 +113,7 @@ fn it_starts_on_a_new_computer_and_says_what_is_not_there_yet() {
 }
 
 #[test]
-fn practice_limits_and_the_kill_switch_work_with_no_python() {
+fn practice_limits_and_the_kill_switch_work_and_are_audited() {
     let home = tempfile::tempdir().expect("tempdir");
     let mut host = start(home.path());
     let address = ready(&mut host);
@@ -151,12 +151,28 @@ fn practice_limits_and_the_kill_switch_work_with_no_python() {
     let (status, off) = as_owner("DELETE /api/v1/safety/kill-switch", &pin);
     assert_eq!(status, 200, "{off}");
 
+    // Both changes are in the audit log, which never holds the session.
+    let (status, log) = as_owner("GET /v1/audit/events?limit=10", &Value::Null);
+    assert_eq!(status, 200, "{log}");
+    let text = log.to_string();
+    for event in ["KILL_SWITCH_ACTIVATED", "KILL_SWITCH_RESET"] {
+        assert!(text.contains(event), "{event}: {text}");
+    }
+    assert!(!text.contains(&session), "no session in the audit");
+
+    // A change of mode ends the session it was asked with.
+    let back = json!({"mode": "practice"});
+    let (status, body) = as_owner("POST /v1/auth/mode", &back);
+    assert_eq!(status, 200, "{body}");
+    let (ended, _) = as_owner("GET /v1/sandbox/funds", &Value::Null);
+    assert_eq!(ended, 401);
+
     host.kill().expect("stop");
     host.wait().expect("ended");
 }
 
 #[test]
-fn a_strategy_is_saved_and_asked_to_start_with_no_python() {
+fn a_strategy_is_saved_and_asked_to_start() {
     let home = tempfile::tempdir().expect("tempdir");
     let mut host = start(home.path());
     let address = ready(&mut host);
@@ -257,7 +273,7 @@ fn a_new_user_finishes_setup_and_can_start_on_a_broker() {
     let (_, answer) = ask_as(&address, &format!("GET {note}"), session, "");
     assert!(answer.contains(r#""content":"First day.""#), "{answer}");
 
-    // Automation is there without Python, with its own jobs and nothing else.
+    // Automation is there, with its own jobs and nothing else.
     let (status, answer) = ask_as(&address, "GET /api/v1/cron/jobs", session, "");
     assert_eq!(status, 200, "{answer}");
     assert!(answer.contains(r#""post_market_analysis""#), "{answer}");

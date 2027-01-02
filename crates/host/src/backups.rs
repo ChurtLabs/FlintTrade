@@ -22,7 +22,7 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::engine;
 use crate::local::{SignedIn, refuse};
-use crate::proxy::Body;
+use crate::reply::Body;
 use crate::updates;
 
 const VERSION: &str = include_str!("../../../VERSION");

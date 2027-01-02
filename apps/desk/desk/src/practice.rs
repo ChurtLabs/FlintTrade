@@ -25,8 +25,7 @@
 //!
 //! In Practice the Positions, Orders and Safety widgets read the engine's
 //! Practice account (`GET /v1/sandbox/funds`, `/v1/sandbox/positions` and
-//! `/v1/sandbox/orders`), the same reads the React terminal makes. Every
-//! read is a GET; nothing here places, changes or cancels an order. Orders
+//! `/v1/sandbox/orders`). Every read is a GET; nothing here places, changes or cancels an order. Orders
 //! go through the order gate, which sends them to the engine's Practice
 //! account only while this module says the desk is in Practice
 //! ([`crate::order_gate`]). The engine's own mode is the session's signed

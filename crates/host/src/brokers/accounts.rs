@@ -795,7 +795,6 @@ impl Accounts {
 
     /// Finishes a change to one of these brokers' accounts that a stop left
     /// half way. Only one runs at a time, so any still open is a leftover.
-    /// Flask's own are left to Flask.
     fn clear_leftover(&self, ledger: &BrokerAccounts<'_>) -> Result<(), Refused> {
         let Some(open) = ledger.active()? else {
             return Ok(());

@@ -487,9 +487,7 @@ impl Engine {
     }
 
     /// Whether this engine answers `method` on `path` itself, rather than
-    /// with 404 or 405: the routes a host hands it. Every other order path
-    /// (GTT, the forever and super orders, triggers, baskets, the reads)
-    /// is not ported and stays with the Python engine.
+    /// with 404 or 405: the routes a host hands it.
     #[must_use]
     pub fn routes(method: &Method, path: &str) -> bool {
         if path == kill::KILL_SWITCH_PATH {

@@ -1,38 +1,21 @@
 //! Settings, Data: what the engine keeps on this computer, read from the
-//! engine while the section is open. Its stores and disk, tick capture, the
-//! local price store and the recorded datasets.
+//! engine while the section is open.
 //!
-//! Five reads, with the session the
-//! System section signs in with:
+//! Two reads, with the session the System section signs in with:
 //!
 //! - `GET /api/v1/health`: the stores and the disk, as System shows them;
-//! - `GET /api/v1/data/ticks/status`: tick capture's state, counts and
-//!   symbols;
-//! - `GET /api/v1/data/recorder`: the price recorder, shown in place of tick
-//!   capture by an engine that has one;
-//! - `GET /v1/historify/bars/summary`: the local price store, by bar
-//!   length;
-//! - `GET /api/v1/data/datasets`: the recorded histories and the native
-//!   feeds.
+//! - `GET /api/v1/data/recorder`: the price recorder.
 //!
 //! The one write is `PUT /api/v1/data/recorder`: on, off, or the room it may
-//! take. A limit that would delete recorded days takes a second press. None
-//! of the rest downloads, compacts or deletes anything, and nothing here
-//! sends, changes or cancels an order. The storage folders,
-//! dataset leases, the download list, history downloads, expired option
-//! chains and backups stay in the terminal for now. Without a session
+//! take. A limit that would delete recorded days takes a second press.
+//! Nothing here sends, changes or cancels an order. Without a session
 //! (signed out, engine not running) the section says so and shows no
 //! figure at all; it never makes one up.
 
-use flinttrade_screens::tracking::{
-    Tone as PageTone,
-    board::{Cell, Table},
-    page::Look,
-};
-use flinttrade_view::data::{self, Data, DatasetRow, StoreRow, TickCapture};
+use flinttrade_screens::tracking::{Tone as PageTone, page::Look};
+use flinttrade_view::data;
 use flinttrade_view::en_in;
 use flinttrade_view::engine::Recorder;
-use flinttrade_view::system::{Line, Tone};
 use flinttrade_view::words::{data as w, desk};
 use gpui_kit::*;
 
@@ -42,7 +25,7 @@ use crate::engine::{
     client::{DataSnapshot, LinkError, Part},
     now_ist,
 };
-use crate::page::{Builder, button, column, note, noted, state_tone};
+use crate::page::{Builder, button, note, state_tone};
 use crate::settings_panel::Section;
 
 /// What the section last read, and its reading loop.
@@ -130,7 +113,7 @@ impl SettingsView {
     /// The recorder as last read.
     fn recorder_read(&self) -> Option<&Recorder> {
         let (_, snapshot) = self.data.read.as_ref()?;
-        snapshot.recorder.as_ref()?.read()
+        snapshot.recorder.read()
     }
 
     /// A press of one of the recorder's buttons.
@@ -196,7 +179,7 @@ impl SettingsView {
                 this.data.recorder.sending = None;
                 match (answer, &mut this.data.read) {
                     (Ok(part @ Part::Read(_)), Some((g, snapshot))) if *g == generation => {
-                        snapshot.recorder = Some(part);
+                        snapshot.recorder = part;
                     }
                     _ => this.data.recorder.failed = true,
                 }
@@ -337,94 +320,22 @@ fn signed_out(b: &mut Builder, state: LinkState) {
         );
 }
 
-/// The figures, the storage, the recorder or tick capture, the price store
-/// and the datasets, as read.
+/// The recorder and the storage, as read.
 fn snapshot_parts(b: &mut Builder, snapshot: &DataSnapshot, ask: &RecorderAsk) {
-    let model = Data {
-        health: Some(&snapshot.health),
-        // The recorder is told in its own part.
-        ticks: snapshot
-            .ticks
-            .read()
-            .filter(|_| snapshot.recorder.is_none()),
-        store: snapshot.store.read(),
-        datasets: snapshot.datasets.read(),
-    };
-    let tiles = model.tiles();
-    if !tiles.is_empty() {
-        b.tiles("data-tiles", &tiles);
-    }
-    if let Some(recorder) = &snapshot.recorder {
-        b.heading("recorder", w::RECORDER, None)
-            .quiet("recorder-detail", w::RECORDER_DETAIL);
-        match recorder {
-            Part::Read(now) => recorder_part(b, now, ask),
-            Part::NotAllowed => {
-                b.quiet("recorder-refused", w::NOT_ALLOWED);
-            }
-            Part::NotOpen => {
-                b.quiet("recorder-closed", w::NOT_OPEN);
-            }
+    b.heading("recorder", w::RECORDER, None)
+        .quiet("recorder-detail", w::RECORDER_DETAIL);
+    match &snapshot.recorder {
+        Part::Read(now) => recorder_part(b, now, ask),
+        Part::NotAllowed => {
+            b.quiet("recorder-refused", w::NOT_ALLOWED);
+        }
+        Part::NotOpen => {
+            b.quiet("recorder-closed", w::NOT_OPEN);
         }
     }
     b.heading("storage", w::STORAGE_HEADING, None)
         .quiet("storage-detail", w::STORAGE_DETAIL)
-        .line_list("storage-lines", &model.storage());
-
-    if snapshot.recorder.is_none() {
-        b.heading("ticks", w::TICKS_HEADING, None)
-            .quiet("ticks-detail", w::TICKS_DETAIL);
-        match (&snapshot.ticks, model.tick_capture()) {
-            (Part::Read(_), Some(capture)) => tick_part(b, &capture),
-            (Part::NotAllowed, _) => {
-                b.quiet("ticks-refused", w::NOT_ALLOWED);
-            }
-            _ => {
-                b.quiet("ticks-closed", w::NOT_OPEN);
-            }
-        }
-    }
-
-    if snapshot.store != Part::NotOpen {
-        b.heading("store", w::STORE_HEADING, None)
-            .quiet("store-detail", w::STORE_DETAIL);
-    }
-    match &snapshot.store {
-        Part::Read(_) => {
-            let rows = model.store_rows();
-            if rows.is_empty() {
-                b.quiet("store-empty", w::STORE_EMPTY);
-            } else {
-                store_table(b, &rows);
-            }
-        }
-        Part::NotAllowed => {
-            b.quiet("store-refused", w::NOT_ALLOWED);
-        }
-        // This version keeps none.
-        Part::NotOpen => {}
-    }
-
-    if snapshot.datasets != Part::NotOpen {
-        b.heading("datasets", w::DATASETS_HEADING, None)
-            .quiet("datasets-detail", w::DATASETS_DETAIL);
-    }
-    match &snapshot.datasets {
-        Part::Read(_) => {
-            let rows = model.dataset_rows();
-            if model.no_histories() {
-                b.quiet("datasets-none", w::NO_HISTORIES);
-            }
-            if !rows.is_empty() {
-                dataset_list(b, &rows);
-            }
-        }
-        Part::NotAllowed => {
-            b.quiet("datasets-refused", w::NOT_ALLOWED);
-        }
-        // This version keeps none.
-        Part::NotOpen => {}
-    }
+        .line_list("storage-lines", &data::storage(&snapshot.health));
 }
 
 /// The price recorder: its state, the switch, its counts and faults, and the
@@ -484,80 +395,6 @@ fn recorder_part(b: &mut Builder, now: &Recorder, ask: &RecorderAsk) {
             ],
         );
     }
-}
-
-/// Tick capture: its state, why, its counts, the symbols and any fault.
-fn tick_part(b: &mut Builder, capture: &TickCapture) {
-    b.text("ticks-state", capture.state, state_tone(capture.tone));
-    if let Some(detail) = capture.detail {
-        b.quiet("ticks-why", detail);
-    }
-    if !capture.counts.is_empty() {
-        let symbols = if capture.symbols.is_empty() {
-            w::NO_SYMBOLS.to_owned()
-        } else {
-            capture.symbols.join(", ")
-        };
-        let mut lines = capture.counts.clone();
-        lines.push(Line {
-            label: w::CAPTURED,
-            value: symbols,
-            detail: None,
-            tone: Tone::Plain,
-        });
-        b.line_list("ticks-counts", &lines);
-    }
-    if !capture.faults.is_empty() {
-        for (i, fault) in capture.faults.iter().enumerate() {
-            b.warning(&format!("ticks-fault-{i}"), *fault);
-        }
-        b.quiet("ticks-fault-log", w::FAULT_LOG);
-    }
-}
-
-/// Bars kept, symbols and dates, by bar length.
-fn store_table(b: &mut Builder, rows: &[StoreRow]) {
-    b.table(
-        "store-rows",
-        Table {
-            columns: vec![
-                column(w::BAR_LENGTH, 120.0, false),
-                column(w::ROWS, 120.0, false),
-                column(w::SYMBOLS, 90.0, false),
-                column(w::SPAN, 240.0, true),
-            ],
-            rows: rows
-                .iter()
-                .map(|row| {
-                    vec![
-                        Cell::plain(row.bars.clone()),
-                        Cell::plain(row.rows.clone()),
-                        Cell::plain(row.symbols.clone()),
-                        Cell::plain(row.span.clone()),
-                    ]
-                })
-                .collect(),
-        },
-    );
-}
-
-/// One row per dataset: what it is, then its state and coverage.
-fn dataset_list(b: &mut Builder, rows: &[DatasetRow]) {
-    b.table(
-        "datasets-rows",
-        Table {
-            columns: vec![column("", 280.0, false), column("", 260.0, true)],
-            rows: rows
-                .iter()
-                .map(|row| {
-                    vec![
-                        noted(row.title.clone(), Some(row.detail.clone()), PageTone::Plain),
-                        noted(row.state, row.coverage.clone(), state_tone(row.tone)),
-                    ]
-                })
-                .collect(),
-        },
-    );
 }
 
 #[cfg(test)]

@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::{BrokerRoutes, READ_SCOPE, Refusal, answer};
 use crate::link::AccountRef;
-use crate::proxy::Body;
+use crate::reply::Body;
 
 fn unavailable(reason: &str) -> Refusal {
     Box::new(answer(

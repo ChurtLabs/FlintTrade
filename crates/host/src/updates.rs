@@ -26,7 +26,7 @@ use time::OffsetDateTime;
 
 use crate::engine;
 use crate::local::{SignedIn, refuse};
-use crate::proxy::Body;
+use crate::reply::Body;
 
 const VERSION: &str = include_str!("../../../VERSION");
 /// How long a new version answers before it says that it runs.
@@ -297,7 +297,6 @@ impl UpdateRoutes {
         if market_is_open((self.now)()) {
             warnings.push("A market is open now.");
         }
-        // The engine without Python has no broker's positions to look at yet.
         warnings.push(
             "FlintTrade cannot see your open positions here. It places no exits while it updates.",
         );

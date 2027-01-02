@@ -1,12 +1,11 @@
-//! Where the workspace is, found the way `flinttrade_core.workspace` and
-//! `flinttrade-store`'s `Workspace::resolve` find it, with `--workspace`
-//! first.
+//! Where the workspace is, found the way `flinttrade-store`'s
+//! `Workspace::resolve` finds it, with `--workspace` first.
 //!
 //! The order: `--workspace <dir>`, then `FLINTTRADE_WORKSPACE_DIR`, then
 //! `FLINTTRADE_HOME`, then the platform default (`~/.flinttrade` on Linux,
 //! `~/Library/Application Support/flinttrade` on macOS,
-//! `%APPDATA%\flinttrade` on Windows). Unlike Python, the desk never creates
-//! the directory.
+//! `%APPDATA%\flinttrade` on Windows). The desk never creates the
+//! directory.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -42,7 +41,7 @@ pub fn resolve_with(
     std::path::absolute(&path).ok()
 }
 
-/// `~` at the start becomes the home directory, as Python's `expanduser`.
+/// `~` at the start becomes the home directory.
 fn expand_user(path: PathBuf, home: Option<&Path>) -> PathBuf {
     match (path.strip_prefix("~"), home) {
         (Ok(rest), Some(home)) => home.join(rest),

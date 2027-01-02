@@ -1,7 +1,6 @@
 //! The Automation window: the strategies that start and stop on a schedule,
 //! the scan alerts, how the day went, what FlintTrade told, the engine's own
-//! jobs and the day's order audit. An engine with Python also lists its
-//! uploaded strategies, each with its log, and the ones it runs inside.
+//! jobs and the day's order audit.
 //!
 //! A scan alert only tells, and a schedule starts a saved strategy on the
 //! Practice account alone: nothing here places a real order. Each change is
@@ -16,11 +15,11 @@ use flinttrade_desk_core::automate::Change;
 use flinttrade_screens::tracking::{
     Action, Screen, Tone,
     board::{Cell, Column, Table},
-    page::{LogLine, Look, Page, StoryEntry},
+    page::{Look, Page, StoryEntry},
 };
-use flinttrade_view::automation::{self as model, Automation, LogLine as ModelLine};
+use flinttrade_view::automation::{self as model, Automation};
 use flinttrade_view::en_in;
-use flinttrade_view::engine::{AuditDay, AuditEvent, AutomationNotice, DayReport, StrategyLog};
+use flinttrade_view::engine::{AuditDay, AuditEvent, AutomationNotice, DayReport};
 use flinttrade_view::system::{AuditRow, engine_time};
 use flinttrade_view::words::automation as w;
 use gpui_kit::*;
@@ -51,31 +50,18 @@ pub enum Tab {
     Report,
     /// What FlintTrade told.
     Notices,
-    /// The uploaded strategies and the ones running inside the engine.
-    Strategies,
     /// A day's order and safety audit.
     ExecutionLog,
 }
 
 impl Tab {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 5] = [
         Self::Schedules,
         Self::ScanAlerts,
         Self::Report,
         Self::Notices,
-        Self::Strategies,
         Self::ExecutionLog,
     ];
-
-    /// Whether the engine `snapshot` was read from has it.
-    fn there(self, snapshot: Option<&AutomationSnapshot>) -> bool {
-        let python = snapshot.is_some_and(|s| s.strategies.is_some());
-        match self {
-            Self::Report | Self::Notices => !python,
-            Self::Strategies => python,
-            Self::Schedules | Self::ScanAlerts | Self::ExecutionLog => true,
-        }
-    }
 
     /// Whether it shows one day at a time.
     const fn by_day(self) -> bool {
@@ -84,7 +70,6 @@ impl Tab {
 
     const fn name(self) -> &'static str {
         match self {
-            Self::Strategies => w::STRATEGIES,
             Self::Schedules => w::SCHEDULES,
             Self::ScanAlerts => w::SCAN_ALERTS,
             Self::Report => w::REPORT,
@@ -92,23 +77,6 @@ impl Tab {
             Self::ExecutionLog => w::EXECUTION_LOG,
         }
     }
-}
-
-/// Where a read of one strategy's log stands.
-enum Log {
-    Reading,
-    Read(StrategyLog),
-    Gone,
-    NotAllowed,
-    NotOpen,
-    Unreadable,
-}
-
-/// The strategy whose log is open, and its read.
-struct OpenLog {
-    id: String,
-    log: Log,
-    _task: Option<Task<()>>,
 }
 
 /// Where the day's audit stands.
@@ -152,7 +120,6 @@ pub struct AutomationView {
     reading: Option<Task<()>>,
     _poll: Task<()>,
     show_system: bool,
-    log: Option<OpenLog>,
     day: Date,
     audit: Audit,
     report: Report,
@@ -200,7 +167,6 @@ impl AutomationView {
             reading: None,
             _poll: poll,
             show_system: false,
-            log: None,
             day: now_ist().date(),
             audit: Audit::Idle,
             report: Report::Idle,
@@ -246,7 +212,6 @@ impl AutomationView {
         self.read = None;
         self.reading = None;
         self.unreadable = false;
-        self.log = None;
         self.form = None;
         self.fault = None;
         self.forget_day();
@@ -322,61 +287,6 @@ impl AutomationView {
         cx.notify();
     }
 
-    /// Opens one strategy's log and reads it, or closes it when it is open.
-    fn toggle_log(&mut self, id: String, cx: &mut Context<'_, Self>) {
-        if self.log.as_ref().is_some_and(|l| l.id == id) {
-            self.log = None;
-            cx.notify();
-            return;
-        }
-        self.read_log(id, cx);
-    }
-
-    fn read_log(&mut self, id: String, cx: &mut Context<'_, Self>) {
-        let Some(reader) = self.reader(cx) else {
-            self.log = None;
-            cx.notify();
-            return;
-        };
-        let generation = reader.generation;
-        let asked = id.clone();
-        let job = cx
-            .background_executor()
-            .spawn(async move { reader.client.strategy_log(&reader.session, &asked) });
-        let task = cx.spawn({
-            let id = id.clone();
-            async move |this, cx| {
-                let result = job.await;
-                let _ = this.update(cx, |this, cx| {
-                    if !this.log.as_ref().is_some_and(|l| l.id == id) {
-                        return;
-                    }
-                    let log = match result {
-                        Ok(Some(Part::Read(log))) => Log::Read(log),
-                        Ok(None) => Log::Gone,
-                        Ok(Some(Part::NotAllowed)) => Log::NotAllowed,
-                        Ok(Some(Part::NotOpen)) => Log::NotOpen,
-                        Err(error) => {
-                            this.failed(generation, &error, cx);
-                            Log::Unreadable
-                        }
-                    };
-                    if let Some(open) = this.log.as_mut().filter(|l| l.id == id) {
-                        open._task = None;
-                        open.log = log;
-                    }
-                    cx.notify();
-                });
-            }
-        });
-        self.log = Some(OpenLog {
-            id,
-            log: Log::Reading,
-            _task: Some(task),
-        });
-        cx.notify();
-    }
-
     /// Reads what the tab shows of the chosen day.
     fn read_day(&mut self, cx: &mut Context<'_, Self>) {
         self.forget_day();
@@ -409,9 +319,9 @@ impl AutomationView {
                     return;
                 }
                 this.report = match result {
-                    Ok(Some(Part::Read(report))) => Report::Read(report),
-                    Ok(Some(Part::NotAllowed)) => Report::NotAllowed,
-                    Ok(Some(Part::NotOpen) | None) => Report::NotOpen,
+                    Ok(Part::Read(report)) => Report::Read(report),
+                    Ok(Part::NotAllowed) => Report::NotAllowed,
+                    Ok(Part::NotOpen) => Report::NotOpen,
                     Err(error) => {
                         this.failed(generation, &error, cx);
                         Report::Unreadable
@@ -494,9 +404,6 @@ impl AutomationView {
 
     fn refresh(&mut self, cx: &mut Context<'_, Self>) {
         self.read_lists(cx);
-        if let Some(id) = self.log.as_ref().map(|l| l.id.clone()) {
-            self.read_log(id, cx);
-        }
         if self.tab.by_day() {
             self.read_day(cx);
         }
@@ -545,8 +452,7 @@ impl AutomationView {
         let Some(reader) = self.reader(cx) else {
             return;
         };
-        let list = self.read.as_ref().and_then(|(_, s)| s.schedules.as_ref());
-        let list = list.and_then(Part::read);
+        let list = self.read.as_ref().and_then(|(_, s)| s.schedules.read());
         let found = list.and_then(|list| list.schedules.iter().find(|one| Some(one.id) == id));
         if id.is_some() && found.is_none() {
             return;
@@ -625,7 +531,6 @@ mod press {
     pub const OPEN_SYSTEM: &str = "open-system";
     pub const REFRESH: &str = "refresh";
     pub const TAB: &str = "tab:";
-    pub const LOG: &str = "log:";
     pub const SYSTEM_JOBS: &str = "system-jobs";
     pub const DAY_BEFORE: &str = "day-before";
     pub const DAY_AFTER: &str = "day-after";
@@ -653,142 +558,6 @@ fn table(columns: Vec<Column>, rows: Vec<Vec<Cell>>) -> Table {
     Table { columns, rows }
 }
 
-/// The uploaded strategies, each with Show log or Hide log, then the open
-/// log; and the strategies running inside the engine.
-fn strategies(b: &mut Builder, snapshot: &AutomationSnapshot, log: Option<&OpenLog>) {
-    let model = model_of(snapshot);
-    let (Some(uploaded), Some(runners)) = (&snapshot.strategies, &snapshot.runners) else {
-        return;
-    };
-    section(b, "uploaded", w::UPLOADED_HEADING, w::UPLOADED_DETAIL);
-    match uploaded {
-        Part::Read(_) => {
-            let rows = model.strategy_rows();
-            if rows.is_empty() {
-                b.quiet("uploaded-none", w::NO_UPLOADED);
-            } else {
-                let open = log.map(|l| l.id.as_str());
-                let cells = rows
-                    .iter()
-                    .map(|row| {
-                        let label = if open == Some(row.id.as_str()) {
-                            w::HIDE_LOG
-                        } else {
-                            w::SHOW_LOG
-                        };
-                        vec![
-                            noted(row.name.clone(), row.figures.clone(), Tone::Plain),
-                            Cell::toned(row.state, state_tone(row.tone)),
-                            Cell::toned(row.detail.clone().unwrap_or_default(), Tone::Muted),
-                            Cell::press(label, format!("{}{}", press::LOG, row.id)),
-                        ]
-                    })
-                    .collect();
-                b.table(
-                    "uploaded-rows",
-                    table(
-                        vec![
-                            column(w::STRATEGIES, 240.0, false),
-                            column("", 140.0, false),
-                            column("", 160.0, true),
-                            column("", 100.0, false),
-                        ],
-                        cells,
-                    ),
-                );
-                if let Some(open) = log {
-                    let name = rows
-                        .iter()
-                        .find(|r| r.id == open.id)
-                        .map_or_else(|| open.id.clone(), |r| r.name.clone());
-                    b.heading("log-heading", &name, None);
-                    open_log(b, &open.log);
-                }
-            }
-        }
-        part => refused(b, "uploaded-refused", part),
-    }
-    b.rule("strategies-rule");
-    section(b, "runners", w::RUNNERS_HEADING, w::RUNNERS_DETAIL);
-    match runners {
-        Part::Read(_) => {
-            let rows = model.runner_rows();
-            if rows.is_empty() {
-                b.quiet("runners-none", w::NO_RUNNERS);
-            } else {
-                let cells = rows
-                    .into_iter()
-                    .map(|row| {
-                        vec![
-                            noted(row.name, Some(row.exchange), Tone::Plain),
-                            Cell::toned(row.state, state_tone(row.tone)),
-                            Cell::plain(row.ticks),
-                            Cell::toned(row.warning.unwrap_or_default(), Tone::Warn),
-                        ]
-                    })
-                    .collect();
-                let ticks = Column {
-                    numbers: true,
-                    ..column("", 160.0, false)
-                };
-                b.table(
-                    "runners-rows",
-                    table(
-                        vec![
-                            column("", 240.0, false),
-                            column("", 140.0, false),
-                            ticks,
-                            column("", 160.0, true),
-                        ],
-                        cells,
-                    ),
-                );
-            }
-        }
-        part => refused(b, "runners-refused", part),
-    }
-}
-
-/// An open strategy log, as far as it was read.
-fn open_log(b: &mut Builder, log: &Log) {
-    match log {
-        Log::Reading => {
-            b.quiet("log", w::READING_LOG);
-        }
-        Log::Read(log) => {
-            let lines = model::log_lines(log);
-            if lines.is_empty() {
-                b.quiet("log", w::LOG_EMPTY);
-            } else {
-                b.lines(
-                    "log-lines",
-                    lines
-                        .into_iter()
-                        .map(|l: ModelLine| LogLine {
-                            time: l.time,
-                            level: l.level.map(str::to_owned),
-                            text: l.message,
-                            tone: state_tone(l.tone),
-                        })
-                        .collect(),
-                );
-            }
-        }
-        Log::Gone => {
-            b.quiet("log", w::LOG_GONE);
-        }
-        Log::NotAllowed => {
-            b.quiet("log", w::NOT_ALLOWED);
-        }
-        Log::NotOpen => {
-            b.quiet("log", w::NOT_OPEN);
-        }
-        Log::Unreadable => {
-            b.warning("log", w::UNREADABLE);
-        }
-    }
-}
-
 /// A button that turns one on or off.
 fn switch(enabled: bool, (on, off): (&str, &str), id: impl std::fmt::Display) -> Cell {
     if enabled {
@@ -800,9 +569,7 @@ fn switch(enabled: bool, (on, off): (&str, &str), id: impl std::fmt::Display) ->
 
 /// The strategies on a schedule, each with Change and a switch.
 fn on_a_schedule(b: &mut Builder, snapshot: &AutomationSnapshot, busy: bool) {
-    let Some(part) = &snapshot.schedules else {
-        return;
-    };
+    let part = &snapshot.schedules;
     section(b, "schedules", w::ON_A_SCHEDULE, w::ON_A_SCHEDULE_DETAIL);
     if matches!(part, Part::Read(_)) {
         let rows = model_of(snapshot).schedule_rows();
@@ -1077,14 +844,13 @@ pub fn told(one: &AutomationNotice) -> StoryEntry {
 fn notices(b: &mut Builder, snapshot: &AutomationSnapshot) {
     section(b, "notices", w::NOTICES_HEADING, w::NOTICES_DETAIL);
     match &snapshot.notices {
-        Some(Part::Read(list)) if list.notices.is_empty() => {
+        Part::Read(list) if list.notices.is_empty() => {
             b.quiet("notices-none", w::NO_NOTICES);
         }
-        Some(Part::Read(list)) => {
+        Part::Read(list) => {
             b.story("notices-list", list.notices.iter().map(told).collect());
         }
-        Some(part) => refused(b, "notices-refused", part),
-        None => {}
+        part => refused(b, "notices-refused", part),
     }
 }
 
@@ -1150,21 +916,6 @@ fn execution_log(b: &mut Builder, (day, today): (Date, Date), busy: bool, audit:
     }
 }
 
-/// What stays in the terminal for now on an engine with Python, listed so
-/// nobody looks for it here.
-fn later(b: &mut Builder) {
-    let items = [w::LATER_STRATEGIES, w::LATER_RUNNERS, w::LATER_TRIGGERS];
-    b.rule("later-rule");
-    section(b, "later", w::LATER_HEADING, w::LATER_DETAIL);
-    b.table(
-        "later-rows",
-        table(
-            vec![column("", 300.0, true)],
-            items.into_iter().map(|i| vec![Cell::plain(i)]).collect(),
-        ),
-    );
-}
-
 /// The page while there is no session: what is wrong and the way to the
 /// System section.
 fn signed_out(state: LinkState) -> Page {
@@ -1192,9 +943,7 @@ fn signed_out(state: LinkState) -> Page {
 /// The view model over what was read.
 fn model_of(snapshot: &AutomationSnapshot) -> Automation<'_> {
     Automation {
-        strategies: snapshot.strategies.as_ref().and_then(Part::read),
-        runners: snapshot.runners.as_ref().and_then(Part::read),
-        schedules: snapshot.schedules.as_ref().and_then(Part::read),
+        schedules: snapshot.schedules.read(),
         jobs: snapshot.jobs.read(),
         alerts: snapshot.alerts.read(),
     }
@@ -1237,8 +986,8 @@ impl Focusable for AutomationView {
 }
 
 impl AutomationView {
-    /// The window's page: signed out, what is wrong; else the header, the
-    /// tab shown and what stays in the terminal.
+    /// The window's page: signed out, what is wrong; else the header and
+    /// the tab shown.
     fn page(&self, cx: &App) -> Page {
         let link = self.link(cx);
         let Some(reader) = link.read(cx).reader() else {
@@ -1268,9 +1017,7 @@ impl AutomationView {
                 Tone::Muted,
             ));
         }
-        let python = snapshot.is_some_and(|s| s.strategies.is_some());
-        b.controls("actions", actions)
-            .quiet("safe", if python { w::ALERTS_NOTE } else { w::SAFE_NOTE });
+        b.controls("actions", actions).quiet("safe", w::SAFE_NOTE);
         if let Some(why) = &self.fault {
             b.small("fault", why, Tone::Bad);
         }
@@ -1281,24 +1028,17 @@ impl AutomationView {
         if !tiles.is_empty() {
             b.tiles("tiles", &tiles);
         }
-        // One that this engine does not have gives way to the first.
-        let shown = if self.tab.there(snapshot) {
-            self.tab
-        } else {
-            Tab::ALL[0]
-        };
         let days = (self.day, now_ist().date());
         b.controls(
             "tabs",
             Tab::ALL
                 .iter()
                 .enumerate()
-                .filter(|(_, t)| t.there(snapshot))
-                .map(|(i, &t)| tab(&format!("{}{i}", press::TAB), t.name(), t == shown))
+                .map(|(i, &t)| tab(&format!("{}{i}", press::TAB), t.name(), t == self.tab))
                 .collect(),
         )
         .rule("tabs-rule");
-        match (shown, snapshot) {
+        match (self.tab, snapshot) {
             (Tab::ExecutionLog, _) => {
                 execution_log(&mut b, days, self.day_task.is_some(), &self.audit);
             }
@@ -1312,10 +1052,6 @@ impl AutomationView {
             }
             (Tab::ScanAlerts, Some(s)) => scan_alerts(&mut b, s, busy),
             (Tab::Notices, Some(s)) => notices(&mut b, s),
-            (Tab::Strategies, Some(s)) => strategies(&mut b, s, self.log.as_ref()),
-        }
-        if python {
-            later(&mut b);
         }
         b.finish()
     }
@@ -1350,10 +1086,6 @@ impl ScreenPanel for AutomationView {
             if let Some(&t) = i.parse::<usize>().ok().and_then(|i| Tab::ALL.get(i)) {
                 self.show_tab(t, cx);
             }
-            return;
-        }
-        if let Some(strategy) = id.strip_prefix(press::LOG) {
-            self.toggle_log(strategy.to_owned(), cx);
             return;
         }
         let day = self.day;
@@ -1416,27 +1148,16 @@ mod tests {
     use super::*;
 
     use flinttrade_screens::tracking::page::{Control, Part as Block};
-    use flinttrade_view::engine::StrategyList;
 
     fn find<'a>(page: &'a Page, id: &str) -> Option<&'a Block> {
         page.blocks.iter().find(|b| b.id == id).map(|b| &b.part)
     }
 
-    fn snapshot(strategies: Part<StrategyList>) -> AutomationSnapshot {
-        AutomationSnapshot {
-            strategies: Some(strategies),
-            runners: Some(Part::NotOpen),
-            ..alone()
-        }
-    }
-
-    /// An engine without Python that answered nothing else.
+    /// An engine that answered nothing.
     fn alone() -> AutomationSnapshot {
         AutomationSnapshot {
-            strategies: None,
-            runners: None,
-            schedules: None,
-            notices: None,
+            schedules: Part::NotOpen,
+            notices: Part::NotOpen,
             jobs: Part::NotAllowed,
             alerts: Part::NotOpen,
             read_at: now_ist(),
@@ -1460,56 +1181,13 @@ mod tests {
     #[::core::prelude::v1::test]
     fn a_refused_part_says_so_and_shows_nothing_read() {
         let mut b = Builder::window();
-        strategies(&mut b, &snapshot(Part::NotAllowed), None);
-        jobs(&mut b, &snapshot(Part::NotAllowed), false);
+        jobs(&mut b, &alone(), false);
         let page = b.finish();
-        assert!(matches!(
-            find(&page, "uploaded-refused"),
-            Some(Block::Text { text, .. }) if text == w::NOT_ALLOWED
-        ));
-        assert!(matches!(
-            find(&page, "runners-refused"),
-            Some(Block::Text { text, .. }) if text == w::NOT_OPEN
-        ));
         assert!(matches!(
             find(&page, "jobs-refused"),
             Some(Block::Text { text, .. }) if text == w::NOT_ALLOWED
         ));
-        assert!(find(&page, "uploaded-rows").is_none());
-    }
-
-    #[::core::prelude::v1::test]
-    fn a_strategy_offers_its_log_and_an_open_log_shows_under_the_list() {
-        let list: StrategyList = serde_json::from_value(serde_json::json!({
-            "strategies": [{ "strategy_id": "s1", "name": "Iron fly", "state": "running" }]
-        }))
-        .expect("a list");
-        let read = snapshot(Part::Read(list));
-        let mut b = Builder::window();
-        strategies(&mut b, &read, None);
-        let page = b.finish();
-        let Some(Block::Table { table }) = find(&page, "uploaded-rows") else {
-            panic!("the strategies");
-        };
-        assert_eq!(table.rows[0][0].text, "Iron fly");
-        assert_eq!(table.rows[0][3].text, w::SHOW_LOG);
-        assert_eq!(table.rows[0][3].press.as_deref(), Some("log:s1"));
-        let open = OpenLog {
-            id: "s1".to_owned(),
-            log: Log::Gone,
-            _task: None,
-        };
-        let mut b = Builder::window();
-        strategies(&mut b, &read, Some(&open));
-        let page = b.finish();
-        let Some(Block::Table { table }) = find(&page, "uploaded-rows") else {
-            panic!("the strategies");
-        };
-        assert_eq!(table.rows[0][3].text, w::HIDE_LOG);
-        assert!(matches!(
-            find(&page, "log"),
-            Some(Block::Text { text, .. }) if text == w::LOG_GONE
-        ));
+        assert!(find(&page, "jobs-rows").is_none());
     }
 
     #[::core::prelude::v1::test]
@@ -1552,39 +1230,12 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn an_engine_shows_only_the_tabs_it_has() {
-        let shown = |snapshot: &AutomationSnapshot| -> Vec<&str> {
-            let there = Tab::ALL.iter().filter(|t| t.there(Some(snapshot)));
-            there.map(|t| t.name()).collect()
-        };
-        assert_eq!(
-            shown(&alone()),
-            [
-                w::SCHEDULES,
-                w::SCAN_ALERTS,
-                w::REPORT,
-                w::NOTICES,
-                w::EXECUTION_LOG
-            ]
-        );
-        assert_eq!(
-            shown(&snapshot(Part::NotOpen)),
-            [
-                w::SCHEDULES,
-                w::SCAN_ALERTS,
-                w::STRATEGIES,
-                w::EXECUTION_LOG
-            ]
-        );
-    }
-
-    #[::core::prelude::v1::test]
     fn each_row_opens_its_form_and_switches_the_other_way() {
         let read = AutomationSnapshot {
-            schedules: Some(told_as(serde_json::json!({"schedules": [{
+            schedules: told_as(serde_json::json!({"schedules": [{
                 "id": 2, "enabled": true, "strategy": 7, "name": "Cross", "exchange": "NSE",
                 "symbol": "ITC", "start": "09:20", "stop": "15:15", "days": ["mon"],
-            }]}))),
+            }]})),
             alerts: told_as(serde_json::json!({"alerts": [{
                 "id": 4, "name": "Gap", "enabled": false, "problem": "1 share could not be read.",
             }]})),

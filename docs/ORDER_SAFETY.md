@@ -29,7 +29,7 @@ says about itself.
 | Orders go to | The Practice book on this computer | Your broker |
 | Needs | A connected broker | A PIN, an authenticator app, the risk notice, and Live open |
 
-An API key can trade in Practice only. A remote device can't trade Live.
+A program can trade in Practice only. A remote device can't trade Live.
 
 ## What an order passes
 

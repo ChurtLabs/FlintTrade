@@ -30,7 +30,7 @@ use crate::engine;
 use crate::link::decode;
 use crate::listed::{ListedBook, named, refuse, success};
 use crate::prices::{PriceService, query};
-use crate::proxy::Body;
+use crate::reply::Body;
 use crate::upstox::{Fault, Upstox, number};
 
 /// The figures' path.

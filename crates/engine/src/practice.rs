@@ -26,9 +26,8 @@
 //!   Practice's own per-exchange budget, the same 10 a second as Live,
 //!   refused with HTTP 429 `order_rule_blocked` (row 99).
 //! - **The saved account.** With a [`PracticeStore`] bound, the book is the
-//!   account in `sandbox/state.sqlite`, the one the Python engine keeps:
-//!   every change is saved before its answer, an order is known by the id
-//!   the file gives it, and what the Python engine changed is read first. A
+//!   account in `sandbox/state.sqlite`: every change is saved before its answer, an order is known by the id
+//!   the file gives it, and the file is read again first. A
 //!   change that cannot be saved is not made: HTTP 503
 //!   `practice_account_unavailable`. Without one (the tests) the book lives
 //!   in memory and orders are known by their number.
@@ -356,7 +355,7 @@ impl PracticeDesk {
             .is_some()
     }
 
-    /// Reads what the Python engine changed in the saved account.
+    /// Reads what changed in the saved account.
     ///
     /// # Errors
     ///

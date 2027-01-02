@@ -221,7 +221,7 @@ async fn host(workspace: &Path, up: bool, now: IstDateTime) -> Running {
         .expect("bind");
     let addr = listener.local_addr().expect("addr");
     let (shutdown, receiver) = watch::channel(false);
-    let host = Host::new(None, SocketAddr::from(([127, 0, 0, 1], 9)))
+    let host = Host::new()
         .with_prices(Arc::clone(&rig.service))
         .with_listed(ListedRoutes::new(book, lists, clock, workspace));
     tokio::spawn(host.serve(listener, receiver));

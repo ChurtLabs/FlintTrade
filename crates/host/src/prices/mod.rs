@@ -1,10 +1,9 @@
 //! Live prices for the desk, from the broker's own feed run in the engine.
 //!
 //! The host runs the broker's market data client (Upstox's official SDK)
-//! itself, with the account's access token, which it takes from Flask over
-//! the private link ([`crate::link`]) and keeps in memory only. The desk
-//! never sees the token or any broker type: it reads FlintTrade's common
-//! price model as server-sent events.
+//! itself, with the account's access token ([`crate::link`]), which it keeps
+//! in memory only. The desk never sees the token or any broker type: it reads
+//! FlintTrade's common price model as server-sent events.
 //!
 //! - `GET /api/v1/prices/stream?account=<adapter>/<account>&instruments=<ids>&detail=<last|greeks|depth>[&greeks=<ids>][&depth=<ids>]`:
 //!   the stream. `instruments` is a comma-separated list of FlintTrade ids
@@ -16,16 +15,13 @@
 //!   instrument at the most detail any stream wants it in.
 //! - `GET /api/v1/prices/instruments?account=<adapter>/<account>&underlying=NIFTY`:
 //!   the index, its nearest future and nearest option expiry's contracts,
-//!   by FlintTrade's ids, from Flask's `feed-instruments`.
+//!   by FlintTrade's ids.
 //!
-//! Both need the desk's operator session, checked by Flask exactly as for
-//! any account read (the session, `admin.accounts.read`, the account's
-//! ACL): the host forwards the desk's session headers on the private link
-//! before it answers. An open stream checks the session again every few
-//! minutes and ends with `stopped: session_ended` once Flask refuses it.
-//! Server-sent events, not a WebSocket: the stream only flows one way, a
-//! hyper body can stream it with no upgrade or extra crate, and the proxy
-//! already carries Flask's event streams the same way.
+//! Both need the desk's operator session, checked as for any account read
+//! (the session and `admin.accounts.read`). An open stream checks the session
+//! again every few minutes and ends with `stopped: session_ended` once it is
+//! refused. Server-sent events, not a WebSocket: the stream only flows one
+//! way, and a hyper body can stream it with no upgrade or extra crate.
 
 pub mod delta;
 pub mod dhan;
@@ -76,8 +72,8 @@ use self::upstox::{UpstoxConnector, UpstoxFeed};
 use self::zerodha::ZerodhaFeed;
 use crate::brokers::names::Names;
 use crate::link::{AccessToken, AccountRef, DeskSession, EngineLink, LinkRefusal, decode};
-use crate::proxy::{self, Body};
 use crate::recorder::Recorder;
+use crate::reply::{self, Body};
 
 /// The stream's path.
 pub const STREAM_PATH: &str = "/api/v1/prices/stream";
@@ -197,7 +193,7 @@ pub fn every_feed(names: &Names, clock: &Arc<dyn Clock>) -> Feeds {
 /// A JSON answer that is never cached.
 fn json(status: StatusCode, body: &impl serde::Serialize) -> Response<Body> {
     let text = serde_json::to_vec(body).unwrap_or_default();
-    let mut response = Response::new(proxy::full(Bytes::from(text)));
+    let mut response = Response::new(reply::full(Bytes::from(text)));
     *response.status_mut() = status;
     let headers = response.headers_mut();
     headers.insert(
@@ -216,8 +212,7 @@ fn refuse(status: StatusCode, code: &str) -> Response<Body> {
     json(status, &serde_json::json!({ "error": code }))
 }
 
-/// The desk's answer for a refused private call: Flask's status and code,
-/// never its other words.
+/// The desk's answer when an account gave nothing.
 fn refused(refusal: &LinkRefusal) -> Response<Body> {
     match refusal {
         LinkRefusal::Refused { status, code } => {
@@ -228,12 +223,12 @@ fn refused(refusal: &LinkRefusal) -> Response<Body> {
             match code {
                 Some(code) => refuse(status, code),
                 None if status == StatusCode::UNAUTHORIZED => {
-                    proxy::json_error(status, "Unauthorized")
+                    reply::json_error(status, "Unauthorized")
                 }
                 None => refuse(status, "account_read_unavailable"),
             }
         }
-        LinkRefusal::Unreachable => proxy::bad_gateway(),
+        LinkRefusal::Unreachable => refuse(StatusCode::NOT_FOUND, "no_such_account"),
     }
 }
 
@@ -413,10 +408,10 @@ impl PriceService {
         headers: &HeaderMap,
     ) -> Response<Body> {
         if method != Method::GET {
-            return proxy::json_error(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed");
+            return reply::json_error(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed");
         }
         let Some(desk) = DeskSession::from_headers(headers) else {
-            return proxy::json_error(StatusCode::UNAUTHORIZED, "Unauthorized");
+            return reply::json_error(StatusCode::UNAUTHORIZED, "Unauthorized");
         };
         if path == STREAM_PATH {
             self.stream(desk, query).await

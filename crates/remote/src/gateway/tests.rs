@@ -180,8 +180,8 @@ async fn pairing_then_sign_in_then_reads_and_practice() {
     assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
     assert_eq!(answer.code(), "remote_sign_in_required");
 
-    // Signed in: a read passes, marked remote, with no credential, no
-    // forwarded address and no private link header.
+    // Signed in: a read passes, marked remote, with no credential, and
+    // no forwarded address.
     let answer = send(
         running.addr,
         request(&running, "GET", "/api/v1/sandbox/positions?x=1")
@@ -189,7 +189,6 @@ async fn pairing_then_sign_in_then_reads_and_practice() {
             .header("authorization", format!("Bearer {practice}"))
             .header("x-forwarded-for", "8.8.8.8")
             .header("x-real-ip", "8.8.8.8")
-            .header("x-flinttrade-host-link", "guess")
             .header("x-flinttrade-remote", "0")
             .body(empty())
             .expect("request"),
@@ -203,12 +202,7 @@ async fn pairing_then_sign_in_then_reads_and_practice() {
             .forwarded_header(REMOTE_DEVICE_HEADER)
             .is_some_and(|id| id.len() == 16)
     );
-    for gone in [
-        DEVICE_HEADER,
-        "x-forwarded-for",
-        "x-real-ip",
-        "x-flinttrade-host-link",
-    ] {
+    for gone in [DEVICE_HEADER, "x-forwarded-for", "x-real-ip"] {
         assert_eq!(answer.forwarded_header(gone), None, "{gone}");
     }
     assert_eq!(

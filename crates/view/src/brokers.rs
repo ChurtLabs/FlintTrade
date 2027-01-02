@@ -5,9 +5,7 @@
 //! Built from the answers in [`crate::engine`]: the catalogue
 //! ([`BrokerCatalogue`]), the vault's accounts ([`VaultAccounts`]), their
 //! sign-in state ([`AccountStatusPage`]) and the rate limits
-//! ([`RateLimits`]). It merges what the React terminal showed on two
-//! screens, the Brokers page and the Accounts screen that took over from
-//! Ditto, into one list.
+//! ([`RateLimits`]).
 //!
 //! Read only, and nothing here holds a credential. An account's id is
 //! shown by its last characters only ([`masked_id`]), and wherever the
@@ -21,14 +19,13 @@ use rust_decimal::prelude::FromPrimitive;
 
 use crate::en_in;
 use crate::engine::{
-    AccountState, AccountStatusPage, BrokerCatalogue, CatalogueBroker, LoginKind, RateLimit,
-    RateLimits, SdkAttestation, SdkStatus, SignInOutcome, VaultAccount, VaultAccounts,
+    AccountState, AccountStatusPage, BrokerCatalogue, CatalogueBroker, LoginKind, SignInOutcome,
+    VaultAccount, VaultAccounts,
 };
 use crate::system::{Line, Tone};
 use crate::words::brokers as w;
 
-/// The brokers whose accounts the engine signs in for reads today, as the
-/// React terminal named them: a session there reads quotes and depth, and
+/// The brokers whose accounts the engine signs in for reads today: a session there reads quotes and depth, and
 /// live orders stay closed.
 pub const CONNECTED_READ: [&str; 2] = ["dhan", "kotakneo"];
 
@@ -118,31 +115,12 @@ pub struct BrokerRow {
     pub tags: Vec<&'static str>,
     /// Whether nobody has confirmed its orders with real money.
     pub untried: bool,
-    /// What still keeps sign-in closed, in the engine's words.
-    pub waiting_on: Vec<String>,
     /// The ways to sign in, by name.
     pub methods: Vec<String>,
     /// The exchanges.
     pub exchanges: String,
-    /// The SDK's state.
-    pub sdk: String,
-    /// How that looks.
-    pub sdk_tone: Tone,
     /// How many of the vault's accounts are at this broker.
     pub accounts: String,
-}
-
-/// One broker's rate limits.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LimitRow {
-    /// The broker's name.
-    pub broker: String,
-    /// Orders a second.
-    pub orders: String,
-    /// Data reads a second.
-    pub data: String,
-    /// Quote reads a second, where the broker counts them apart.
-    pub quotes: Option<String>,
 }
 
 /// What the section shows, from what was read. A part not read is `None`.
@@ -154,8 +132,6 @@ pub struct Brokers<'a> {
     pub accounts: Option<&'a VaultAccounts>,
     /// Their sign-in state.
     pub status: Option<&'a AccountStatusPage>,
-    /// The rate limits.
-    pub limits: Option<&'a RateLimits>,
 }
 
 impl Brokers<'_> {
@@ -361,7 +337,6 @@ impl Brokers<'_> {
             .brokers
             .iter()
             .map(|b| {
-                let (sdk, sdk_tone) = sdk_words(b.sdk_pin.as_deref(), b.sdk_attestation.as_ref());
                 let held = self.accounts.map_or_else(
                     || {
                         self.status.map_or(0, |page| {
@@ -398,11 +373,6 @@ impl Brokers<'_> {
                         Vec::new()
                     },
                     untried: !b.tried_with_real_money,
-                    waiting_on: if b.connectable {
-                        Vec::new()
-                    } else {
-                        b.native_connect_blockers.clone()
-                    },
                     methods: b
                         .auth_methods
                         .iter()
@@ -412,27 +382,10 @@ impl Brokers<'_> {
                         })
                         .collect(),
                     exchanges: b.exchanges.join(", "),
-                    sdk,
-                    sdk_tone,
                     accounts: w::accounts(held),
                 }
             })
             .collect()
-    }
-
-    /// Each throttled broker's limits, by the broker's name.
-    #[must_use]
-    pub fn limit_rows(&self) -> Vec<LimitRow> {
-        let Some(limits) = self.limits else {
-            return Vec::new();
-        };
-        let mut rows: Vec<LimitRow> = limits
-            .limits
-            .iter()
-            .map(|(id, limit)| limit_row(self.broker_name(id, None), limit))
-            .collect();
-        rows.sort_by(|a, b| a.broker.cmp(&b.broker));
-        rows
     }
 }
 
@@ -448,7 +401,7 @@ struct Facts {
 }
 
 impl Facts {
-    /// The row, worded in the order the React terminal checked: a sign-in
+    /// The row, worded in this order: a sign-in
     /// held for the operator first, then a live session, then sign-in not
     /// open, a fresh sign-in needed, a retry later, and no session.
     fn row(
@@ -544,53 +497,6 @@ fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
-/// The SDK's state, as the catalogue gives it.
-fn sdk_words(pin: Option<&str>, attestation: Option<&SdkAttestation>) -> (String, Tone) {
-    let Some(attestation) = attestation else {
-        return (w::SDK_UNKNOWN.to_owned(), Tone::Warn);
-    };
-    let package = attestation.pin.as_deref().or(pin).unwrap_or_default();
-    let pinned = match attestation.pinned_version.as_deref() {
-        Some(version) if !version.trim().is_empty() => format!("{package} {version}"),
-        _ => package.to_owned(),
-    };
-    match attestation.status {
-        SdkStatus::NotRequired => (w::SDK_NOT_NEEDED.to_owned(), Tone::Good),
-        SdkStatus::Ok => (w::sdk_ready(&pinned), Tone::Good),
-        SdkStatus::Missing => (w::sdk_missing(&pinned), Tone::Bad),
-        SdkStatus::Mismatch => (
-            w::sdk_mismatch(&pinned, attestation.installed_version.as_deref()),
-            Tone::Bad,
-        ),
-        SdkStatus::Skipped => (w::sdk_not_pinned(package), Tone::Warn),
-        SdkStatus::Unknown if package.is_empty() => (w::SDK_UNKNOWN.to_owned(), Tone::Warn),
-        SdkStatus::Unknown => (w::sdk_not_checked(package), Tone::Warn),
-    }
-}
-
-fn limit_row(broker: String, limit: &RateLimit) -> LimitRow {
-    LimitRow {
-        broker,
-        orders: rate(limit.order, false),
-        data: rate(limit.data, true),
-        quotes: limit.quote.map(|q| rate(Some(q), true)),
-    }
-}
-
-/// A rate in words. For data and quotes, 0 is no limit of FlintTrade's own.
-fn rate(value: Option<f64>, zero_is_off: bool) -> String {
-    let Some(value) = value.filter(|v| v.is_finite() && *v >= 0.0) else {
-        return w::NOT_SET.to_owned();
-    };
-    if zero_is_off && value == 0.0 {
-        return w::NO_LIMIT.to_owned();
-    }
-    Decimal::from_f64(value).map_or_else(
-        || w::NOT_SET.to_owned(),
-        |d| w::per_second(&en_in::number(d.normalize(), d.normalize().scale().min(2))),
-    )
-}
-
 /// Unix seconds, in IST.
 fn unix_seconds(seconds: &serde_json::Number) -> Option<IstDateTime> {
     let seconds = seconds.as_f64()?;
@@ -645,47 +551,5 @@ mod tests {
         );
         read.catalogue = None;
         assert!(read.untried().is_empty(), "nothing is claimed unread");
-    }
-
-    #[test]
-    fn rates_read_in_words() {
-        assert_eq!(rate(Some(10.0), false), "10 a second");
-        assert_eq!(rate(Some(2.5), true), "2.5 a second");
-        assert_eq!(rate(Some(0.0), true), w::NO_LIMIT);
-        assert_eq!(rate(Some(0.0), false), "0 a second");
-        assert_eq!(rate(None, true), w::NOT_SET);
-        assert_eq!(rate(Some(f64::NAN), true), w::NOT_SET);
-        assert_eq!(rate(Some(-1.0), true), w::NOT_SET);
-    }
-
-    #[test]
-    fn sdk_states_read_as_the_terminal_said_them() {
-        let attest = |status, installed: Option<&str>| SdkAttestation {
-            pin: Some("pkg".into()),
-            pinned_version: Some("1.0".into()),
-            installed_version: installed.map(str::to_owned),
-            status,
-        };
-        assert_eq!(sdk_words(None, None), (w::SDK_UNKNOWN.into(), Tone::Warn));
-        assert_eq!(
-            sdk_words(None, Some(&attest(SdkStatus::Ok, Some("1.0")))),
-            ("pkg 1.0, ready".into(), Tone::Good)
-        );
-        assert_eq!(
-            sdk_words(None, Some(&attest(SdkStatus::Mismatch, Some("0.9")))).0,
-            "pkg 1.0 wanted, 0.9 installed"
-        );
-        assert_eq!(
-            sdk_words(None, Some(&attest(SdkStatus::Missing, None))).1,
-            Tone::Bad
-        );
-        assert_eq!(
-            sdk_words(None, Some(&attest(SdkStatus::Skipped, None))).0,
-            "pkg, not pinned yet"
-        );
-        assert_eq!(
-            sdk_words(None, Some(&attest(SdkStatus::NotRequired, None))).0,
-            w::SDK_NOT_NEEDED
-        );
     }
 }

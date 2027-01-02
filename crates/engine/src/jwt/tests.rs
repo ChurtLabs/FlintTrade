@@ -248,7 +248,7 @@ fn the_time_claims_are_read_as_pyjwt_reads_them_and_required() {
             "{name} {value}"
         );
     }
-    // A fractional time is truncated toward zero, as Python's int does.
+    // A fractional time is truncated toward zero.
     assert_eq!(
         verifier.check(&with(|c| {
             c.insert("exp".into(), json!(1_800_000_000.9));

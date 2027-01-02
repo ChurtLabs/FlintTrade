@@ -242,6 +242,13 @@ pub fn clock(value: IstDateTime) -> String {
     format!("{} IST", time(value.time()))
 }
 
+/// A `YYYY-MM-DD` day as `2 Nov 2026`; any other text as it came.
+#[must_use]
+pub fn day_words(text: &str) -> String {
+    let format = time::macros::format_description!("[year]-[month]-[day]");
+    time::Date::parse(text, format).map_or_else(|_| text.to_owned(), date)
+}
+
 /// A moment, to the minute: `13 Dec 2026, 09:15 IST`.
 #[must_use]
 pub fn date_time(value: IstDateTime) -> String {

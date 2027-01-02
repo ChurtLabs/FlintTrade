@@ -1,6 +1,6 @@
 //! The typed client: what the desk asks the engine, and what each answer
 //! means for the System panel, the Journal, the Brokers and Data sections,
-//! the Automation and Evaluation windows, the engine's Practice agent, and
+//! the Automation window, the engine's Practice agent, and
 //! the one order the desk sends ([`Client::place_order`]).
 //!
 //! Every call is one blocking request on the background executor. The
@@ -27,19 +27,15 @@ use flinttrade_view::crypto_options::OptionTable;
 use flinttrade_view::dates::{Calendar, Ipo, IpoList, Stage};
 use flinttrade_view::engine::{
     AccountChanged, AccountFunds, AccountHolding, AccountList, AccountOrder, AccountPosition,
-    AccountRefusal, AccountStatusPage, ActionLogPage, Adoption, AdoptionPage, Ai, AiPermissionPage,
-    Alive, Answer, AuditDay, AuthStatus, AutomationNotices, BrokerCatalogue, BrokerPage, DailyNote,
-    DatasetCatalogue, DayReport, DecisionLink, Experiment, ExperimentPage, FundedShares, Health,
-    JobList, JournalPage, KillSwitchPage, Latency, LiveQualification, ModelFilePage, MtfLoans,
-    NOT_IN_THIS_VERSION, OperatorStatus, OrderLimitsPage, Overnight, OvernightReports,
-    OvernightSettings, Ping, PracticeFundsAnswer, PracticeOrders, PracticePositions,
-    PriceCommodities, PriceHistory, PriceInstruments, PriceShares, RateLimits, ReadingRefused,
-    Recorder, Refusal, RetrainingPage, RunnerList, ScanAlertList, ScheduleList, ScriptDownload,
-    SignedIn, StoreSummary, StrategyFiles, StrategyList, StrategyLog, StrategyRun, StrategyRuns,
-    StrategySaved, StrategyTest, StrategyVersions, TestRefusal, TickStatus, Traded, Trial,
-    VaultAccount, VaultAccounts, route,
+    AccountRefusal, AccountStatusPage, Ai, AiPermissionPage, Alive, Answer, AuditDay, AuthStatus,
+    AutomationNotices, BrokerCatalogue, BrokerPage, DailyNote, DayReport, DecisionLink,
+    FundedShares, Health, JobList, JournalPage, KillSwitchPage, MtfLoans, OperatorStatus,
+    OrderLimitsPage, Overnight, OvernightReports, OvernightSettings, PracticeFundsAnswer,
+    PracticeOrders, PracticePositions, PriceCommodities, PriceHistory, PriceInstruments,
+    PriceShares, ReadingRefused, Recorder, Refusal, ScanAlertList, ScheduleList, ScriptDownload,
+    SignedIn, StrategyFiles, StrategyRun, StrategyRuns, StrategySaved, StrategyTest,
+    StrategyVersions, TestRefusal, Traded, VaultAccount, VaultAccounts, route,
 };
-use flinttrade_view::evaluation;
 use flinttrade_view::flow::{self, FlowRead};
 use flinttrade_view::group_stops::GroupStops;
 use flinttrade_view::live_orders::{Brackets, KeptExits, UnclearOrders};
@@ -71,9 +67,9 @@ use crate::past_prices::Past;
 use crate::practice_order::{self, Answer as OrderAnswer, Roll, Ticket};
 use crate::selling::{Selling, ToApprove, page_address};
 
-/// The session the engine gave the desk: the same kind the React terminal
-/// holds. Kept in memory only and wiped when dropped. Its `Debug` leaves
-/// the session out, so it cannot reach a log line by accident.
+/// The session the engine gave the desk: kept in memory only and
+/// wiped when dropped. Its `Debug` leaves the session out, so it cannot
+/// reach a log line by accident.
 pub struct Session {
     pub(super) bearer: Zeroizing<String>,
     /// The account's name, as the engine gave it.
@@ -479,73 +475,6 @@ pub fn account_shown<'a>(
         .or_else(|| list.first())
 }
 
-/// A read of one record by its exact id.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Lookup<T> {
-    /// The record.
-    Found(T),
-    /// The engine holds no record with that id (400 or 404).
-    Unknown,
-    /// The session may not read it (403).
-    NotAllowed,
-    /// The engine is not keeping these records just now (503).
-    NotOpen,
-}
-
-/// A read of a list or a check the engine keeps.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Listed<T> {
-    /// The answer.
-    Found(T),
-    /// The session may not read it (403).
-    NotAllowed,
-    /// The engine is not keeping it just now (503, or its services are
-    /// closing).
-    NotOpen,
-}
-
-/// The parts of FlintTrade this install does not have, so the desk does not
-/// offer them.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Missing {
-    /// Uploaded strategies, scheduled jobs and scan alerts.
-    pub automation: bool,
-    /// Model runs, adoptions and retraining.
-    pub evaluation: bool,
-    /// The Practice agent.
-    pub agent: bool,
-}
-
-/// Everything the Evaluation window lists, each part read on its own: the
-/// first page of model runs and of adoptions, the retraining attempts, the
-/// saved models' files and the Live qualification record.
-#[derive(Debug, Clone, PartialEq)]
-pub struct EvaluationLists {
-    /// The newest model runs.
-    pub runs: Listed<ExperimentPage>,
-    /// The newest adoptions.
-    pub adoptions: Listed<AdoptionPage>,
-    /// The newest signal retraining attempts, at most
-    /// [`route::EVALUATION_MOST`].
-    pub retraining: Listed<RetrainingPage>,
-    /// The saved models, at most [`route::EVALUATION_MOST`].
-    pub model_files: Listed<ModelFilePage>,
-    /// The Live qualification record the engine holds.
-    pub live_qualification: Listed<LiveQualification>,
-}
-
-/// One model run with the trials the desk read of it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RunReading {
-    /// The run.
-    pub run: Experiment,
-    /// The trials read, in the run's order; at most
-    /// [`evaluation::MOST_TRIALS`].
-    pub trials: Vec<Trial>,
-    /// How many of those trials the engine would not give.
-    pub unread: usize,
-}
-
 /// Why a sign-in failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignInError {
@@ -598,19 +527,14 @@ pub enum SetupError {
 pub struct Snapshot {
     /// The engine's health. Always readable with a session.
     pub health: Health,
-    /// Order latency by broker.
-    pub latency: Part<Latency>,
-    /// The newest action log entries.
-    pub actions: Part<ActionLogPage>,
     /// Today's order and safety audit.
     pub audit: Part<AuditDay>,
     /// When the desk read it.
     pub read_at: IstDateTime,
 }
 
-/// Everything the Brokers section shows, read in one go. Each part is a
-/// read the React terminal's broker screens make; none carries a
-/// credential, a session or a secret.
+/// Everything the Brokers section shows, read in one go. None of it
+/// carries a credential, a session or a secret.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BrokerSnapshot {
     /// The brokers FlintTrade knows and which are open for sign-in.
@@ -620,45 +544,29 @@ pub struct BrokerSnapshot {
     pub accounts: Part<VaultAccounts>,
     /// Each account's sign-in state.
     pub status: Part<AccountStatusPage>,
-    /// The API rate limits in force, by broker.
-    pub limits: Part<RateLimits>,
     /// When the desk read it.
     pub read_at: IstDateTime,
 }
 
-/// Everything the Data section shows, read in one go. Each part is a read
-/// the React terminal's data screens make; none downloads, records or
-/// deletes anything.
+/// Everything the Data section shows, read in one go. Reading it
+/// downloads, records and deletes nothing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DataSnapshot {
     /// The engine's health, for its stores and disk.
     pub health: Health,
-    /// Tick capture: its state, counts and symbols.
-    pub ticks: Part<TickStatus>,
-    /// The price recorder. `None` when this engine has none.
-    pub recorder: Option<Part<Recorder>>,
-    /// The local price store, by bar length.
-    pub store: Part<StoreSummary>,
-    /// The recorded datasets and the native feeds.
-    pub datasets: Part<DatasetCatalogue>,
+    /// The price recorder.
+    pub recorder: Part<Recorder>,
     /// When the desk read it.
     pub read_at: IstDateTime,
 }
 
-/// Everything the Automation window lists, read in one go. An engine with
-/// Python has uploaded strategies and runners; one without has the strategy
-/// schedules and the notices instead.
+/// Everything the Automation window lists, read in one go.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AutomationSnapshot {
-    /// The uploaded strategies and their processes. Not open when the
-    /// engine runs no strategy runner.
-    pub strategies: Option<Part<StrategyList>>,
-    /// The strategies running inside the engine.
-    pub runners: Option<Part<RunnerList>>,
     /// The strategies on a schedule.
-    pub schedules: Option<Part<ScheduleList>>,
+    pub schedules: Part<ScheduleList>,
     /// What automation told.
-    pub notices: Option<Part<AutomationNotices>>,
+    pub notices: Part<AutomationNotices>,
     /// The scheduled jobs.
     pub jobs: Part<JobList>,
     /// The scan alerts. Not open when their store is not.
@@ -667,8 +575,8 @@ pub struct AutomationSnapshot {
     pub read_at: IstDateTime,
 }
 
-/// The Practice account, read in one go. Each part is a read the React
-/// terminal makes in Practice; none places, changes or cancels an order.
+/// The Practice account, read in one go. Reading it places,
+/// changes and cancels no order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PracticeSnapshot {
     /// Capital, margin and realised P&L.
@@ -902,8 +810,7 @@ impl Client {
     }
 
     /// Signs in with the account password, and the authenticator code when
-    /// one is set up: the same request the React terminal makes. Neither is
-    /// kept: the body is built in a buffer wiped when dropped.
+    /// one is set up. Neither is kept: the body is built in a buffer wiped when dropped.
     pub fn sign_in(&self, password: &[u8], code: Option<&[u8]>) -> Result<Session, SignInError> {
         let mut body = Zeroizing::new(Vec::with_capacity(password.len() + 64));
         body.extend_from_slice(b"{\"password\":");
@@ -1096,16 +1003,6 @@ impl Client {
             .get(path, Some(session.bearer.as_str()))
             .map_err(link_failure)?;
         part_of(&answer, what)
-    }
-
-    /// Order latency by broker.
-    pub fn latency(&self, session: &Session) -> Result<Part<Latency>, LinkError> {
-        self.part(route::LATENCY, "latency", session)
-    }
-
-    /// The newest action log entries.
-    pub fn actions(&self, session: &Session) -> Result<Part<ActionLogPage>, LinkError> {
-        self.part(route::ACTION_LOG, "action log", session)
     }
 
     /// Today's order and safety audit.
@@ -2986,22 +2883,6 @@ impl Client {
         self.part(route::ACCOUNT_STATUS, "account status", session)
     }
 
-    /// The API rate limits in force. This route answers a bare document,
-    /// not the usual `data` envelope.
-    pub fn rate_limits(&self, session: &Session) -> Result<Part<RateLimits>, LinkError> {
-        let answer = self
-            .get(route::RATE_LIMITS, Some(session.bearer.as_str()))
-            .map_err(link_failure)?;
-        match answer.status {
-            200 if succeeded(&answer) => read(&answer, "rate limits").map(Part::Read),
-            200 | 503 => Ok(Part::NotOpen),
-            401 => Err(LinkError::SessionEnded),
-            403 => Ok(Part::NotAllowed),
-            502 | 504 => Err(LinkError::NotRunning),
-            status => Err(unexpected("rate limits", status)),
-        }
-    }
-
     /// Everything the Brokers section shows: four reads, nothing written.
     /// Stops at the first failure that ends the link.
     pub fn brokers(
@@ -3013,7 +2894,6 @@ impl Client {
             catalogue: self.broker_catalogue(session)?,
             accounts: self.broker_accounts(session)?,
             status: self.account_status(session)?,
-            limits: self.rate_limits(session)?,
             read_at: now,
         })
     }
@@ -3308,39 +3188,6 @@ impl Client {
         })
     }
 
-    /// Tick capture's state, counts and symbols.
-    pub fn tick_status(&self, session: &Session) -> Result<Part<TickStatus>, LinkError> {
-        self.part(route::TICK_STATUS, "tick status", session)
-    }
-
-    /// The local price store, by bar length. The route answers 500 when the
-    /// store cannot be read; that reads as [`Part::NotOpen`], as a 503 does.
-    pub fn store_summary(&self, session: &Session) -> Result<Part<StoreSummary>, LinkError> {
-        let answer = self
-            .get(route::STORE_SUMMARY, Some(session.bearer.as_str()))
-            .map_err(link_failure)?;
-        if answer.status == 500 {
-            return Ok(Part::NotOpen);
-        }
-        part_of(&answer, "price store")
-    }
-
-    /// The recorded datasets and the native feeds.
-    pub fn datasets(&self, session: &Session) -> Result<Part<DatasetCatalogue>, LinkError> {
-        self.part(route::DATASETS, "datasets", session)
-    }
-
-    /// The price recorder. `None` when this engine has none.
-    pub fn recorder(&self, session: &Session) -> Result<Option<Part<Recorder>>, LinkError> {
-        let answer = self
-            .get(route::RECORDER, Some(session.bearer.as_str()))
-            .map_err(link_failure)?;
-        if matches!(answer.status, 404 | 405) {
-            return Ok(None);
-        }
-        part_of(&answer, "price recorder").map(Some)
-    }
-
     /// Turns the price recorder on or off, or gives it `limit` bytes; the
     /// one not given stays. A limit under what is kept deletes the oldest
     /// days.
@@ -3380,55 +3227,9 @@ impl Client {
     pub fn data(&self, session: &Session, now: IstDateTime) -> Result<DataSnapshot, LinkError> {
         Ok(DataSnapshot {
             health: self.health(session)?,
-            ticks: self.tick_status(session)?,
-            recorder: self.recorder(session)?,
-            store: self.store_summary(session)?,
-            datasets: self.datasets(session)?,
+            recorder: self.part(route::RECORDER, "price recorder", session)?,
             read_at: now,
         })
-    }
-
-    /// The strategies the operator uploaded, with their processes.
-    pub fn strategies(&self, session: &Session) -> Result<Part<StrategyList>, LinkError> {
-        self.part(route::STRATEGIES, "strategies", session)
-    }
-
-    /// The last lines of one uploaded strategy's log; `None` when the
-    /// engine no longer holds the strategy (404).
-    pub fn strategy_log(
-        &self,
-        session: &Session,
-        strategy_id: &str,
-    ) -> Result<Option<Part<StrategyLog>>, LinkError> {
-        let answer = self
-            .get(
-                &route::strategy_log(strategy_id),
-                Some(session.bearer.as_str()),
-            )
-            .map_err(link_failure)?;
-        if answer.status == 404 {
-            return Ok(None);
-        }
-        part_of(&answer, "strategy log").map(Some)
-    }
-
-    /// Which parts this install does not have. One that does not answer, or
-    /// answers anything else, counts as there.
-    pub fn missing(&self, session: &Session) -> Missing {
-        let absent = |path: &str| {
-            self.get(path, Some(session.bearer.as_str()))
-                .is_ok_and(|answer| not_in_this_version(&answer))
-        };
-        Missing {
-            automation: absent(route::SCHEDULED_JOBS),
-            evaluation: absent(&route::page(route::ADOPTIONS, 1, 0)),
-            agent: absent(route::AGENT_STATUS),
-        }
-    }
-
-    /// The strategies running inside the engine.
-    pub fn strategy_runners(&self, session: &Session) -> Result<Part<RunnerList>, LinkError> {
-        self.part(route::STRATEGY_RUNNERS, "strategy runners", session)
     }
 
     /// The scheduled jobs.
@@ -3451,29 +3252,13 @@ impl Client {
         self.part(&route::audit_page(day, offset), "order audit", session)
     }
 
-    /// A part that not every engine has; `None` where this one does not.
-    fn part_if_there<T: DeserializeOwned>(
-        &self,
-        path: &str,
-        what: &'static str,
-        session: &Session,
-    ) -> Result<Option<Part<T>>, LinkError> {
-        let answer = self
-            .get(path, Some(session.bearer.as_str()))
-            .map_err(link_failure)?;
-        if matches!(answer.status, 404 | 405) || not_in_this_version(&answer) {
-            return Ok(None);
-        }
-        part_of(&answer, what).map(Some)
-    }
-
     /// The strategies on a schedule, and what automation told.
     ///
     /// # Errors
     ///
     /// As every read's.
-    pub fn schedules(&self, session: &Session) -> Result<Option<Part<ScheduleList>>, LinkError> {
-        self.part_if_there(route::SCHEDULES, "strategy schedules", session)
+    pub fn schedules(&self, session: &Session) -> Result<Part<ScheduleList>, LinkError> {
+        self.part(route::SCHEDULES, "strategy schedules", session)
     }
 
     /// What automation told, the newest first.
@@ -3484,8 +3269,8 @@ impl Client {
     pub fn automation_notices(
         &self,
         session: &Session,
-    ) -> Result<Option<Part<AutomationNotices>>, LinkError> {
-        self.part_if_there(route::AUTOMATION_NOTICES, "automation notices", session)
+    ) -> Result<Part<AutomationNotices>, LinkError> {
+        self.part(route::AUTOMATION_NOTICES, "automation notices", session)
     }
 
     /// How `day` went.
@@ -3493,12 +3278,8 @@ impl Client {
     /// # Errors
     ///
     /// As every read's.
-    pub fn day_report(
-        &self,
-        session: &Session,
-        day: Date,
-    ) -> Result<Option<Part<DayReport>>, LinkError> {
-        self.part_if_there(&route::day_report(day), "day report", session)
+    pub fn day_report(&self, session: &Session, day: Date) -> Result<Part<DayReport>, LinkError> {
+        self.part(&route::day_report(day), "day report", session)
     }
 
     /// Changes a scan alert, a schedule or a job, once. It reaches no order.
@@ -3569,23 +3350,11 @@ impl Client {
         session: &Session,
         now: IstDateTime,
     ) -> Result<AutomationSnapshot, LinkError> {
-        let strategies = self.part_if_there(route::STRATEGIES, "strategies", session)?;
-        let python = strategies.is_some();
         Ok(AutomationSnapshot {
-            strategies,
-            runners: python.then(|| self.strategy_runners(session)).transpose()?,
             jobs: self.scheduled_jobs(session)?,
             alerts: self.scan_alerts(session)?,
-            schedules: if python {
-                None
-            } else {
-                self.schedules(session)?
-            },
-            notices: if python {
-                None
-            } else {
-                self.automation_notices(session)?
-            },
+            schedules: self.schedules(session)?,
+            notices: self.automation_notices(session)?,
             read_at: now,
         })
     }
@@ -3685,146 +3454,12 @@ impl Client {
         })
     }
 
-    /// The engine's liveness with the decision model's state and whether a
-    /// Live qualification record exists. Public, but sent with the session
-    /// like every other read. Only a 200 is an answer.
-    pub fn ping(&self, session: &Session) -> Result<Ping, LinkError> {
-        let answer = self
-            .get(route::PING, Some(session.bearer.as_str()))
-            .map_err(link_failure)?;
-        match answer.status {
-            200 => read(&answer, "ping"),
-            401 => Err(LinkError::SessionEnded),
-            502 | 504 => Err(LinkError::NotRunning),
-            status => Err(unexpected("ping", status)),
-        }
-    }
-
-    fn lookup<T: DeserializeOwned>(
-        &self,
-        path: &str,
-        what: &'static str,
-        session: &Session,
-    ) -> Result<Lookup<T>, LinkError> {
-        let answer = self
-            .get(path, Some(session.bearer.as_str()))
-            .map_err(link_failure)?;
-        lookup_of(&answer, what)
-    }
-
-    /// One model run, by its exact id.
-    pub fn experiment(&self, session: &Session, id: &str) -> Result<Lookup<Experiment>, LinkError> {
-        self.lookup(&route::experiment(id), "model run", session)
-    }
-
-    /// One trial of a model run, by its exact id.
-    pub fn trial(&self, session: &Session, id: &str) -> Result<Lookup<Trial>, LinkError> {
-        self.lookup(&route::trial(id), "trial", session)
-    }
-
-    /// One adoption, by its exact id.
-    pub fn adoption(&self, session: &Session, id: &str) -> Result<Lookup<Adoption>, LinkError> {
-        self.lookup(&route::adoption(id), "adoption", session)
-    }
-
-    fn listed<T: DeserializeOwned>(
-        &self,
-        path: &str,
-        what: &'static str,
-        session: &Session,
-    ) -> Result<Listed<T>, LinkError> {
-        let answer = self
-            .get(path, Some(session.bearer.as_str()))
-            .map_err(link_failure)?;
-        listed_of(&answer, what)
-    }
-
-    /// One page of model runs, newest first, from `offset`.
-    pub fn experiments(
-        &self,
-        session: &Session,
-        offset: u64,
-    ) -> Result<Listed<ExperimentPage>, LinkError> {
-        let path = route::page(route::EXPERIMENTS, route::EVALUATION_PAGE, offset);
-        self.listed(&path, "model runs", session)
-    }
-
-    /// One page of adoptions, newest first, from `offset`.
-    pub fn adoptions(
-        &self,
-        session: &Session,
-        offset: u64,
-    ) -> Result<Listed<AdoptionPage>, LinkError> {
-        let path = route::page(route::ADOPTIONS, route::EVALUATION_PAGE, offset);
-        self.listed(&path, "adoptions", session)
-    }
-
-    /// The newest signal retraining attempts the engine holds.
-    pub fn retraining(&self, session: &Session) -> Result<Listed<RetrainingPage>, LinkError> {
-        let path = route::page(route::RETRAINING, route::EVALUATION_MOST, 0);
-        self.listed(&path, "retraining", session)
-    }
-
-    /// The saved models and whether their ONNX copies and manifests are
-    /// ready.
-    pub fn model_files(&self, session: &Session) -> Result<Listed<ModelFilePage>, LinkError> {
-        let path = route::page(route::MODEL_FILES, route::EVALUATION_MOST, 0);
-        self.listed(&path, "model files", session)
-    }
-
-    /// The Live qualification record the engine holds.
-    pub fn live_qualification(
-        &self,
-        session: &Session,
-    ) -> Result<Listed<LiveQualification>, LinkError> {
-        self.listed(route::LIVE_QUALIFICATION, "Live qualification", session)
-    }
-
-    /// Everything the Evaluation window lists: reads only. Stops at the
-    /// first failure that ends the link; a part the session may not read,
-    /// or the engine is not keeping, is said as such.
-    pub fn evaluation_lists(&self, session: &Session) -> Result<EvaluationLists, LinkError> {
-        Ok(EvaluationLists {
-            runs: self.experiments(session, 0)?,
-            adoptions: self.adoptions(session, 0)?,
-            retraining: self.retraining(session)?,
-            model_files: self.model_files(session)?,
-            live_qualification: self.live_qualification(session)?,
-        })
-    }
-
-    /// A model run and its first [`evaluation::MOST_TRIALS`] trials: reads
-    /// only. Stops at the first failure that ends the link.
-    pub fn run(&self, session: &Session, id: &str) -> Result<Lookup<RunReading>, LinkError> {
-        let run = match self.experiment(session, id)? {
-            Lookup::Found(run) => run,
-            Lookup::Unknown => return Ok(Lookup::Unknown),
-            Lookup::NotAllowed => return Ok(Lookup::NotAllowed),
-            Lookup::NotOpen => return Ok(Lookup::NotOpen),
-        };
-        let mut trials = Vec::new();
-        let mut unread = 0;
-        for trial_id in evaluation::trials_to_read(&run) {
-            match self.trial(session, trial_id)? {
-                Lookup::Found(trial) => trials.push(trial),
-                Lookup::Unknown | Lookup::NotAllowed | Lookup::NotOpen => unread += 1,
-            }
-        }
-        Ok(Lookup::Found(RunReading {
-            run,
-            trials,
-            unread,
-        }))
-    }
-
     /// Everything the System panel shows. Stops at the first failure that
     /// ends the link (not running, session ended); a part the session may
     /// not read is shown as such.
     pub fn snapshot(&self, session: &Session, now: IstDateTime) -> Result<Snapshot, LinkError> {
         Ok(Snapshot {
             health: self.health(session)?,
-            latency: self.latency(session)?,
-            actions: self.actions(session)?,
             audit: self.order_audit(session)?,
             read_at: now,
         })
@@ -3873,13 +3508,6 @@ fn kept_refusal<T>(answer: &Response) -> Result<Kept<T>, LinkError> {
         400..=499 | 503 => Ok(Kept::Refused(refusal.and_then(|r| r.message))),
         _ => Ok(Kept::Unknown),
     }
-}
-
-/// Whether the host says that this install has no such part.
-fn not_in_this_version(answer: &Response) -> bool {
-    answer.status == 503
-        && serde_json::from_slice::<Refusal>(&answer.body)
-            .is_ok_and(|r| r.message.as_deref() == Some(NOT_IN_THIS_VERSION))
 }
 
 /// What an answer to a read of one part means.
@@ -3999,46 +3627,6 @@ fn held_of<T: DeserializeOwned>(
             })
         }
         502..=504 => Ok(Held::NoAnswer),
-        status => Err(unexpected(what, status)),
-    }
-}
-
-/// What an answer to a read of one record by its id means.
-fn lookup_of<T: DeserializeOwned>(
-    answer: &Response,
-    what: &'static str,
-) -> Result<Lookup<T>, LinkError> {
-    match answer.status {
-        200 => read::<Answer<T>>(answer, what).map(|a| Lookup::Found(a.data)),
-        400 | 404 => Ok(Lookup::Unknown),
-        401 => Err(LinkError::SessionEnded),
-        403 => Ok(Lookup::NotAllowed),
-        503 => Ok(Lookup::NotOpen),
-        502 | 504 => Err(LinkError::NotRunning),
-        status => Err(unexpected(what, status)),
-    }
-}
-
-/// What an answer to a read of a list or a check means. A 403 because the
-/// engine's model services are closing is not open, not refused.
-fn listed_of<T: DeserializeOwned>(
-    answer: &Response,
-    what: &'static str,
-) -> Result<Listed<T>, LinkError> {
-    match answer.status {
-        200 => read::<Answer<T>>(answer, what).map(|a| Listed::Found(a.data)),
-        401 => Err(LinkError::SessionEnded),
-        403 => {
-            let closing = serde_json::from_slice::<Refusal>(&answer.body)
-                .is_ok_and(|r| r.code.as_deref() == Some("model_services_closed"));
-            Ok(if closing {
-                Listed::NotOpen
-            } else {
-                Listed::NotAllowed
-            })
-        }
-        503 => Ok(Listed::NotOpen),
-        502 | 504 => Err(LinkError::NotRunning),
         status => Err(unexpected(what, status)),
     }
 }

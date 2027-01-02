@@ -229,14 +229,14 @@ impl Section {
                 w::MAX_NET_DELTA,
                 w::MAX_NET_VEGA,
             ],
-            Self::Brokers => &[w::BROKER_ACCOUNTS, w::BROKER_LIMITS],
+            Self::Brokers => &[w::BROKER_ACCOUNTS],
             Self::Data => &[
                 w::STORAGE_FOLDERS,
                 w::HISTORY_DOWNLOADS,
                 w::DOWNLOAD_LIST,
                 w::TICK_RETENTION,
             ],
-            Self::System => &[w::HEALTH_FIGURES, w::ORDER_LATENCY],
+            Self::System => &[w::HEALTH_FIGURES],
             Self::Profile
             | Self::PinLock
             | Self::Appearance
@@ -527,7 +527,7 @@ mod tests {
         for section in [Section::Risk, Section::Data, Section::System] {
             assert!(section.engine_heading().is_some(), "{section:?}");
         }
-        // The risk limits the React page sets are all listed for the engine.
+        // The risk limits are all listed for the engine.
         assert!(
             Section::Risk
                 .engine_settings()

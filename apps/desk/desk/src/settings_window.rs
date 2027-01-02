@@ -24,14 +24,14 @@
 //! the PIN and the authenticator with the password in use. Practice
 //! ([`practice`]) changes the money Practice starts with and starts it
 //! again. Risk and safety ([`risk`]) shows the engine's order
-//! limits and changes them with the PIN. System also reads the engine on this computer once signed in
-//! ([`system`], through [`crate::engine`]): its health, order latency and
-//! audit log, read only. Brokers reads it too ([`brokers`]): the broker
-//! accounts, whether each is signed in, the brokers FlintTrade has adapters
-//! for and their rate limits, with account ids masked; it signs an account
-//! in, signs it in again and removes it ([`broker_sign_in`]). Data
-//! reads it too ([`data`]): the engine's stores and disk, tick capture, the
-//! local price store and the recorded datasets, read only. Backup, Updates
+//! limits and changes them with the PIN. System also reads the engine on
+//! this computer once signed in ([`system`], through [`crate::engine`]):
+//! its health and the order audit, read only. Brokers reads it too
+//! ([`brokers`]): the broker accounts, whether each is signed in and the
+//! brokers FlintTrade has adapters for, with account ids masked; it signs
+//! an account in, signs it in again and removes it ([`broker_sign_in`]).
+//! Data reads it too ([`data`]): the engine's stores and disk, and the price
+//! recorder, which it turns on and off and gives its room. Backup, Updates
 //! and Problem reports ([`upkeep`]) look after FlintTrade itself: an
 //! encrypted backup and its restore, a new version and the way back, and
 //! reports the user reads before they go.
@@ -684,7 +684,7 @@ fn engine_part(b: &mut Builder, section: Section) {
     );
 }
 
-/// What stays in the terminal for now, listed so nobody looks for it here.
+/// What FlintTrade can't do yet, listed so nobody looks for it here.
 fn later(b: &mut Builder, id: &str, heading: &str, detail: &str, items: &[&str]) {
     b.heading(&format!("{id}-heading"), heading, None)
         .quiet(&format!("{id}-detail"), detail)

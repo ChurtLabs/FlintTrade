@@ -1,7 +1,0 @@
-{
-  "body": {
-    "message": "Requested resource was not found",
-    "status": "error"
-  },
-  "status": 404
-}

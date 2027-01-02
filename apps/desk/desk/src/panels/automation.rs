@@ -3,9 +3,8 @@
 //!
 //! The saved scans' matches are worked out here on the market's candles
 //! now. When the desk is signed in to the engine, the widget also counts
-//! what the engine runs: the strategies on a schedule (or, with Python, its
-//! uploaded ones) and the scan alerts that are on, read every [`POLL`], with
-//! a button to the Automation window. The notices are
+//! what the engine runs: the strategies on a schedule and the scan alerts that
+//! are on, read every [`POLL`], with a button to the Automation window. The notices are
 //! [`crate::automation_notices`]'s. Nothing here writes, and nothing here
 //! places, changes or cancels an order.
 //!
@@ -20,7 +19,7 @@ use flinttrade_screens::tracking::{
     page::{Look, Page},
 };
 use flinttrade_view::automation::Automation;
-use flinttrade_view::engine::{AutomationNotice, ScanAlertList, ScheduleList, StrategyList};
+use flinttrade_view::engine::{AutomationNotice, ScanAlertList, ScheduleList};
 use flinttrade_view::words::automation as aw;
 use flinttrade_view::{theme::LinkColour, words::desk};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
@@ -33,10 +32,7 @@ use crate::{
     automation_notices::AutomationNews,
     automation_view::{self, ScanAlert},
     automation_window::told,
-    engine::{
-        EngineLink, POLL,
-        client::{LinkError, Part},
-    },
+    engine::{EngineLink, POLL, client::LinkError},
     page::{Builder, button, column},
     scan_view::ScanCache,
     screen_host::{self, Mount, ScreenPanel},
@@ -46,7 +42,6 @@ use crate::{
 /// with, and each part that was read.
 struct EngineRead {
     generation: u64,
-    strategies: Option<StrategyList>,
     schedules: Option<ScheduleList>,
     alerts: Option<ScanAlertList>,
 }
@@ -132,8 +127,7 @@ impl AutomationPanel {
         }
     }
 
-    /// Reads the engine's strategies, schedules and scan alerts, while signed
-    /// in.
+    /// Reads the engine's schedules and scan alerts, while signed in.
     fn read_engine(&mut self, cx: &mut Context<'_, Self>) {
         let Some(reader) = self.engine.read(cx).reader() else {
             return;
@@ -144,16 +138,9 @@ impl AutomationPanel {
         let generation = reader.generation;
         let job = cx.background_executor().spawn(async move {
             let (client, session) = (&reader.client, &reader.session);
-            let schedules = client.schedules(session)?;
-            // An engine that keeps schedules has no uploaded strategies.
-            let strategies = match &schedules {
-                Some(_) => None,
-                None => client.strategies(session)?.read().cloned(),
-            };
             Ok::<_, LinkError>(EngineRead {
                 generation,
-                strategies,
-                schedules: schedules.as_ref().and_then(Part::read).cloned(),
+                schedules: client.schedules(session)?.read().cloned(),
                 alerts: client.scan_alerts(session)?.read().cloned(),
             })
         });
@@ -245,7 +232,6 @@ impl AutomationPanel {
             .filter(|r| r.generation == reader.generation)?;
         Some(
             Automation {
-                strategies: read.strategies.as_ref(),
                 schedules: read.schedules.as_ref(),
                 alerts: read.alerts.as_ref(),
                 ..Automation::default()

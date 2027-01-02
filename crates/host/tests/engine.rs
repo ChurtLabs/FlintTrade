@@ -1,6 +1,4 @@
-//! The engine's Rust order routes in the host, against a stand-in Flask:
-//! off by default, and when on, what the host answers itself and what it
-//! hands on.
+//! The engine's order routes in the running host.
 
 mod support;
 
@@ -11,15 +9,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use flinttrade_engine::kill::{EmergencyRunner as _, Principal};
 use flinttrade_feed::subscribe::Mode;
 use flinttrade_host::crypto::Perpetuals;
-use flinttrade_host::engine::emergency::FlaskEmergency;
 use flinttrade_host::engine::{self, Wiring};
 use flinttrade_host::holidays::Holidays;
 use flinttrade_host::link::{
-    AccessToken, AccountRef, DeskSession, EngineLink, FeedCredential, FlaskLink, KeptSessions,
-    LinkFuture, LinkRefusal, LinkSecret,
+    AccessToken, AccountRef, DeskSession, EngineLink, FeedCredential, KeptSessions, LinkFuture,
+    LinkRefusal, NoAccounts,
 };
 use flinttrade_host::nse_lists::NseLists;
 use flinttrade_host::price_alerts::PriceAlerts;
@@ -27,22 +23,21 @@ use flinttrade_host::prices::hub::SystemClock;
 use flinttrade_host::prices::source::EventSink;
 use flinttrade_host::prices::upstox::{KeyConnector, KeySocket, UpstoxConnector, UpstoxFeed};
 use flinttrade_host::prices::{PriceService, ServiceConfig};
-use flinttrade_host::proxy::full;
+use flinttrade_host::reply::full;
 use flinttrade_host::{Host, bind_loopback};
-use flinttrade_store::{AuditChain, EmergencyJournal};
-use http::{HeaderMap, Method, Request, Response};
+use http::{Request, Response};
 use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use support::session::{mint, session, signed_in_workspace};
-use support::{Seen, flask, send};
+use support::{public_files, send};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 fn workspace() -> tempfile::TempDir {
     let dir = signed_in_workspace();
-    // The Practice account as Flask leaves it.
+    // A Practice account with trades in it.
     let folder = dir.path().join("sandbox");
     std::fs::create_dir_all(&folder).expect("folder");
     let recorded = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -53,12 +48,11 @@ fn workspace() -> tempfile::TempDir {
 
 struct Running {
     addr: SocketAddr,
-    seen: Seen,
     dir: tempfile::TempDir,
     _shutdown: watch::Sender<bool>,
 }
 
-/// Flask's side of the private link: an Upstox account that is signed in.
+/// An Upstox account that is signed in.
 struct SignedIn;
 
 impl EngineLink for SignedIn {
@@ -151,14 +145,13 @@ impl KeySocket for NoFeed {
     fn close(&self) {}
 }
 
-async fn host(rust_routes: bool) -> Running {
-    host_with(rust_routes, None).await
+async fn host() -> Running {
+    host_with(None).await
 }
 
 /// The host, with its price feed over `link` when one is given.
-async fn host_with(rust_routes: bool, link: Option<Arc<dyn EngineLink>>) -> Running {
-    let seen: Seen = Arc::default();
-    let flask_addr = flask(Arc::clone(&seen)).await;
+async fn host_with(link: Option<Arc<dyn EngineLink>>) -> Running {
+    let files = public_files().await;
     let dir = workspace();
     let listener = bind_loopback("127.0.0.1:0".parse().expect("addr"))
         .await
@@ -169,78 +162,58 @@ async fn host_with(rust_routes: bool, link: Option<Arc<dyn EngineLink>>) -> Runn
     } else {
         UpstoxFeed::only(Arc::new(UpstoxConnector::default()))
     };
-    let link = link.unwrap_or_else(|| {
-        Arc::new(FlaskLink::new(
-            flask_addr,
-            LinkSecret::generate().expect("secret"),
-        ))
-    });
+    let link = link.unwrap_or_else(|| Arc::new(NoAccounts));
     let prices = PriceService::new(link, feeds, Arc::new(SystemClock), ServiceConfig::default());
-    let mut host = Host::new(None, flask_addr).with_prices(Arc::clone(&prices));
-    if rust_routes {
-        let wiring = Wiring {
-            clock_check: Arc::default(),
-            notices: flinttrade_host::updates::safety_notices(
-                &flinttrade_store::Workspace::at(dir.path()).expect("workspace"),
-            ),
-            workspace: dir.path().to_path_buf(),
-            flask: Some(flask_addr),
-            prices,
-            holidays: Arc::new(
-                Holidays::new(
-                    &format!("http://{flask_addr}"),
-                    Arc::new(SystemClock),
-                    dir.path(),
-                )
-                .expect("holidays"),
-            ),
-            contract_files: format!("http://{flask_addr}/files"),
-            kite_instruments: format!("http://{flask_addr}/files/instruments"),
-            tradesmart_files: format!("http://{flask_addr}/files/tradesmart"),
-            dhan_instruments: format!("http://{flask_addr}/files/dhan"),
-            groww_instruments: format!("http://{flask_addr}/files/groww"),
-            indmoney_instruments: format!("http://{flask_addr}/files/indmoney"),
-            ban_list: format!("http://{flask_addr}/files/fo_secban.csv"),
-            margins: format!("http://{flask_addr}/margin"),
-            quotes: format!("http://{flask_addr}/quotes"),
-            nse_lists: Arc::new(
-                NseLists::new(&format!("http://{flask_addr}"), Arc::new(SystemClock))
-                    .expect("lists"),
-            ),
-            candles: format!("http://{flask_addr}/candles"),
-
-            daily: None,
-            settle_every: Duration::from_millis(100),
-            alerts: PriceAlerts::open(dir.path(), Arc::new(SystemClock)),
-            crypto: Perpetuals::new(
-                &format!("http://{flask_addr}"),
+    let host = Host::new().with_prices(Arc::clone(&prices));
+    let wiring = Wiring {
+        clock_check: Arc::default(),
+        notices: flinttrade_host::updates::safety_notices(
+            &flinttrade_store::Workspace::at(dir.path()).expect("workspace"),
+        ),
+        workspace: dir.path().to_path_buf(),
+        prices,
+        holidays: Arc::new(
+            Holidays::new(
+                &format!("http://{files}"),
                 Arc::new(SystemClock),
-                tokio::runtime::Handle::current(),
+                dir.path(),
             )
-            .expect("crypto"),
-            accounts: None,
-        };
-        let routes = engine::start(&wiring, host.upstream()).expect("engine");
-        host = host.with_engine(routes);
-    }
+            .expect("holidays"),
+        ),
+        contract_files: format!("http://{files}/files"),
+        kite_instruments: format!("http://{files}/files/instruments"),
+        tradesmart_files: format!("http://{files}/files/tradesmart"),
+        dhan_instruments: format!("http://{files}/files/dhan"),
+        groww_instruments: format!("http://{files}/files/groww"),
+        indmoney_instruments: format!("http://{files}/files/indmoney"),
+        ban_list: format!("http://{files}/files/fo_secban.csv"),
+        margins: format!("http://{files}/margin"),
+        quotes: format!("http://{files}/quotes"),
+        nse_lists: Arc::new(
+            NseLists::new(&format!("http://{files}"), Arc::new(SystemClock)).expect("lists"),
+        ),
+        candles: format!("http://{files}/candles"),
+
+        daily: None,
+        settle_every: Duration::from_millis(100),
+        alerts: PriceAlerts::open(dir.path(), Arc::new(SystemClock)),
+        crypto: Perpetuals::new(
+            &format!("http://{files}"),
+            Arc::new(SystemClock),
+            tokio::runtime::Handle::current(),
+        )
+        .expect("crypto"),
+        accounts: None,
+    };
+    let routes = engine::start(&wiring).expect("engine");
+    let host = host.with_engine(routes);
     let (shutdown, receiver) = watch::channel(false);
     tokio::spawn(host.serve(listener, receiver));
     Running {
         addr,
-        seen,
         dir,
         _shutdown: shutdown,
     }
-}
-
-fn flask_saw(running: &Running, method: &str, path: &str) -> usize {
-    running
-        .seen
-        .lock()
-        .expect("seen")
-        .iter()
-        .filter(|(m, p, _)| m == method && p == path)
-        .count()
 }
 
 fn practice_buy() -> Value {
@@ -251,37 +224,11 @@ fn practice_buy() -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn with_the_switch_off_every_order_route_goes_to_flask() {
-    let running = host(false).await;
-    let bearer = format!("Bearer {}", session("practice", false, "j1"));
-    let (status, body) = send(
-        running.addr,
-        "POST",
-        "/api/v1/orders/place",
-        &[("Authorization", &bearer)],
-        &practice_buy(),
-    )
-    .await;
-    assert_eq!(status, 200);
-    assert_eq!(body["from"], "flask");
-    let (_, body) = send(
-        running.addr,
-        "POST",
-        "/api/v1/safety/kill-switch",
-        &[],
-        &json!({}),
-    )
-    .await;
-    assert_eq!(body["data"]["is_active"], true, "Flask's own kill switch");
-    assert_eq!(flask_saw(&running, "POST", "/api/v1/orders/place"), 1);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn with_the_switch_on_the_rust_routes_answer_and_flask_never_sees_an_order() {
-    let running = host(true).await;
+async fn an_order_needs_a_session_and_is_checked_before_it_goes() {
+    let running = host().await;
     let practice = format!("Bearer {}", session("practice", false, "j1"));
 
-    // No session, a forged one and a revoked one: 401 from the Rust route.
+    // No session, a forged one and a revoked one: 401.
     let (status, _) = send(
         running.addr,
         "POST",
@@ -314,8 +261,7 @@ async fn with_the_switch_on_the_rust_routes_answer_and_flask_never_sees_an_order
         assert_eq!(status, 401);
     }
 
-    // A valid Practice entry is answered by the Rust route: with no decision
-    // model bound, automation's is refused and nothing reaches Flask.
+    // With no decision model bound, automation's Practice entry is refused.
     let (status, body) = send(
         running.addr,
         "POST",
@@ -327,8 +273,7 @@ async fn with_the_switch_on_the_rust_routes_answer_and_flask_never_sees_an_order
     assert_eq!(status, 403, "{body}");
     assert_eq!(body["code"], "decision_model_denied");
 
-    // Live runs its admission and stops before any broker: nothing reaches
-    // Flask either.
+    // Live runs its admission and stops before any broker.
     let live = format!("Bearer {}", session("live", true, "j2"));
     let (status, _) = send(
         running.addr,
@@ -341,32 +286,11 @@ async fn with_the_switch_on_the_rust_routes_answer_and_flask_never_sees_an_order
     )
     .await;
     assert!(status == 403 || status == 503, "{status}");
-    assert_eq!(flask_saw(&running, "POST", "/api/v1/orders/place"), 0);
-
-    // What the Rust engine does not answer still goes to Flask.
-    let (status, body) = send(
-        running.addr,
-        "GET",
-        "/api/v1/orders/brackets",
-        &[("Authorization", &practice)],
-        &json!({}),
-    )
-    .await;
-    assert_eq!((status, body["from"].as_str()), (200, Some("flask")));
-    let (_, body) = send(
-        running.addr,
-        "POST",
-        "/api/v1/orders/basket",
-        &[],
-        &json!({}),
-    )
-    .await;
-    assert_eq!(body["from"], "flask");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_lot_size_comes_from_the_brokers_file() {
-    let running = host(true).await;
+    let running = host().await;
     let practice = format!("Bearer {}", session("practice", false, "j1"));
     let order = |symbol: &str, exchange: &str, quantity: u32| {
         json!({
@@ -410,7 +334,7 @@ async fn the_lot_size_comes_from_the_brokers_file() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_order_limits_are_kept_in_the_workspace() {
-    let running = host(true).await;
+    let running = host().await;
     let practice = format!("Bearer {}", session("practice", false, "j1"));
     let limits = "/api/v1/safety/limits";
     let ask = |method: &'static str, body: Value| {
@@ -438,14 +362,11 @@ async fn the_order_limits_are_kept_in_the_workspace() {
     assert_eq!(body["code"], "pin_unavailable");
     let (_, body) = ask("GET", json!({})).await;
     assert_eq!(body["data"]["limits"]["lots_per_order"], 5);
-    for method in ["GET", "PUT"] {
-        assert_eq!(flask_saw(&running, method, limits), 0);
-    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn strategies_are_saved_in_the_workspace_with_a_long_original() {
-    let running = host(true).await;
+    let running = host().await;
     let practice = format!("Bearer {}", session("practice", false, "j1"));
     let files = "/api/v1/strategy-files";
     let strategy = json!({
@@ -472,12 +393,11 @@ async fn strategies_are_saved_in_the_workspace_with_a_long_original() {
     .await;
     assert_eq!(status, 200);
     assert_eq!(answer["data"]["origin"]["source"], json!(source));
-    assert_eq!(flask_saw(&running, "POST", files), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_saved_practice_account_is_read_here_for_a_signed_in_session() {
-    let running = host(true).await;
+    let running = host().await;
     let practice = format!("Bearer {}", session("practice", false, "j1"));
     let trades = "/v1/sandbox/trades";
     let (status, body) = send(
@@ -495,29 +415,10 @@ async fn the_saved_practice_account_is_read_here_for_a_signed_in_session() {
             .is_some_and(|rows| !rows.is_empty()),
         "{body}"
     );
-    assert_eq!(flask_saw(&running, "GET", trades), 0);
 
-    // Anything but a signed-in session is Flask's to decide on, and so are
-    // the account's other routes.
-    let (_, body) = send(
-        running.addr,
-        "GET",
-        trades,
-        &[("X-API-Key", "not-a-session")],
-        &json!({}),
-    )
-    .await;
-    assert_eq!(body["from"], "flask");
-    assert_eq!(flask_saw(&running, "GET", trades), 1);
-    let (_, body) = send(
-        running.addr,
-        "POST",
-        "/v1/sandbox/reset",
-        &[("Authorization", &practice)],
-        &json!({}),
-    )
-    .await;
-    assert_eq!(body["from"], "flask");
+    let key = [("X-API-Key", "not-a-session")];
+    let (status, _) = send(running.addr, "GET", trades, &key, &json!({})).await;
+    assert_eq!(status, 401);
 }
 
 /// The sales of the expired option in the saved Practice account.
@@ -550,7 +451,7 @@ async fn settled(running: &Running, bearer: &str) -> Vec<Value> {
 async fn an_expired_practice_option_settles_by_itself_with_no_prices_open() {
     // No screen has asked for prices, so no account's sign-in is here: the
     // closes are public.
-    let running = host_with(true, Some(Arc::new(SignedIn))).await;
+    let running = host_with(Some(Arc::new(SignedIn))).await;
     let practice = format!("Bearer {}", session("practice", false, "j1"));
     let last = settled(&running, &practice).await;
     assert_eq!(last.len(), 1, "{last:?}");
@@ -561,56 +462,11 @@ async fn an_expired_practice_option_settles_by_itself_with_no_prices_open() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_expired_practice_option_settles_with_no_screen_open() {
-    let running = host_with(true, Some(Arc::new(Kept))).await;
+    let running = host_with(Some(Arc::new(Kept))).await;
     let practice = format!("Bearer {}", session("practice", false, "j1"));
     let last = settled(&running, &practice).await;
     assert_eq!(last.len(), 1, "{last:?}");
     assert_eq!(last[0]["price"], json!(150.25), "{last:?}");
-}
-
-/// Whether the only connection made to `listener` ends soon after its one
-/// answer. Flask's stop waits for every open connection.
-async fn let_go(listener: tokio::net::TcpListener) -> bool {
-    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-    let (mut stream, _) = listener.accept().await.expect("accept");
-    let mut read = [0; 4096];
-    assert_ne!(stream.read(&mut read).await.expect("request"), 0);
-    let answer = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{}";
-    stream.write_all(answer.as_bytes()).await.expect("answer");
-    let end = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut read)).await;
-    matches!(end, Ok(Ok(0)))
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn no_link_to_flask_keeps_its_stop_waiting() {
-    let bind = || async {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind");
-        let addr = listener.local_addr().expect("addr");
-        (addr, tokio::spawn(let_go(listener)))
-    };
-
-    let (addr, prices) = bind().await;
-    let flask = FlaskLink::new(addr, LinkSecret::generate().expect("secret"));
-    let account = AccountRef::parse("upstox/main").expect("account");
-    let mut headers = HeaderMap::new();
-    headers.insert("authorization", "Bearer desk".parse().expect("value"));
-    let desk = DeskSession::from_headers(&headers).expect("desk");
-    let _ = flask.feed_session(&desk, &account).await;
-
-    let (addr, emergency) = bind().await;
-    let runner = FlaskEmergency::new(addr, tokio::runtime::Handle::current());
-    let press = flinttrade_engine::Request::new(Method::POST, "", HeaderMap::new(), Vec::new(), "");
-    let owner = Principal {
-        actor_id: "owner".to_owned(),
-        token_id: "j1".to_owned(),
-    };
-    let pressed = tokio::task::spawn_blocking(move || runner.run(&owner, &press)).await;
-    assert!(pressed.is_ok());
-
-    assert!(prices.await.expect("prices"), "the price link");
-    assert!(emergency.await.expect("emergency"), "the kill switch");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -634,7 +490,7 @@ async fn a_share_not_taken_intraday_comes_from_upstoxs_list() {
 /// Sends `order` in Practice until the day's lists are read and it is refused
 /// with `code`.
 async fn refused_once_read(order: &Value, code: &str) {
-    let running = host(true).await;
+    let running = host().await;
     let practice = format!("Bearer {}", session("practice", false, "j1"));
     let mut last = Value::Null;
     for _ in 0..100 {
@@ -656,111 +512,11 @@ async fn refused_once_read(order: &Value, code: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_mode_switch_guard_runs_here_and_a_screen_goes_on_to_flask() {
-    let running = host(true).await;
-    let (status, body) = send(
-        running.addr,
-        "POST",
-        "/v1/auth/mode",
-        &[("X-API-Key", "key")],
-        &json!({"mode": "practice"}),
-    )
-    .await;
-    assert_eq!(status, 403);
-    assert_eq!(body["code"], "mode_switch_screen_only");
-    assert_eq!(flask_saw(&running, "POST", "/v1/auth/mode"), 0);
-
-    let bearer = format!("Bearer {}", session("live", true, "j1"));
-    let (status, body) = send(
-        running.addr,
-        "POST",
-        "/v1/auth/mode",
-        &[("Authorization", &bearer)],
-        &json!({"mode": "practice"}),
-    )
-    .await;
-    assert_eq!((status, body["from"].as_str()), (200, Some("flask")));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_kill_switch_latches_here_presses_flasks_and_is_audited() {
-    let running = host(true).await;
-    let locked = session("live", false, "j1");
-    let (status, body) = send(
-        running.addr,
-        "POST",
-        "/api/v1/safety/kill-switch",
-        &[("Authorization", &format!("Bearer {locked}"))],
-        &json!({"reason": "test"}),
-    )
-    .await;
-    // The Practice positions have no price here, so they are closed later.
-    assert_eq!(status, 207, "{body}");
-    assert_ne!(body["data"]["practice"]["positions"], 0);
-    assert_eq!(body["data"]["is_active"], true);
-    assert_eq!(body["data"]["emergency_actions"]["complete"], true);
-    assert_eq!(body["data"]["audit_recorded"], true);
-    assert_eq!(body["data"]["journal_recorded"], true);
-    let pressed: Vec<_> = running
-        .seen
-        .lock()
-        .expect("seen")
-        .iter()
-        .filter(|(m, p, _)| m == "POST" && p == "/api/v1/safety/kill-switch")
-        .cloned()
-        .collect();
-    assert_eq!(pressed.len(), 1);
-    assert_eq!(
-        pressed[0].2,
-        format!("Bearer {locked}"),
-        "the same signed session"
-    );
-
-    let unlocked = format!("Bearer {}", session("live", true, "j2"));
-    let (status, body) = send(
-        running.addr,
-        "DELETE",
-        "/api/v1/safety/kill-switch",
-        &[("Authorization", &unlocked)],
-        &json!({}),
-    )
-    .await;
-    assert_eq!(status, 200, "{body}");
-    assert_eq!(
-        flask_saw(&running, "DELETE", "/api/v1/safety/kill-switch"),
-        1
-    );
-
-    // Both changes are in the audit log, and the latch's record is ended.
-    let chain = AuditChain::for_workspace(running.dir.path()).expect("log");
-    assert_eq!(chain.verify().expect("verify").checked, 2);
-    let day = std::fs::read_dir(chain.dir())
-        .expect("folder")
-        .filter_map(|entry| Some(entry.ok()?.path()))
-        .find(|path| path.extension().is_some_and(|e| e == "jsonl"))
-        .expect("today");
-    let audit = std::fs::read_to_string(day).expect("audit");
-    let records: Vec<Value> = audit
-        .lines()
-        .map(|line| serde_json::from_str(line).expect("json"))
-        .collect();
-    assert_eq!(records[0]["event_type"], "KILL_SWITCH_ACTIVATED");
-    assert_eq!(records[0]["reason"], "test");
-    assert_eq!(records[0]["action"], "close");
-    assert_eq!(records[0]["actor_id"], "owner");
-    assert_eq!(records[1]["event_type"], "KILL_SWITCH_RESET");
-    let journal = EmergencyJournal::new(running.dir.path());
-    assert!(journal.all_active().expect("journal").is_empty());
-    assert!(!audit.contains(&locked), "no token in the audit");
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn an_oversized_order_body_is_refused_unread() {
-    let running = host(true).await;
+    let running = host().await;
     let big = json!({"symbol": "X".repeat(engine::MOST_BODY_BYTES + 1)});
     let (status, _) = send(running.addr, "POST", "/api/v1/orders/place", &[], &big).await;
     assert_eq!(status, 413);
-    assert_eq!(flask_saw(&running, "POST", "/api/v1/orders/place"), 0);
 }
 
 const STUDIO: &str = "/api/v1/decision-model/studio";
@@ -861,7 +617,7 @@ async fn until_state(running: &Running, bearer: &str, state: &str) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_connected_studio_admits_ai_practice_orders_and_a_failure_takes_it_out_of_use() {
-    let running = host(true).await;
+    let running = host().await;
     let studio = studio(200, studio_answer(0.1)).await;
     let practice = format!("Bearer {}", session("practice", false, "j1"));
     let auth = [("Authorization", practice.as_str())];
@@ -931,7 +687,7 @@ async fn a_connected_studio_admits_ai_practice_orders_and_a_failure_takes_it_out
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_studio_is_connected_only_from_a_screen_with_an_inference_only_key() {
-    let running = host(true).await;
+    let running = host().await;
     let studio = studio(200, studio_answer(0.1)).await;
     let practice = format!("Bearer {}", session("practice", false, "j1"));
     let auth = [("Authorization", practice.as_str())];

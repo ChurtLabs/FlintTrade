@@ -152,7 +152,7 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::*;
-    use crate::link::{FlaskLink, LinkSecret};
+    use crate::link::NoAccounts;
     use crate::prices::ServiceConfig;
     use crate::prices::hub::SystemClock;
     use crate::prices::upstox::{UpstoxConnector, UpstoxFeed};
@@ -185,10 +185,7 @@ mod tests {
 
     fn limits(url: &str) -> HostDayLimits {
         let prices = PriceService::new(
-            Arc::new(FlaskLink::new(
-                "127.0.0.1:9".parse().expect("addr"),
-                LinkSecret::generate().expect("secret"),
-            )),
+            Arc::new(NoAccounts),
             UpstoxFeed::only(Arc::new(UpstoxConnector::default())),
             Arc::new(SystemClock),
             ServiceConfig::default(),

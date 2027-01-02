@@ -103,8 +103,6 @@ pub enum Sight {
     NoEngine,
     /// Another mode is in effect, or none.
     NotPractice,
-    /// This install has no agent.
-    Absent,
     /// Not read yet.
     Waiting,
     /// The engine could not say.
@@ -376,8 +374,6 @@ impl AgentPanel {
             Sight::NoEngine
         } else if !self.h.practice.read(cx).in_practice() {
             Sight::NotPractice
-        } else if self.engine.read(cx).missing().agent {
-            Sight::Absent
         } else {
             match &self.read {
                 None => Sight::Waiting,
@@ -449,7 +445,6 @@ pub fn page(
     let read = match sight {
         Sight::NoEngine => return nothing(w::NEEDS_ENGINE, w::NEEDS_ENGINE_DETAIL),
         Sight::NotPractice => return nothing(w::NEEDS_PRACTICE, w::NEEDS_PRACTICE_DETAIL),
-        Sight::Absent => return nothing(w::ABSENT, w::ABSENT_DETAIL),
         Sight::Waiting => return nothing(w::READING, ""),
         Sight::Unread => return nothing(w::UNREAD, ""),
         Sight::Read(read) => read,
@@ -1000,7 +995,6 @@ mod tests {
         for (sight, words) in [
             (Sight::NoEngine, w::NEEDS_ENGINE),
             (Sight::NotPractice, w::NEEDS_PRACTICE),
-            (Sight::Absent, w::ABSENT),
             (Sight::Waiting, w::READING),
             (Sight::Unread, w::UNREAD),
         ] {

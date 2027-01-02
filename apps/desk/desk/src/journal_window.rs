@@ -9,7 +9,7 @@
 //! - `GET /api/v1/journal/charges` for what a broker says it charged, when
 //!   the Charges tab of the trades at brokers is opened;
 //! - `GET` and `PUT /api/v1/journal/notes/<day>` for today's note, saved a
-//!   moment after typing stops, as the React tool saves it.
+//!   moment after typing stops.
 //!
 //! The note is the only thing this window writes, and it is not an order:
 //! nothing here sends, changes or cancels an order. Without a session
@@ -70,8 +70,7 @@ use crate::{
     shortcuts::{CloseJournal, JOURNAL_CONTEXT},
 };
 
-/// How long the note waits after the last key before it is saved, as the
-/// React tool waited.
+/// How long the note waits after the last key before it is saved.
 const SAVE_PAUSE: Duration = Duration::from_millis(800);
 /// The equity curve's height.
 const EQUITY_H: f32 = 180.0;
@@ -1373,11 +1372,6 @@ mod tests {
         assert!(Tab::Charges.offered(Traded::AtBrokers));
         assert!(!Tab::Charges.offered(Traded::Practice));
         assert!(Tab::Notes.offered(Traded::Practice));
-    }
-
-    #[::core::prelude::v1::test]
-    fn the_note_waits_as_the_terminal_did() {
-        assert_eq!(SAVE_PAUSE, Duration::from_millis(800));
     }
 
     #[::core::prelude::v1::test]

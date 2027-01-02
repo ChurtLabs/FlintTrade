@@ -152,7 +152,7 @@ async fn rig(places: Vec<(Provider, Speech, String)>) -> Rig {
         .expect("bind");
     let addr = listener.local_addr().expect("addr");
     let (shutdown, receiver) = watch::channel(false);
-    let host = Host::alone(None).with_ai_models(models.clone());
+    let host = Host::new().with_ai_models(models.clone());
     tokio::spawn(host.serve(listener, receiver));
     Rig {
         addr,

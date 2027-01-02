@@ -133,7 +133,7 @@ fn the_days_file_says_which_prices_an_order_is_filled_from() {
         world.with(|w| w.instruments.last().cloned()).flatten()
     };
     let share = Some("NSE_EQ|INE002A01018");
-    // The web terminal and the API send no instrument.
+    // The API sends no instrument.
     assert_eq!(place(None, share).as_deref(), Some("NSE:INE002A01018"));
     // Another contract's prices never fill this one.
     let other = Some("NSE:INE062A01020");
@@ -649,7 +649,7 @@ fn the_square_off_closes_a_saved_position_at_its_saved_mark() {
     let waiting = engine.practice_square_off();
     assert!(waiting.closed.is_empty());
     assert_eq!(waiting.needs_price, ["NSE:SBIN"]);
-    // The Python engine marks it from the open terminal's prices.
+    // A newer mark lands in the file.
     rusqlite::Connection::open(&path)
         .expect("open")
         .execute(

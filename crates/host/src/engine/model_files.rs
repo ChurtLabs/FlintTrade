@@ -39,7 +39,7 @@ impl Pin {
 }
 
 /// Laya English at revision `55cf4c4ebb4ebe31b2550e8bdf3bd21b99753851` of
-/// `convaiinnovations/laya`, as the Python engine's `laya_policy.toml` pins it.
+/// `convaiinnovations/laya`.
 pub const LAYA: Pin = Pin {
     model: PINNED_LAYA,
     folder: PINNED_LAYA_FOLDER,

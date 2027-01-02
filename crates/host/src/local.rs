@@ -13,7 +13,7 @@ use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 
 use crate::engine;
-use crate::proxy::Body;
+use crate::reply::Body;
 
 /// Who is signed in to one workspace.
 pub(crate) struct SignedIn(JwtVerifier);

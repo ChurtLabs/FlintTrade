@@ -6,9 +6,7 @@
 //! from ready-made templates or widget by widget, a Settings window, a
 //! Journal window, which reads the engine's trade journal once signed in,
 //! an Automation window, which reads the engine's strategies, scheduled
-//! jobs and scan alerts once signed in, an Evaluation window, which reads
-//! the decision model's state, model runs and adoptions once signed in,
-//! a Strategies window, which brings one in from another platform and lists
+//! jobs and scan alerts once signed in, a Strategies window, which brings one in from another platform and lists
 //! the saved ones, a Learn window, with lessons and trading words built in,
 //! and a Studio window, which connects to the Unsloth Studio the user runs,
 //! by its address and an API key made in Studio. It ships its
@@ -36,7 +34,6 @@ mod charges;
 mod chart_screen;
 mod draft_ask;
 mod engine;
-mod evaluation_window;
 mod first_run_window;
 mod fonts;
 mod go_live_window;

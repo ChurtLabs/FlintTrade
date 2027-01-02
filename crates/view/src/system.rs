@@ -9,15 +9,14 @@
 use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
 use rust_decimal::prelude::FromPrimitive;
-use serde_json::Value;
 use time::OffsetDateTime;
 use time::format_description::well_known::{Rfc2822, Rfc3339};
 use time::macros::format_description;
 
 use crate::en_in;
 use crate::engine::{
-    ActionEntry, ActionLogPage, AuditDay, AuditEvent, BrokerReading, Condition, CpuReading,
-    DiskReading, GpuReading, Health, Latency, MemoryReading, NetworkReading, StoreReading,
+    AuditDay, AuditEvent, BrokerReading, Condition, CpuReading, DiskReading, GpuReading, Health,
+    MemoryReading, NetworkReading, StoreReading,
 };
 use crate::words::system as w;
 
@@ -325,131 +324,8 @@ fn figure(value: f64, places: u32) -> Option<String> {
     Decimal::from_f64(value).map(|value| en_in::number(value, places))
 }
 
-/// One broker's order latency, as the panel's table shows it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LatencyRow {
-    /// The broker, as the engine names it.
-    pub broker: String,
-    /// Orders timed.
-    pub orders: String,
-    /// The mean, in milliseconds.
-    pub average: String,
-    /// The median.
-    pub p50: String,
-    /// The 95th percentile.
-    pub p95: String,
-    /// The 99th percentile.
-    pub p99: String,
-    /// Slow above 200 ms at p99, too slow above 500 ms; the same marks the
-    /// React terminal used.
-    pub tone: Tone,
-}
-
-/// Above this p99 an order route is worth a look.
-pub const SLOW_MS: f64 = 200.0;
-/// Above this p99 an order route is too slow.
-pub const TOO_SLOW_MS: f64 = 500.0;
-
-/// The latency table from [`crate::engine::route::LATENCY`]'s answer, by
-/// broker name.
-#[must_use]
-pub fn latency(value: &Latency) -> Vec<LatencyRow> {
-    let millis = |value: f64| {
-        figure(value, 1).map_or_else(
-            || w::NOT_MEASURED.to_owned(),
-            |text| format!("{text} {}", w::MS),
-        )
-    };
-    value
-        .iter()
-        .map(|(broker, stats)| LatencyRow {
-            broker: broker.clone(),
-            orders: en_in::quantity(i64::try_from(stats.count).unwrap_or(i64::MAX)),
-            average: millis(stats.avg_ms),
-            p50: millis(stats.p50_ms),
-            p95: millis(stats.p95_ms),
-            p99: millis(stats.p99_ms),
-            tone: if stats.p99_ms > TOO_SLOW_MS {
-                Tone::Bad
-            } else if stats.p99_ms > SLOW_MS {
-                Tone::Warn
-            } else {
-                Tone::Plain
-            },
-        })
-        .collect()
-}
-
-/// One entry of the action log.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ActionRow {
-    /// When, in IST, to the second.
-    pub time: String,
-    /// What was done, in words.
-    pub action: String,
-    /// Who did it.
-    pub by: String,
-    /// What the engine noted with it.
-    pub details: String,
-    /// Refusals and the kill switch stand out.
-    pub tone: Tone,
-}
-
-/// The action log from [`crate::engine::route::ACTION_LOG`]'s answer, newest
-/// first as the engine sends it.
-#[must_use]
-pub fn actions(page: &ActionLogPage) -> Vec<ActionRow> {
-    page.entries.iter().map(action_row).collect()
-}
-
-fn action_row(entry: &ActionEntry) -> ActionRow {
-    let tone = match entry.action.as_str() {
-        "auth.failed_login"
-        | "auth.pin_failed"
-        | "auth.totp_failed"
-        | "auth.rate_limit_hit"
-        | "order.rejected"
-        | "strategy.errored"
-        | "audit.chain_break"
-        | "killswitch.engaged" => Tone::Bad,
-        _ => Tone::Plain,
-    };
-    ActionRow {
-        time: engine_time(&entry.timestamp).map_or_else(|| w::NO_TIME.to_owned(), moment_words),
-        action: w::action(&entry.action).to_owned(),
-        by: if entry.user == "system" {
-            w::BY_ENGINE.to_owned()
-        } else {
-            entry.user.clone()
-        },
-        details: details(&entry.details),
-        tone,
-    }
-}
-
 /// The longest details line the panel shows.
 pub const DETAILS_LIMIT: usize = 160;
-
-/// The flat fields of a details object as `key: value · key: value`, nested
-/// values left out, cut at [`DETAILS_LIMIT`] characters.
-fn details(value: &Value) -> String {
-    let Value::Object(fields) = value else {
-        return String::new();
-    };
-    let parts: Vec<String> = fields
-        .iter()
-        .filter_map(|(key, value)| {
-            let text = match value {
-                Value::String(text) => text.clone(),
-                Value::Number(number) => number.to_string(),
-                Value::Bool(flag) => flag.to_string(),
-                _ => return None,
-            };
-            Some(format!("{}: {text}", key.replace('_', " ")))
-        })
-        .collect();
-    cut(&parts.join(" · "))
-}
 
 fn cut(text: &str) -> String {
     if text.chars().count() <= DETAILS_LIMIT {
@@ -526,8 +402,7 @@ fn audit_row(event: &AuditEvent) -> AuditRow {
 }
 
 /// A time as the engine writes it, in IST: RFC 3339 from the audit log
-/// (`2026-12-16T10:30:16+05:30`), or the HTTP date Flask writes for a
-/// datetime (`Wed, 16 Dec 2026 05:00:08 GMT`).
+/// (`2026-12-16T10:30:16+05:30`), or an HTTP date (`Wed, 16 Dec 2026 05:00:08 GMT`).
 #[must_use]
 pub fn engine_time(text: &str) -> Option<IstDateTime> {
     let http_date = format_description!(
@@ -611,8 +486,5 @@ mod tests {
         let text = cut(&long);
         assert_eq!(text.chars().count(), DETAILS_LIMIT);
         assert!(text.ends_with('…'));
-        assert_eq!(details(&Value::Null), "");
-        let nested = serde_json::json!({"a": {"b": 1}, "c": [1], "d": "e"});
-        assert_eq!(details(&nested), "d: e");
     }
 }

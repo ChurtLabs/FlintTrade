@@ -48,7 +48,7 @@ use crate::link::decode;
 use crate::listed::{ListedBook, refuse, success};
 use crate::prices::hub::Clock;
 use crate::prices::{PriceService, query};
-use crate::proxy::Body;
+use crate::reply::Body;
 use crate::upstox::Upstox;
 
 pub(crate) use self::options::{Chains, order_code};

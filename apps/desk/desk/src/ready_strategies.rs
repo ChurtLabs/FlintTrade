@@ -13,8 +13,8 @@ use flinttrade_screens::tracking::{
 };
 use flinttrade_strategy::StrategyFile;
 use flinttrade_view::en_in;
+use flinttrade_view::en_in::day_words;
 use flinttrade_view::engine::StrategySaved;
-use flinttrade_view::evaluation::day_words;
 use flinttrade_view::ready::{Ready, ReadyStrategies};
 use flinttrade_view::system::{Line, Tone as Mark};
 use flinttrade_view::words::{ready as w, strategies as sw};

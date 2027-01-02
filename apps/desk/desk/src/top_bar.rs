@@ -29,8 +29,8 @@ use flinttrade_view::{
     model::{Feed, TopBar},
     theme::{DayResult, Palette, Rgba, TextSize, ThemeId, palette},
     words::{
-        self, automation, desk, evaluation, go_live as live_words, journal, kept_stops, learn,
-        live_orders, practice as practice_words, settings as w, strategies, studio, system,
+        self, automation, desk, go_live as live_words, journal, kept_stops, learn, live_orders,
+        practice as practice_words, settings as w, strategies, studio, system,
     },
 };
 use gpui_kit::component::{
@@ -59,8 +59,8 @@ use crate::{
     settings_panel::{self, Section},
     settings_window::avatar,
     shortcuts::{
-        LockDesk, OpenAutomation, OpenEvaluation, OpenJournal, OpenLearn, OpenSettings,
-        OpenStrategies, OpenStudio, QuitDesk, StopNewOrders, ToggleAmounts, ToggleNotices,
+        LockDesk, OpenAutomation, OpenJournal, OpenLearn, OpenSettings, OpenStrategies, OpenStudio,
+        QuitDesk, StopNewOrders, ToggleAmounts, ToggleNotices,
     },
     sign_in_window::can_sign_in,
     widgets::WidgetKind,
@@ -725,26 +725,16 @@ impl TopBarView {
                         .checked(app.read(cx).appearance.read(cx).look.hide_amounts)
                         .on_click(move |_, _, cx| app.update(cx, Desk::toggle_amounts))
                 };
-                let missing = app.read(cx).engine.read(cx).missing();
                 menu.item(row(
                     journal::TITLE,
                     Box::new(OpenJournal),
                     Desk::open_journal,
                 ))
-                .when(!missing.automation, |menu| {
-                    menu.item(row(
-                        automation::TITLE,
-                        Box::new(OpenAutomation),
-                        Desk::open_automation,
-                    ))
-                })
-                .when(!missing.evaluation, |menu| {
-                    menu.item(row(
-                        evaluation::TITLE,
-                        Box::new(OpenEvaluation),
-                        Desk::open_evaluation,
-                    ))
-                })
+                .item(row(
+                    automation::TITLE,
+                    Box::new(OpenAutomation),
+                    Desk::open_automation,
+                ))
                 .item(row(
                     strategies::TITLE,
                     Box::new(OpenStrategies),
@@ -1123,21 +1113,6 @@ fn menu_body(
             .on_click(move |_, window, cx| {
                 popover.update(cx, |p, cx| p.dismiss(window, cx));
                 desk.update(cx, |d, cx| d.open_automation(cx));
-            })
-        })
-        .child({
-            let desk = desk.clone();
-            let popover = popover.clone();
-            menu_row(
-                "profile-open-evaluation",
-                IconName::ChartPie,
-                evaluation::TITLE,
-                None,
-                cx,
-            )
-            .on_click(move |_, window, cx| {
-                popover.update(cx, |p, cx| p.dismiss(window, cx));
-                desk.update(cx, |d, cx| d.open_evaluation(cx));
             })
         })
         .child({

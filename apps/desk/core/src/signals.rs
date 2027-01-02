@@ -10,7 +10,7 @@
 //! [`flinttrade_models::PerpetualModel`] (the text must hash to the
 //! manifest's digest and its boosters must fit the manifest's features and
 //! labels) and scores the chart's closed candles with it, on this computer
-//! and without Python ([`SignalModel::score`]).
+//! ([`SignalModel::score`]).
 //!
 //! A signal model saved before Perpetual replaced LightGBM left an ONNX
 //! copy and an ONNX manifest. The desk no longer reads those: it refuses

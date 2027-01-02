@@ -1,5 +1,5 @@
-//! The broker account routes in the running host, against a stand-in Flask
-//! and a stand-in Upstox on loopback: a person signs in on the broker's page
+//! The broker account routes in the running host, against a stand-in Upstox
+//! on loopback: a person signs in on the broker's page
 //! or with a token, reads the account, restarts and removes it. Every key,
 //! token and account here is made up.
 
@@ -34,7 +34,6 @@ use flinttrade_core::safety::gate::{ActorType, Mode, RequestIdentity};
 use flinttrade_core::safety::kill::{Authorisation, KillSwitch};
 use flinttrade_core::safety::limits::OrderLimits;
 use flinttrade_engine::contracts::{FundedShares, LoadedListings};
-use flinttrade_engine::http::Request as EngineRequest;
 use flinttrade_engine::kept::{KeptOrder, Stop, WithEntry};
 use flinttrade_engine::kill::{EmergencyRunner as _, Principal};
 use flinttrade_engine::live::{LiveAccounts, OpenOrder, OrderBody, Unread, reduces};
@@ -59,14 +58,12 @@ use flinttrade_host::engine::contracts::{
     ContractFiles, WholeFile, keep_indmoney_loaded, keep_kotakneo_loaded, keep_tradesmart_loaded,
     keep_whole_loaded,
 };
-use flinttrade_host::engine::emergency::{EveryAccount, FlaskEmergency};
-use flinttrade_host::link::{
-    AccessToken, AccountRef, DeskSession, EngineLink, FlaskLink, LinkRefusal, LinkSecret, NoFlask,
-};
+use flinttrade_host::engine::emergency::EveryAccount;
+use flinttrade_host::link::{AccessToken, AccountRef, DeskSession, EngineLink, LinkRefusal};
 use flinttrade_host::nse_days::DailyRoutes;
 use flinttrade_host::previous_close::PreviousCloses;
 use flinttrade_host::prices::hub::Clock;
-use flinttrade_host::proxy::full;
+use flinttrade_host::reply::full;
 use flinttrade_host::signin::SignInRoutes;
 use flinttrade_host::{Host, bind_loopback};
 use flinttrade_store::broker_trades::{self, BrokerTradesDb};
@@ -77,13 +74,13 @@ use flinttrade_store::live_attempts::{self, LiveAttemptsDb};
 use flinttrade_store::order_limits::{self, OrderLimitsDb};
 use flinttrade_store::{AuditChain, AuditError, Workspace, WorkspaceLease};
 use futures_util::{SinkExt as _, StreamExt as _};
-use http::{HeaderMap, HeaderValue, Method, Request, Response};
+use http::{HeaderMap, HeaderValue, Request, Response};
 use http_body_util::BodyExt as _;
 use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
-use support::{Seen, flask, random_secret};
+use support::random_secret;
 use time::macros::{date, datetime};
 use time::{Duration, OffsetDateTime};
 use tokio::net::{TcpListener, TcpStream};
@@ -165,7 +162,7 @@ impl Upstox {
     async fn answer(
         &self,
         request: Request<Incoming>,
-    ) -> Result<Response<flinttrade_host::proxy::Body>, std::io::Error> {
+    ) -> Result<Response<flinttrade_host::reply::Body>, std::io::Error> {
         let path = request.uri().path().to_owned();
         let method = request.method().clone();
         let query = request.uri().query().unwrap_or_default().to_owned();
@@ -269,7 +266,6 @@ impl Upstox {
 /// The host, running.
 struct Desk {
     addr: SocketAddr,
-    seen: Seen,
     link: Arc<BrokerLink>,
     accounts: Arc<Accounts>,
     shutdown: watch::Sender<bool>,
@@ -282,7 +278,7 @@ fn workspace() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("dir");
     let private = std::os::unix::fs::PermissionsExt::from_mode(0o700);
     std::fs::set_permissions(dir.path(), private).expect("private");
-    // Settings as Flask leaves them on a first start.
+    // Settings as a first start leaves them.
     let settings = json!({
         "version": "1.4.0",
         "workspace_instance_id": "3f1c9a52-7f0e-4f63-9d0a-5b1f0f6c2d11",
@@ -306,30 +302,6 @@ fn hands() -> Hands {
 }
 
 async fn desk(dir: &Path, upstox: &Upstox, clock: &Hands) -> Desk {
-    desk_with(dir, upstox, clock, None).await
-}
-
-/// The host, signing in to one more broker than the app does.
-async fn desk_with(
-    dir: &Path,
-    upstox: &Upstox,
-    clock: &Hands,
-    more: Option<Arc<dyn BrokerAccount>>,
-) -> Desk {
-    let seen: Seen = Arc::default();
-    let flask = flask(Arc::clone(&seen)).await;
-    desk_over(dir, upstox, clock, more, seen, Some(flask)).await
-}
-
-/// The host in front of `flask`, or with no Python at all.
-async fn desk_over(
-    dir: &Path,
-    upstox: &Upstox,
-    clock: &Hands,
-    more: Option<Arc<dyn BrokerAccount>>,
-    seen: Seen,
-    flask: Option<SocketAddr>,
-) -> Desk {
     let listener = bind_loopback("127.0.0.1:0".parse().expect("addr"))
         .await
         .expect("listen");
@@ -342,7 +314,7 @@ async fn desk_over(
         .no_proxy()
         .build()
         .expect("client");
-    let mut signed_in_here: Vec<Arc<dyn BrokerAccount>> = vec![
+    let signed_in_here: Vec<Arc<dyn BrokerAccount>> = vec![
         Arc::new(ZerodhaAccount::new(&upstox.base)),
         Arc::new(TradeSmartAccount::new(&upstox.base)),
         Arc::new(UpstoxAccount::new(configuration)),
@@ -352,37 +324,23 @@ async fn desk_over(
         Arc::new(DhanAccount::new(&upstox.base).expect("client")),
         Arc::new(GrowwAccount::new(&upstox.base).expect("client")),
         Arc::new(IndMoneyAccount::new(&upstox.base, &upstox.base).expect("client")),
+        Arc::new(KotakNeoAccount::new(&upstox.base).expect("client")),
     ];
-    if flask.is_none() {
-        signed_in_here.push(Arc::new(
-            KotakNeoAccount::new(&upstox.base).expect("client"),
-        ));
-    }
-    signed_in_here.extend(more);
     let (routes, link) = brokers::start(Wiring {
         lease: Arc::new(lease),
         brokers: signed_in_here,
         redirect: brokers::redirect(None, 5100),
         clock: Arc::new(clock.clone()),
-        flask: match flask {
-            Some(flask) => Arc::new(FlaskLink::new(
-                flask,
-                LinkSecret::generate().expect("secret"),
-            )),
-            None => Arc::new(NoFlask),
-        },
         names: names(),
     });
     let accounts = Arc::clone(routes.accounts());
-    let host = flask
-        .map_or_else(|| Host::alone(None), |flask| Host::new(None, flask))
+    let host = Host::new()
         .with_sign_in(SignInRoutes::open(dir).expect("sign-in"))
         .with_brokers(routes);
     let (shutdown, receiver) = watch::channel(false);
     let server = tokio::spawn(host.serve(listener, receiver));
     Desk {
         addr,
-        seen,
         link,
         accounts,
         shutdown,
@@ -393,17 +351,8 @@ async fn desk_over(
 
 /// A desk whose owner has set up and signed in.
 async fn owned(dir: &Path, upstox: &Upstox, clock: &Hands) -> Desk {
-    owned_with(dir, upstox, clock, None).await
-}
-
-async fn owned_with(
-    dir: &Path,
-    upstox: &Upstox,
-    clock: &Hands,
-    more: Option<Arc<dyn BrokerAccount>>,
-) -> Desk {
     std::fs::write(dir.join("master_password"), random_secret()).expect("password");
-    let mut desk = desk_with(dir, upstox, clock, more).await;
+    let mut desk = desk(dir, upstox, clock).await;
     desk.set_up().await;
     desk
 }
@@ -485,14 +434,6 @@ impl Desk {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
     }
-
-    fn flask_saw(&self, path: &str) -> bool {
-        self.seen
-            .lock()
-            .expect("seen")
-            .iter()
-            .any(|(_, seen, _)| seen == path)
-    }
 }
 
 fn app(account: &str) -> Value {
@@ -572,8 +513,7 @@ async fn both_account_lists_say_the_account_is_signed_in() {
     let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
     let desk = owned(dir.path(), &upstox, &clock).await;
     let (_, before) = desk.get("/api/v1/accounts/status").await;
-    assert_eq!(before["data"]["summary"]["connected"], 0);
-    assert_eq!(before["data"]["accounts"][0]["enabled"], true);
+    assert_eq!(before["data"]["accounts"], json!([]));
 
     desk.sign_in().await;
     let (_, status) = desk.get("/api/v1/accounts/status").await;
@@ -583,12 +523,8 @@ async fn both_account_lists_say_the_account_is_signed_in() {
     let ends = datetime!(2026-12-30 03:30 +5:30).unix_timestamp();
     assert_eq!(row["expires_at"], ends);
     assert_eq!(
-        status["data"]["accounts"][1]["connected"], false,
-        "not ours"
-    );
-    assert_eq!(
         status["data"]["summary"],
-        json!({"total": 2, "connected": 1, "authenticated": 1, "needs_reauth": 1})
+        json!({"total": 1, "connected": 1, "authenticated": 1, "needs_reauth": 0})
     );
     let (_, list) = desk.get(ACCOUNTS).await;
     let row = &list["data"]["accounts"][0];
@@ -632,27 +568,22 @@ async fn the_broker_list_offers_every_broker_this_app_can_sign_in_to() {
         .iter()
         .map(|row| row["adapter_id"].as_str().expect("id"))
         .collect();
-    // Flask's own order first, then the ones it does not know.
     assert_eq!(
         ids,
         [
-            "kotakneo",
-            "upstox",
-            "groww",
             "zerodha",
             "tradesmart",
+            "upstox",
             "deltaexchange",
             "dhan",
-            "indmoney"
+            "groww",
+            "indmoney",
+            "kotakneo"
         ]
     );
-    for broker in &ids[1..] {
+    for broker in &ids {
         let row = row(brokers, broker);
         assert_eq!(row["connectable"], true, "{broker}");
-        assert_eq!(row["native_connect_blockers"], json!([]), "{broker}");
-        // No Python package stands between the person and these.
-        assert_eq!(row["sdk_pin"], json!(null), "{broker}");
-        assert_eq!(row["sdk_attestation"]["status"], "not_required", "{broker}");
         assert_eq!(row["oauth_redirect_uri"], REDIRECT, "{broker}");
         assert!(!row["exchanges"].as_array().expect("exchanges").is_empty());
         assert_eq!(row["requires_static_ip"], *broker != "deltaexchange");
@@ -666,8 +597,9 @@ async fn the_broker_list_offers_every_broker_this_app_can_sign_in_to() {
                 .fields
                 .iter()
                 .map(|field| field.name.to_owned())
-                // On a broker's page the account's own name is the client id.
-                .filter(|name| way.code != "browser" || name != "client_id")
+                // The account's own name is the client id on a broker's page,
+                // and the client code at Kotak Neo.
+                .filter(|name| name != "ucc" && (way.code != "browser" || name != "client_id"))
                 .collect();
             let kind = if way.code == "browser" {
                 "oauth"
@@ -685,14 +617,11 @@ async fn the_broker_list_offers_every_broker_this_app_can_sign_in_to() {
     }
     assert_eq!(row(brokers, "zerodha")["display_name"], "Zerodha");
     assert_eq!(row(brokers, "tradesmart")["display_name"], "TradeSmart");
-    // What Flask says of the rest of a broker it knows is kept.
     let known = row(brokers, "upstox");
     assert_eq!(
         row(brokers, "groww")["exchanges"],
         json!(["NSE", "BSE", "NFO", "BFO"])
     );
-    assert_eq!(known["mcp"], json!({"docs_url": "x"}));
-    assert_eq!(known["postback_uri"], "http://127.0.0.1/post");
     // Upstox's year-long token reads and never trades.
     let ways = known["auth_methods"].as_array().expect("ways");
     assert_eq!(ways.len(), 3);
@@ -706,27 +635,13 @@ async fn the_broker_list_offers_every_broker_this_app_can_sign_in_to() {
             .iter()
             .all(|way| way["credential_defaults"] == json!({}))
     );
-    // Flask signs in to the others, so their rows stay as it wrote them.
-    assert_eq!(
-        *row(brokers, "kotakneo"),
-        json!({"adapter_id": "kotakneo", "display_name": "Kotak Neo", "connectable": true,
-               "auth_methods": [{"id": "totp_mpin"}], "sdk_pin": "kotakneoapi",
-               "sdk_attestation": {"status": "ok"}})
-    );
-
-    let (_, tools) = desk.get("/api/v1/broker/mcp").await;
-    let row_of = |broker| row(&tools["brokers"], broker);
-    assert_eq!(row_of("groww")["connectable"], true);
-    assert_eq!(row_of("groww")["native_connect_blockers"], json!([]));
-    assert_eq!(row_of("else")["connectable"], false);
-    assert_eq!(tools["brokers"].as_array().expect("rows").len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn without_python_the_lists_come_from_here() {
+async fn the_lists_fill_as_setup_and_a_sign_in_go_on() {
     const LISTS: [&str; 3] = [BROKERS, ACCOUNTS, STATUS];
     let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
-    let mut desk = desk_over(dir.path(), &upstox, &clock, None, Arc::default(), None).await;
+    let mut desk = desk(dir.path(), &upstox, &clock).await;
     for list in LISTS {
         assert_eq!(desk.get(list).await.0, 401, "{list}");
     }
@@ -781,8 +696,6 @@ async fn without_python_the_lists_come_from_here() {
     let (_, list) = desk.get(STATUS).await;
     assert_eq!(list["data"]["accounts"][0]["needs_reauth"], true);
     assert_eq!(list["data"]["summary"], summary(1, 0));
-    // What only Python has is still said to be missing.
-    assert_eq!(desk.get("/api/v1/broker/mcp").await.0, 503);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -953,20 +866,20 @@ async fn nothing_opens_without_a_session_here() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn every_other_brokers_requests_still_go_to_flask() {
+async fn a_broker_this_app_does_not_know_is_refused() {
     let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
     let desk = owned(dir.path(), &upstox, &clock).await;
-    let kotak = json!({"adapter_id": "kotakneo", "account_id": "main"});
+    let other = json!({"adapter_id": "elsewhere", "account_id": "main"});
     for (method, path) in [
         ("POST", START),
         ("POST", ACCOUNTS),
-        ("GET", "/api/v1/native/accounts/kotakneo/main/funds"),
-        ("DELETE", "/api/v1/native/accounts/kotakneo/main"),
+        ("GET", "/api/v1/native/accounts/elsewhere/main/funds"),
+        ("DELETE", "/api/v1/native/accounts/elsewhere/main"),
     ] {
-        let (_, body) = desk.change(method, path, &kotak).await;
-        assert_eq!(body["from"], "flask", "{method} {path}");
-        assert!(desk.flask_saw(path));
+        let (status, body) = desk.change(method, path, &other).await;
+        assert!((400..=503).contains(&status), "{method} {path}: {body}");
     }
+    assert!(upstox.seen.lock().expect("seen").is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1050,12 +963,11 @@ async fn a_zerodha_account_signs_in_the_same_way_and_outlives_a_restart() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_account_at_a_broker_flask_does_not_know_is_listed_too() {
+async fn accounts_at_two_brokers_are_both_listed() {
     let (dir, stand_in, clock) = (workspace(), Upstox::new().await, hands());
     let desk = owned(dir.path(), &stand_in, &clock).await;
     let answer = json!({"user_id": "ZR1234", "access_token": "kite-day"});
     stand_in.will("/session/token", 200, &data(&answer));
-    // An account Flask lists already is not listed twice.
     desk.sign_in().await;
     let mut asked = app("kite");
     asked["adapter_id"] = json!("zerodha");
@@ -1067,7 +979,7 @@ async fn an_account_at_a_broker_flask_does_not_know_is_listed_too() {
     let ends = datetime!(2026-12-30 06:00 +5:30).unix_timestamp();
     let (_, list) = desk.get(ACCOUNTS).await;
     let rows = &list["data"]["accounts"];
-    assert_eq!(rows.as_array().expect("rows").len(), 3, "{rows}");
+    assert_eq!(rows.as_array().expect("rows").len(), 2, "{rows}");
     assert_eq!(
         *row(rows, "zerodha"),
         json!({"adapter_id": "zerodha", "account_id": "kite", "label": "Long term",
@@ -1076,8 +988,8 @@ async fn an_account_at_a_broker_flask_does_not_know_is_listed_too() {
     );
     let (_, page) = desk.get("/api/v1/accounts/status").await;
     let rows = page["data"]["accounts"].as_array().expect("rows");
-    assert_eq!(rows.len(), 3, "{page}");
-    let mut kite = rows[2].clone();
+    assert_eq!(rows.len(), 2, "{page}");
+    let mut kite = rows[1].clone();
     let looked = kite["checked_at"].take();
     assert_eq!(looked, "2026-12-29T10:00:00+05:30");
     assert_eq!(
@@ -1091,7 +1003,7 @@ async fn an_account_at_a_broker_flask_does_not_know_is_listed_too() {
     );
     assert_eq!(
         page["data"]["summary"],
-        json!({"total": 3, "connected": 2, "authenticated": 2, "needs_reauth": 1})
+        json!({"total": 2, "connected": 2, "authenticated": 2, "needs_reauth": 0})
     );
 
     // Past Kite's day it is still listed, as one to sign in to again.
@@ -1103,7 +1015,7 @@ async fn an_account_at_a_broker_flask_does_not_know_is_listed_too() {
                "is_primary": false, "has_session": false, "expires_at": null})
     );
     let (_, page) = desk.get("/api/v1/accounts/status").await;
-    let kite = &page["data"]["accounts"][2];
+    let kite = &page["data"]["accounts"][1];
     assert_eq!(
         (&kite["connected"], &kite["needs_reauth"]),
         (&json!(false), &json!(true))
@@ -1113,7 +1025,9 @@ async fn an_account_at_a_broker_flask_does_not_know_is_listed_too() {
     let gone = "/api/v1/native/accounts/zerodha/kite";
     assert_eq!(desk.change("DELETE", gone, &json!({})).await.0, 200);
     let (_, list) = desk.get(ACCOUNTS).await;
-    assert_eq!(list["data"]["accounts"].as_array().expect("rows").len(), 2);
+    let left = list["data"]["accounts"].as_array().expect("rows");
+    assert_eq!(left.len(), 1, "{list}");
+    assert_eq!(left[0]["adapter_id"], "upstox");
 }
 
 // ---------------------------------------------------------- Delta Exchange
@@ -2581,58 +2495,17 @@ async fn a_close_that_could_send_nothing_leaves_the_person_free_to_close() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_kill_switch_closes_an_account_signed_in_only_here() {
-    let live = writing().await;
-    losing(&live, 90);
-    live.upstox.will(ORDERS_PATH, 200, &data(&json!([])));
-    live.upstox
-        .will_after(PLACE_PATH, POSITIONS_PATH, &data(&json!([])));
-    // A Python engine that is gone: its switch is not on, so the press is
-    // not complete, and the account is closed all the same.
-    let gone = "127.0.0.1:1".parse().expect("addr");
-    let runtime = tokio::runtime::Handle::current();
-    let (reads, writer) = (Arc::clone(&live.reads), Arc::clone(&live.writer));
-    let runner = EveryAccount::new(
-        Some(FlaskEmergency::new(gone, runtime)),
-        reads,
-        Some(writer),
-    );
-    let press = move || {
-        let principal = Principal {
-            actor_id: "owner".to_owned(),
-            token_id: "session-1".to_owned(),
-        };
-        let path = "/api/v1/safety/kill-switch";
-        let request = EngineRequest::new(Method::POST, path, HeaderMap::new(), vec![], "peer");
-        runner.run(&principal, &request)
-    };
-    let report = tokio::task::spawn_blocking(press).await.expect("pressed");
-    assert!(!report.complete);
-    let account = &report.actions["targets"][0];
-    assert_eq!(account["selector"], "upstox:main", "{}", report.actions);
-    assert_eq!(account["complete"], true, "{}", report.actions);
-    let sent = live.sent(PLACE_PATH);
-    assert_eq!(sent.len(), 1, "{sent:?}");
-    assert_eq!(sent[0]["transaction_type"], "BUY");
-    assert_eq!(sent[0]["quantity"], 65);
-    live.desk.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn with_no_python_the_kill_switch_answers_for_every_account_itself() {
+async fn the_kill_switch_closes_every_account() {
     let live = writing().await;
     let press = |reads: &Arc<LiveReads>, writer: Option<&Arc<LiveWriter>>| {
-        let runner = EveryAccount::new(None, Arc::clone(reads), writer.cloned());
+        let runner = EveryAccount::new(Arc::clone(reads), writer.cloned());
         let press = move || {
             let principal = Principal {
                 actor_id: "owner".to_owned(),
                 token_id: "session-1".to_owned(),
             };
-            let path = "/api/v1/safety/kill-switch";
-            let request = EngineRequest::new(Method::POST, path, HeaderMap::new(), vec![], "peer");
-            let report = runner.run(&principal, &request);
-            let reset = runner.authorise_reset(&principal, &request);
-            assert_eq!(reset.authorisation, Authorisation::Granted);
+            let report = runner.run(&principal);
+            assert_eq!(runner.authorise_reset(&principal), Authorisation::Granted);
             report
         };
         async move { tokio::task::spawn_blocking(press).await.expect("pressed") }
@@ -2648,7 +2521,11 @@ async fn with_no_python_the_kill_switch_answers_for_every_account_itself() {
         .will_after(PLACE_PATH, POSITIONS_PATH, &data(&json!([])));
     let closed = press(&live.reads, Some(&live.writer)).await;
     assert!(closed.complete, "{}", closed.actions);
-    assert_eq!(live.sent(PLACE_PATH).len(), 1);
+    assert_eq!(closed.actions["targets"][0]["selector"], "upstox:main");
+    let sent = live.sent(PLACE_PATH);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["transaction_type"], "BUY");
+    assert_eq!(sent[0]["quantity"], 65);
     live.desk.stop().await;
 
     // With no account at all there is nothing left open.
@@ -5480,9 +5357,7 @@ fn kotak_trading(kotak: &Upstox) {
 async fn kotak_writing() -> Writing {
     let (dir, kotak, clock) = (workspace(), Upstox::new().await, hands());
     kotak_trading(&kotak);
-    // Where Flask runs, the app leaves this sign-in to it.
-    let account = Arc::new(KotakNeoAccount::new(&kotak.base).expect("client"));
-    let desk = owned_with(dir.path(), &kotak, &clock, Some(account)).await;
+    let desk = owned(dir.path(), &kotak, &clock).await;
     let asked = json!({
         "adapter_id": "kotakneo", "account_id": "main", "label": "Main",
         "credentials": {"access_token": "app-key", "mobile_number": "9876543210",
@@ -5934,7 +5809,6 @@ async fn the_changes_are_for_a_signed_in_owner_only() {
     desk.session = "nobody".to_owned();
     let (status, _) = desk.get(CHANGES).await;
     assert_eq!(status, 401);
-    assert!(!desk.flask_saw(CHANGES));
 }
 
 #[tokio::test(flavor = "multi_thread")]

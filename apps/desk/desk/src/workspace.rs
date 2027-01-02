@@ -20,7 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use flinttrade_desk_core::{engine::client::Missing, watch_view};
+use flinttrade_desk_core::watch_view;
 use flinttrade_screens::{
     icons::Glyph,
     look::size,
@@ -783,7 +783,7 @@ impl Workspace {
             .child(div().text_xs().child(desk::WIDGETS.to_uppercase()))
             .accessibility_label(desk::WIDGETS)
             .tooltip(desk::WIDGETS_DETAIL)
-            .dropdown_menu(move |menu, _, cx| widget_items(menu, &this, None, missing(cx)))
+            .dropdown_menu(move |menu, _, _| widget_items(menu, &this, None))
             .into_any_element()
     }
 
@@ -1110,30 +1110,20 @@ impl Render for Workspace {
     }
 }
 
-/// What this install does not have.
-pub(crate) fn missing(cx: &App) -> Missing {
-    Desk::try_global(cx).map_or_else(Missing::default, |desk| {
-        desk.read(cx).engine.read(cx).missing()
-    })
-}
-
-/// Every widget by group, less those this install has no engine part for
-/// (`missing`), each adding itself: next to the widget `beside`,
+/// Every widget by group, each adding itself: next to the widget `beside`,
 /// or to the layout's centre.
 pub(crate) fn widget_items(
     menu: PopupMenu,
     workspace: &WeakEntity<Workspace>,
     beside: Option<&str>,
-    missing: Missing,
 ) -> PopupMenu {
     WidgetGroup::ALL.iter().fold(menu, |menu, (group, kinds)| {
-        let offered = kinds.iter().filter(|kind| kind.there(missing));
-        offered.fold(menu.label(group.name()), |menu, &kind| {
+        kinds.iter().fold(menu.label(group.name()), |menu, &kind| {
             let (this, beside) = (workspace.clone(), beside.map(str::to_owned));
             let label = if kind.built() {
                 kind.name().to_owned()
             } else {
-                format!("{} · {}", kind.name(), desk::COMING_IN_PHASE_7)
+                format!("{} · {}", kind.name(), desk::COMING_LATER)
             };
             menu.item(PopupMenuItem::new(label).disabled(!kind.built()).on_click(
                 move |_, window, cx| {

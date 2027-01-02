@@ -1,7 +1,6 @@
 //! What automation tells ([`flinttrade_view::engine::AutomationNotices`]):
 //! scan matches, schedules, the day's report and warnings. Read while the
-//! desk is signed in to an engine without Python, whether a widget shows
-//! them or not, and each said once. Reading this asks no broker and no
+//! desk is signed in to the engine, whether a widget shows them or not, and each said once. Reading this asks no broker and no
 //! exchange.
 
 use std::time::Duration;
@@ -35,8 +34,6 @@ pub struct AutomationNews {
     /// the first reading.
     told: Option<u64>,
     generation: Option<u64>,
-    /// This engine tells nothing: it has Python.
-    never: bool,
     reading: Option<Task<()>>,
     _poll: Task<()>,
     _sub: Subscription,
@@ -59,7 +56,6 @@ impl AutomationNews {
             if now != this.generation {
                 this.generation = now;
                 this.known.clear();
-                this.never = false;
                 this.reading = None;
                 this.refresh(cx);
                 cx.notify();
@@ -70,7 +66,6 @@ impl AutomationNews {
             known: Vec::new(),
             told: None,
             generation: None,
-            never: false,
             reading: None,
             _poll: poll,
             _sub: sub,
@@ -84,7 +79,7 @@ impl AutomationNews {
     }
 
     fn refresh(&mut self, cx: &mut Context<'_, Self>) {
-        if self.never || self.reading.is_some() {
+        if self.reading.is_some() {
             return;
         }
         let Some(reader) = self.engine.read(cx).reader() else {
@@ -99,9 +94,8 @@ impl AutomationNews {
             let _ = this.update(cx, |this, cx| {
                 this.reading = None;
                 match result {
-                    Ok(Some(Part::Read(read))) => this.take(read, cx),
-                    Ok(Some(_)) => {}
-                    Ok(None) => this.never = true,
+                    Ok(Part::Read(read)) => this.take(read, cx),
+                    Ok(_) => {}
                     Err(error) => {
                         let engine = this.engine.clone();
                         engine.update(cx, |link, cx| link.read_failed(generation, &error, cx));

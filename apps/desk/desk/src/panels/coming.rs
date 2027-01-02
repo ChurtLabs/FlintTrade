@@ -62,7 +62,7 @@ impl ComingPanel {
     }
 
     fn name(&self) -> &'static str {
-        self.kind.map_or(desk::COMING_IN_PHASE_7, WidgetKind::name)
+        self.kind.map_or(desk::COMING_LATER, WidgetKind::name)
     }
 }
 
@@ -99,7 +99,7 @@ impl Panel for ComingPanel {
 pub fn page(name: &str) -> Page {
     let mut b = Builder::widget();
     b.empty("name", name, desk::COMING_DETAIL)
-        .small("coming", desk::COMING_IN_PHASE_7, Tone::Warn);
+        .small("coming", desk::COMING_LATER, Tone::Warn);
     b.finish()
 }
 
@@ -168,7 +168,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn the_placeholder_names_its_widget_and_says_it_is_not_built() {
         use flinttrade_screens::tracking::page::Part;
-        let shown = page(desk::COMING_IN_PHASE_7);
+        let shown = page(desk::COMING_LATER);
         assert!(matches!(
             &shown.blocks[0].part,
             Part::Empty { detail, .. } if detail == desk::COMING_DETAIL

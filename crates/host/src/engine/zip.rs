@@ -91,7 +91,7 @@ fn unpack(archive: &[u8], listed: &[u8], limit: u64) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
-    /// Made by Python's `zipfile`, with a folder `a/` and `a/NSE_symbols.TXT`
+    /// Made by another program, with a folder `a/` and `a/NSE_symbols.TXT`
     /// saying `Exchange,Token,\n` eight times, deflated.
     const PACKED: &[u8] = &[
         0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x21, 0x00, 0x00,
