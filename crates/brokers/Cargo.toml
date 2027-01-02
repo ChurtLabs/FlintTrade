@@ -27,19 +27,19 @@ kiteconnect = { workspace = true }
 tradesmart = { workspace = true }
 # The Upstox SDK's HTTP client type, to build a request on it, and the client
 # for brokers with no SDK.
-reqwest = { version = "=0.13.5", default-features = false, features = ["rustls"] }
+reqwest = { version = "=0.13.6", default-features = false, features = ["rustls"] }
 # Signs requests to Delta Exchange, which has no Rust SDK.
 hmac = "=0.13.0"
 sha2 = "=0.11.3"
 # The brokers' word that an order changed comes over a WebSocket; the SDKs use
 # the same client.
-tokio = { version = "=1.55.0", features = ["macros", "rt", "sync", "time"] }
+tokio = { version = "=1.55.1", features = ["macros", "rt", "sync", "time"] }
 tokio-tungstenite = { version = "=0.30.0", features = ["rustls-tls-webpki-roots"] }
 futures-util = { version = "=0.3.34", default-features = false, features = ["sink"] }
 
 [dev-dependencies]
 # Runs the SDKs and the order news against stub servers on loopback.
-tokio = { version = "=1.55.0", features = ["net", "rt", "time"] }
+tokio = { version = "=1.55.1", features = ["net", "rt", "time"] }
 
 [lints]
 workspace = true
