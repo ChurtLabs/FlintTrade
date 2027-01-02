@@ -897,13 +897,13 @@ mod tests {
     #[test]
     fn a_file_that_keeps_changing_is_left_out_and_one_that_stops_is_whole() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let at = dir.path().join("action_center.duckdb");
+        let at = dir.path().join("fund_notes.duckdb");
         let log = sibling(&at, ".wal");
         fs::write(&log, "log").expect("log");
         let source = Source {
-            name: "workspace/action_center.duckdb".to_owned(),
+            name: "workspace/fund_notes.duckdb".to_owned(),
             at: at.clone(),
-            path: "action_center.duckdb".to_owned(),
+            path: "fund_notes.duckdb".to_owned(),
             kind: Kind::Own,
         };
         // Another program writes each time the backup waits, `writes` times.

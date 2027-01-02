@@ -425,7 +425,7 @@ impl History {
             Length::Day => ("day", DAILY_PART),
         };
         for (from, to) in missing {
-            for days in date_chunks(from, to, part).unwrap_or_default() {
+            for days in date_chunks(from, to, part) {
                 let asked_at = self.clock.now();
                 let path = format!(
                     "{EXPIRED}/historical-candle/{}/{unit}/{}/{}",

@@ -62,9 +62,9 @@ fn candles() -> Vec<Candle> {
 fn spec() -> Spec {
     Spec {
         source: Source {
-            table: "ohlcv_15m".into(),
             symbol: "NIFTY".into(),
             exchange: "NSE_INDEX".into(),
+            bar_length: "15m".into(),
         },
         labels: LabelRule {
             lookahead: 4,

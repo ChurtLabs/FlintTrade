@@ -2,8 +2,7 @@
 //!
 //! A broker's own total for the day is never used: the day's profit or loss
 //! is worked out from the fills, what is held, and the last and previous
-//! closing prices, as the Python's `compute_local_daily_pnl` does. Anything
-//! that does not add up is a [`Fault`], never a zero.
+//! closing prices. Anything that does not add up is a [`Fault`], never a zero.
 
 use std::collections::{BTreeMap, BTreeSet};
 

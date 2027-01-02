@@ -268,7 +268,7 @@ mod tests {
         let price = call(f, k, t, r).price(v).unwrap();
         let yearly = r * price - d * f * pdf(d1) * v / (2.0 * t.sqrt());
         assert!((c.theta - yearly / 365.0).abs() < 1e-12);
-        // Not snapped to the 2, 4 or 6 places today's Python rounds to.
+        // Not rounded.
         for x in [c.delta, c.gamma, c.vega, c.theta, p.delta] {
             assert!((x * 1e6 - (x * 1e6).round()).abs() > 1e-9, "{x}");
         }

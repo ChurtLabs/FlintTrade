@@ -1,15 +1,10 @@
-//! Summation and window helpers that reproduce NumPy's arithmetic.
+//! Summation and window helpers.
 //!
-//! Today's Python computes window means with `np.mean` and `np.sum`, which add
-//! with NumPy's pairwise summation, not left to right. Doing the same here
-//! keeps the Rust results equal to the Python ones to the last bit for sums,
-//! means and population standard deviations, so the vectors can be compared
-//! tightly. `np.max` and `np.min` return NaN when the window holds a NaN; the
-//! window helpers below do the same.
+//! Sums add pairwise, not left to right, so long series lose little to
+//! rounding. The largest and smallest of a window are NaN when it holds a NaN.
 
-/// NumPy's pairwise sum for contiguous `float64` data: blocks of eight
-/// accumulators up to 128 values, split in halves above that, a plain loop
-/// below eight.
+/// A pairwise sum: blocks of eight accumulators up to 128 values, split in
+/// halves above that, a plain loop below eight.
 fn pairwise(values: &[f64]) -> f64 {
     let n = values.len();
     if n < 8 {
@@ -47,7 +42,7 @@ pub(crate) fn sum(values: &[f64]) -> f64 {
     0.0 + pairwise(values)
 }
 
-/// `np.mean`: the NumPy sum divided by the count. NaN for an empty slice.
+/// The mean: the pairwise sum divided by the count. NaN for an empty slice.
 pub(crate) fn mean(values: &[f64]) -> f64 {
     sum(values) / values.len() as f64
 }
@@ -62,8 +57,7 @@ pub(crate) fn nan_mean(values: &[f64]) -> f64 {
     sum(&zeroed) / count as f64
 }
 
-/// `np.std(values, ddof=0)`: the population standard deviation, computed the
-/// way NumPy does (mean, squared deviations, pairwise sum, divide, root).
+/// The population standard deviation.
 pub(crate) fn pop_std(values: &[f64]) -> f64 {
     let centre = mean(values);
     let squares: Vec<f64> = values
@@ -104,20 +98,19 @@ pub(crate) fn min(values: &[f64]) -> f64 {
     best
 }
 
-/// Python's two-argument `max(a, b)` on floats: `b` only when `b > a`.
-pub(crate) fn py_max(a: f64, b: f64) -> f64 {
+/// The larger of two: `b` only when `b > a`, so a NaN `b` is never taken.
+pub(crate) fn max_of(a: f64, b: f64) -> f64 {
     if b > a { b } else { a }
 }
 
-/// Python's two-argument `min(a, b)` on floats: `b` only when `b < a`.
-pub(crate) fn py_min(a: f64, b: f64) -> f64 {
+/// The smaller of two: `b` only when `b < a`, so a NaN `b` is never taken.
+pub(crate) fn min_of(a: f64, b: f64) -> f64 {
     if b < a { b } else { a }
 }
 
 /// Runs `f` over the values that are not NaN and puts its results back at
-/// their places; every other place is NaN. Today's Python does this when it
-/// smooths a series that starts with a warm-up of NaNs (`ema(valid, p)`
-/// scattered back by mask).
+/// their places; every other place is NaN. Used to smooth a series that starts
+/// with a warm-up of NaNs.
 pub(crate) fn over_valid(values: &[f64], f: impl FnOnce(&[f64]) -> Vec<f64>) -> Vec<f64> {
     let (places, valid): (Vec<usize>, Vec<f64>) = values
         .iter()

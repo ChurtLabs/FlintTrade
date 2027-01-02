@@ -7,14 +7,13 @@
 //! placeable order is the freeze rounded down to whole lots: NIFTY's freeze of
 //! 1,800 at a lot of 65 places at most 1,755.
 //!
-//! This is a port of `flinttrade_engine.qty_freeze`. An order above the cap
+//! An order above the cap
 //! is refused, never split behind the caller's back: [`freeze_chunks`] only
 //! proposes the orders a caller may send instead.
 //!
-//! Unlike the Python, admission fails closed: a quantity of zero, an unknown
-//! lot size, or an unknown freeze on any contract but a stock future or
-//! option is a refusal, not a pass. Stock F&O passes without a known freeze,
-//! as the Python does, until a daily load of NSE's quantity-freeze file
+//! Admission fails closed: a quantity of zero, an unknown lot size, or an
+//! unknown freeze on any contract but a stock future or option is a refusal.
+//! Stock F&O passes without a known freeze until NSE's quantity-freeze file
 //! supplies one ([`parse_nse_freeze_file`] reads that file).
 
 use std::collections::BTreeMap;
@@ -408,8 +407,8 @@ pub fn slice_order_quantities(
 ///
 /// No freeze known is a refusal for index, commodity and currency contracts
 /// and for symbols that do not read as a contract. A stock future or option
-/// ([`ContractUnderlying::Stock`]) passes without one, as today's Python
-/// does, until a daily load of NSE's quantity-freeze file supplies it.
+/// ([`ContractUnderlying::Stock`]) passes without one until NSE's
+/// quantity-freeze file supplies it.
 ///
 /// # Errors
 ///
@@ -648,8 +647,8 @@ mod tests {
             admit_quantity("NIFTY25NOV2624000CE", 0, Some(65), None),
             Err(QuantityRefusal::NotPositive)
         );
-        // A stock contract with no known freeze passes, as the Python does,
-        // until NSE's freeze file is loaded daily.
+        // A stock contract with no known freeze passes until NSE's freeze file is
+        // loaded.
         assert_eq!(
             admit_quantity("RELIANCE26DEC261500CE", 500, Some(500), None),
             Ok(())

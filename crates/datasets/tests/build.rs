@@ -1,25 +1,16 @@
-//! A trading dataset built from a candle table: the reader, the splits and
-//! their purge gap, the manifest's pins and the Parquet round trip.
+//! A trading dataset built from candles: the splits and their purge gap, the manifest's pins and the Parquet round trip.
 
 use std::fs;
-use std::path::Path;
 
-use duckdb::{Connection, params};
+use duckdb::Connection;
 use flinttrade_datasets::{
-    Candle, DatasetError, MANIFEST_FILE, Source, Spec, Split, SplitDates, build, read_candles,
-    rows, verify,
+    Candle, DatasetError, MANIFEST_FILE, Source, Spec, Split, SplitDates, build, rows, verify,
 };
 use flinttrade_models::features::{
     Bar, FEATURE_NAMES, LabelRule, MarketData, WARM_UP, engineer_features, generate_labels,
 };
 use time::macros::{date, time};
 use time::{Duration, PrimitiveDateTime};
-
-/// The Python pipeline's table layout.
-const DDL: &str = "CREATE TABLE ohlcv_15m (
-    timestamp TIMESTAMP NOT NULL, symbol VARCHAR NOT NULL, exchange VARCHAR NOT NULL,
-    open DOUBLE NOT NULL, high DOUBLE NOT NULL, low DOUBLE NOT NULL, close DOUBLE NOT NULL,
-    volume BIGINT DEFAULT 0, oi BIGINT DEFAULT 0)";
 
 const DAYS: i64 = 15;
 const BARS_A_DAY: i64 = 20;
@@ -66,9 +57,9 @@ fn candles() -> Vec<Candle> {
 
 fn source() -> Source {
     Source {
-        table: "ohlcv_15m".into(),
         symbol: "NIFTY".into(),
         exchange: "NSE_INDEX".into(),
+        bar_length: "15m".into(),
     }
 }
 
@@ -86,49 +77,6 @@ fn spec() -> Spec {
             test_from: date!(2026 - 03 - 18),
         },
     }
-}
-
-fn database(path: &Path, candles: &[Candle]) -> Connection {
-    let connection = Connection::open(path).expect("duckdb");
-    connection.execute_batch(DDL).expect("table");
-    // Out of order, with a second instrument, so the reader has to sort and
-    // filter.
-    for candle in candles.iter().rev() {
-        for (symbol, exchange) in [("NIFTY", "NSE_INDEX"), ("BANKNIFTY", "NSE_INDEX")] {
-            connection
-                .execute(
-                    "INSERT INTO ohlcv_15m VALUES (?::TIMESTAMP, ?, ?, ?, ?, ?, ?, ?, 0)",
-                    params![
-                        candle.at.to_string(),
-                        symbol,
-                        exchange,
-                        candle.open,
-                        candle.high,
-                        candle.low,
-                        candle.close,
-                        candle.volume
-                    ],
-                )
-                .expect("insert");
-        }
-    }
-    connection
-}
-
-#[test]
-fn the_reader_takes_one_instrument_in_time_order() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let candles = candles();
-    let connection = database(&dir.path().join("flint.duckdb"), &candles);
-    let read = read_candles(&connection, &source()).expect("read");
-    assert_eq!(read, candles);
-
-    let mut other = source();
-    other.table = "trades".into();
-    assert!(matches!(
-        read_candles(&connection, &other),
-        Err(DatasetError::UnknownTable(_))
-    ));
 }
 
 #[test]
@@ -201,7 +149,7 @@ fn the_files_round_trip_and_hash_to_their_manifest() {
     let rows = rows(&candles, &spec).expect("rows");
 
     assert_eq!(manifest.schema, 1);
-    assert_eq!(manifest.bar_length, "15m");
+    assert_eq!(manifest.source.bar_length, "15m");
     assert_eq!(manifest.bars, candles.len());
     assert_eq!(manifest.first_bar, "2026-03-02T10:00:00+05:30");
     assert_eq!(manifest.purged_rows, rows.purged);

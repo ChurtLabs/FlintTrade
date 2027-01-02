@@ -1,67 +1,14 @@
 //! OI walls, the strikes with the most gamma exposure and the gamma density
-//! surface (the parts of the screener's `gex` and `gamma_density` that the
-//! core's [`gamma_exposure`](crate::options::oi::gamma_exposure) does not
-//! already give).
+//! surface. The exposure itself is
+//! [`gamma_exposure`](crate::options::oi::gamma_exposure).
 
 use super::ChainRow;
-use super::num::{head, py_max, py_min, py_round, py_sum, sorted_by_key, sorted_by_key_desc};
+use super::num::round_to;
 use crate::codes::codes;
 use crate::options::black76::Black76;
 use crate::options::expiry::years_from_days;
 use crate::options::forward::{self, ForwardSource, ParityQuote};
 use crate::options::{InputError, OptionKind, RiskFreeRate};
-
-/// A strike with heavy OI on one side.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-pub struct OiWall {
-    /// The row's position.
-    pub index: usize,
-    /// Call or put.
-    pub option_type: OptionKind,
-}
-
-/// The `n` strikes with the most call OI, then the `n` with the most put OI,
-/// keeping only positive OI (equal OI in chain order).
-#[must_use]
-pub fn oi_walls(rows: &[ChainRow], n: i64) -> Vec<OiWall> {
-    let mut walls = Vec::new();
-    for (kind, oi) in [
-        (
-            OptionKind::Call,
-            rows.iter().map(|r| r.ce_oi).collect::<Vec<_>>(),
-        ),
-        (
-            OptionKind::Put,
-            rows.iter().map(|r| r.pe_oi).collect::<Vec<_>>(),
-        ),
-    ] {
-        let order = sorted_by_key_desc(&oi);
-        for &i in &order[head(order.len(), n)] {
-            if oi[i] > 0 {
-                walls.push(OiWall {
-                    index: i,
-                    option_type: kind,
-                });
-            }
-        }
-    }
-    walls
-}
-
-/// The positions of the `n` strikes with the largest absolute net gamma
-/// exposure (a missing figure counts as 0; equals in chain order).
-#[must_use]
-pub fn top_gamma(nets: &[Option<f64>], n: i64) -> Vec<usize> {
-    let keys: Vec<f64> = nets
-        .iter()
-        .map(|g| match g {
-            Some(v) if *v != 0.0 => v.abs(),
-            _ => 0.0,
-        })
-        .collect();
-    let order = sorted_by_key_desc(&keys);
-    order[head(order.len(), n)].to_vec()
-}
 
 codes! {
     /// Why the intraday gamma view is missing.
@@ -89,13 +36,13 @@ pub struct MoveBand {
 }
 
 fn band(spot: f64, iv: f64, years: f64) -> MoveBand {
-    let sigma = spot * iv * py_max(years, 1e-9).sqrt();
+    let sigma = spot * iv * years.max(1e-9).sqrt();
     MoveBand {
-        sigma_move: py_round(sigma, 2),
-        one_sigma_low: py_round(spot - sigma, 2),
-        one_sigma_high: py_round(spot + sigma, 2),
-        two_sigma_low: py_round(spot - 2.0 * sigma, 2),
-        two_sigma_high: py_round(spot + 2.0 * sigma, 2),
+        sigma_move: round_to(sigma, 2),
+        one_sigma_low: round_to(spot - sigma, 2),
+        one_sigma_high: round_to(spot + sigma, 2),
+        two_sigma_low: round_to(spot - 2.0 * sigma, 2),
+        two_sigma_high: round_to(spot + 2.0 * sigma, 2),
     }
 }
 
@@ -145,13 +92,13 @@ pub struct GammaDensity {
 pub const FALLBACK_IV: f64 = 0.15;
 
 /// The mean of the positive IVs in percent, as a decimal; `None` without one.
-#[allow(clippy::cast_precision_loss)]
 fn blended(ce_iv: f64, pe_iv: f64) -> Option<f64> {
-    let sides: Vec<f64> = [ce_iv, pe_iv]
-        .into_iter()
-        .filter(|v| *v != 0.0 && *v > 0.0)
-        .collect();
-    py_sum(&sides).map(|sum| sum / sides.len() as f64 / 100.0)
+    match (ce_iv > 0.0, pe_iv > 0.0) {
+        (true, true) => Some((ce_iv + pe_iv) / 2.0 / 100.0),
+        (true, false) => Some(ce_iv / 100.0),
+        (false, true) => Some(pe_iv / 100.0),
+        (false, false) => None,
+    }
 }
 
 /// Gamma density at two horizons: to expiry from the chain's own gammas,
@@ -177,7 +124,7 @@ pub fn gamma_density(
     let one_day = years_from_days(1.0);
     let years = years_from_days(days);
     let intraday_years = if years > 0.0 {
-        py_min(years, one_day)
+        years.min(one_day)
     } else {
         one_day
     };
@@ -193,11 +140,8 @@ pub fn gamma_density(
         }
     }
     let atm_iv = atm_iv.unwrap_or_else(|| {
-        let sorted: Vec<f64> = sorted_by_key(&usable)
-            .into_iter()
-            .map(|i| usable[i])
-            .collect();
-        sorted.get(sorted.len() / 2).copied().unwrap_or(FALLBACK_IV)
+        usable.sort_by(f64::total_cmp);
+        usable.get(usable.len() / 2).copied().unwrap_or(FALLBACK_IV)
     });
 
     let (mut chosen, mut gap) = (None, None);
@@ -257,14 +201,14 @@ pub fn gamma_density(
             strike: k,
             ce_oi: s.ce_oi,
             pe_oi: s.pe_oi,
-            iv: blended(s.ce_iv, s.pe_iv).map_or(0.0, |b| py_round(b * 100.0, 2)),
-            density_intraday: intraday.map(|d| py_round(d, 4)),
-            density_expiry: py_round(expiry, 4),
+            iv: blended(s.ce_iv, s.pe_iv).map_or(0.0, |b| round_to(b * 100.0, 2)),
+            density_intraday: intraday.map(|d| round_to(d, 4)),
+            density_expiry: round_to(expiry, 4),
         });
     }
     Ok(Some(GammaDensity {
         atm_strike,
-        atm_iv: py_round(atm_iv * 100.0, 2),
+        atm_iv: round_to(atm_iv * 100.0, 2),
         peak_intraday_strike: peak_intraday,
         peak_expiry_strike: peak_expiry,
         intraday_band: band(spot, atm_iv, one_day),

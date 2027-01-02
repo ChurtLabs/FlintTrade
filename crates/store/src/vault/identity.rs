@@ -1,5 +1,5 @@
-//! Broker selectors, vault identities and the inert setup record, checked as
-//! the Python vault checks them.
+//! Broker selectors, vault identities and the inert setup record, checked before
+//! anything is stored.
 
 use std::fmt;
 use std::net::Ipv6Addr;
@@ -97,8 +97,8 @@ pub(crate) fn new_uuid() -> String {
     uuid4_from(bytes)
 }
 
-/// The version-4 UUID made of these bytes, as Python's
-/// `UUID(bytes=..., version=4)` makes it.
+/// The version-4 UUID made of these bytes, in lower case
+/// with hyphens.
 pub(crate) fn uuid4_from(mut bytes: [u8; 16]) -> String {
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
@@ -113,15 +113,14 @@ pub(crate) fn uuid4_from(mut bytes: [u8; 16]) -> String {
     )
 }
 
-/// Whether text is a version-4 RFC 4122 UUID written exactly as Python's
-/// `str(UUID(...))` writes it.
+/// Whether text is a version-4 RFC 4122 UUID, in lower case with
+/// hyphens.
 pub(crate) fn is_canonical_uuid4(value: &str) -> bool {
     let bytes = value.as_bytes();
     is_canonical_uuid(value) && bytes[14] == b'4' && matches!(bytes[19], b'8' | b'9' | b'a' | b'b')
 }
 
-/// Whether text is a UUID of any version, written as Python's
-/// `str(UUID(...))` writes it.
+/// Whether text is a UUID of any version, in lower case with hyphens.
 pub(crate) fn is_canonical_uuid(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 36
@@ -131,8 +130,8 @@ pub(crate) fn is_canonical_uuid(value: &str) -> bool {
         })
 }
 
-/// The canonical text of a bridge setup record, or `None` if it is not one
-/// the Python vault accepts. Setup records exist only for the bridge adapter:
+/// The canonical text of a bridge setup record, or `None` if it is not a
+/// valid one. Setup records exist only for the bridge adapter:
 /// a `base_url` of `http` or `https`, a host and an optional port, and an
 /// optional `ws_port`.
 pub(crate) fn normalise_setup(selector: &BrokerSelector, setup: &Value) -> Option<String> {
@@ -260,7 +259,7 @@ mod tests {
     }
 
     #[test]
-    fn selectors_follow_the_python_rules() {
+    fn selectors_are_checked() {
         assert!(BrokerSelector::new("dhan", "AB1234").is_ok());
         assert!(BrokerSelector::new("dhan_sandbox", "a.b:c@d+e-f").is_ok());
         for (adapter, account) in [
@@ -292,7 +291,7 @@ mod tests {
     }
 
     #[test]
-    fn setup_records_match_the_recorded_python_answers() {
+    fn setup_records_match_the_recorded_answers() {
         let text = include_str!("../../tests/fixtures/vault/setup_cases.json");
         let Value::Array(cases) = pyjson::parse(text).expect("setup_cases.json") else {
             panic!("a list of cases");
@@ -316,7 +315,7 @@ mod tests {
     }
 
     #[test]
-    fn setup_records_normalise_as_python_does() {
+    fn setup_records_are_normalised() {
         let cases = [
             (
                 r#"{"base_url": "HTTP://Example.COM:0080/"}"#,

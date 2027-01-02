@@ -1,7 +1,8 @@
 //! Special sessions read from the exchanges' published calendar.
 
-use flinttrade_core::session::payload::{normalise, scheduler_days};
-use flinttrade_core::session::{SpecialSession, Venue, announced_sessions, market_hours};
+use flinttrade_core::session::{
+    HolidayList, SpecialSession, Venue, announced_sessions, market_hours,
+};
 use serde_json::{Value, json};
 use time::macros::{datetime, time};
 use time::{Date, OffsetDateTime};
@@ -16,8 +17,8 @@ fn open(exchange: &str, from: time::PrimitiveDateTime, to: time::PrimitiveDateTi
 }
 
 fn read(rows: &Value) -> Vec<SpecialSession> {
-    let rows = normalise(&json!({"status": "success", "data": rows})).expect("rows");
-    announced_sessions(&scheduler_days(&rows).expect("days"))
+    let answer = json!({"status": "success", "data": rows}).to_string();
+    announced_sessions(&HolidayList::read(answer.as_bytes(), 2027).expect("list"))
 }
 
 fn hours(rows: &[SpecialSession], venue: Venue, on: Date) -> Option<(time::Time, time::Time)> {

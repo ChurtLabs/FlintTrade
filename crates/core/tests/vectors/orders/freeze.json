@@ -1,5 +1,4 @@
 {
- "source": "flinttrade_engine.qty_freeze",
  "resolve": [
   {"symbol": "NIFTY25NOV2624000CE", "broker_freeze_qty": null, "freeze": 1800},
   {"symbol": "NIFTY25NOV2624000CE", "broker_freeze_qty": 0, "freeze": 1800},

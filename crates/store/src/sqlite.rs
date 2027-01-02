@@ -1,9 +1,8 @@
-//! Opening SQLite databases the way the backend does
-//! (`flinttrade_core.db.open_sqlite`).
+//! Opening SQLite databases, all with the same settings.
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
@@ -11,7 +10,7 @@ use rusqlite::{Connection, OpenFlags};
 /// How hard a commit waits for the disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Durability {
-    /// `synchronous = NORMAL`: the backend's default.
+    /// `synchronous = NORMAL`.
     #[default]
     Normal,
     /// `synchronous = FULL`: the vault, orders and other records that must
@@ -43,10 +42,10 @@ impl Default for OpenOptions {
 /// The first sixteen bytes of every SQLite database file.
 const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
 
-/// Open `path` with the backend's pragmas: WAL, the chosen synchronous
+/// Open `path` with WAL, the chosen synchronous
 /// level, a five-second busy timeout, foreign keys on, autocheckpoint every
 /// 1000 pages, temporary tables in memory and the given cache size.
-/// Statements run in autocommit, as with Python's `isolation_level=None`.
+/// Statements run in autocommit.
 ///
 /// # Errors
 ///
@@ -59,8 +58,7 @@ pub fn open(path: &Path, options: OpenOptions) -> rusqlite::Result<Connection> {
         flags |= OpenFlags::SQLITE_OPEN_CREATE;
     }
     let connection = Connection::open_with_flags(path, flags)?;
-    // Python's sqlite3 timeout=10.0 governs the connect; the pragma below then
-    // sets the busy handler every statement uses.
+    // For opening; the pragma below sets it for every statement after.
     connection.busy_timeout(Duration::from_secs(10))?;
     let synchronous = match options.durability {
         Durability::Normal => "NORMAL",
@@ -77,67 +75,6 @@ pub fn open(path: &Path, options: OpenOptions) -> rusqlite::Result<Connection> {
         options.cache_size_kib
     ))?;
     Ok(connection)
-}
-
-/// Where DuckDB writes its magic number in a database file's header.
-const DUCKDB_MAGIC_OFFSET: usize = 8;
-
-/// Opens `path` as [`open`] does, but a DuckDB file left from before the
-/// SQLite move is first moved aside to `<name>.pre-sqlite.bak` (with its
-/// sidecars) and a new database made, as Python's `open_sqlite` does. A file
-/// that is neither SQLite nor DuckDB still fails, so a damaged database is
-/// never thrown away.
-///
-/// # Errors
-///
-/// When the file cannot be opened or is not a SQLite database.
-pub fn open_recovering(path: &Path, options: OpenOptions) -> rusqlite::Result<Connection> {
-    match open(path, options) {
-        Ok(connection) => Ok(connection),
-        Err(error)
-            if !options.strict_existing && path.as_os_str() != ":memory:" && path.is_file() =>
-        {
-            if quarantine_duckdb(path).is_some() {
-                open(path, options)
-            } else {
-                Err(error)
-            }
-        }
-        Err(error) => Err(error),
-    }
-}
-
-/// Moves a DuckDB file from before the SQLite move aside, as
-/// `flinttrade_core.db` does, and answers where it went. Anything else is
-/// left alone.
-#[must_use]
-pub fn quarantine_duckdb(path: &Path) -> Option<PathBuf> {
-    let mut header = [0_u8; DUCKDB_MAGIC_OFFSET + 4];
-    let mut file = File::open(path).ok()?;
-    file.read_exact(&mut header).ok()?;
-    drop(file);
-    if &header[DUCKDB_MAGIC_OFFSET..] != b"DUCK" {
-        return None;
-    }
-    let name = path.file_name()?.to_string_lossy().into_owned();
-    let mut backup = path.with_file_name(format!("{name}.pre-sqlite.bak"));
-    let mut counter = 1;
-    while backup.exists() {
-        backup = path.with_file_name(format!("{name}.pre-sqlite.bak.{counter}"));
-        counter += 1;
-    }
-    fs::rename(path, &backup).ok()?;
-    let backup_name = backup.file_name()?.to_string_lossy().into_owned();
-    for suffix in [".wal", "-wal", "-shm"] {
-        let sidecar = path.with_file_name(format!("{name}{suffix}"));
-        if sidecar.exists() {
-            let _ = fs::rename(
-                &sidecar,
-                backup.with_file_name(format!("{backup_name}{suffix}")),
-            );
-        }
-    }
-    Some(backup)
 }
 
 /// Whether `path` is a SQLite database, judged by its header alone.
@@ -191,7 +128,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn open_applies_the_backend_pragmas() {
+    fn open_applies_the_pragmas() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("a.sqlite");
         let db = open(

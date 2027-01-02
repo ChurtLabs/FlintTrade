@@ -1,13 +1,12 @@
-//! How one scan condition reads the bars, and how a set of conditions
-//! combines into a match and a score.
+//! How one scan condition reads the bars, and what is shown of a symbol that
+//! matched.
 
 use super::condition::{Condition, Indicator, Operator, Threshold};
-use super::figures::{self, Macd};
-use super::{Raise, len_i, py_slice};
+use super::figures::{self, Macd, last};
 use crate::indicators::numeric;
+use crate::options::chain::num::round_to;
 
-/// A symbol's bars as columns, oldest first. The columns have one value per
-/// bar, as Python's `float()` read it.
+/// A symbol's bars as columns, oldest first, one value per bar.
 #[derive(Debug, Clone, Copy)]
 pub struct Bars<'a> {
     /// Opens.
@@ -22,328 +21,209 @@ pub struct Bars<'a> {
     pub volume: &'a [f64],
 }
 
-/// A condition's extra parameters, read one at a time in the order Python
-/// read them (`int(params.get(key, default))` or `float(...)`), so the caller
-/// can read each the way Python did.
+/// A condition's settings by name, such as its period.
 pub trait Params {
-    /// What the caller answers when a parameter does not read.
-    type Error;
+    /// The setting `key`: `Some(None)` when it was not given, and `None` when
+    /// what was given is not a number.
+    fn given(&self, key: &str) -> Option<Option<f64>>;
 
-    /// A whole-number parameter.
-    ///
-    /// # Errors
-    ///
-    /// The caller's error when the value does not read as a whole number that
-    /// fits 64 bits.
-    fn int(&mut self, key: &'static str, default: i64) -> Result<i64, Self::Error>;
+    /// A number of bars, at least one; `None` when what was given is not one.
+    fn bars(&self, key: &str, default: usize) -> Option<usize> {
+        match self.given(key)? {
+            None => Some(default),
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "whole and in range"
+            )]
+            Some(given) => ((1.0..=MOST_BARS).contains(&given) && given.fract() == 0.0)
+                .then_some(given as usize),
+        }
+    }
 
-    /// A number parameter.
-    ///
-    /// # Errors
-    ///
-    /// The caller's error when the value does not read as a number.
-    fn float(&mut self, key: &'static str, default: f64) -> Result<f64, Self::Error>;
-}
-
-/// Why a condition could not be evaluated.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stop<E> {
-    /// What Python raised in the figures or the comparison.
-    Raise(Raise),
-    /// What the caller raised reading a parameter.
-    Param(E),
-}
-
-impl<E> From<Raise> for Stop<E> {
-    fn from(raise: Raise) -> Self {
-        Self::Raise(raise)
+    /// A number; `None` when what was given is not one.
+    fn number(&self, key: &str, default: f64) -> Option<f64> {
+        Some(self.given(key)?.unwrap_or(default))
     }
 }
+
+/// The most bars a setting may name; no scan reads near as many.
+const MOST_BARS: f64 = 1_000_000.0;
 
 impl Threshold {
-    /// `float(value)`: one number.
-    fn one(self) -> Result<f64, Raise> {
+    fn one(self) -> Option<f64> {
         match self {
-            Self::One(v) => Ok(v),
-            Self::Pair(..) => Err(Raise::Type),
+            Self::One(value) => Some(value),
+            Self::Pair(..) => None,
         }
     }
 
-    /// `lo, hi = value`: a pair.
-    fn pair(self) -> Result<(f64, f64), Raise> {
-        match self {
-            Self::Pair(lo, hi) => Ok((lo, hi)),
-            Self::One(_) => Err(Raise::Type),
-        }
+    fn holds(self, figure: f64) -> bool {
+        matches!(self, Self::Pair(low, high) if low <= figure && figure <= high)
     }
 }
 
 /// `above`, `below` and `between` against one figure.
-fn compare(operator: Operator, figure: f64, threshold: Threshold) -> Result<bool, Raise> {
-    Ok(match operator {
-        Operator::Above => figure > threshold.one()?,
-        Operator::Below => figure < threshold.one()?,
-        Operator::Between => {
-            let (lo, hi) = threshold.pair()?;
-            lo <= figure && figure <= hi
-        }
-        Operator::CrossesAbove | Operator::CrossesBelow => false,
-    })
-}
-
-/// `above` and `between` (a gap is never `below`).
-fn compare_gap(operator: Operator, gap: f64, threshold: Threshold) -> Result<bool, Raise> {
+fn compare(operator: Operator, figure: f64, threshold: Threshold) -> bool {
     match operator {
-        Operator::Above | Operator::Between => compare(operator, gap, threshold),
-        _ => Ok(false),
+        Operator::Above => threshold.one().is_some_and(|level| figure > level),
+        Operator::Below => threshold.one().is_some_and(|level| figure < level),
+        Operator::Between => threshold.holds(figure),
+        Operator::CrossesAbove | Operator::CrossesBelow => false,
     }
 }
 
-/// Whether `condition` holds on the last bar, as `_evaluate_single` answered.
-/// No bars never match.
-///
-/// # Errors
-///
-/// [`Stop::Raise`] where Python raised in a figure or a comparison, and
-/// [`Stop::Param`] where a parameter did not read.
-#[allow(clippy::too_many_lines)]
-pub fn evaluate<P: Params>(
-    condition: &Condition,
-    bars: &Bars<'_>,
-    params: &mut P,
-) -> Result<bool, Stop<P::Error>> {
-    let closes = bars.close;
-    let Some(&last_close) = closes.last() else {
-        return Ok(false);
-    };
-    let n = len_i(closes.len());
-    let op = condition.operator;
-    let value = condition.threshold;
-    let int = |params: &mut P, key: &'static str, default: i64| {
-        params
-            .int(key, default)
-            .map(i128::from)
-            .map_err(Stop::Param)
-    };
+/// One line against another, on the last bar and the one before.
+fn cross(operator: Operator, [a_before, a]: [f64; 2], [b_before, b]: [f64; 2]) -> bool {
+    match operator {
+        Operator::CrossesAbove => a_before <= b_before && a > b,
+        Operator::CrossesBelow => a_before >= b_before && a < b,
+        Operator::Above => a > b,
+        Operator::Below => a < b,
+        Operator::Between => false,
+    }
+}
 
-    Ok(match condition.indicator {
+/// The last value and the `count` before it.
+fn last_and_before(values: &[f64], count: usize) -> Option<(f64, &[f64])> {
+    let (value, before) = values.split_last()?;
+    Some((*value, last(before, count)?))
+}
+
+/// The figure of each run of bars that ends just before bar `from` to just
+/// before the last, those above zero.
+fn history(from: usize, bars: usize, figure: impl Fn(usize) -> f64) -> Option<Vec<f64>> {
+    let history: Vec<f64> = (from..bars).map(figure).filter(|v| *v > 0.0).collect();
+    (!history.is_empty()).then_some(history)
+}
+
+/// Whether `condition` holds on the last bar. `None` when it cannot be
+/// worked out: too few bars, or a setting that is not a number.
+#[must_use]
+pub fn evaluate(condition: &Condition, bars: &Bars<'_>, params: &impl Params) -> Option<bool> {
+    let closes = bars.close;
+    let count = closes.len();
+    let last_close = *closes.last()?;
+    let operator = condition.operator;
+    let level = condition.threshold;
+    Some(match condition.indicator {
         Indicator::Rsi => {
-            let period = params.int("period", 14).map_err(Stop::Param)?;
-            compare(op, figures::rsi(closes, period)?, value)?
+            let period = params.bars("period", 14)?;
+            compare(operator, figures::rsi(closes, period), level)
         }
         Indicator::MacdCrossover => {
-            let fast = params.int("fast", 12).map_err(Stop::Param)?;
-            let slow = params.int("slow", 26).map_err(Stop::Param)?;
-            let signal = params.int("signal", 9).map_err(Stop::Param)?;
+            let fast = params.bars("fast", 12)?;
+            let slow = params.bars("slow", 26)?;
+            let signal = params.bars("signal", 9)?;
             let Macd {
                 line,
                 signal,
                 line_before,
                 signal_before,
-            } = figures::macd(closes, fast, slow, signal)?;
-            match op {
-                Operator::CrossesAbove => line_before <= signal_before && line > signal,
-                Operator::CrossesBelow => line_before >= signal_before && line < signal,
-                Operator::Above => line > signal,
-                Operator::Below => line < signal,
-                Operator::Between => false,
-            }
+            } = figures::macd(closes, fast, slow, signal);
+            cross(operator, [line_before, line], [signal_before, signal])
         }
         Indicator::VolumeSpike => {
-            let avg_period = int(params, "avg_period", 20)?;
-            let volumes = bars.volume;
-            if len_i(volumes.len()) < avg_period + 1 {
-                return Ok(false);
-            }
-            let window = py_slice(volumes.len(), Some(-(avg_period + 1)), Some(-1));
-            let avg = numeric::mean(&volumes[window]);
-            if avg == 0.0 {
-                return Ok(false);
-            }
-            let multiple = volumes[volumes.len() - 1] / avg;
-            compare(op, multiple, value)?
+            let period = params.bars("avg_period", 20)?;
+            let (volume, before) = last_and_before(bars.volume, period)?;
+            let average = numeric::mean(before);
+            average != 0.0 && compare(operator, volume / average, level)
         }
         Indicator::EmaCross => {
-            let fast = params.int("fast", 20).map_err(Stop::Param)?;
-            let slow = params.int("slow", 50).map_err(Stop::Param)?;
-            let fast_line = figures::ema(closes, fast)?;
-            let slow_line = figures::ema(closes, slow)?;
-            let at = closes.len() - 1;
-            if fast_line[at].is_nan() || slow_line[at].is_nan() {
-                return Ok(false);
-            }
-            if at < 1 || fast_line[at - 1].is_nan() || slow_line[at - 1].is_nan() {
-                return Ok(false);
-            }
-            let (f, s, fb, sb) = (
-                fast_line[at],
-                slow_line[at],
-                fast_line[at - 1],
-                slow_line[at - 1],
-            );
-            match op {
-                Operator::CrossesAbove => fb <= sb && f > s,
-                Operator::CrossesBelow => fb >= sb && f < s,
-                Operator::Above => f > s,
-                Operator::Below => f < s,
-                Operator::Between => false,
-            }
+            let fast = figures::ema(closes, params.bars("fast", 20)?);
+            let slow = figures::ema(closes, params.bars("slow", 50)?);
+            let (&[.., fast_before, fast], &[.., slow_before, slow]) =
+                (fast.as_slice(), slow.as_slice())
+            else {
+                return None;
+            };
+            !(fast_before.is_nan() || slow_before.is_nan())
+                && cross(operator, [fast_before, fast], [slow_before, slow])
         }
         Indicator::PriceBreakout => {
-            let days = int(params, "days", 52)?;
-            if n < days + 1 {
-                return Ok(false);
-            }
-            let window = &closes[py_slice(closes.len(), Some(-(days + 1)), Some(-1))];
-            match op {
-                Operator::Above | Operator::Below if window.is_empty() => {
-                    return Err(Raise::Value.into());
-                }
-                Operator::Above => last_close > numeric::max(window),
-                Operator::Below => last_close < numeric::min(window),
+            let (_, before) = last_and_before(closes, params.bars("days", 52)?)?;
+            match operator {
+                Operator::Above => last_close > numeric::max(before),
+                Operator::Below => last_close < numeric::min(before),
                 _ => false,
             }
         }
         Indicator::BbSqueeze => {
-            let period = params.int("period", 20).map_err(Stop::Param)?;
-            let squeeze_window = int(params, "squeeze_window", 120)?;
-            let width = figures::bollinger_width(closes, period, 2.0);
-            if n < squeeze_window {
-                return Ok(false);
-            }
-            let start = i128::from(period).max(n - squeeze_window);
-            let mut history = Vec::new();
-            let mut i = start;
-            while i < n {
-                let prefix = &closes[py_slice(closes.len(), None, Some(i))];
-                let w = figures::bollinger_width(prefix, period, 2.0);
-                if w > 0.0 {
-                    history.push(w);
-                }
-                i += 1;
-            }
-            if history.is_empty() {
-                return Ok(false);
-            }
-            let threshold = match value {
-                Threshold::One(v) => v,
-                Threshold::Pair(..) => numeric::min(&history) * 1.05,
-            };
-            match op {
-                Operator::Below | Operator::CrossesBelow => width <= threshold,
-                Operator::Above | Operator::CrossesAbove => width >= threshold,
+            let period = params.bars("period", 20)?;
+            let window = params.bars("squeeze_window", 120)?;
+            let from = period.max(count.checked_sub(window)?);
+            let history = history(from, count, |i| {
+                figures::bollinger_width(&closes[..i], period)
+            })?;
+            let width = figures::bollinger_width(closes, period);
+            let level = level.one().unwrap_or(numeric::min(&history) * 1.05);
+            match operator {
+                Operator::Below | Operator::CrossesBelow => width <= level,
+                Operator::Above | Operator::CrossesAbove => width >= level,
                 Operator::Between => false,
             }
         }
         Indicator::GapUp | Indicator::GapDown => {
-            if closes.len() < 2 {
-                return Ok(false);
-            }
-            let before = closes[closes.len() - 2];
-            let open = bars.open[bars.open.len() - 1];
-            if before == 0.0 {
-                return Ok(false);
-            }
+            let before = *closes.get(count.checked_sub(2)?)?;
+            let open = *bars.open.last()?;
+            let gap = (open - before) / before * 100.0;
             let gap = if condition.indicator == Indicator::GapUp {
-                ((open - before) / before) * 100.0
+                gap
             } else {
-                ((before - open) / before) * 100.0
+                -gap
             };
-            compare_gap(op, gap, value)?
+            before != 0.0 && operator != Operator::Below && compare(operator, gap, level)
         }
         Indicator::AtrExpansion => {
-            let period = params.int("period", 14).map_err(Stop::Param)?;
-            let avg_period = int(params, "avg_period", 20)?;
-            let p = i128::from(period);
-            if n < p + avg_period + 1 {
-                return Ok(false);
+            let period = params.bars("period", 14)?;
+            let window = params.bars("avg_period", 20)?;
+            let needed = period.checked_add(window)?.checked_add(1)?;
+            if count < needed || bars.high.len() != count || bars.low.len() != count {
+                return None;
             }
-            let current = figures::atr(bars.high, bars.low, closes, period)?;
-            // A prefix ending at or before -len is empty, and its ATR (0 or
-            // NaN) is dropped below, so the range starts no earlier than -len.
-            let start = (p + 1).max(n - avg_period).max(-n);
-            let mut history = Vec::new();
-            let mut i = start;
-            while i < n {
-                let upto = |v: &[f64]| py_slice(v.len(), None, Some(i));
-                let a = figures::atr(
-                    &bars.high[upto(bars.high)],
-                    &bars.low[upto(bars.low)],
-                    &closes[upto(closes)],
-                    period,
-                )?;
-                if a > 0.0 {
-                    history.push(a);
-                }
-                i += 1;
-            }
-            if history.is_empty() {
-                return Ok(false);
-            }
-            let avg = numeric::mean(&history);
-            if avg == 0.0 {
-                return Ok(false);
-            }
-            let ratio = current / avg;
-            match op {
-                Operator::Above => ratio > value.one()?,
-                Operator::Below => ratio < value.one()?,
-                _ => false,
-            }
+            let atr = |end: usize| {
+                figures::atr(&bars.high[..end], &bars.low[..end], &closes[..end], period)
+            };
+            let average = numeric::mean(&history(count - window, count, atr)?);
+            operator != Operator::Between && compare(operator, atr(count) / average, level)
         }
         Indicator::NearSupport | Indicator::NearResistance => {
-            let level = match value {
-                Threshold::One(v) | Threshold::Pair(v, _) => v,
-            };
-            let pct = params.float("pct", 1.0).map_err(Stop::Param)?;
-            if level == 0.0 {
-                return Ok(false);
-            }
-            let distance = (last_close - level).abs() / level * 100.0;
-            match op {
-                Operator::Below | Operator::Above => distance <= pct,
-                Operator::Between => {
-                    let (lo, hi) = value.pair()?;
-                    lo <= distance && distance <= hi
+            let (Threshold::One(near) | Threshold::Pair(near, _)) = level;
+            let most = params.number("pct", 1.0)?;
+            let distance = (last_close - near).abs() / near * 100.0;
+            near != 0.0
+                && match operator {
+                    Operator::Below | Operator::Above => distance <= most,
+                    Operator::Between => level.holds(distance),
+                    Operator::CrossesAbove | Operator::CrossesBelow => false,
                 }
-                _ => false,
-            }
         }
     })
 }
 
-/// How a set of conditions combined on one symbol.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Combined {
-    /// Whether every condition held (never with no conditions).
-    pub matched: bool,
-    /// The positions of the conditions that held, in order.
-    pub held: Vec<usize>,
-    /// The share of conditions that held, in `[0, 1]`.
-    pub score: f64,
+/// What is shown of a symbol that matched.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Row {
+    /// The last close, rounded to two places.
+    pub ltp: f64,
+    /// The change from the close before, in percent, rounded to two places
+    /// (0 when there is no bar before or its close is zero).
+    pub change_pct: f64,
 }
 
-/// `evaluate_conditions`: every condition must hold (AND), and the score is
-/// the share that held. A condition that could not be evaluated did not hold.
-#[must_use]
-#[allow(clippy::cast_precision_loss)]
-pub fn combine(held: &[bool]) -> Combined {
-    if held.is_empty() {
-        return Combined {
-            matched: false,
-            held: Vec::new(),
-            score: 0.0,
+impl Row {
+    /// From a symbol's closes, oldest first; `None` when it has none.
+    #[must_use]
+    pub fn of(closes: &[f64]) -> Option<Self> {
+        let (&ltp, before) = closes.split_last()?;
+        let change = match before.last() {
+            Some(&before) if before != 0.0 => (ltp - before) / before * 100.0,
+            _ => 0.0,
         };
-    }
-    let positions: Vec<usize> = held
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &h)| h.then_some(i))
-        .collect();
-    Combined {
-        matched: positions.len() == held.len(),
-        score: positions.len() as f64 / held.len() as f64,
-        held: positions,
+        Some(Self {
+            ltp: round_to(ltp, 2),
+            change_pct: round_to(change, 2),
+        })
     }
 }
 
@@ -354,12 +234,16 @@ mod tests {
     struct Defaults;
 
     impl Params for Defaults {
-        type Error = ();
-        fn int(&mut self, _: &'static str, default: i64) -> Result<i64, ()> {
-            Ok(default)
+        fn given(&self, _: &str) -> Option<Option<f64>> {
+            Some(None)
         }
-        fn float(&mut self, _: &'static str, default: f64) -> Result<f64, ()> {
-            Ok(default)
+    }
+
+    struct Given(f64);
+
+    impl Params for Given {
+        fn given(&self, _: &str) -> Option<Option<f64>> {
+            Some(Some(self.0))
         }
     }
 
@@ -372,21 +256,29 @@ mod tests {
             close: &[],
             volume: &[],
         };
-        let cond = Condition {
+        let condition = Condition {
             indicator: Indicator::Rsi,
             operator: Operator::Below,
             threshold: Threshold::One(101.0),
         };
-        assert_eq!(evaluate(&cond, &bars, &mut Defaults), Ok(false));
+        assert_eq!(evaluate(&condition, &bars, &Defaults), None);
     }
 
     #[test]
-    fn combine_counts_shares() {
-        assert_eq!(combine(&[]).score, 0.0);
-        let c = combine(&[true, false, true]);
-        assert!(!c.matched);
-        assert_eq!(c.held, vec![0, 2]);
-        assert_eq!(c.score, 2.0 / 3.0);
-        assert!(combine(&[true, true]).matched);
+    fn a_number_of_bars_is_whole_and_above_zero() {
+        assert_eq!(Defaults.bars("period", 14), Some(14));
+        assert_eq!(Given(9.0).bars("period", 14), Some(9));
+        for wrong in [0.0, -3.0, 2.5, f64::NAN, f64::INFINITY, 1e9] {
+            assert_eq!(Given(wrong).bars("period", 14), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_match_shows_its_last_close_and_change() {
+        let row = Row::of(&[2.5, 2.675]).expect("closes");
+        assert_eq!((row.ltp, row.change_pct), (2.67, 7.0));
+        assert_eq!(Row::of(&[10.0]).expect("a close").change_pct, 0.0);
+        assert_eq!(Row::of(&[0.0, 10.0]).expect("closes").change_pct, 0.0);
+        assert_eq!(Row::of(&[]), None);
     }
 }

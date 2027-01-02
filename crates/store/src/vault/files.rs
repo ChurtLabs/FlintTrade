@@ -1,10 +1,10 @@
-//! The file checks the Python vault makes before it touches `credentials.db`.
+//! The file checks made before the vault touches `credentials.db`.
 //!
 //! On Unix the folder must be a real directory owned by the user with mode
 //! `0700`, and the database and any `-wal`, `-shm` or `-journal` file beside
 //! it must be a regular file with one link, owned by the user, mode `0600`.
-//! On Windows the Python vault checks the files' access lists; this crate
-//! does not yet, and checks only that they are regular files.
+//! On Windows they are only checked to be regular files: their access lists
+//! are not checked yet.
 
 use std::fs;
 use std::io;

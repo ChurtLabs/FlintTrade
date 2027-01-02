@@ -1,12 +1,6 @@
-//! The signal model's features, labels and walk-forward split, ported from
-//! `flinttrade_ai.signals` (`engineer_features`, `generate_labels` and
-//! `walk_forward_split_bounds`) so the app builds the exact rows the Python
-//! trainer builds.
-//!
-//! Every value is computed in the same order and with the same operations as
-//! the Python, including how Python's `sum` adds floats (Neumaier's
-//! compensated sum since Python 3.12), so the rows match bit for bit. The
-//! golden vectors in `tests/vectors/features.json` check that.
+//! The signal model's features, labels and walk-forward split. Training and
+//! scoring build their rows here, so a bar is scored on the row the model
+//! learned from.
 //!
 //! Features are model inputs, never money.
 
@@ -56,7 +50,7 @@ pub struct Bar {
     pub volume: f64,
 }
 
-/// Optional market data, one value per bar, as `engineer_features` takes it.
+/// Optional market data, one value per bar, as [`engineer_features`] takes it.
 /// A missing or empty series, or a bar past its end, reads as zero.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MarketData<'a> {
@@ -71,7 +65,7 @@ pub struct MarketData<'a> {
 /// Why features or labels could not be made.
 #[derive(Debug, Clone, PartialEq, Error)]
 pub enum FeatureError {
-    /// A close of zero where Python divides by it and raises.
+    /// A close of zero, which cannot be divided by.
     #[error("the close of bar {index} is zero")]
     ZeroClose {
         /// The bar's index.
@@ -80,7 +74,7 @@ pub enum FeatureError {
     /// A label threshold that is not finite or has the wrong sign.
     #[error("{name} must be {rule}")]
     Threshold {
-        /// The argument's Python name.
+        /// The threshold.
         name: &'static str,
         /// What it must be.
         rule: &'static str,
@@ -90,66 +84,31 @@ pub enum FeatureError {
     Split(&'static str),
 }
 
-/// Python's `sum(values)` with the default start of 0, for floats: the first
-/// value is taken as it is, then each one is added with Neumaier's
-/// compensation, and the compensation is added once at the end when it is
-/// non-zero and finite. An empty sum is 0.
-#[must_use]
-pub fn py_sum(values: impl IntoIterator<Item = f64>) -> f64 {
-    let mut values = values.into_iter();
-    let Some(first) = values.next() else {
-        return 0.0;
-    };
-    // Python adds the float to the integer start 0, which is exact.
-    let mut total = 0.0 + first;
-    let mut compensation = 0.0_f64;
-    for value in values {
-        let next = total + value;
-        if total.abs() >= value.abs() {
-            compensation += (total - next) + value;
-        } else {
-            compensation += (value - next) + total;
-        }
-        total = next;
-    }
-    if compensation != 0.0 && compensation.is_finite() {
-        total += compensation;
-    }
-    total
+fn mean(values: &[f64]) -> f64 {
+    values.iter().sum::<f64>() / values.len() as f64
 }
 
-/// `_safe_div`: `a / b`, or 0 when `b` is zero.
+/// `a / b`, or 0 when `b` is zero.
 fn safe_div(a: f64, b: f64) -> f64 {
     if b == 0.0 { 0.0 } else { a / b }
 }
 
-/// Python's `max(0, value)`: `value` only when it is greater than zero.
-fn above_zero(value: f64) -> Option<f64> {
-    (value > 0.0).then_some(value)
-}
-
-/// Python's `sum` over `max(0, value)` items: zeros are Python integers, so
-/// they are added without changing the float sum; an all-zero sum is 0.
-fn sum_positive(values: impl IntoIterator<Item = Option<f64>>) -> f64 {
-    py_sum(values.into_iter().flatten())
-}
-
-/// `compute_rsi`: the 14-period RSI, 50 until it has warmed up.
+/// The RSI over `period` bars, 50 until it has warmed up.
 #[must_use]
 pub fn rsi(closes: &[f64], period: usize) -> Vec<f64> {
     if closes.len() < period + 1 {
         return vec![50.0; closes.len()];
     }
     let deltas: Vec<f64> = closes.windows(2).map(|pair| pair[1] - pair[0]).collect();
-    let gains: Vec<Option<f64>> = deltas.iter().map(|delta| above_zero(*delta)).collect();
-    let losses: Vec<Option<f64>> = deltas.iter().map(|delta| above_zero(-delta)).collect();
+    let gains: Vec<f64> = deltas.iter().map(|delta| delta.max(0.0)).collect();
+    let losses: Vec<f64> = deltas.iter().map(|delta| (-delta).max(0.0)).collect();
     let period_f = period as f64;
-    let mut avg_gain = sum_positive(gains[..period].iter().copied()) / period_f;
-    let mut avg_loss = sum_positive(losses[..period].iter().copied()) / period_f;
+    let mut avg_gain = mean(&gains[..period]);
+    let mut avg_loss = mean(&losses[..period]);
     let mut result = vec![50.0; period + 1];
     for index in period..deltas.len() {
-        avg_gain = (avg_gain * (period_f - 1.0) + gains[index].unwrap_or(0.0)) / period_f;
-        avg_loss = (avg_loss * (period_f - 1.0) + losses[index].unwrap_or(0.0)) / period_f;
+        avg_gain = (avg_gain * (period_f - 1.0) + gains[index]) / period_f;
+        avg_loss = (avg_loss * (period_f - 1.0) + losses[index]) / period_f;
         let rs = safe_div(avg_gain, avg_loss);
         result.push(if avg_loss > 0.0 {
             100.0 - 100.0 / (1.0 + rs)
@@ -160,7 +119,7 @@ pub fn rsi(closes: &[f64], period: usize) -> Vec<f64> {
     result
 }
 
-/// `compute_ema`: the exponential moving average, seeded with the first value.
+/// The exponential moving average, seeded with the first value.
 #[must_use]
 pub fn ema(values: &[f64], period: usize) -> Vec<f64> {
     let Some((&first, rest)) = values.split_first() else {
@@ -177,7 +136,7 @@ pub fn ema(values: &[f64], period: usize) -> Vec<f64> {
     result
 }
 
-/// `compute_macd` with 12, 26 and 9: the MACD line and its signal line.
+/// The MACD line of 12 and 26 bars, and its 9-bar signal line.
 #[must_use]
 pub fn macd(closes: &[f64]) -> (Vec<f64>, Vec<f64>) {
     let fast = ema(closes, 12);
@@ -187,7 +146,7 @@ pub fn macd(closes: &[f64]) -> (Vec<f64>, Vec<f64>) {
     (line, signal)
 }
 
-/// `compute_bollinger_pct`: where each close sits in the 20-bar bands of the
+/// Where each close sits in the 20-bar bands of the
 /// bars before it (0 the lower band, 1 the upper), 0.5 until it has warmed up.
 #[must_use]
 pub fn bollinger_pct(closes: &[f64], period: usize) -> Vec<f64> {
@@ -195,13 +154,15 @@ pub fn bollinger_pct(closes: &[f64], period: usize) -> Vec<f64> {
     let period_f = period as f64;
     for index in period..closes.len() {
         let window = &closes[index - period..index];
-        let mean = py_sum(window.iter().copied()) / period_f;
-        let variance =
-            py_sum(window.iter().map(|value| (value - mean) * (value - mean))) / period_f;
-        // Python's `** 0.5` is the C library's pow, so use the same.
-        let std = variance.powf(0.5);
+        let middle = mean(window);
+        let variance = window
+            .iter()
+            .map(|value| (value - middle).powi(2))
+            .sum::<f64>()
+            / period_f;
+        let std = variance.sqrt();
         if std > 0.0 {
-            result.push((closes[index] - (mean - 2.0 * std)) / (4.0 * std));
+            result.push((closes[index] - (middle - 2.0 * std)) / (4.0 * std));
         } else {
             result.push(0.5);
         }
@@ -209,12 +170,12 @@ pub fn bollinger_pct(closes: &[f64], period: usize) -> Vec<f64> {
     result
 }
 
-/// `engineer_features`: one row of the 18 features for each bar from
+/// One row of the 18 features for each bar from
 /// [`WARM_UP`] on. Fewer than [`MIN_BARS`] bars give no rows.
 ///
 /// # Errors
 ///
-/// [`FeatureError::ZeroClose`] where a close of zero would make Python raise.
+/// [`FeatureError::ZeroClose`] for a close of zero.
 pub fn engineer_features(
     bars: &[Bar],
     market: MarketData<'_>,
@@ -253,13 +214,13 @@ pub fn engineer_features(
         };
         let close_vs_l = 1.0 - close_vs_h;
 
-        let avg_vol_5 = py_sum(volumes[i - 5..i].iter().copied()) / 5.0;
+        let avg_vol_5 = mean(&volumes[i - 5..i]);
         let vol_ratio = if avg_vol_5 > 0.0 {
             safe_div(volumes[i], avg_vol_5)
         } else {
             1.0
         };
-        let avg_vol_20 = py_sum(volumes[i - 19..=i].iter().copied()) / 20.0;
+        let avg_vol_20 = mean(&volumes[i - 19..=i]);
         let vol_ratio_20 = if avg_vol_20 > 0.0 {
             safe_div(volumes[i], avg_vol_20)
         } else {
@@ -317,7 +278,7 @@ impl Label {
     }
 }
 
-/// The thresholds `generate_labels` takes, in percent.
+/// The thresholds of [`generate_labels`], in percent.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LabelRule {
     /// Bars ahead the return is measured over.
@@ -342,14 +303,12 @@ impl Default for LabelRule {
     }
 }
 
-/// `generate_labels` with its default offset of [`WARM_UP`]: one label for
-/// each bar from the offset until `lookahead` bars before the end.
+/// One label for each bar from [`WARM_UP`] until `lookahead` bars before the end.
 ///
 /// # Errors
 ///
-/// [`FeatureError::Threshold`] for a threshold Python refuses, checked in
-/// Python's order, and [`FeatureError::ZeroClose`] where it would divide by
-/// a zero close.
+/// [`FeatureError::Threshold`] for a threshold that is not finite or has the
+/// wrong sign, and [`FeatureError::ZeroClose`] for a close of zero.
 pub fn generate_labels(closes: &[f64], rule: LabelRule) -> Result<Vec<Label>, FeatureError> {
     let threshold = rule.threshold_pct;
     if !threshold.is_finite() {
@@ -408,14 +367,14 @@ pub fn generate_labels(closes: &[f64], rule: LabelRule) -> Result<Vec<Label>, Fe
     Ok(labels)
 }
 
-/// `walk_forward_split_bounds`: the purged end of training and the start of
+/// The purged end of training and the start of
 /// validation among `sample_count` labelled rows. The last `lookahead`
 /// training rows are dropped so no training label sees a validation bar.
 ///
 /// # Errors
 ///
 /// [`FeatureError::Split`] for a lookahead under 1, a ratio outside (0, 1),
-/// or too few rows, with Python's messages.
+/// or too few rows.
 pub fn walk_forward_split_bounds(
     sample_count: usize,
     test_ratio: f64,
@@ -427,7 +386,6 @@ pub fn walk_forward_split_bounds(
     if !(0.0 < test_ratio && test_ratio < 1.0) {
         return Err(FeatureError::Split("test_ratio must be between 0 and 1"));
     }
-    // Python's int() of the float product truncates toward zero.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let validation_start = (sample_count as f64 * (1.0 - test_ratio)) as usize;
     if validation_start <= lookahead || validation_start >= sample_count {
@@ -443,15 +401,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn py_sum_matches_pythons_compensated_sum() {
-        // sum([0.1] * 10) is exactly 1.0 in Python 3.12 and later.
-        assert_eq!(py_sum(std::iter::repeat_n(0.1, 10)), 1.0);
-        assert_eq!(py_sum([1e100, 1.0, -1e100]), 1.0);
-        assert_eq!(py_sum(std::iter::empty()), 0.0);
-    }
-
-    #[test]
-    fn labels_refuse_thresholds_in_pythons_order() {
+    fn labels_refuse_thresholds_that_make_no_sense() {
         let closes = [1.0; 40];
         let rule = |threshold, buy, sell| LabelRule {
             lookahead: 5,

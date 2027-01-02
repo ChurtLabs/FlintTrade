@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 /// printed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
-    /// `null` (Python's `None`).
+    /// `null`.
     Null,
     /// `true` or `false`.
     Bool(bool),
@@ -131,7 +131,7 @@ impl Payload {
 
 fn write_map(out: &mut String, fields: &BTreeMap<String, Value>) {
     // A `BTreeMap<String, _>` orders keys by their UTF-8 bytes, which is
-    // the order of their code points: the order Python's `sorted` gives.
+    // the order of their code points.
     out.push('{');
     for (index, (key, value)) in fields.iter().enumerate() {
         if index > 0 {
@@ -144,10 +144,9 @@ fn write_map(out: &mut String, fields: &BTreeMap<String, Value>) {
     out.push('}');
 }
 
-/// Writes `text` as a JSON string the way Python's `json` module does:
-/// with `ascii`, as `ensure_ascii=True` (every character outside space to
-/// `~` escaped); without, as `ensure_ascii=False` (only quotes, backslashes
-/// and characters below U+0020).
+/// Writes `text` as a JSON string: with `ascii`, every character outside space
+/// to `~` escaped; without, only quotes, backslashes and characters below
+/// U+0020.
 pub(crate) fn push_string(out: &mut String, text: &str, ascii: bool) {
     out.push('"');
     for ch in text.chars() {
@@ -171,7 +170,7 @@ pub(crate) fn push_string(out: &mut String, text: &str, ascii: bool) {
     out.push('"');
 }
 
-/// Lower-case hex, as Python's `hexdigest()` writes it.
+/// Lower-case hex.
 pub(crate) fn hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -191,7 +190,7 @@ mod tests {
     }
 
     #[test]
-    fn escapes_as_python_json_does() {
+    fn text_is_escaped() {
         assert_eq!(string("a\"b\\c", true), r#""a\"b\\c""#);
         assert_eq!(string("\n\r\t\u{8}\u{c}", false), r#""\n\r\t\b\f""#);
         assert_eq!(string("\u{0}\u{1f}", false), r#""\u0000\u001f""#);

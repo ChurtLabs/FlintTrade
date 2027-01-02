@@ -162,7 +162,7 @@ pub struct NoticeDb {
 }
 
 impl NoticeDb {
-    /// Opens the history at `path` with the backend's pragmas, making its
+    /// Opens the history at `path` with the store's pragmas, making its
     /// parent directory and the table if they are missing.
     ///
     /// # Errors

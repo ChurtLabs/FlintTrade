@@ -15601,7 +15601,7 @@
      "volume": 21371
     }
    ],
-   "error": "ZeroDivisionError"
+   "error": "zero_close"
   }
  ],
  "labels": {
@@ -16541,7 +16541,7 @@
    1029.8,
    1039.5
   ],
-  "error": "ZeroDivisionError"
+  "error": "zero_close"
  },
  "splits": [
   {

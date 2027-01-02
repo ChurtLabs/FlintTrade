@@ -557,7 +557,7 @@ mod tests {
 
     #[test]
     fn a_public_key_is_written_as_nats_writes_a_users() {
-        // Worked out apart, with Python's own base32 and binascii.crc_hqx.
+        // Worked out apart, with another base32 and CRC-16.
         let public: Vec<u8> = (0..32).collect();
         assert_eq!(
             user_key(&public),

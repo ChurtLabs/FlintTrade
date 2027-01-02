@@ -17,6 +17,7 @@ use super::{
     BackupError, Backups, DESK_PART, FORMAT, KEEP_DAILY, Manifest, Reason, Result, Settings, WORK,
     WORKSPACE_PART, fresh_dir, io_error, is_desk_file, rfc3339,
 };
+use crate::broker_accounts;
 use crate::lease::WorkspaceLease;
 use crate::pyjson::{self, Value};
 use crate::snapshot::{
@@ -33,15 +34,12 @@ const WAITING: &str = ".waiting";
 const LAST_RESTORE: &str = "last-restore.json";
 const WORKSPACE_JSON: &str = "workspace.json";
 /// The settings that belong with this computer's keys: they name the vault's
-/// accounts, and the files that hold the service keys.
+/// accounts.
 const WITH_KEYS: &[&str] = &[
     "brokers",
     "_broker_account_store",
     "broker_authority_generation",
     "workspace_instance_id",
-    "services",
-    "llm",
-    "notifications",
 ];
 /// The settings' revision, which only ever goes up.
 const REVISION: &str = "workspace_generation";
@@ -513,7 +511,7 @@ impl Backups {
             }
             None if has_vault => return Err(BackupError::CurrentSettings),
             None => {
-                // A new computer: no vault and no service keys.
+                // A new computer: no vault.
                 for key in WITH_KEYS {
                     if !matches!(
                         *key,
@@ -522,9 +520,7 @@ impl Backups {
                         forget(&mut settings, key);
                     }
                 }
-                for (key, value) in empty_sections() {
-                    settings.set(key, value);
-                }
+                settings.set("brokers", first_brokers());
                 raise(&mut settings, "broker_authority_generation", 0);
             }
         }
@@ -558,34 +554,12 @@ impl Backups {
     }
 }
 
-/// The settings a new computer starts with where the backup's named keys, as
-/// `flinttrade_core.workspace_migrations.default_workspace_config` has them.
-fn empty_sections() -> [(&'static str, Value); 4] {
-    let read = |text: &str| pyjson::parse(text).unwrap_or(Value::Null);
-    [
-        (
-            "services",
-            read(
-                r#"{"connection_epoch": 0, "connections": [], "routing": {}, "budgets": {}, "access_grants": {}}"#,
-            ),
-        ),
-        (
-            "brokers",
-            read(
-                r#"{"registered": [], "account_acls": {}, "execution": {"default": ""}, "data": {"ticks": "", "historical": "", "option_chains": "", "quote": "", "global_indices": ""}, "failover": {"enabled": false, "order": []}, "cost_aware": {"enabled": false, "tasks": []}}"#,
-            ),
-        ),
-        (
-            "llm",
-            read(r#"{"provider": "", "host": "", "model": "", "api_key_ref": ""}"#),
-        ),
-        (
-            "notifications",
-            read(
-                r#"{"telegram_enabled": false, "telegram_bot_token_ref": "", "telegram_chat_id": ""}"#,
-            ),
-        ),
-    ]
+/// The broker accounts a new workspace starts with: none.
+fn first_brokers() -> Value {
+    pyjson::parse(broker_accounts::FIRST)
+        .ok()
+        .and_then(|first| first.get("brokers").cloned())
+        .unwrap_or(Value::Null)
 }
 
 /// Set a revision past both its own value and `floor`. Settings too old to

@@ -1,7 +1,7 @@
 //! Shared rules for the JSON contracts in [`crate::chart`] and [`crate::link`].
 //!
 //! Those modules describe payloads that cross a boundary as JSON: the chart
-//! data the backend serves and stores, and the link-bus contexts the terminal
+//! data the engine serves and stores, and the link contexts the desk
 //! passes between panels. Everything here is about reading and writing them
 //! the same way on every side:
 //!

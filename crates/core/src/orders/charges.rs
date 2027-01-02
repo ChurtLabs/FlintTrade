@@ -7,13 +7,10 @@
 //! effective-from date. Brokerage is not statutory and is not in the table;
 //! a caller with a broker's rate passes it in.
 //!
-//! This is a port of `flinttrade_core.indian_charges`, embedding the same
-//! table. Money is [`Decimal`] rupees. Each component is rounded to the paisa,
-//! half away from zero, before GST is charged on the rounded brokerage,
-//! exchange charge and SEBI fee, exactly as the Python does.
-//!
-//! Unlike the Python, an exchange or segment the table does not cover is an
-//! [`OrderError`] rather than NSE's rates or a zero.
+//! Money is [`Decimal`] rupees.
+//! Each component is rounded to the paisa, half away from zero, before GST is
+//! charged on the rounded brokerage, exchange charge and SEBI fee. An exchange
+//! or segment the table does not cover is an [`OrderError`].
 
 use std::sync::OnceLock;
 
@@ -218,8 +215,7 @@ fn invalid(detail: String) -> OrderError {
 }
 
 /// A rate as the exact decimal it is written as. The table writes rates as
-/// strings; a bare JSON number is read in its shortest form, which is what
-/// Python's `Decimal(str(value))` does.
+/// strings; a bare JSON number is read in its shortest form.
 fn number(value: &serde_json::Value) -> Option<Decimal> {
     match value {
         serde_json::Value::String(text) => text.trim().parse().ok(),
@@ -325,7 +321,7 @@ pub fn lookup_rate(
             row.side == side,
         )
     };
-    // The first of the best, as Python's max() picks.
+    // The first of the best.
     let mut best: Option<&ChargeRate> = None;
     for row in pool.iter().copied().filter(|row| row.in_force(on)) {
         if best.is_none_or(|current| rank(row) > rank(current)) {
@@ -416,7 +412,7 @@ fn component_amount(
 }
 
 /// The exchange whose transaction charge a rate exchange names (`ANY`
-/// counts as NSE, as the Python labels it).
+/// counts as NSE).
 fn levying_exchange(exchange: ChargeExchange) -> ChargeExchange {
     match exchange {
         ChargeExchange::Bse => ChargeExchange::Bse,

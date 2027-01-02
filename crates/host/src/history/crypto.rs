@@ -75,7 +75,7 @@ impl History {
         let midnight = |day: Date| IstDateTime::new(day, Time::MIDNIGHT).unix_millis() / 1_000;
         let now = self.clock.now();
         let mut found = Vec::new();
-        for (from, to) in date_chunks(ask.from, ask.to, part).unwrap_or_default() {
+        for (from, to) in date_chunks(ask.from, ask.to, part) {
             let after = to.next_day().ok_or(Fault::Unknown)?;
             let url = format!(
                 "{base}/v2/history/candles?resolution={resolution}&symbol={symbol}&start={}&end={}",

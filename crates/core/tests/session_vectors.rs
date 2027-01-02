@@ -1,12 +1,8 @@
-//! Replays the golden vectors recorded from the Python market hours before
-//! the cut-over against `flinttrade_core::session`. The recorder went with
-//! the Python copy; the committed vectors stay.
+//! The market's sessions against the cases in `vectors/session/`.
 //!
 //! The encodings: instants are the IST wall clock, times are `HH:MM:SS`,
 //! and a decision is
-//! `phase|order_entry|order_close|square_off|reason`. Where Rust
-//! deliberately differs, a file's `rust` list gives the Rust answer at a
-//! JSON pointer and its register row, and the tests expect that answer.
+//! `phase|order_entry|order_close|square_off|reason`.
 
 use std::path::Path;
 
@@ -16,49 +12,18 @@ use time::{Date, PrimitiveDateTime, Time};
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::session::{
-    AmoNote, AmoStage, Calendar, Contract, DeploySegment, Instrument, SessionDecision, SpecialKind,
-    SpecialSession, Underlying, Venue, admit_session, authoritative_expiry,
-    builtin_special_sessions, cash_auction_order_entry, derivative_contract_close,
-    fo_session_state, is_deploy_frozen, is_market_open, market_hours, muhurat_amo_note,
-    muhurat_equity_phase, muhurat_funds_note_applies, nse_cash_phase, session_decision,
-    special_session, standard_hours, upcoming_sessions,
+    Calendar, Contract, DeploySegment, Instrument, SessionDecision, SpecialKind, SpecialSession,
+    Underlying, Venue, admit_session, authoritative_expiry, builtin_special_sessions,
+    cash_auction_order_entry, derivative_contract_close, is_deploy_frozen, is_market_open,
+    market_hours, muhurat_equity_phase, nse_cash_phase, session_decision, special_session,
+    standard_hours, upcoming_sessions,
 };
 
-/// The reasons a vector may name for an answer of its own.
-const REGISTER: &[&str] = &[
-    "session (pre-open)",
-    "session (closing auction)",
-    "session (weekday special session)",
-    "session (MCX hours)",
-];
-
-/// A vector file with the Rust answers put in where Rust deliberately
-/// differs from today's Python.
 fn load(name: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/vectors/session")
         .join(format!("{name}.json"));
-    let mut vectors: Value =
-        serde_json::from_str(&std::fs::read_to_string(&path).expect("read vectors"))
-            .expect("parse");
-    let overrides = vectors
-        .as_object_mut()
-        .and_then(|object| object.remove("rust"));
-    for entry in overrides
-        .as_ref()
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let register = entry["register"].as_str().expect("register");
-        assert!(
-            REGISTER.contains(&register),
-            "unknown register row {register}"
-        );
-        let pointer = entry["pointer"].as_str().expect("pointer");
-        *vectors.pointer_mut(pointer).expect("pointer into the file") = entry["value"].clone();
-    }
-    vectors
+    serde_json::from_str(&std::fs::read_to_string(&path).expect("read vectors")).expect("parse")
 }
 
 fn date(value: &Value) -> Date {
@@ -222,7 +187,6 @@ fn standard_and_market_hours_match() {
     let specials = builtin_special_sessions();
     for (key, market) in [("standard_hours", false), ("market_hours", true)] {
         for row in hours[key].as_array().unwrap() {
-            // Python looks these up by the exact code.
             let venue = Venue::from_code(row[0].as_str().unwrap()).ok();
             let on = date(&row[1]);
             let got = venue.and_then(|venue| {
@@ -510,65 +474,6 @@ fn contracts_match() {
     }
 }
 
-/// Today's Python words the note like this; the UI will own the wording.
-fn word_note(note: &AmoNote) -> String {
-    let hm = |minutes: i32| format!("{:02}:{:02}", minutes / 60, minutes % 60);
-    let (open, pre, equity, fo_pre, fo_normal) = (
-        hm(note.open),
-        hm(note.pre_open),
-        hm(note.equity_cutoff),
-        hm(note.fo_pre_open_cutoff),
-        hm(note.fo_normal_cutoff),
-    );
-    match note.stage {
-        AmoStage::Collecting => format!(
-            "F&O after-market orders for the Muhurat session are collected until {fo_pre} IST, 3 minutes before pre-open, and until {fo_normal} IST, 4 minutes before the {open} normal open. Equity after-market orders are collected until {equity} IST, 2 minutes before the {pre} equity pre-open."
-        ),
-        AmoStage::FoPreOpenClosed => format!(
-            "F&O after-market orders for Muhurat pre-open have closed. Orders for the {open} normal open are collected until {fo_normal} IST. Equity after-market orders are collected until {equity} IST."
-        ),
-        AmoStage::EquityClosed => format!(
-            "Equity after-market orders for the Muhurat session have closed. F&O after-market orders for the {open} normal open are collected until {fo_normal} IST."
-        ),
-        AmoStage::Closed => format!(
-            "After-market orders for the Muhurat session have closed. F&O opens at {open} IST."
-        ),
-    }
-}
-
-#[test]
-fn muhurat_notes_match() {
-    let vectors = load("muhurat");
-    let notes = vectors["notes"].as_array().unwrap();
-    let sets = vectors["sessions"].as_object().unwrap();
-    for row in vectors["rows"].as_array().unwrap() {
-        let sessions: Vec<SpecialSession> = sets
-            .get(row[0].as_str().unwrap())
-            .map(|list| list.as_array().unwrap().iter().map(special).collect())
-            .unwrap_or_default();
-        let venue = Venue::parse(row[1].as_str().unwrap());
-        let at = instant(&row[2]);
-        assert_eq!(
-            fo_session_state(at, &sessions, venue).code(),
-            row[3],
-            "{row}"
-        );
-        let note = muhurat_amo_note(at, &sessions, venue).map(|note| word_note(&note));
-        let expected = row[4].as_u64().map(|i| {
-            notes[usize::try_from(i).unwrap()]
-                .as_str()
-                .unwrap()
-                .to_owned()
-        });
-        assert_eq!(note, expected, "{row}");
-        assert_eq!(
-            u64::from(muhurat_funds_note_applies(at, &sessions, venue)),
-            row[5].as_u64().unwrap(),
-            "{row}"
-        );
-    }
-}
-
 #[test]
 fn deploy_freeze_matches() {
     for row in load("deploy").as_array().unwrap() {
@@ -578,8 +483,7 @@ fn deploy_freeze_matches() {
                 codes
                     .iter()
                     .map(|code| {
-                        // Python looks the segment up by the exact code and
-                        // falls back to equity.
+                        // An exact code, else equity.
                         Venue::from_code(code.as_str().unwrap())
                             .map_or(DeploySegment::Equity, Venue::deploy_segment)
                     })

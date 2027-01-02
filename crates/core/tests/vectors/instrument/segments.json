@@ -1,79 +1,72 @@
 {
- "note": "Recorded by scripts/record_core_vectors/instrument.py from today's Python. Do not edit by hand.",
  "vectors": [
   {
    "input": "NSE",
-   "python": "EQ"
+   "want": "EQ"
   },
   {
    "input": "BSE",
-   "python": "EQ"
+   "want": "EQ"
   },
   {
    "input": "NFO",
-   "python": "FO"
+   "want": "FO"
   },
   {
    "input": "BFO",
-   "python": "FO"
+   "want": "FO"
   },
   {
    "input": "CDS",
-   "python": "CD"
+   "want": "CD"
   },
   {
    "input": "BCD",
-   "python": "CD"
+   "want": "CD"
   },
   {
    "input": "MCX",
-   "python": "COM"
+   "want": "COM"
   },
   {
    "input": "NCDEX",
-   "python": "COM"
+   "want": "COM"
   },
   {
    "input": "NSE_INDEX",
-   "python": "IDX"
+   "want": "IDX"
   },
   {
    "input": "BSE_INDEX",
-   "python": "IDX"
+   "want": "IDX"
   },
   {
    "input": "nse",
-   "python": "EQ"
+   "want": "EQ"
   },
   {
    "input": " nfo ",
-   "python": "FO"
+   "want": "FO"
   },
   {
    "input": "NCO",
-   "python": null,
-   "register": "segments",
-   "rust": "COM"
+   "want": "COM"
   },
   {
    "input": "MCX_INDEX",
-   "python": null,
-   "register": "segments",
-   "rust": "IDX"
+   "want": "IDX"
   },
   {
    "input": "GLOBAL_INDEX",
-   "python": null,
-   "register": "segments",
-   "rust": "IDX"
+   "want": "IDX"
   },
   {
    "input": "CRYPTO",
-   "python": null
+   "want": null
   },
   {
    "input": "UNKNOWN",
-   "python": null
+   "want": null
   }
  ]
 }

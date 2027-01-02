@@ -1,4 +1,4 @@
-//! The engine's order-safety layers, as rules with no input or output.
+//! The order-safety layers, as rules with no input or output.
 //!
 //! A Live order passes five layers before a broker sees it, in this order:
 //!
@@ -27,7 +27,7 @@
 //!
 //! A refusal is a [`Refusal`] with a stable [`code`](Refusal::code) and the
 //! numbers it was decided on. The engine's sentences are worded by the UI.
-//!
+//!numbers it was decided on. The UI writes the sentences.
 //! # Money
 //!
 //! P&L, capital, margin, balance and prices are exact
@@ -48,13 +48,8 @@
 //!   per-exchange per-second algo-order ceiling.
 //! - [`overtrading`]: the per-symbol cooldown, the loss-streak pause, the
 //!   daily count per symbol and the hold warning. [`check_entry`] runs it
-//!   after the five layers for a new entry, as the engine's
-//!   `SafetySystem.check_order` does with `overtrading_entry`.
+//!   after the five layers for a new entry.
 //! - [`mtm`]: the MTM circuit breaker's per-account latch.
-//! - [`intraday`]: the symbols blocked for intraday (MIS) orders.
-//!
-//! They are pinned by the golden vectors of
-//! `scripts/record_core_vectors/safety_guards.py`. Nothing calls them yet.
 //!
 //! # The decision model
 //!
@@ -62,23 +57,14 @@
 //! new orders through Unsloth's Decision API: when Studio, the model or its
 //! files refuse a new order, when only Live is closed, when the model may
 //! be changed, and its note limit, device and licence. Exits, reduce-only
-//! orders, the square-off and the kill switch never ask it. They are new
-//! rules, with no Python copy to pin them against, and nothing calls them
-//! yet.
+//! orders, the square-off and the kill switch never ask it.
 //!
 //! # The gate
 //!
 //! [`gate`] holds the one-shot `SafetyContext` an order must carry to a
 //! broker: minted only by [`gate::gate_order`] after the layers pass, an
 //! HMAC over the order's hash and the caller's identity, checked and spent
-//! at the broker boundary by [`gate::verify_at_broker`], byte for byte as
-//! the engine does (`scripts/record_core_vectors/safety_gate.py`).
-//!
-//! # The shadow
-//!
-//! [`shadow`] runs [`check_order`] on one JSON request from the engine's
-//! observe-only shadow, which compares it with the Python's own decision on
-//! every order and records where they differ. It changes no state.
+//! at the broker boundary by [`gate::verify_at_broker`].
 
 pub mod algo_tag;
 pub mod budget;
@@ -86,10 +72,10 @@ pub mod clock;
 pub mod closed;
 mod config;
 pub mod daily;
+pub mod decision_model;
 pub mod emergency;
 pub mod gate;
 pub mod greeks;
-pub mod intraday;
 pub mod kill;
 pub mod lifecycle;
 pub mod limits;
@@ -99,12 +85,7 @@ pub mod overtrading;
 pub mod position;
 pub mod rate;
 mod ratio;
-pub mod shadow;
 pub mod shock;
-
-// Kept apart from the list above: the decision model's rules are new in
-// Rust, with no Python copy behind them.
-pub mod decision_model;
 
 use std::collections::BTreeMap;
 
@@ -423,8 +404,7 @@ impl Refusal {
     }
 }
 
-/// An order's fields as the engine's `Order` model holds them: codes and
-/// numbers as text, read here the way the Python reads them.
+/// An order's fields: codes, and numbers as text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OrderFields<'a> {
     /// The exchange code.
@@ -477,8 +457,8 @@ pub struct MarketContext<'a> {
     pub risk_increasing: bool,
 }
 
-/// An input the engine's Python raises on, rather than refusing: the order
-/// is malformed, not unsafe.
+/// An input that cannot be read, rather than one refused: the order is
+/// malformed, not unsafe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputError {
     /// The quantity is not a whole number.
@@ -550,26 +530,25 @@ impl OrderCheck {
     }
 }
 
-/// A whole check that stopped because L1 met a quantity or price the
-/// Python's `int()` or `float()` raises on.
+/// A whole check that stopped because L1 met a quantity or price that is not a
+/// number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CheckError {
     /// What L1 could not read.
     pub input: InputError,
-    /// What L4 asks the caller to store. L4 ran before L1, and the engine
-    /// has already stored its change (a frozen opening capital, a latch)
-    /// when L1 raises, so the caller stores it too.
+    /// What L4 asks the caller to store. L4 ran before L1, so its change (a
+    /// frozen opening capital, a latch) is stored too.
     pub daily_effect: daily::Effect,
 }
 
-/// Runs the five layers in the engine's order, L5, L4, L1, L2, L3, and
+/// Runs the five layers in order, L5, L4, L1, L2, L3, and
 /// stops at the first refusal. L4 and L3 do not refuse an order that only
 /// reduces an open position, though L4 still latches the losing day.
 ///
 /// # Errors
 ///
-/// [`CheckError`] when L1 meets a quantity or price the Python's `int()` or
-/// `float()` raises on; it carries L4's change, which still has to be stored.
+/// [`CheckError`] when L1 meets a quantity or price that is not a number; it
+/// carries L4's change, which still has to be stored.
 pub fn check_order(
     config: &SafetyConfig,
     kill_switch: &kill::KillSwitch,

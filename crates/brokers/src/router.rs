@@ -1,41 +1,36 @@
-//! The broker router's write sequence after the gate, ported from the
-//! gateway's `BrokerRouter.place_order`, `modify_order` and `cancel_order`.
+//! The broker router: what a write passes after the gate.
+//!
+//! The router keeps the **lifecycle ledger** ([`LifecycleLedger`]): every
+//! write's intent is written to it before the adapter is called. While an
+//! attempt's outcome is unknown, or a decision on one is not yet committed, or
+//! a fault this router saw is not cleared, no ordinary write but a cancel
+//! starts on its account (`lifecycle_faulted`, `lifecycle_outcome_unresolved`).
+//! An adapter error that proves nothing was sent, or the broker's own answer
+//! that it did not take the write (a 4xx other than its timeout), fails the
+//! attempt; any other error, or an acknowledgement the ledger cannot record,
+//! makes it `OUTCOME_UNKNOWN`.
 //!
 //! A place runs, in this order, stopping at the first refusal:
 //!
-//! The router keeps the **lifecycle ledger** ([`LifecycleLedger`]): every
-//! write's intent is written to it before the adapter is called, as the
-//! gateway's `_prepare_lifecycle` does. While an attempt's outcome is
-//! unknown, or a decision on one is not yet committed, or a fault this
-//! router saw is not cleared, no ordinary write but a cancel starts on its
-//! account (`lifecycle_faulted`, `lifecycle_outcome_unresolved`). An adapter error
-//! that proves nothing was sent, or the broker's own answer that it did not
-//! take the write (a 4xx other than its timeout), fails the attempt; any
-//! other error, or an acknowledgement the ledger cannot record, makes it
-//! `OUTCOME_UNKNOWN`.
-//!
 //! 0. **Write latches**: while the kill switch (Layer 5) is latched, or the
 //!    account's MTM circuit breaker latch holds, no ordinary write starts
-//!    (`kill_switch_active`, `mtm_breaker_active`), as the gateway's write
-//!    lease (`broker_write_admission`) refuses it before anything else. A
-//!    modify and a cancel are refused too: a cancel can remove a protective
+//!    (`kill_switch_active`, `mtm_breaker_active`). A modify and a cancel are refused too: a cancel can remove a protective
 //!    exit. The emergency reducing writes are not routed here.
 //! 1. **Locked brokers**: only Upstox and Zerodha may write; every other broker is
-//!    refused (`broker_locked`) until its own write path passes. New.
+//!    refused (`broker_locked`) until its own write path passes.
 //! 2. **Account ACL and read-only session**: the request's actor must be
-//!    listed for the adapter and account in the account ACLs, as the
-//!    gateway's session provider checks before every write; an account with
+//!    listed for the adapter and account in the account ACLs; an account with
 //!    no list, or an empty one, refuses everyone (`account_not_authorised`).
 //!    Then an analytics token is refused.
 //! 3. **Gate**: [`verify_at_broker`] checks the context against this
 //!    payload, request, adapter, account and clock and consumes its gate id.
 //!    The context is spent either way.
-//! 4. **Practice**: a Practice request never reaches a broker (new).
+//! 4. **Practice**: a Practice request never reaches a broker.
 //! 5. **Quantity unit**: a quantity on a commodity or currency exchange is refused, since
 //!    no broker is proven to count it in units rather than lots; so is a
 //!    modify that sends a quantity for an order whose exchange is not known.
 //!    An emergency write and any other reducing verb go on.
-//! 6. **Live LIMIT with band** ([`crate::live`]): new.
+//! 6. **Live LIMIT with band** ([`crate::live`]).
 //! 7. **Order rules and budget**: the block-level order rules
 //!    (`orders::rules`) and the broker's order budget and modification cap
 //!    (`safety::budget`).
@@ -55,8 +50,8 @@
 //!
 //! An extended verb ([`WriteRouter::execute_gated`]) runs the latches, the
 //! lock, the ACL, the read-only check, the gate and the quantity unit, then
-//! the algo tag (neither of the last two for an emergency write), the rate cap and the ledger, as the gateway's
-//! `execute_gated` does. An emergency write carries the intent source
+//! the algo tag (neither of the last two for an emergency write), the rate cap and the
+//! ledger. An emergency write carries the intent source
 //! `emergency_reduction`, may only be a reducing verb, and is admitted past
 //! the kill switch and MTM latches.
 //!
@@ -129,7 +124,7 @@ struct PlacedOrder {
     exit_units: Option<i64>,
 }
 
-/// The rule id the gateway gives an order its rules cannot read.
+/// The rule id given to an order its rules cannot read.
 pub const UNREADABLE_RULE_ID: &str = "order-not-readable";
 
 /// The exchange the rules see for an order that names none: only the rows
@@ -409,7 +404,7 @@ impl WriteRouter {
     /// the adapter is called. An ordinary write is refused while its account
     /// has a fault or the ledger is not ready for it. A cancel goes on, since
     /// it opens nothing and sending it twice does no harm; an emergency write goes on even when
-    /// its intent cannot be written, as the gateway's does.
+    /// its intent cannot be written.
     fn begin(
         &mut self,
         intent: DispatchIntent,
@@ -1432,7 +1427,7 @@ impl RuleInput {
         }
     }
 
-    /// Every rule result for the order (`evaluate` in the gateway): a blank
+    /// Every rule result for the order: a blank
     /// exchange gets only the every-exchange rows, a blank order type is
     /// read as MARKET and keeps only the every-type rows.
     fn evaluate(

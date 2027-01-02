@@ -50,17 +50,17 @@ pub fn words(held: &[Held], live: &LivePrices) -> Option<String> {
     let lines: Vec<String> = by_name
         .iter()
         .filter(|(_, legs)| legs.options && !legs.missing)
-        .filter_map(|(name, legs)| {
-            let net = exposures(&legs.legs).ok()?;
+        .map(|(name, legs)| {
+            let net = exposures(&legs.legs);
             let signed =
                 |v: f64, places| en_in::signed(Decimal::try_from(v).unwrap_or_default(), places);
-            Some(desk::net_greeks(
+            desk::net_greeks(
                 name,
                 &signed(net.net_delta, 2),
                 &signed(net.net_gamma, 3),
                 &signed(net.net_theta, 0),
                 &signed(net.net_vega, 0),
-            ))
+            )
         })
         .collect();
     (!lines.is_empty()).then(|| format!("{}: {}", desk::NET_GREEKS, lines.join(" ")))
@@ -78,7 +78,11 @@ fn leg(instrument: Instrument, units: i64, live: &LivePrices) -> Option<Position
             weight: units,
         });
     }
-    let greeks = live.detail(instrument)?.greeks?;
+    let greeks = live.detail(instrument)?.greeks.filter(|greeks| {
+        [greeks.delta, greeks.gamma, greeks.theta, greeks.vega]
+            .iter()
+            .all(|value| value.is_finite())
+    })?;
     Some(PositionIn {
         delta: greeks.delta,
         gamma: greeks.gamma,

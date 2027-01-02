@@ -1,5 +1,4 @@
-//! Replays the indicator vectors recorded from the Python indicator copies
-//! (since removed; the vectors stay as the record of their numbers).
+//! Replays recorded indicator answers.
 //! `indicators_talib.rs` checks the port against TA-Lib.
 
 use std::collections::BTreeMap;
@@ -158,7 +157,10 @@ fn check_outputs(case: &Value, got: &catalogue::Outputs) -> Vec<String> {
                 );
                 for (i, (a, b)) in values.iter().zip(&expected).enumerate() {
                     if !close_enough(*a, *b, TOLERANCE) {
-                        problems.push(format!("{} {name}[{i}]: rust {a} python {b}", label(case)));
+                        problems.push(format!(
+                            "{} {name}[{i}]: found {a}, recorded {b}",
+                            label(case)
+                        ));
                         break;
                     }
                 }
@@ -197,7 +199,7 @@ fn same_bits(a: &catalogue::Outputs, b: &catalogue::Outputs) -> bool {
 }
 
 #[test]
-fn replays_python_cases() {
+fn recorded_cases_replay() {
     let all = series();
     let mut problems = Vec::new();
     let mut count = 0;
@@ -212,7 +214,10 @@ fn replays_python_cases() {
             let got = run(case, &all, false);
             if case.get("error").is_some() {
                 if got.is_ok() {
-                    problems.push(format!("{}: Python refuses, Rust does not", label(case)));
+                    problems.push(format!(
+                        "{}: recorded as refused, but answered",
+                        label(case)
+                    ));
                 }
                 continue;
             }
@@ -265,7 +270,7 @@ fn incremental_equals_batch_on_every_case() {
 }
 
 #[test]
-fn refuses_what_python_refuses_and_bad_periods() {
+fn bad_periods_and_short_series_are_refused() {
     let all = series();
     for case in load("errors.json")["cases"].as_array().expect("cases") {
         assert!(
@@ -277,7 +282,7 @@ fn refuses_what_python_refuses_and_bad_periods() {
 }
 
 #[test]
-fn pivot_levels_match_python() {
+fn pivot_levels_match() {
     for case in load("pivots.json")["cases"].as_array().expect("cases") {
         let method =
             PivotMethod::from_code(case["method"].as_str().expect("method")).expect("known");
@@ -306,9 +311,8 @@ fn pivot_levels_match_python() {
                 (None, None) => {}
                 _ => panic!("{case} {name}: presence differs"),
             }
-            // The screener rounds to two places (Python's round, half to
-            // even on the binary value); the port leaves rounding to the
-            // caller, so the rounded level is within half a paisa of it.
+            // Rounding is left to the caller, so the recorded level, rounded to
+            // two places, is within half a paisa.
             if let (Some(a), Some(r)) = (value, case["rounded"].get(name).and_then(Value::as_f64)) {
                 assert!(
                     (a - r).abs() <= 0.005 + 1e-9,

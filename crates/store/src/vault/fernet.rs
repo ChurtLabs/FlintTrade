@@ -1,9 +1,7 @@
-//! Fernet tokens and the vault's per-row keys, as Python's `cryptography`
-//! makes them.
+//! Fernet tokens and the vault's per-row keys.
 //!
 //! A row's key is PBKDF2-HMAC-SHA256 of the master password and the row's
-//! 16-byte salt, 390,000 rounds, 32 bytes. Python base64-encodes it to build a
-//! `Fernet`, which decodes it straight back, so the raw bytes are the key: the
+//! 16-byte salt, 390,000 rounds, 32 bytes: the
 //! first 16 sign with HMAC-SHA256 and the last 16 encrypt with AES-128-CBC.
 //! A token is URL-safe base64 of `0x80`, an 8-byte big-endian time, a 16-byte
 //! IV, the PKCS#7-padded ciphertext and the 32-byte HMAC of all before it.
@@ -72,8 +70,7 @@ impl Key {
         URL_SAFE.encode(token).into_bytes()
     }
 
-    /// Decrypt a token. Like Python's `Fernet.decrypt` with no TTL, the time
-    /// in the token is not checked.
+    /// Decrypt a token. The time in the token is not checked.
     pub(crate) fn decrypt(&self, token: &[u8]) -> Result<Vec<u8>, InvalidToken> {
         let data = URL_SAFE.decode(token).map_err(|_| InvalidToken)?;
         if data.len() < HEADER + TAG || data[0] != VERSION {

@@ -2,10 +2,6 @@ use super::testing::{MANIFEST, MODEL};
 use super::*;
 use flinttrade_core::ist::IstDateTime;
 use time::{Date, Duration, Month, Time};
-const FOREST_MANIFEST: &str =
-    include_str!("../../../../../crates/models/tests/vectors/regime_forest.manifest.json");
-const FOREST_ONNX: &[u8] =
-    include_bytes!("../../../../../crates/models/tests/vectors/regime_forest.onnx");
 
 /// `n` one-minute candles from 10:00 IST on 14 Dec 2026, a slow wave with
 /// a drift and a volume that varies, so the features move.
@@ -87,8 +83,6 @@ fn each_bar_gets_the_models_own_call_after_the_warm_up() {
 
 #[test]
 fn a_model_that_is_not_the_signal_model_or_does_not_match_is_refused() {
-    let forest = SignalModel::load(FOREST_MANIFEST, FOREST_ONNX).expect_err("not a signal model");
-    assert!(matches!(forest, Refusal::NotSignalModel(_)), "{forest}");
     let mut changed = MODEL.to_vec();
     let last = changed.len() - 1;
     changed[last] = if changed[last] == b' ' { b'\n' } else { b' ' };
@@ -106,51 +100,11 @@ fn a_model_that_is_not_the_signal_model_or_does_not_match_is_refused() {
     let refused = SignalModel::load(&renamed, MODEL).expect_err("renamed feature");
     assert!(matches!(refused, Refusal::NotSignalModel(_)), "{refused}");
     // Model text that is not the Perpetual model its manifest pins.
-    let refused = SignalModel::load(MANIFEST, FOREST_ONNX).expect_err("ONNX bytes");
+    let refused = SignalModel::load(MANIFEST, b"not a model").expect_err("other bytes");
     assert!(
         matches!(refused, Refusal::Model(ModelError::DigestMismatch { .. })),
         "{refused}"
     );
-}
-
-/// The manifest of a signal model saved before Perpetual replaced
-/// LightGBM, as the engine wrote it beside its ONNX copy.
-const LIGHTGBM_MANIFEST: &str = r#"{
-  "schema": 1,
-  "name": "signal_model",
-  "kind": "lightgbm",
-  "onnx_sha256": "572c815fdc1fd47554da13118d663628ff8e24eb51ce2a9bba86b0e55893699f",
-  "input": {"name": "features", "dtype": "float32", "features": ["return_1"]},
-  "output": {"probabilities": "probabilities", "labels": ["SELL", "HOLD", "BUY"]}
-}"#;
-
-#[test]
-fn a_lightgbm_model_saved_as_onnx_asks_to_be_trained_again() {
-    let refused = SignalModel::load(LIGHTGBM_MANIFEST, b"onnx bytes").expect_err("outdated");
-    assert!(
-        matches!(&refused, Refusal::Outdated { kind } if kind == "lightgbm"),
-        "{refused}"
-    );
-    assert!(
-        refused.to_string().contains("train the signal model again"),
-        "{refused}"
-    );
-
-    // As the engine left it in a workspace: the old ONNX copy and manifest,
-    // and no Perpetual copy. Refused for what it is, not as a missing file.
-    let dir = workspace("outdated");
-    let files = ModelFiles::in_workspace(&dir);
-    std::fs::write(dir.join(MODEL_FOLDER).join("signal_model.onnx"), b"onnx").expect("onnx");
-    std::fs::write(&files.manifest, LIGHTGBM_MANIFEST).expect("manifest");
-    assert!(matches!(
-        read_adopted(&files),
-        Adopted::Refused(r) if matches!(*r, Refusal::Outdated { .. })
-    ));
-    // Training again writes the Perpetual copy and its manifest over it.
-    std::fs::write(&files.model, MODEL).expect("model");
-    std::fs::write(&files.manifest, MANIFEST).expect("manifest");
-    assert!(read_adopted(&files).model().is_some());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn workspace(name: &str) -> PathBuf {

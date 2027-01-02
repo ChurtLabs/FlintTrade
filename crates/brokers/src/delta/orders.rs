@@ -3,7 +3,7 @@
 //! - A size is a whole number of contracts, and prices are text.
 //! - An exit says `reduce_only`: Delta then only closes, and never opens the
 //!   other way.
-//! - A stop is triggered by Delta's mark price, as in the Python gateway: one
+//! - A stop is triggered by Delta's mark price: one
 //!   odd trade does not set it off.
 //! - Spot pairs (`BTC_INR`) are refused: what one unit of a spot order's size
 //!   is worth is not proven.

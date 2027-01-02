@@ -22,8 +22,7 @@ use flinttrade_core::data::time::BarInterval;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::journal::money::to_f64;
 use flinttrade_core::scan::condition::{self, Condition, Threshold};
-use flinttrade_core::scan::evaluate::{Bars, Params, combine, evaluate};
-use flinttrade_core::scan::rank::{self, Hit};
+use flinttrade_core::scan::evaluate::{Bars, Params, Row, evaluate};
 use flinttrade_engine::Response as Answer;
 use flinttrade_engine::market::Exchange;
 use flinttrade_feed::history::Length;
@@ -131,33 +130,19 @@ impl Columns {
 struct Given<'a>(&'a BTreeMap<String, Number>);
 
 impl Params for Given<'_> {
-    type Error = ();
-
-    fn int(&mut self, key: &'static str, default: i64) -> Result<i64, ()> {
-        self.0.get(key).map_or(Ok(default), |value| {
-            #[allow(
-                clippy::cast_possible_truncation,
-                reason = "a period, checked when saved"
-            )]
-            let whole = || value.as_f64().map(|value| value.trunc() as i64);
-            value.as_i64().or_else(whole).ok_or(())
-        })
-    }
-
-    fn float(&mut self, key: &'static str, default: f64) -> Result<f64, ()> {
-        self.0
-            .get(key)
-            .map_or(Ok(default), |value| value.as_f64().ok_or(()))
+    fn given(&self, key: &str) -> Option<Option<f64>> {
+        match self.0.get(key) {
+            None => Some(None),
+            Some(value) => value.as_f64().map(Some),
+        }
     }
 }
 
-/// The share of the alert's conditions that hold, when all do. One that
-/// can't be worked out does not hold.
-fn score(spec: &AlertSpec, columns: &Columns) -> Option<f64> {
-    let held: Vec<bool> = spec
-        .conditions
-        .iter()
-        .map(|one| {
+/// Whether all the alert's conditions hold. One that can't be worked out
+/// does not.
+fn matches(spec: &AlertSpec, columns: &Columns) -> bool {
+    !spec.conditions.is_empty()
+        && spec.conditions.iter().all(|one| {
             let (threshold, is_pair) = match one.value {
                 ConditionValue::One(value) => (Threshold::One(value), false),
                 ConditionValue::Pair([low, high]) => (Threshold::Pair(low, high), true),
@@ -169,13 +154,10 @@ fn score(spec: &AlertSpec, columns: &Columns) -> Option<f64> {
                         operator,
                         threshold,
                     };
-                    evaluate(&condition, &columns.bars(), &mut Given(&one.params)).unwrap_or(false)
+                    evaluate(&condition, &columns.bars(), &Given(&one.params)).unwrap_or(false)
                 },
             )
         })
-        .collect();
-    let all = combine(&held);
-    all.matched.then_some(all.score)
 }
 
 /// What a code of the history's means to the user.
@@ -283,21 +265,13 @@ impl Scans {
         };
         let checked = columns.len();
         let hits = tokio::task::block_in_place(|| {
-            let mut hits: Vec<(&str, rank::Row)> = Vec::new();
-            for (share, columns) in &columns {
-                let (Some(&last_close), Some(score)) = (columns.close.last(), score(spec, columns))
-                else {
-                    continue;
-                };
-                let before = columns.close.iter().rev().nth(1).copied();
-                let hit = Hit {
-                    last_close,
-                    close_before: before,
-                    score,
-                };
-                hits.push((&share.symbol, rank::row(hit)));
-            }
-            hits
+            columns
+                .iter()
+                .filter(|(_, columns)| matches(spec, columns))
+                .filter_map(|(share, columns)| {
+                    Some((share.symbol.as_str(), Row::of(&columns.close)?))
+                })
+                .collect::<Vec<(&str, Row)>>()
         });
         self.tell(alert, &hits, at)?;
         let mut problems = Vec::new();
@@ -324,7 +298,7 @@ impl Scans {
     fn tell(
         &self,
         alert: &StoredAlert,
-        hits: &[(&str, rank::Row)],
+        hits: &[(&str, Row)],
         at: IstDateTime,
     ) -> Result<(), String> {
         let unkept = |error: ScanAlertError| {

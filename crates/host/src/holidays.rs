@@ -22,15 +22,10 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_core::session::payload::{
-    holiday_dates, is_authoritative, normalise, scheduler_days,
-};
-use flinttrade_core::session::{Calendar, SpecialSession, Venue, announced_sessions};
+use flinttrade_core::session::{Calendar, HolidayList, SpecialSession, Venue, announced_sessions};
 use flinttrade_store::calendars::Calendars;
 use http::StatusCode;
-use serde_json::Value;
 use time::Date;
-use time::format_description::well_known::Iso8601;
 use tokio::sync::watch;
 
 use crate::prices::PriceService;
@@ -55,7 +50,7 @@ const ANSWER_LIMIT: usize = 1 << 20;
 struct Held {
     read_at: IstDateTime,
     year: i32,
-    list: Value,
+    list: HolidayList,
 }
 
 /// The year's list; see the module docs.
@@ -103,13 +98,7 @@ impl Holidays {
         let held = held.as_ref().filter(|held| {
             held.year == year && self.clock.now().as_offset() - held.read_at.as_offset() < LASTS
         })?;
-        let days = holiday_dates(&held.list, exchange)
-            .ok()?
-            .iter()
-            .map(|day| Date::parse(day, &Iso8601::DATE).ok())
-            .collect::<Option<BTreeSet<Date>>>()?;
-        // The list can run into the next year's first days.
-        Some(days.into_iter().filter(|day| day.year() == year).collect())
+        Some(held.list.holidays(exchange, year))
     }
 
     /// Wakes when a list has been read.
@@ -145,10 +134,7 @@ impl Holidays {
         let Some(answer) = self.ask().await else {
             return false;
         };
-        let Some(list) = serde_json::from_slice::<Value>(&answer)
-            .ok()
-            .filter(|list| matches!(is_authoritative(list, Some(year.into())), Ok(true)))
-        else {
+        let Some(list) = HolidayList::read(&answer, year) else {
             return false;
         };
         let kept = self.kept.clone();
@@ -214,8 +200,7 @@ impl Holidays {
     fn announced(&self) -> Vec<SpecialSession> {
         let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
         held.as_ref()
-            .and_then(|held| scheduler_days(&normalise(&held.list).ok()?).ok())
-            .map(|days| announced_sessions(&days))
+            .map(|held| announced_sessions(&held.list))
             .unwrap_or_default()
     }
 }

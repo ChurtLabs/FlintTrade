@@ -1,7 +1,6 @@
 //! The policy's rules one at a time, and admission's binding to the AI.
 //! The whole path to a broker is tested in `flinttrade-brokers`' `ai_tools`
-//! tests; the Python agent's behaviour is replayed in
-//! `tests/ai_orders_vectors.rs`.
+//! tests.
 
 use std::collections::BTreeSet;
 
@@ -232,7 +231,7 @@ fn the_lot_limit_holds() {
         place(&policy, &option("65"), &zero),
         Err("ai_lot_size_unknown")
     );
-    // A cash share: one lot is one unit, the Python agent's one unit.
+    // A cash share: one lot is one unit.
     assert_eq!(place(&policy, &order("1"), &facts()), Ok(()));
     assert_eq!(
         place(&policy, &order("2"), &facts()),

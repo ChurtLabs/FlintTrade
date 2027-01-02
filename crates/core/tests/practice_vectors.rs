@@ -1,20 +1,15 @@
-//! Replays the golden vectors recorded from the engine's Practice sandbox
-//! (`scripts/record_core_vectors/practice.py`) against
-//! `flinttrade_core::practice`.
+//! The Practice book against the cases in `vectors/practice/sequences.json`.
 //!
-//! Each sequence starts a book with the recorded policy and runs the
-//! recorded steps at the recorded IST times. After every step the answer is
-//! put in the shape the sandbox answered in (refusals worded as it worded
-//! them, from the refusal's own values) and the whole book (capital, orders,
-//! positions, fills and their charges, daily P&L, the funds view) is compared
-//! with what the sandbox held.
+//! Each sequence starts a book with its settings and runs its steps at their
+//! IST times. After every step the answer and the whole book (capital,
+//! orders, positions, fills and their charges, daily P&L, the funds view) are
+//! compared with the recorded ones.
 //!
-//! The sandbox kept money in floats and the book keeps it exact, so amounts
-//! are compared within a part in 10^12 of their size; the test counts how
-//! many differ at all. A step carrying the register entry
-//! `practice-exact-money` is one where float rounding changed a decision;
-//! there the book must give the recorded `rust` answer, and the sequence is
-//! not compared further.
+//! The recorded amounts are floats and the book keeps money exact, so
+//! amounts are compared within a part in 10^12 of their size; the test
+//! counts how many differ at all. A step with an `exact` answer is one where
+//! float rounding would change a decision; the sequence is not compared
+//! further.
 
 use std::collections::BTreeMap;
 
@@ -30,11 +25,6 @@ use rust_decimal::RoundingStrategy;
 use serde_json::{Map, Value, json};
 use time::{Date, Time};
 
-const REGISTERS: [&str; 3] = [
-    "practice-exact-money",
-    "practice-expiry-settlement",
-    "practice-stop-at-market",
-];
 const ANY: &str = "<not compared>";
 
 fn vectors() -> Value {
@@ -595,20 +585,20 @@ struct Tally {
     float_noise: usize,
 }
 
-fn amounts(python: &str, rust: &str) -> Option<(Decimal, Decimal)> {
-    Some((python.parse().ok()?, rust.parse().ok()?))
+fn amounts(want: &str, got: &str) -> Option<(Decimal, Decimal)> {
+    Some((want.parse().ok()?, got.parse().ok()?))
 }
 
-fn compare(python: &Value, rust: &Value, path: &str, tally: &mut Tally) {
+fn compare(want: &Value, got: &Value, path: &str, tally: &mut Tally) {
     tally.values += 1;
-    match (python, rust) {
+    match (want, got) {
         (_, Value::String(any)) if any == ANY => {}
         (Value::String(p), Value::String(r)) => match amounts(p, r) {
             Some((p, r)) => {
                 if p != r {
                     let gap = (p - r).abs();
                     let allowed = p.abs().max(Decimal::ONE) * Decimal::new(1, 12);
-                    assert!(gap <= allowed, "{path}: python {p}, rust {r}");
+                    assert!(gap <= allowed, "{path}: want {p}, got {r}");
                     tally.float_noise += 1;
                 }
             }
@@ -625,16 +615,12 @@ fn compare(python: &Value, rust: &Value, path: &str, tally: &mut Tally) {
             }
         }
         (Value::Array(p), Value::Array(r)) => {
-            assert_eq!(
-                p.len(),
-                r.len(),
-                "{path}: length\npython {python}\nrust {rust}"
-            );
+            assert_eq!(p.len(), r.len(), "{path}: length\nwant {want}\ngot {got}");
             for (index, (pv, rv)) in p.iter().zip(r).enumerate() {
                 compare(pv, rv, &format!("{path}[{index}]"), tally);
             }
         }
-        _ => assert_eq!(python, rust, "{path}"),
+        _ => assert_eq!(want, got, "{path}"),
     }
 }
 
@@ -644,7 +630,7 @@ fn practice_book_matches_the_sandbox() {
     let sequences = data.as_array().expect("sequences");
     let mut tally = Tally::default();
     let mut steps = 0;
-    let mut registered = 0;
+    let mut exact = 0;
     for sequence in sequences {
         let name = text(&sequence["name"]);
         let mut book = PracticeBook::new(config_of(&sequence["config"])).expect("config");
@@ -659,9 +645,8 @@ fn practice_book_matches_the_sandbox() {
             let op = text(&step["op"]);
             let answer = run(&mut book, op, &step["args"], now);
             let path = format!("{name} #{index} {op}");
-            if let Some(expected) = step.get("rust") {
-                assert!(REGISTERS.contains(&text(&step["register"])));
-                registered += 1;
+            if let Some(expected) = step.get("exact") {
+                exact += 1;
                 // An object names only the fields the exact answer changes.
                 match expected.as_object() {
                     Some(fields) => {
@@ -669,23 +654,23 @@ fn practice_book_matches_the_sandbox() {
                             compare(
                                 value,
                                 &answer[key],
-                                &format!("{path} (rust) {key}"),
+                                &format!("{path} (exact) {key}"),
                                 &mut tally,
                             );
                         }
                     }
-                    None => compare(expected, &answer, &format!("{path} (rust)"), &mut tally),
+                    None => compare(expected, &answer, &format!("{path} (exact)"), &mut tally),
                 }
                 break;
             }
             compare(
-                &step["python"]["result"],
+                &step["want"]["result"],
                 &answer,
                 &format!("{path} result"),
                 &mut tally,
             );
             compare(
-                &step["python"]["state"],
+                &step["want"]["state"],
                 &state(&book),
                 &format!("{path} state"),
                 &mut tally,
@@ -694,7 +679,7 @@ fn practice_book_matches_the_sandbox() {
     }
     assert_eq!(sequences.len(), 25);
     assert_eq!(steps, 175);
-    assert_eq!(registered, 4);
+    assert_eq!(exact, 4);
     eprintln!(
         "{} values compared, {} amounts differ in float noise",
         tally.values, tally.float_noise

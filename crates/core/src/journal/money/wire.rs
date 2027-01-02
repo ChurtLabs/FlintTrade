@@ -1,9 +1,8 @@
 //! Money on the wire, read exactly on arrival.
 //!
-//! The Python engine sends rupees and prices as JSON numbers, which are
-//! binary floats. A field marked `#[serde(with = "...::money::wire")]` reads
-//! such a number through its shortest text (the digits Python prints for
-//! it, as [`super::exact`] does), so the value a client holds is already an
+//! Rupees and prices travel as JSON numbers, which are binary floats. A field
+//! marked `#[serde(with = "...::money::wire")]` reads
+//! such a number through its shortest text, as [`super::exact`] does, so the value a client holds is already an
 //! exact [`Decimal`] and nothing downstream sees the float. Decimal text in
 //! a JSON string (`"2450.05"`) and whole numbers are read too.
 //!
@@ -12,8 +11,8 @@
 //! (only a float far below a paisa has them) are rounded off.
 //!
 //! Writing is the other way round: an amount whose nearest float reads back
-//! as the same decimal is written as a JSON number, as the engine sent it, so
-//! an answer reads and writes back as the same JSON. Any other amount is
+//! as the same decimal is written as a JSON number, so an
+//! answer reads and writes back as the same JSON. Any other amount is
 //! written as its decimal text in a string, which [`deserialize`] reads.
 //!
 //! Use [`option`] for an `Option<Decimal>` field; keep `#[serde(default)]`
@@ -84,8 +83,7 @@ impl<'de> Visitor<'de> for AmountVisitor {
         if !value.is_finite() {
             return Err(E::invalid_value(de::Unexpected::Float(value), &self));
         }
-        // Rust prints a float's shortest round-trip digits, never in
-        // exponent form: the same digits as Python's repr.
+        // Prints the shortest text that reads back, never with an exponent.
         parse(&format!("{value}"))
             .ok_or_else(|| E::invalid_value(de::Unexpected::Float(value), &self))
     }

@@ -8,7 +8,7 @@
 
 use crate::ist::IstDateTime;
 
-/// Calendar days in the year the option maths uses, as today's Python does.
+/// Calendar days in the year the option maths uses.
 pub const DAYS_PER_YEAR: f64 = 365.0;
 
 const SECONDS_PER_YEAR: f64 = DAYS_PER_YEAR * 86_400.0;

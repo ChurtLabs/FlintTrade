@@ -1,17 +1,14 @@
-//! Open-interest analytics on per-strike OI and its change (the screener's
-//! `oi_analytics`): the heatmap, the build-up and unwinding signals, primary
+//! Open-interest analytics on per-strike OI and its change: the heatmap, the build-up and unwinding signals, primary
 //! and secondary levels, unusual OI by z-score and the trend over sessions.
 
-use super::num::{
-    first_max, first_min, fsum, head, int_ratio, np_mean, py_round, sample_std, sorted_by_key,
-    sorted_by_key_desc, tail,
-};
+use super::num::{ratio, round_to, sample_std};
 use super::{ChainError, total};
 use crate::codes::codes;
+use crate::indicators::numeric::mean;
 use crate::options::OptionKind;
 
 /// One strike's open interest, its change since the last session, volume and
-/// prices, as the screener's `OISnapshot` holds them.
+/// prices.
 #[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct OiRow {
@@ -39,7 +36,7 @@ impl OiRow {
     /// Put OI over call OI; `None` without call OI.
     #[must_use]
     pub fn pcr(&self) -> Option<f64> {
-        (self.ce_oi > 0).then(|| int_ratio(self.pe_oi, self.ce_oi))
+        (self.ce_oi > 0).then(|| ratio(self.pe_oi, self.ce_oi))
     }
 
     /// Call plus put OI.
@@ -93,104 +90,14 @@ pub struct Heatmap {
 }
 
 impl Heatmap {
-    /// Whether every percentage lies in 0 to 100, as the screener's model
-    /// requires (a negative OI breaks it).
+    /// Whether every percentage lies in 0 to 100, which a
+    /// negative OI breaks.
     #[must_use]
     pub fn percentages_in_range(&self) -> bool {
         self.entries
             .iter()
             .all(|e| (0.0..=100.0).contains(&e.ce_oi_pct) && (0.0..=100.0).contains(&e.pe_oi_pct))
     }
-}
-
-/// The heatmap of the `n_strikes` strikes nearest a positive `spot`, or with
-/// the most total OI without one, shown by strike with OI scaled to the
-/// most among them.
-///
-/// # Errors
-///
-/// [`ChainError::Overflow`] when a total does not fit 64 bits.
-pub fn oi_heatmap(
-    chain: &[OiRow],
-    n_strikes: i64,
-    spot: Option<f64>,
-) -> Result<Heatmap, ChainError> {
-    if chain.is_empty() {
-        return Ok(Heatmap {
-            entries: Vec::new(),
-            max_ce_oi_strike: None,
-            max_pe_oi_strike: None,
-            total_ce_oi: 0,
-            total_pe_oi: 0,
-            overall_pcr: None,
-        });
-    }
-    let spot = spot.filter(|s| *s > 0.0);
-    let order = match spot {
-        Some(spot) => {
-            let distance: Vec<f64> = chain.iter().map(|s| (s.strike - spot).abs()).collect();
-            sorted_by_key(&distance)
-        }
-        None => {
-            let oi = chain
-                .iter()
-                .map(OiRow::total_oi)
-                .collect::<Result<Vec<_>, _>>()?;
-            sorted_by_key_desc(&oi)
-        }
-    };
-    let picked: Vec<OiRow> = order[head(order.len(), n_strikes)]
-        .iter()
-        .map(|&i| chain[i])
-        .collect();
-    let strikes: Vec<f64> = picked.iter().map(|s| s.strike).collect();
-    let selected: Vec<OiRow> = sorted_by_key(&strikes)
-        .into_iter()
-        .map(|i| picked[i])
-        .collect();
-
-    let scale = |oi: Vec<i64>| match first_max(oi.iter().copied()).map(|i| oi[i]) {
-        None | Some(0) => 1,
-        Some(most) => most,
-    };
-    let max_ce = scale(selected.iter().map(|s| s.ce_oi).collect());
-    let max_pe = scale(selected.iter().map(|s| s.pe_oi).collect());
-    let atm = spot.and_then(|spot| {
-        first_min(selected.iter().map(|s| (s.strike - spot).abs())).map(|i| selected[i].strike)
-    });
-    let entries = selected
-        .iter()
-        .map(|s| HeatmapEntry {
-            strike: s.strike,
-            ce_oi: s.ce_oi,
-            pe_oi: s.pe_oi,
-            ce_oi_pct: py_round(int_ratio(s.ce_oi, max_ce) * 100.0, 2),
-            pe_oi_pct: py_round(int_ratio(s.pe_oi, max_pe) * 100.0, 2),
-            ce_change: s.ce_change,
-            pe_change: s.pe_change,
-            pcr: s.pcr().map(|p| py_round(p, 4)),
-            is_atm: atm.is_some_and(|a| s.strike == a),
-        })
-        .collect();
-    let total_ce = total(chain.iter().map(|s| s.ce_oi))?;
-    let total_pe = total(chain.iter().map(|s| s.pe_oi))?;
-    let most = |oi: fn(&OiRow) -> i64| first_max(chain.iter().map(oi)).map(|i| chain[i].strike);
-    Ok(Heatmap {
-        entries,
-        max_ce_oi_strike: if total_ce > 0 {
-            most(|s| s.ce_oi)
-        } else {
-            None
-        },
-        max_pe_oi_strike: if total_pe > 0 {
-            most(|s| s.pe_oi)
-        } else {
-            None
-        },
-        total_ce_oi: total_ce,
-        total_pe_oi: total_pe,
-        overall_pcr: (total_ce > 0).then(|| py_round(int_ratio(total_pe, total_ce), 4)),
-    })
 }
 
 codes! {
@@ -251,88 +158,6 @@ pub fn classify(price: Option<Direction>, oi_change: i64) -> OiSignal {
     }
 }
 
-/// One strike's call or put signal.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
-pub struct SignalEntry {
-    /// Strike price.
-    pub strike: f64,
-    /// Call or put.
-    pub option_type: OptionKind,
-    /// OI now.
-    pub oi: i64,
-    /// Change in OI.
-    pub oi_change: i64,
-    /// What it means.
-    pub signal: OiSignal,
-}
-
-/// Signals for every known change, the strikes whose call side reads as
-/// each build-up or unwinding, and a count per signal in first-seen order.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub struct ChangeAnalysis {
-    /// Calls then puts, strike by strike.
-    pub signals: Vec<SignalEntry>,
-    /// Strikes with a call long build-up, ascending.
-    pub long_buildups: Vec<f64>,
-    /// Strikes with call short covering.
-    pub short_coverings: Vec<f64>,
-    /// Strikes with a call short build-up.
-    pub short_buildups: Vec<f64>,
-    /// Strikes with call long unwinding.
-    pub long_unwindings: Vec<f64>,
-    /// How many of each signal, in the order first seen.
-    pub summary: Vec<(OiSignal, usize)>,
-}
-
-/// Reads each known OI change against the underlying's move.
-#[must_use]
-pub fn oi_change_analysis(chain: &[OiRow], price: Option<Direction>) -> ChangeAnalysis {
-    let mut signals = Vec::new();
-    let mut summary: Vec<(OiSignal, usize)> = Vec::new();
-    let mut lists: [Vec<f64>; 4] = Default::default();
-    for s in chain {
-        for (kind, change, oi) in [
-            (OptionKind::Call, s.ce_change, s.ce_oi),
-            (OptionKind::Put, s.pe_change, s.pe_oi),
-        ] {
-            let Some(change) = change else { continue };
-            let signal = classify(price, change);
-            signals.push(SignalEntry {
-                strike: s.strike,
-                option_type: kind,
-                oi,
-                oi_change: change,
-                signal,
-            });
-            match summary.iter_mut().find(|(k, _)| *k == signal) {
-                Some((_, count)) => *count += 1,
-                None => summary.push((signal, 1)),
-            }
-            if kind == OptionKind::Call {
-                let slot = match signal {
-                    OiSignal::LongBuildup => Some(0),
-                    OiSignal::ShortCovering => Some(1),
-                    OiSignal::ShortBuildup => Some(2),
-                    OiSignal::LongUnwinding => Some(3),
-                    _ => None,
-                };
-                if let Some(slot) = slot {
-                    lists[slot].push(s.strike);
-                }
-            }
-        }
-    }
-    let ascending = |v: &Vec<f64>| sorted_by_key(v).into_iter().map(|i| v[i]).collect();
-    ChangeAnalysis {
-        signals,
-        long_buildups: ascending(&lists[0]),
-        short_coverings: ascending(&lists[1]),
-        short_buildups: ascending(&lists[2]),
-        long_unwindings: ascending(&lists[3]),
-        summary,
-    }
-}
-
 /// Primary and secondary support and resistance from OI.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct Levels {
@@ -348,30 +173,6 @@ pub struct Levels {
     pub secondary_resistance: Option<f64>,
     /// The strike with the second most put OI.
     pub secondary_support: Option<f64>,
-}
-
-/// Levels from the strikes with positive OI, most first (equals in chain
-/// order).
-#[must_use]
-pub fn support_resistance_levels(chain: &[OiRow]) -> Levels {
-    let ranked = |oi: fn(&OiRow) -> i64| -> Vec<OiRow> {
-        let kept: Vec<OiRow> = chain.iter().copied().filter(|s| oi(s) > 0).collect();
-        let keys: Vec<i64> = kept.iter().map(oi).collect();
-        sorted_by_key_desc(&keys)
-            .into_iter()
-            .map(|i| kept[i])
-            .collect()
-    };
-    let ce = ranked(|s| s.ce_oi);
-    let pe = ranked(|s| s.pe_oi);
-    Levels {
-        resistance_strike: ce.first().map(|s| s.strike),
-        resistance_oi: ce.first().map(|s| s.ce_oi),
-        support_strike: pe.first().map(|s| s.strike),
-        support_oi: pe.first().map(|s| s.pe_oi),
-        secondary_resistance: ce.get(1).map(|s| s.strike),
-        secondary_support: pe.get(1).map(|s| s.strike),
-    }
 }
 
 codes! {
@@ -423,7 +224,7 @@ pub fn unusual_oi(chain: &[OiRow], threshold: f64) -> Vec<UnusualOi> {
         return Vec::new();
     }
     let sizes: Vec<f64> = changes.iter().map(|c| c.3.unsigned_abs() as f64).collect();
-    let mean = np_mean(&sizes);
+    let mean = mean(&sizes);
     let std = if sizes.len() > 1 {
         sample_std(&sizes)
     } else {
@@ -441,8 +242,8 @@ pub fn unusual_oi(chain: &[OiRow], threshold: f64) -> Vec<UnusualOi> {
             option_type: kind,
             oi,
             oi_change: change,
-            change_pct: py_round(pct, 2),
-            z_score: py_round(z, 4),
+            change_pct: round_to(pct, 2),
+            z_score: round_to(z, 4),
             direction: if change > 0 {
                 OiDirection::Addition
             } else {
@@ -450,11 +251,8 @@ pub fn unusual_oi(chain: &[OiRow], threshold: f64) -> Vec<UnusualOi> {
             },
         });
     }
-    let keys: Vec<f64> = unusual.iter().map(|u| u.z_score.abs()).collect();
-    sorted_by_key_desc(&keys)
-        .into_iter()
-        .map(|i| unusual[i])
-        .collect()
+    unusual.sort_by(|a: &UnusualOi, b| b.z_score.abs().total_cmp(&a.z_score.abs()));
+    unusual
 }
 
 /// One session's totals.
@@ -483,44 +281,39 @@ pub struct OiTrend {
     pub pcr_trend: Direction,
 }
 
-/// The exact sign of the least-squares slope of `points` (`x`, `y`); fewer
-/// than two points are flat. Python fits with `np.polyfit`, whose rounding
-/// can give a flat series a tiny slope; this sign is exact.
+/// The sign of the least-squares slope of `points` (`x`, `y`); fewer than two
+/// points are flat.
 #[must_use]
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_wrap)]
 pub fn slope_sign(points: &[(usize, f64)]) -> Direction {
-    if points.len() < 2 {
+    let Some(&(_, first)) = points.first() else {
         return Direction::Flat;
-    }
-    let k = points.len() as i128;
-    let sum_x: i128 = points.iter().map(|p| p.0 as i128).sum();
-    // k * sum((x - mean_x) * y) = sum((k x - sum_x) y); each product is
-    // split exactly into a rounded part and its error, and `fsum` adds them
-    // exactly, so the sign is exact.
-    let mut terms = Vec::with_capacity(points.len() * 2);
-    for &(x, y) in points {
-        let c = (k * x as i128 - sum_x) as f64;
-        let p = c * y;
-        terms.push(p);
-        terms.push(c.mul_add(y, -p));
-    }
-    match fsum(terms) {
-        Ok(s) if s > 0.0 => Direction::Up,
-        Ok(s) if s < 0.0 => Direction::Down,
-        _ => Direction::Flat,
+    };
+    let count = points.len() as i64;
+    let sum_x: i64 = points.iter().map(|p| p.0 as i64).sum();
+    // The slope's sign is that of the sum of (x - mean x) * y. Measured from
+    // the first value, a flat series sums to exactly zero.
+    let slope: f64 = points
+        .iter()
+        .map(|&(x, y)| (count * x as i64 - sum_x) as f64 * (y - first))
+        .sum();
+    if slope > 0.0 {
+        Direction::Up
+    } else if slope < 0.0 {
+        Direction::Down
+    } else {
+        Direction::Flat
     }
 }
 
-/// Totals for the last `n_sessions` sessions of `history` (oldest first;
-/// Python's `history[-n:]`, so `0` keeps them all) and their trends.
+/// The totals of each session of `history` (oldest first) and their trends.
 ///
 /// # Errors
 ///
 /// [`ChainError::Overflow`] when a total does not fit 64 bits.
 #[allow(clippy::cast_precision_loss)]
-pub fn oi_trend(history: &[Vec<OiRow>], n_sessions: i64) -> Result<OiTrend, ChainError> {
-    let recent = &history[tail(history.len(), n_sessions)];
-    let sessions = recent
+pub fn oi_trend(history: &[Vec<OiRow>]) -> Result<OiTrend, ChainError> {
+    let sessions = history
         .iter()
         .enumerate()
         .map(|(idx, rows)| {
@@ -530,7 +323,7 @@ pub fn oi_trend(history: &[Vec<OiRow>], n_sessions: i64) -> Result<OiTrend, Chai
                 session_idx: idx,
                 total_ce_oi: ce,
                 total_pe_oi: pe,
-                overall_pcr: (ce > 0).then(|| py_round(int_ratio(pe, ce), 4)),
+                overall_pcr: (ce > 0).then(|| round_to(ratio(pe, ce), 4)),
             })
         })
         .collect::<Result<Vec<_>, ChainError>>()?;

@@ -3,8 +3,8 @@
 //! Every amount, number, date and time the app shows goes through here.
 //! Grouping follows Indian practice: the last three digits, then groups of
 //! two (12,34,56,789). Rounding is half away from zero, as the browser's
-//! `Intl.NumberFormat("en-IN")` rounds, and the golden vectors in
-//! `tests/vectors/en_in.json` were recorded from it. FlintTrade departs from
+//! `Intl.NumberFormat("en-IN")` rounds, and the cases in
+//! `tests/vectors/en_in.json` came from it. FlintTrade departs from
 //! it in two places, both checked by hand-written cases there:
 //!
 //! - A value that rounds to zero shows as `0.00`, never `-0.00`.

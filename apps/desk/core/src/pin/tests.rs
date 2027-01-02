@@ -9,10 +9,8 @@ use rusqlite::Connection;
 use super::hash::tests::PIN_246810;
 use super::*;
 
-/// `AuthService._init_db`'s tables, copied from
-/// `flinttrade_core/auth_service.py`, then the columns and the index its
-/// migrations add, so the file is the one a current backend leaves.
-const PYTHON_SCHEMA: &str = "
+/// The tables the engine makes in `auth.db`.
+const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS account (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         username TEXT NOT NULL,
@@ -80,7 +78,7 @@ fn workspace(pin_hash: &str) -> TempDir {
     let dir = TempDir::new();
     let db = Connection::open(dir.db()).expect("open");
     db.execute_batch("PRAGMA journal_mode = WAL;").expect("wal");
-    db.execute_batch(PYTHON_SCHEMA).expect("schema");
+    db.execute_batch(SCHEMA).expect("schema");
     db.execute(
         "INSERT INTO account (id, username, email, password_hash, pin_hash,
              totp_secret_encrypted, totp_salt, created_at)
@@ -144,7 +142,7 @@ fn no_workspace_and_no_pin_mean_no_lock() {
     assert!(matches!(find_in(dir.path()), Found::NoWorkspace(Some(_))));
     assert!(!dir.db().exists());
 
-    // A database the backend has not set up yet: no account table.
+    // A database the engine has not set up yet: no account table.
     Connection::open(dir.db())
         .expect("open")
         .execute_batch("CREATE TABLE other (x INTEGER);")

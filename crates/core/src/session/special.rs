@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use time::macros::date;
 use time::{Date, Time, Weekday};
 
+use super::holiday_list::HolidayList;
 use super::hours::standard_hours;
-use super::payload::SchedulerDay;
 use super::venue::{Venue, hm};
 
 /// What kind of special session this is. The UI names it.
@@ -177,25 +177,25 @@ pub fn upcoming_sessions(
 ///   settlement or another exchange, and its close can be out of date.
 /// - A session limited to some symbols, or one past midnight, is left out.
 #[must_use]
-pub fn announced_sessions(days: &[SchedulerDay]) -> Vec<SpecialSession> {
+pub fn announced_sessions(list: &HolidayList) -> Vec<SpecialSession> {
     let mut found: Vec<SpecialSession> = Vec::new();
-    for day in days {
-        let weekend = matches!(day.date.weekday(), Weekday::Saturday | Weekday::Sunday);
+    for (&date, day) in &list.days {
+        let weekend = matches!(date.weekday(), Weekday::Saturday | Weekday::Sunday);
         for session in &day.sessions {
             let Some(venue) = Venue::parse(&session.exchange) else {
                 continue;
             };
-            if !session.symbols.is_empty() || session.end <= session.start {
+            if session.limited || session.end <= session.start {
                 continue;
             }
-            let ordinary = standard_hours(venue, day.date)
+            let ordinary = standard_hours(venue, date)
                 .is_some_and(|(open, close)| session.start == open && session.end <= close);
             if !weekend && ordinary {
                 continue;
             }
             if let Some(held) = found
                 .iter_mut()
-                .find(|held| held.date == day.date && held.applies_to(venue))
+                .find(|held| held.date == date && held.applies_to(venue))
             {
                 held.open = held.open.min(session.start);
                 held.close = held.close.max(session.end);
@@ -210,7 +210,7 @@ pub fn announced_sessions(days: &[SchedulerDay]) -> Vec<SpecialSession> {
                 _ => None,
             });
             found.push(SpecialSession {
-                date: day.date,
+                date,
                 kind: SpecialKind::Announced,
                 open: session.start,
                 close: session.end,

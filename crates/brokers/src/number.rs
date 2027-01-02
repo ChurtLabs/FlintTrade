@@ -6,8 +6,8 @@ use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
 
 /// The decimal `text` spells: surrounding whitespace dropped, an optional
-/// sign, digits with an optional point, and an optional exponent, as
-/// Python's `Decimal(str)` reads them. `None` for anything else, for a value
+/// sign, digits with an optional point, and an optional exponent.
+/// `None` for anything else, for a value
 /// that is not finite and for one past the decimal's range.
 pub(crate) fn parse_decimal(text: &str) -> Option<Decimal> {
     let text = text.trim();
@@ -48,7 +48,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_as_python_decimal_does() {
+    fn reads_a_decimal_with_an_exponent() {
         assert_eq!(parse_decimal(" 5 "), Some(Decimal::from(5)));
         assert_eq!(parse_decimal("+3"), Some(Decimal::from(3)));
         assert_eq!(parse_decimal("1e2"), Some(Decimal::from(100)));

@@ -298,8 +298,7 @@ pub struct Scored {
     /// One probability a class, in the manifest's label order; they add up
     /// to one.
     pub probabilities: Vec<f64>,
-    /// The index of the most likely class; the first one on a tie, as
-    /// Python's `max` picks.
+    /// The index of the most likely class; the first one on a tie.
     pub best: usize,
 }
 

@@ -2,28 +2,21 @@
 //!
 //! The vault is the SQLite file in which FlintTrade keeps each broker
 //! account's credentials, encrypted with a key derived from the master
-//! password. This module reads and writes it exactly as the Python vault in
-//! `flinttrade_gateway.credentials` does: the same schema text, checked
-//! character for character; the same Fernet tokens and PBKDF2 keys; the same
-//! selector generations; and the same migrations from every older schema,
-//! with what an old vault cannot carry forward kept in quarantine rather
-//! than dropped. A vault either module writes, the other opens.
+//! password (Fernet tokens, PBKDF2 keys). Its tables are checked character
+//! for character when it is opened, and each account carries a generation
+//! that a write must name, so two writers never undo each other.
 //!
-//! Before a migration changes anything, the whole workspace is snapshotted,
-//! and every stored credential is decrypted with the password given, so a
-//! wrong password stops a migration before it starts.
-//!
-//! The account ledger in schema 3 and 4 (`account_store_*`,
-//! `account_operations`, `account_audit_outbox`) belongs to broker account
-//! enrolment ([`crate::broker_accounts`]). Once a workspace is enrolled its
-//! vault is written only through that ledger: the plain writes here are
-//! refused with [`VaultError::Conflict`].
+//! The account ledger (`account_store_*`, `account_operations`,
+//! `account_audit_outbox`) belongs to broker account enrolment
+//! ([`crate::broker_accounts`]). Once a workspace is enrolled its vault is
+//! written only through that ledger: the plain writes here are refused with
+//! [`VaultError::Conflict`].
 
+mod create;
 mod ddl;
 pub(crate) mod fernet;
 pub(crate) mod files;
 pub(crate) mod identity;
-mod migrate;
 mod validate;
 
 use std::path::{Path, PathBuf};
@@ -34,7 +27,6 @@ pub use identity::{BrokerSelector, GENERATION_MAX, SelectorInvalid};
 
 use crate::lease::WorkspaceLease;
 use crate::pyjson::{self, Style, Value};
-use crate::snapshot::{Snapshot, SnapshotError};
 use crate::sqlite::{self, Durability, OpenOptions};
 
 /// The vault's file name in the workspace.
@@ -54,8 +46,8 @@ pub(crate) const LEGACY: &str = ORIGINS[0];
 const CANDIDATE: &str = ORIGINS[1];
 pub(crate) const MANAGED: &str = ORIGINS[3];
 
-/// Why a vault operation failed. [`VaultError::code`] gives the same stable
-/// code the Python vault raises.
+/// Why a vault operation failed. [`VaultError::code`] gives a
+/// stable code for it.
 #[derive(Debug, thiserror::Error)]
 pub enum VaultError {
     /// No credentials, setup or selector by that name.
@@ -82,9 +74,6 @@ pub enum VaultError {
     /// The enrolled vault's account ledger does not hold together.
     #[error("account_transaction_unavailable")]
     Ledger,
-    /// The snapshot before a migration failed, so nothing was changed.
-    #[error("credential_vault_snapshot_failed: {0}")]
-    Snapshot(#[from] SnapshotError),
     /// SQLite failed.
     #[error("credential_operation_failed: {0}")]
     Sqlite(#[from] rusqlite::Error),
@@ -94,7 +83,7 @@ pub enum VaultError {
 }
 
 impl VaultError {
-    /// The stable code, as the Python vault raises it.
+    /// The stable code.
     #[must_use]
     pub fn code(&self) -> &'static str {
         match self {
@@ -105,7 +94,6 @@ impl VaultError {
             VaultError::Invalid => "credential_vault_invalid",
             VaultError::HardeningRequired => "credential_vault_hardening_required",
             VaultError::Ledger => "account_transaction_unavailable",
-            VaultError::Snapshot(_) => "credential_vault_snapshot_failed",
             VaultError::Unreadable | VaultError::Sqlite(_) | VaultError::Io(_) => {
                 "credential_operation_failed"
             }
@@ -164,45 +152,22 @@ pub struct Account {
     pub label: String,
     /// Whether it is marked primary.
     pub is_primary: bool,
-    /// When it was first stored, as Python's `datetime.isoformat()` wrote it.
+    /// When it was first stored, as an ISO 8601 time.
     pub created_at: String,
     /// Its current version.
     pub version: CredentialVersion,
 }
 
-/// One quarantined row, without its contents.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Quarantined {
-    /// The quarantine entry's id.
-    pub quarantine_id: String,
-    /// The vault the row came from.
-    pub source_vault_incarnation: String,
-    /// The row's generation.
-    pub row_generation: i64,
-    /// Why it was quarantined.
-    pub reason: String,
-    /// Where it came from.
-    pub provenance: String,
-}
-
 /// What opening the vault did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Opened {
-    /// The vault was already at schema 4.
+    /// The vault was there.
     Current,
     /// A new, empty vault was created.
     Created,
-    /// The vault was migrated from an older schema, after this snapshot.
-    Migrated {
-        /// The schema it was at.
-        from: i64,
-        /// The snapshot taken first.
-        snapshot: String,
-    },
 }
 
-/// An open vault. Each operation opens its own connection and transaction,
-/// as the Python vault does, so the two can take turns on one file.
+/// An open vault. Each operation opens its own connection and transaction.
 pub struct Vault {
     path: PathBuf,
     password: Vec<u8>,
@@ -226,17 +191,14 @@ impl Drop for Vault {
 }
 
 impl Vault {
-    /// Open the workspace's vault, creating it if there is none and migrating
-    /// it to schema 4 if it is older. A migration first decrypts every stored
-    /// credential with `password` and snapshots the workspace.
+    /// Open the workspace's vault, creating it if there is none. The
+    /// password is checked when a credential is read.
     ///
     /// # Errors
     ///
-    /// [`VaultError::Invalid`] for anything the Python vault would refuse,
-    /// [`VaultError::HardeningRequired`] if its files are not private,
-    /// [`VaultError::Unreadable`] if a migration finds a credential this
-    /// password does not open, and [`VaultError::Ledger`] if an enrolled
-    /// schema-3 vault's ledger does not hold together.
+    /// [`VaultError::Invalid`] for a file whose layout or contents are not a
+    /// vault's, and [`VaultError::HardeningRequired`] if its files are not
+    /// private.
     pub fn open(lease: &WorkspaceLease, password: &str) -> Result<(Vault, Opened)> {
         let path = lease.workspace().join(VAULT_FILE);
         let mut vault = Vault {
@@ -254,8 +216,12 @@ impl Vault {
             files::create_private(&vault.path)?;
             true
         };
-        let (incarnation, opened) = migrate::initialise(&vault, lease, fresh)?;
-        vault.incarnation = incarnation;
+        vault.incarnation = create::initialise(&vault, fresh)?;
+        let opened = if fresh {
+            Opened::Created
+        } else {
+            Opened::Current
+        };
         Ok((vault, opened))
     }
 
@@ -329,7 +295,7 @@ impl Vault {
     }
 
     fn check(&self, connection: &Connection) -> Result<()> {
-        let incarnation = validate::authority(connection, SCHEMA_VERSION, false)?;
+        let incarnation = validate::authority(connection)?;
         if incarnation != self.incarnation {
             return Err(VaultError::Stale);
         }
@@ -482,8 +448,7 @@ impl Vault {
         })
     }
 
-    /// Every account the vault lists, oldest first, as the Python vault's
-    /// `list_accounts` gives them.
+    /// Every account the vault lists, oldest first.
     ///
     /// # Errors
     ///
@@ -649,30 +614,6 @@ impl Vault {
         self.remove(selector, expected, true, true)
     }
 
-    /// The quarantined rows, by id.
-    ///
-    /// # Errors
-    ///
-    /// As for any read of the vault.
-    pub fn quarantine(&self) -> Result<Vec<Quarantined>> {
-        self.transaction(false, |connection| {
-            let mut statement = connection.prepare(
-                "SELECT quarantine_id,source_vault_incarnation,row_generation,reason,provenance
-                 FROM credential_quarantine ORDER BY quarantine_id",
-            )?;
-            let rows = statement.query_map([], |row| {
-                Ok(Quarantined {
-                    quarantine_id: row.get(0)?,
-                    source_vault_incarnation: row.get(1)?,
-                    row_generation: row.get(2)?,
-                    reason: row.get(3)?,
-                    provenance: row.get(4)?,
-                })
-            })?;
-            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-        })
-    }
-
     fn remove(
         &self,
         selector: &BrokerSelector,
@@ -733,8 +674,7 @@ impl Vault {
         Ok(())
     }
 
-    /// Encrypt a credentials object as the Python vault does: a fresh salt,
-    /// and the payload as `json.dumps` writes it.
+    /// Encrypt a credentials object, as JSON, under a fresh salt.
     pub(crate) fn encrypt(&self, credentials: &Value) -> Result<(Vec<u8>, Vec<u8>)> {
         if !matches!(credentials, Value::Object(_)) {
             return Err(VaultError::Validation);
@@ -757,8 +697,7 @@ impl Vault {
         Ok((salt, token))
     }
 
-    /// Decrypt a stored token. Like the Python vault, the payload must be a
-    /// JSON object.
+    /// Decrypt a stored token. The payload must be a JSON object.
     pub(crate) fn decrypt(&self, salt: &[u8], token: &[u8]) -> Result<Value> {
         let plaintext = fernet::Key::derive(&self.password, salt)
             .decrypt(token)
@@ -859,13 +798,4 @@ fn now_isoformat() -> String {
         0 => format!("{date}+00:00"),
         micros => format!("{date}.{micros:06}+00:00"),
     }
-}
-
-/// Take a snapshot of the workspace before a migration.
-pub(crate) fn snapshot_before(lease: &WorkspaceLease, from: i64) -> Result<String> {
-    Ok(
-        Snapshot::take(lease, &format!("vault-schema-{from}-to-{SCHEMA_VERSION}"))?
-            .name()
-            .to_owned(),
-    )
 }

@@ -69,8 +69,8 @@ fn request(json: &Json) -> RequestIdentity {
     }
 }
 
-/// The context the engine minted, rebuilt field for field.
-fn python_context(json: &Json) -> SafetyContext {
+/// A recorded context, rebuilt field for field.
+fn recorded_context(json: &Json) -> SafetyContext {
     SafetyContext {
         gate_id: s(&json["gate_id"]).to_owned(),
         order_hash: s(&json["order_hash"]).to_owned(),
@@ -109,7 +109,7 @@ fn contexts_the_engine_minted_verify_here() {
         if Mode::from_code(s(&case["request"]["mode"])).is_none() {
             continue; // explore: not a mode here (register: gate-two-modes)
         }
-        let minted = python_context(context);
+        let minted = recorded_context(context);
         assert_eq!(
             minted.signed_text(),
             s(&context["material"]),
@@ -144,7 +144,7 @@ fn an_edited_context_does_not_verify() {
     let cases = file["tamper"].as_array().expect("tamper");
     assert_eq!(cases.len(), 15);
     for case in cases {
-        let mut context = python_context(&case["context"]);
+        let mut context = recorded_context(&case["context"]);
         let edit = case["edit"].as_object().expect("edit");
         for (field, new) in edit {
             match field.as_str() {
@@ -184,7 +184,7 @@ fn an_edited_context_does_not_verify() {
 }
 
 #[test]
-fn iso_text_matches_python() {
+fn signed_times_are_written_as_recorded() {
     let at = |text: &str| OffsetDateTime::parse(text, &Rfc3339).expect("instant");
     assert_eq!(
         iso_utc(at("2026-12-21T11:10:12.345678+05:30")),
@@ -205,7 +205,7 @@ fn iso_text_matches_python() {
 }
 
 #[test]
-fn gate_ids_are_python_token_urlsafe() {
+fn gate_ids_are_url_safe_text() {
     let mut bytes = [0_u8; GATE_ID_BYTES];
     for (index, byte) in bytes.iter_mut().enumerate() {
         *byte = u8::try_from(index).expect("byte");
@@ -228,7 +228,7 @@ fn the_secret_never_prints() {
 }
 
 #[test]
-fn signed_text_escapes_as_python() {
+fn signed_text_is_escaped() {
     let context = SafetyContext {
         gate_id: "g".into(),
         order_hash: "h".into(),

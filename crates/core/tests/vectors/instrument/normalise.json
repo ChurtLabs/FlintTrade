@@ -1,111 +1,96 @@
 {
- "note": "Recorded by scripts/record_core_vectors/instrument.py from today's Python. Do not edit by hand.",
  "vectors": [
   {
    "input": "reliance",
-   "python": "RELIANCE"
+   "want": "RELIANCE"
   },
   {
    "input": "NIFTY50",
-   "python": "NIFTY"
+   "want": "NIFTY"
   },
   {
    "input": "NIFTY_50",
-   "python": "NIFTY"
+   "want": "NIFTY"
   },
   {
    "input": "NIFTY-50",
-   "python": "NIFTY"
+   "want": "NIFTY"
   },
   {
    "input": "BANK_NIFTY",
-   "python": "BANKNIFTY"
+   "want": "BANKNIFTY"
   },
   {
    "input": "TCS",
-   "python": "TCS"
+   "want": "TCS"
   },
   {
    "input": "  NIFTY  ",
-   "python": "NIFTY"
+   "want": "NIFTY"
   },
   {
    "input": "bank-nifty",
-   "python": "BANKNIFTY"
+   "want": "BANKNIFTY"
   },
   {
    "input": "Bajaj-Auto",
-   "python": "BAJAJ-AUTO"
+   "want": "BAJAJ-AUTO"
   },
   {
    "input": "M&M",
-   "python": "M&M"
+   "want": "M&M"
   },
   {
    "input": "sensex",
-   "python": "SENSEX"
+   "want": "SENSEX"
   },
   {
    "input": "SENSEX_50",
-   "python": "SENSEX50"
+   "want": "SENSEX50"
   },
   {
    "input": "INDIA-VIX",
-   "python": "INDIAVIX"
+   "want": "INDIAVIX"
   },
   {
    "input": "BSEOIL&GAS",
-   "python": "BSEOIL&GAS"
+   "want": "BSEOIL&GAS"
   },
   {
    "input": "NIFTY 50",
-   "python": "NIFTY 50",
-   "register": "index-names",
-   "rust": "NIFTY"
+   "want": "NIFTY"
   },
   {
    "input": "NIFTY BANK",
-   "python": "NIFTY BANK",
-   "register": "index-names",
-   "rust": "BANKNIFTY"
+   "want": "BANKNIFTY"
   },
   {
    "input": "NIFTY_BANK",
-   "python": "NIFTY_BANK",
-   "register": "index-names",
-   "rust": "BANKNIFTY"
+   "want": "BANKNIFTY"
   },
   {
    "input": "Nifty Fin Service",
-   "python": "NIFTY FIN SERVICE",
-   "register": "index-names",
-   "rust": "FINNIFTY"
+   "want": "FINNIFTY"
   },
   {
    "input": "INDIA VIX",
-   "python": "INDIA VIX",
-   "register": "index-names",
-   "rust": "INDIAVIX"
+   "want": "INDIAVIX"
   },
   {
    "input": "NIFTY MID SELECT",
-   "python": "NIFTY MID SELECT",
-   "register": "index-names",
-   "rust": "MIDCPNIFTY"
+   "want": "MIDCPNIFTY"
   },
   {
    "input": "S&P BSE SENSEX",
-   "python": "S&P BSE SENSEX",
-   "register": "index-names",
-   "rust": "SENSEX"
+   "want": "SENSEX"
   },
   {
    "input": "NIFTYBEES",
-   "python": "NIFTYBEES"
+   "want": "NIFTYBEES"
   },
   {
    "input": "",
-   "python": ""
+   "want": ""
   }
  ],
  "index_underlyings": [
@@ -211,63 +196,51 @@
  "aliases": [
   {
    "name": "NIFTY 50",
-   "code": "NIFTY",
-   "python_normalise_base": "NIFTY"
+   "code": "NIFTY"
   },
   {
    "name": "NIFTY50",
-   "code": "NIFTY",
-   "python_normalise_base": "NIFTY"
+   "code": "NIFTY"
   },
   {
    "name": "NIFTY BANK",
-   "code": "BANKNIFTY",
-   "python_normalise_base": "BANKNIFTY"
+   "code": "BANKNIFTY"
   },
   {
    "name": "BANK NIFTY",
-   "code": "BANKNIFTY",
-   "python_normalise_base": "BANKNIFTY"
+   "code": "BANKNIFTY"
   },
   {
    "name": "NIFTY FINANCIAL SERVICES",
-   "code": "FINNIFTY",
-   "python_normalise_base": "FINNIFTY"
+   "code": "FINNIFTY"
   },
   {
    "name": "NIFTY FIN SERVICE",
-   "code": "FINNIFTY",
-   "python_normalise_base": "FINNIFTY"
+   "code": "FINNIFTY"
   },
   {
    "name": "NIFTY NEXT 50",
-   "code": "NIFTYNXT50",
-   "python_normalise_base": "NIFTYNXT50"
+   "code": "NIFTYNXT50"
   },
   {
    "name": "NIFTY MIDCAP SELECT",
-   "code": "MIDCPNIFTY",
-   "python_normalise_base": "MIDCPNIFTY"
+   "code": "MIDCPNIFTY"
   },
   {
    "name": "INDIA VIX",
-   "code": "INDIAVIX",
-   "python_normalise_base": "INDIAVIX"
+   "code": "INDIAVIX"
   },
   {
    "name": "SENSEX",
-   "code": "SENSEX",
-   "python_normalise_base": "SENSEX"
+   "code": "SENSEX"
   },
   {
    "name": "BANKEX",
-   "code": "BANKEX",
-   "python_normalise_base": "BANKEX"
+   "code": "BANKEX"
   },
   {
    "name": "SENSEX50",
-   "code": "SENSEX50",
-   "python_normalise_base": "SENSEX50"
+   "code": "SENSEX50"
   }
  ]
 }

@@ -1,5 +1,4 @@
 {
- "source": "flinttrade_core.indian_charges with data/indian_charges.json",
  "legs": [
   {"exchange": "NSE", "segment": "equity_delivery", "trade_value": "0.05", "is_buy": true, "on": "2004-01-01", "brokerage": "0", "contracts": 0, "expected": {"stt": "0.00", "exchange_charges": "0.00", "exchange_label": "NSE transaction", "sebi_fee": "0.00", "stamp_duty": "0.00", "gst": "0.00", "brokerage": "0.00", "total": "0.00"}},
   {"exchange": "NSE", "segment": "equity_intraday", "trade_value": "0.05", "is_buy": true, "on": "2004-01-01", "brokerage": "0", "contracts": 0, "expected": {"stt": "0", "exchange_charges": "0.00", "exchange_label": "NSE transaction", "sebi_fee": "0.00", "stamp_duty": "0.00", "gst": "0.00", "brokerage": "0.00", "total": "0.00"}},

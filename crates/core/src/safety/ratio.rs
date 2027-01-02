@@ -1,7 +1,6 @@
 //! Percentages of money, compared exactly.
 //!
-//! The Python works `numerator / denominator * 100` in floats and compares
-//! the quotient with a percentage limit. Here the comparison is
+//! The comparison is
 //! `numerator * 100` against `limit * denominator`, in decimals, so no
 //! rounding moves a value across a limit. A limit is a float from the
 //! configuration and is read through its shortest text; one too small or too

@@ -1,0 +1,16 @@
+{
+  "version": "1.4.0",
+  "brokers": {
+    "registered": [],
+    "account_acls": {},
+    "data": {
+      "ticks": "",
+      "historical": "",
+      "option_chains": "",
+      "quote": "",
+      "global_indices": ""
+    },
+    "execution": { "default": "" },
+    "failover": { "enabled": false, "order": [] }
+  }
+}

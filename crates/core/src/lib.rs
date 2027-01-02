@@ -2,10 +2,7 @@
 //!
 //! This crate holds the trading model and its rules. It does no input or
 //! output: brokers, feeds, storage, the clock and models reach it through
-//! traits or arguments that other crates supply. Phase 1 of the migration
-//! plan fills it with the market model, indicators, option maths, order
-//! maths and data-quality filters, called from Python through `flinttrade-py`
-//! until the native app takes over.
+//! traits or arguments that other crates supply.
 //!
 //! Three rules hold for everything in here:
 //!
@@ -42,12 +39,10 @@ pub mod link;
 pub mod options;
 pub mod orders;
 pub mod practice;
-pub mod reconcile;
 pub mod repository;
 pub mod risk_notice;
 pub mod safety;
 pub mod scan;
-pub mod schedule;
 pub mod session;
 pub mod study;
 pub mod tries;

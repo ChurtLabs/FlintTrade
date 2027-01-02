@@ -12,11 +12,6 @@
 //! labels) and scores the chart's closed candles with it, on this computer
 //! ([`SignalModel::score`]).
 //!
-//! A signal model saved before Perpetual replaced LightGBM left an ONNX
-//! copy and an ONNX manifest. The desk no longer reads those: it refuses
-//! them as [`Refusal::Outdated`], which asks for the signal model to be
-//! trained again.
-//!
 //! The features are the signal model's own 18 ([`features::FEATURE_NAMES`]),
 //! built from the candles by the trainer's rules as ported to
 //! [`features::engineer_features`], so a bar is scored on the same row the
@@ -98,13 +93,6 @@ pub enum Refusal {
     },
     /// The manifest or the model failed its checks.
     Model(ModelError),
-    /// A signal model saved before Perpetual replaced LightGBM: an ONNX
-    /// manifest, of the kind named. The desk no longer reads it; the
-    /// signal model has to be trained again.
-    Outdated {
-        /// The manifest's model kind, such as `lightgbm`.
-        kind: String,
-    },
     /// A checked model that is not a signal model: a feature it reads is
     /// not one of the signal model's, or its labels are not exactly
     /// `SELL`, `HOLD` and `BUY`.
@@ -123,11 +111,6 @@ impl fmt::Display for Refusal {
                 write!(f, "{} is larger than the desk reads", file.display())
             }
             Self::Model(error) => write!(f, "{error}"),
-            Self::Outdated { kind } => write!(
-                f,
-                "the adopted signal model is an ONNX copy of a {kind} model, which the desk no \
-                 longer reads; train the signal model again"
-            ),
             Self::NotSignalModel(why) => write!(f, "not a signal model: {why}"),
             Self::Features(error) => write!(f, "{error}"),
         }
@@ -164,13 +147,11 @@ impl SignalModel {
     ///
     /// # Errors
     ///
-    /// When the manifest is an ONNX manifest ([`Refusal::Outdated`] for a
-    /// LightGBM one), the model fails [`PerpetualModel::load`]'s checks,
-    /// reads a feature that is not one of the signal model's, or does not
-    /// label its classes exactly `SELL`, `HOLD` and `BUY`.
+    /// When the model fails [`PerpetualModel::load`]'s checks, reads a
+    /// feature that is not one of the signal model's, or does not label
+    /// its classes exactly `SELL`, `HOLD` and `BUY`.
     pub fn load(manifest_json: &str, model: &[u8]) -> Result<Self, Refusal> {
-        let manifest = NativeManifest::from_json(manifest_json)
-            .map_err(|error| onnx_manifest(manifest_json).unwrap_or(Refusal::Model(error)))?;
+        let manifest = NativeManifest::from_json(manifest_json)?;
         // The cheap checks first, before the boosters are read.
         let columns = manifest
             .features
@@ -251,27 +232,6 @@ impl SignalModel {
         }
         Ok(calls)
     }
-}
-
-/// The refusal for a manifest that is not a Perpetual manifest but an
-/// ONNX one (it pins `onnx_sha256`): [`Refusal::Outdated`] for a LightGBM
-/// signal model saved before Perpetual replaced it, and
-/// [`Refusal::NotSignalModel`] for any other ONNX model. `None` for text
-/// that is not an ONNX manifest either, whose own error stands.
-fn onnx_manifest(manifest_json: &str) -> Option<Refusal> {
-    let value: serde_json::Value = serde_json::from_str(manifest_json).ok()?;
-    let object = value.as_object()?;
-    object.get("onnx_sha256")?;
-    let kind = object
-        .get("kind")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("unknown")
-        .to_owned();
-    Some(if kind == "lightgbm" {
-        Refusal::Outdated { kind }
-    } else {
-        Refusal::NotSignalModel(format!("it is an ONNX {kind:?} model"))
-    })
 }
 
 /// A candle as the trainer reads it: prices and volume as floats.
@@ -390,10 +350,6 @@ fn read_files(files: &ModelFiles) -> Result<Option<SignalModel>, Refusal> {
     };
     let manifest = String::from_utf8(manifest)
         .map_err(|_| Refusal::Model(ModelError::InvalidManifest("it is not UTF-8".into())))?;
-    // An ONNX manifest is refused for what it is, whatever is beside it.
-    if let Some(refusal) = onnx_manifest(&manifest) {
-        return Err(refusal);
-    }
     let model =
         read_limited(&files.model, MAX_MODEL_BYTES)?.ok_or_else(|| Refusal::Unreadable {
             file: files.model.clone(),

@@ -1,10 +1,8 @@
 //! Every indicator by its stable code, with named parameters and named
-//! outputs, for callers that pick indicators at run time (the indicator
-//! route, the Python bindings, the vector tests).
+//! outputs, for callers that pick indicators at run time.
 //!
-//! Parameter names and defaults are those of FlintTrade's indicator package
-//! (the route's period defaults where it has its own). A parameter the
-//! indicator does not take is refused, so a typo cannot fall back to a
+//! A parameter the indicator does not take is refused, so a typo cannot fall
+//! back to a
 //! default silently.
 
 use super::average::{self, EmaSeed, EnvelopeAverage};

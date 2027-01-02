@@ -1,4 +1,4 @@
-//! The post-market report's figures.
+//! The day's report's figures.
 //!
 //! The daily report counts the day's trades, totals their P&L, picks the
 //! best and worst trade and breaks the scored trades down by strategy. A
@@ -9,13 +9,11 @@
 //! Money is exact decimal arithmetic on each float's shortest text, as the
 //! trade journal's is (`flinttrade_core::journal::money`): `0.1 + 0.2` is
 //! `0.3`. A total with a value that is not finite or does not fit a decimal
-//! is Python's float `sum` instead. The counts and the win rate are Python's
-//! own arithmetic.
+//! is added up in floats instead.
 
 use std::cmp::Ordering;
 
 use flinttrade_core::journal::money;
-use flinttrade_core::options::chain::num::py_sum;
 use rust_decimal::Decimal;
 use serde::Serialize;
 
@@ -90,8 +88,7 @@ pub struct Figures {
     pub breakdown: Vec<StrategyFigures>,
 }
 
-/// `(winning / total) * 100`, as Python's float division does it, or 0 for
-/// no trades.
+/// The winning trades as a percentage of all, or 0 for no trades.
 #[must_use]
 #[allow(clippy::cast_precision_loss)] // counts past 2^53 divide as floats
 pub fn win_rate(winning: i64, total: i64) -> f64 {
@@ -102,8 +99,8 @@ pub fn win_rate(winning: i64, total: i64) -> f64 {
 }
 
 /// The total of `values`: exact on their shortest text when every value and
-/// the total fit a decimal, else Python's float `sum` from the int `0`.
-/// Zero is `0.0`, never `-0.0`, as `0 + -0.0` is.
+/// the total fit a decimal, else added up in floats. Zero is `0.0`, never
+/// `-0.0`.
 #[must_use]
 pub fn total(values: &[f64]) -> f64 {
     let exact = values.iter().try_fold(Decimal::ZERO, |sum, value| {
@@ -112,7 +109,7 @@ pub fn total(values: &[f64]) -> f64 {
     match exact {
         Some(sum) if sum.is_zero() => 0.0,
         Some(sum) => money::to_f64(sum),
-        None => py_sum(values).unwrap_or(0.0),
+        None => values.iter().sum(),
     }
 }
 
@@ -129,8 +126,7 @@ pub fn difference(a: f64, b: f64) -> f64 {
     }
 }
 
-/// The index Python's `max(items, key=...)` (`greater`) or `min` picks: the
-/// first item, replaced by each later one that compares strictly beyond it.
+/// The index of the first item that no later one is strictly beyond.
 fn pick(values: &[f64], beyond: impl Fn(f64, f64) -> bool) -> Option<usize> {
     let mut best = 0;
     for (index, value) in values.iter().enumerate().skip(1) {

@@ -6,8 +6,7 @@
 //!
 //! The broker's instrument master is the source of a contract's lot size.
 //! This table, `crates/core/data/orders/lot_sizes.json`, holds the
-//! multipliers used only when the master has no row for an underlying. It is
-//! the static part of `flinttrade_screener.lot_sizes.FALLBACK_LOT_SIZES`.
+//! multipliers used only when the master has no row for an underlying.
 //! NIFTY, BANKNIFTY and SENSEX are deliberately absent: their sizes come only
 //! from the master, so a lookup here fails closed for them.
 

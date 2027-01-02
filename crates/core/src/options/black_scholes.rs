@@ -1,9 +1,8 @@
 //! Black–Scholes on spot, with a rate and no dividends.
 //!
-//! This is here for parity with today's spot-based callers (the screener's
-//! `greeks.py`, `options_payoff.py` and `portfolio_greeks.py`, the tick engine
-//! and the terminal). New code should price on the forward with
-//! [`super::black76`]. The price is Black-76's with `F = S exp(r T)`; the
+//! The chain's prices and Greeks come from the forward
+//! ([`super::black76`]); a payoff at other prices of the share starts from
+//! spot, and uses this. The price is Black-76's with `F = S exp(r T)`; the
 //! Greeks are taken with spot held fixed, so delta is `N(d1)` for a call and
 //! theta carries the rate term.
 

@@ -16,7 +16,7 @@
 //! - EMA is seeded with the mean of its first `period` values and uses
 //!   `k = 2 / (period + 1)`. RSI, ATR, ADX and DMI use Wilder's smoothing,
 //!   seeded with a simple mean (`rma` is the same smoothing on any series).
-//! - Sums and means add with NumPy's pairwise summation (see `numeric`), so a
+//! - Sums and means add pairwise (see `numeric`), so a
 //!   long series loses little to rounding.
 //!
 //! Errors are [`IndicatorError`] codes, for too few bars for the indicators that refuse a short series, a period below
@@ -60,8 +60,7 @@ pub use volume::{
     vwap_bands,
 };
 
-/// Why an indicator refused its input. [`IndicatorError::code`] is the stable
-/// code that crosses to Python and the API.
+/// Why an indicator refused its input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IndicatorError {
     /// A period or window below its minimum.

@@ -563,9 +563,11 @@ pub fn offered(kind: &Kind, operator: Operator) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
     use flinttrade_automation::{scan_alert, strategy_schedule};
     use flinttrade_core::scan::condition::{Condition, Threshold};
-    use flinttrade_core::scan::evaluate::{Bars, Params, Stop, evaluate};
+    use flinttrade_core::scan::evaluate::{Bars, Params, evaluate};
 
     use super::*;
 
@@ -686,17 +688,12 @@ mod tests {
     }
 
     /// The settings a condition names, as the engine asks for them.
-    struct Given<'a>(&'a BTreeMap<String, Value>, Vec<&'static str>);
+    struct Given<'a>(&'a BTreeMap<String, Value>, RefCell<Vec<String>>);
 
     impl Params for Given<'_> {
-        type Error = ();
-        fn int(&mut self, key: &'static str, _: i64) -> Result<i64, ()> {
-            self.1.push(key);
-            self.0.get(key).and_then(Value::as_i64).ok_or(())
-        }
-        fn float(&mut self, key: &'static str, _: f64) -> Result<f64, ()> {
-            self.1.push(key);
-            self.0.get(key).and_then(Value::as_f64).ok_or(())
+        fn given(&self, key: &str) -> Option<Option<f64>> {
+            self.1.borrow_mut().push(key.to_owned());
+            self.0.get(key).and_then(Value::as_f64).map(Some)
         }
     }
 
@@ -728,13 +725,10 @@ mod tests {
                     operator,
                     threshold,
                 };
-                let mut given = Given(&made.params, Vec::new());
-                let read = evaluate(&condition, &bars, &mut given);
-                assert!(
-                    !matches!(read, Err(Stop::Param(()) | Stop::Raise(_))),
-                    "{indicator:?} {operator:?}"
-                );
-                let mut asked = given.1;
+                let given = Given(&made.params, RefCell::default());
+                let read = evaluate(&condition, &bars, &given);
+                assert!(read.is_some(), "{indicator:?} {operator:?}");
+                let mut asked = given.1.into_inner();
                 asked.sort_unstable();
                 let named: Vec<&str> = made.params.keys().map(String::as_str).collect();
                 assert_eq!(asked, named, "{indicator:?}");

@@ -1,9 +1,8 @@
 //! `emergency_intents.sqlite`: the kill switch's durable latch, and every
 //! emergency broker write kept before it is sent.
 //!
-//! The file is the one Python's `EmergencyIntentJournal` keeps, and both can
-//! use it at once: each call opens it, works in one transaction and closes
-//! it, and every commit is synced to the disk.
+//! Each call opens the file, works in one transaction and closes it, and every
+//! commit is synced to the disk.
 //!
 //! - An *episode* is a latch that outlives a restart: `l5` (the kill switch,
 //!   on every account, selector `*`) or `mtm` (the daily-loss breaker, on one
@@ -16,8 +15,7 @@
 //! An episode ends only when it is as the caller last read it and none of
 //! its writes is still open.
 //!
-//! The file of an older version is upgraded by Python when the backend
-//! starts; until then it is refused here, never changed.
+//! A file with other tables is refused, never changed.
 
 use std::fs;
 use std::io;
@@ -33,13 +31,14 @@ use time::macros::format_description;
 use time::{Date, OffsetDateTime};
 
 use crate::audit_chain::iso;
-use crate::databases;
 use crate::pyjson::{self, Style, Value};
 use crate::sqlite::{self, Durability, OpenOptions};
 use crate::vault::files;
 
 /// The file in the workspace.
 pub const EMERGENCY_JOURNAL_FILE: &str = "emergency_intents.sqlite";
+/// The tables of a new journal.
+const SCHEMA: &str = include_str!("emergency_journal.sql");
 /// The selector of an episode on every account.
 pub const EVERY_ACCOUNT: &str = "*";
 /// The session key of an episode the operator started.
@@ -673,30 +672,19 @@ fn version(db: &Connection) -> rusqlite::Result<i64> {
     db.query_row("PRAGMA user_version", [], |row| row.get(0))
 }
 
-/// Makes the tables in a new file, as Python makes them. A file that holds
-/// anything already is an older version's.
+/// Makes the tables in a new file. One that holds anything else is refused.
 fn make_schema(db: &mut Connection) -> Result<()> {
     let write = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    // Python or another thread may have made them while this one waited.
+    // Another thread may have made them while this one waited.
     if version(&write)? == 2 {
         return Ok(());
     }
     let objects: i64 =
         write.query_row("SELECT COUNT(*) FROM sqlite_master", [], |row| row.get(0))?;
     if objects != 0 {
-        return Err(Unusable("an older version made it; start the backend once"));
+        return Err(Unusable("it holds other tables"));
     }
-    let known =
-        databases::identify(EMERGENCY_JOURNAL_FILE).ok_or(Unusable("it is not catalogued"))?;
-    for kind in ["table", "index"] {
-        for object in known.schema.iter().filter(|object| object.kind == kind) {
-            if let Some(sql) = &object.sql
-                && !object.name.starts_with("sqlite_")
-            {
-                write.execute_batch(sql)?;
-            }
-        }
-    }
+    write.execute_batch(SCHEMA)?;
     write.pragma_update(None, "user_version", 2)?;
     write.commit()?;
     Ok(())

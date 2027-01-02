@@ -1,13 +1,11 @@
-//! Property tests for the chart and link-bus contracts: whatever Rust writes,
-//! it reads back unchanged, strictly and through the terminal-compatible
-//! normaliser alike.
+//! Property tests for the chart and link contracts: what is written reads back
+//! unchanged, strictly and leniently alike.
 
 use flinttrade_core::Decimal;
 use flinttrade_core::chart::drawing::{
     self, Drawing, DrawingKind, DrawingSet, DrawingStyle, Figure, LineStyle, LineWidth, Note,
     Point, Rgb, Segment, Triple,
 };
-use flinttrade_core::chart::indicator::{IndicatorOutput, SeriesRole, SubSeries};
 use flinttrade_core::contract::{self, Fault, MAX_TIME, MIN_TIME};
 use proptest::prelude::*;
 
@@ -109,27 +107,6 @@ proptest! {
             short.figure = Figure::ShortPosition(triple);
         }
         prop_assert_eq!(drawing::validate(&short), Err(Fault::PositionOrder));
-    }
-
-    #[test]
-    fn indicator_outputs_round_trip(values in proptest::collection::vec(proptest::option::of(-1e12_f64..1e12), 1..40)) {
-        let n = values.len();
-        let single = IndicatorOutput::Values(values.clone());
-        let text = contract::to_json(&single);
-        prop_assert_eq!(contract::parse::<IndicatorOutput>(&text).expect("parse"), single);
-        let lines = IndicatorOutput::Lines(
-            [
-                (SeriesRole::Upper, SubSeries::Values(values.clone())),
-                (SeriesRole::Lower, SubSeries::Values(values)),
-                (SeriesRole::SqueezeOn, SubSeries::Flags(vec![true; n])),
-            ]
-            .into_iter()
-            .collect(),
-        );
-        let text = contract::to_json(&lines);
-        let back = contract::parse::<IndicatorOutput>(&text).expect("parse");
-        prop_assert_eq!(back.validate(n), Ok(()));
-        prop_assert_eq!(back, lines);
     }
 }
 

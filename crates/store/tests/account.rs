@@ -1,7 +1,4 @@
-//! The account and the sign-in state against the files today's Python wrote
-//! (`scripts/record_store_fixtures/workspace.py`), and from an empty folder.
-
-mod common;
+//! The account and the sign-in state.
 
 use std::fs;
 use std::path::Path;
@@ -10,12 +7,10 @@ use flinttrade_store::account::{
     ACCOUNT_FILE, BACKUP_CODES, LOCKOUT_SECONDS, MOST_FAILURES, NewAccount,
 };
 use flinttrade_store::auth_state::AUTH_STATE_FILE;
-use flinttrade_store::{AccountError, AccountStore, AuthState, AuthStateError, Database};
+use flinttrade_store::{AccountError, AccountStore, AuthState, AuthStateError};
 use rusqlite::Connection;
 
-/// The PIN the recorder gave the sample account.
-const PIN: &str = "482604";
-/// Long after the recorded tries.
+/// When the tests run.
 const NOW: f64 = 1_900_000_000.0;
 
 /// A password nobody has used before.
@@ -64,63 +59,16 @@ fn code(secret: &str, now: f64) -> String {
 }
 
 #[test]
-fn an_account_python_made_signs_in_here() {
-    let sample = common::sample();
-    let store = AccountStore::open(&sample.root).expect("open");
-    let standing = store.standing(NOW).expect("standing");
-    assert!(standing.is_setup && standing.has_pin);
-    assert!(!standing.is_locked && !standing.totp_enabled && !standing.two_operators);
-    let profile = store.profile().expect("read").expect("an account");
-    assert_eq!(profile.username, "fixture-operator");
-    assert_eq!(profile.created_at, "2026-12-14T08:22:46.101207+00:00");
-    let binding = store.session_binding().expect("read").expect("bound");
-    assert_eq!(binding.1, 1);
-
-    assert_eq!(
-        store.provisioning_uri().expect("read"),
-        None,
-        "no password yet"
-    );
-    assert!(!store.verify_password(&made_up(), NOW).expect("verify"));
-    assert!(
-        store
-            .verify_password(&common::recorded_password(), NOW)
-            .expect("verify")
-    );
-    assert!(store.verify_pin(PIN, NOW).expect("verify"));
-    assert!(!store.verify_pin("482605", NOW).expect("verify"));
-
-    // The Fernet token Python wrote opened: a code from its secret counts.
-    let secret = secret(&store);
-    assert_eq!(secret.len(), 32);
-    let right = code(&secret, NOW);
-    assert!(store.confirm_authenticator(&right, NOW).expect("confirm"));
-    assert!(store.standing(NOW).expect("standing").totp_enabled);
-
-    // Opening and using it left Python's schema exactly as it was.
-    drop(store);
-    let file = Database::open(&sample.lease, ACCOUNT_FILE).expect("unchanged");
-    assert!(file.differences().expect("differences").is_empty());
-}
-
-#[test]
-fn a_new_file_has_exactly_pythons_schema() {
-    let sample = common::sample();
-    for name in [
-        ACCOUNT_FILE,
-        AUTH_STATE_FILE,
-        ".auth_state.sqlite.authority",
-    ] {
-        fs::remove_file(sample.root.join(name)).expect("remove");
-    }
-    let store = AccountStore::open(&sample.root).expect("open");
-    AuthState::open(&sample.root).expect("open");
+fn new_files_are_private_and_empty() {
+    let dir = tempfile::tempdir().expect("dir");
+    let store = AccountStore::open(dir.path()).expect("open");
+    AuthState::open(dir.path()).expect("open");
     for name in [ACCOUNT_FILE, AUTH_STATE_FILE] {
-        Database::open(&sample.lease, name).expect(name);
+        assert!(dir.path().join(name).is_file(), "{name}");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            let mode = fs::metadata(sample.root.join(name))
+            let mode = fs::metadata(dir.path().join(name))
                 .expect("meta")
                 .permissions()
                 .mode();
@@ -304,8 +252,8 @@ fn two_operators_pause_the_update_and_lose_nothing() {
 
 #[test]
 fn a_session_ends_once_and_stays_ended() {
-    let sample = common::sample();
-    let state = AuthState::open(&sample.root).expect("open");
+    let dir = tempfile::tempdir().expect("dir");
+    let state = AuthState::open(dir.path()).expect("open");
     assert!(!state.session_ended("one").expect("read"));
     assert!(state.end_session("one", NOW + 60.0, NOW).expect("end"));
     assert!(!state.end_session("one", NOW + 60.0, NOW).expect("again"));
@@ -354,13 +302,6 @@ fn a_lost_or_older_sign_in_state_is_never_started_empty() {
         Err(AuthStateError::Lost)
     ));
     assert!(!dir.path().join(AUTH_STATE_FILE).exists());
-
-    let dir = tempfile::tempdir().expect("dir");
-    fs::write(dir.path().join("auth_state.duckdb"), b"old").expect("write");
-    assert!(matches!(
-        AuthState::open(dir.path()),
-        Err(AuthStateError::Legacy(_))
-    ));
 
     let dir = tempfile::tempdir().expect("dir");
     let state = AuthState::open(dir.path()).expect("open");

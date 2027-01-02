@@ -8,17 +8,16 @@ all-features = true
 version = 2
 yanked = "deny"
 # Every ignored advisory needs a reason and a review date beside it.
-# This file is shared by the root workspace, the desk and the desk spike, and
-# fails on unmaintained or unsound warnings for direct dependencies only.
+# This file is shared by the root workspace and the desk, and fails on
+# unmaintained or unsound warnings for direct dependencies only.
 # supply-chain/cargo-deny-advisories.toml is the stricter advisory check that
-# supply-chain.yml runs on the root workspace for every pull request.
+# test.yml runs on the root workspace for every pull request.
 ignore = [
 ]
 
 [licenses]
 version = 2
 confidence-threshold = 0.93
-# The list covers crates the plan will add; an allowance not yet in use is fine.
 unused-allowed-license = "allow"
 allow = [
     "0BSD",

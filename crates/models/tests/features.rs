@@ -1,8 +1,5 @@
-//! Golden vectors: the Rust feature rows, labels and splits against Python's.
-//!
-//! `scripts/record_models_vectors/features.py` runs `engineer_features`,
-//! `generate_labels` and `walk_forward_split_bounds` from
-//! `flinttrade_ai.signals` and records what each returns or raises.
+//! Feature rows, labels and splits against the cases in
+//! `tests/vectors/features.json`.
 
 use flinttrade_models::features::{
     Bar, FEATURE_NAMES, FeatureError, LabelRule, MarketData, engineer_features, generate_labels,
@@ -11,9 +8,7 @@ use flinttrade_models::features::{
 use serde::Deserialize;
 use serde_json::Value;
 
-/// The largest gap allowed between a Rust feature and Python's. The port
-/// does the same float operations in the same order, so the gap measured
-/// when recording was 0; this only allows for a different C library pow.
+/// How far a feature may be from its case: room for the order of additions.
 const TOLERANCE: f64 = 1e-9;
 
 #[derive(Deserialize)]
@@ -93,8 +88,7 @@ fn gap(left: f64, right: f64) -> f64 {
 }
 
 #[test]
-fn feature_rows_match_python() {
-    let mut largest = 0.0_f64;
+fn feature_rows_match_their_cases() {
     let mut checked = 0;
     for case in document().features {
         let bars: Vec<Bar> = case
@@ -115,7 +109,7 @@ fn feature_rows_match_python() {
         };
         let result = engineer_features(&bars, market);
         if let Some(error) = case.error {
-            assert_eq!(error, "ZeroDivisionError", "{}", case.name);
+            assert_eq!(error, "zero_close", "{}", case.name);
             assert!(
                 matches!(result, Err(FeatureError::ZeroClose { .. })),
                 "{}: {result:?}",
@@ -133,7 +127,6 @@ fn feature_rows_match_python() {
             assert_eq!(want.len(), FEATURE_NAMES.len());
             for (column, (got, want)) in row.iter().zip(want).enumerate() {
                 let difference = gap(*got, *want);
-                largest = largest.max(difference);
                 assert!(
                     difference <= TOLERANCE,
                     "{} row {index} {}: {got} != {want}",
@@ -145,12 +138,10 @@ fn feature_rows_match_python() {
         }
     }
     assert!(checked > 8_000, "only {checked} values");
-    // The port is exact today; a gap means an operation changed order.
-    assert!(largest <= TOLERANCE, "largest gap {largest:e}");
 }
 
 #[test]
-fn labels_match_python() {
+fn labels_match_their_cases() {
     let document = document();
     let closes = document.labels.closes;
     for case in document.labels.cases {
@@ -186,7 +177,7 @@ fn labels_match_python() {
         }
     }
     let zero = document.labels_zero_close;
-    assert_eq!(zero.error, "ZeroDivisionError");
+    assert_eq!(zero.error, "zero_close");
     assert!(matches!(
         generate_labels(&zero.closes, LabelRule::default()),
         Err(FeatureError::ZeroClose { index: 25 })
@@ -194,7 +185,7 @@ fn labels_match_python() {
 }
 
 #[test]
-fn splits_match_python() {
+fn splits_match_their_cases() {
     for case in document().splits {
         let result = walk_forward_split_bounds(case.count, case.test_ratio, case.lookahead);
         match (case.bounds, case.error) {

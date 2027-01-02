@@ -1,7 +1,5 @@
-//! The Practice account against one today's Python kept
-//! (`scripts/record_store_fixtures/practice.py`), and one changed here for
-//! Python to go on from
-//! (`packages/core/data/tests/test_rust_practice_account.py`).
+//! The Practice account: a kept one (`tests/fixtures/practice`) read, changed
+//! and shared with a second writer, and a new one.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -94,7 +92,7 @@ impl Account {
             .expect("saved")
     }
 
-    /// The changes `steps` makes in the recorder.
+    /// A day's changes, whose rows are in `after.json`.
     fn steps(&mut self) {
         let ltp = Some(PriceSource::Ltp);
         let mut buy = PlaceRequest::market("INFY", "NSE", Side::Buy, 20, d("1490.55"));
@@ -200,7 +198,7 @@ fn dump(path: &Path, table: &str, columns: &str) -> Vec<Vec<Sql>> {
         .expect("rows")
 }
 
-/// Rust's exact decimals and Python's floats may differ in the last digits.
+/// Money is kept as SQLite `REAL`, so the last digits may differ.
 fn same(ours: &Sql, theirs: &Value) -> bool {
     match (ours, theirs) {
         (Sql::Null, Value::Null) => true,
@@ -215,7 +213,7 @@ fn same(ours: &Sql, theirs: &Value) -> bool {
 }
 
 #[test]
-fn every_read_answers_as_pythons_route_did() {
+fn every_read_answers_as_recorded() {
     let account = account();
     let recorded = recorded("reads.json");
     for what in PracticeRead::ALL {
@@ -274,7 +272,7 @@ fn the_same_changes_leave_the_same_rows() {
         }
     }
 
-    // A second engine on the file reads the book the first one holds.
+    // A second store on the file reads the book the first one holds.
     let mut other = PracticeStore::at(&account.path);
     let mut book = new_book();
     other.sync(&mut book, at(15, 21, 0)).expect("sync");
@@ -320,7 +318,7 @@ fn a_change_that_cannot_be_saved_is_not_made() {
 }
 
 #[test]
-fn what_the_other_engine_did_is_read_before_the_next_change() {
+fn what_another_writer_did_is_read_before_the_next_change() {
     let mut account = account();
     let now = at(10, 0, 0);
     account.store.sync(&mut account.book, now).expect("sync");
@@ -339,7 +337,7 @@ fn what_the_other_engine_did_is_read_before_the_next_change() {
         .expect("id")
         .to_owned();
 
-    // The other engine cancels it, and closes three losing trades.
+    // Another writer cancels it, and closes three losing trades.
     let mut other = PracticeStore::at(&account.path);
     let mut theirs = new_book();
     other
@@ -458,35 +456,8 @@ fn instruments_in_use_are_known_again_after_a_restart() {
     assert_eq!(ids, ["NSE:1333", "NSE:3045"]);
 }
 
-// ---------------------------------------------------------------------------
-// For Python to go on from
-// ---------------------------------------------------------------------------
-
 #[test]
-fn an_account_changed_here_is_kept_for_python() {
-    if std::env::var_os("FLINTTRADE_RECORD_FIXTURES").is_some() {
-        let mut account = account();
-        account.steps();
-        let path = account.path.clone();
-        drop(account.store);
-        Connection::open(&path)
-            .expect("open")
-            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode = DELETE;")
-            .expect("one file");
-        fs::copy(&path, fixture("rust.sqlite")).expect("keep");
-    }
-    let dir = tempfile::tempdir().expect("dir");
-    let path = dir.path().join("state.sqlite");
-    fs::copy(fixture("rust.sqlite"), &path).expect("copy");
-    let mut book = new_book();
-    PracticeStore::at(&path)
-        .sync(&mut book, at(15, 30, 0))
-        .expect("sync");
-    assert_eq!(book.trades.len(), 15);
-}
-
-#[test]
-fn an_account_made_here_is_the_one_python_makes() {
+fn a_new_account_has_the_kept_ones_tables_and_making_again_changes_nothing() {
     let tables = |path: &Path| -> Vec<(String, String)> {
         let db = rusqlite::Connection::open(path).expect("open");
         let mut all = db
@@ -498,8 +469,8 @@ fn an_account_made_here_is_the_one_python_makes() {
     let dir = tempfile::tempdir().expect("dir");
     let path = dir.path().join("sandbox").join("state.sqlite");
     make(&path, at(9, 0, 0)).expect("made");
-    let python = tempfile::tempdir().expect("dir");
-    let recorded = python.path().join("state.sqlite");
+    let kept = tempfile::tempdir().expect("dir");
+    let recorded = kept.path().join("state.sqlite");
     fs::copy(fixture("state.sqlite"), &recorded).expect("copy");
     assert_eq!(tables(&path), tables(&recorded));
 
@@ -523,7 +494,7 @@ fn an_account_made_here_is_the_one_python_makes() {
     make(&recorded, at(9, 0, 0)).expect("left");
     assert_eq!(fills(&recorded), before);
     assert_ne!(before, fills(&path));
-    let cut = python.path().join("cut.sqlite");
+    let cut = kept.path().join("cut.sqlite");
     fs::write(&cut, "").expect("empty");
     make(&cut, at(9, 0, 0)).expect("finished");
     assert!(read(&cut, PracticeRead::Funds, at(9, 0, 1)).is_ok());
@@ -569,7 +540,6 @@ fn journalled(fills: &[(&str, i64, f64)], net: i64) -> Vec<(Option<f64>, Option<
     .collect()
 }
 
-// The cases of packages/core/data/tests/test_practice_journal.py.
 #[test]
 fn the_journal_puts_the_result_on_the_closing_fill() {
     let results = |fills: &[(&str, i64, f64)], net| -> Vec<Option<f64>> {
@@ -703,7 +673,7 @@ fn starting_again_leaves_the_starting_capital_and_nothing_else() {
         assert!(dump(&account.path, table, "*").is_empty(), "{table}");
     }
 
-    // The next order is the account's first, and another engine reads the
+    // The next order is the account's first, and another store reads the
     // same account.
     let request = PlaceRequest::market("INFY", "NSE", Side::Buy, 1, d("1500"));
     account

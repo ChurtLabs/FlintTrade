@@ -1,12 +1,10 @@
 //! Open-interest positioning on one chain or two snapshots of it: the
 //! put-call ratio, OI change per strike, support and resistance from OI, OI
-//! spurts, the strikes with the most OI and the OI profile (the screener's
-//! `oi_analysis` and `oi_profile`).
+//! spurts, the strikes with the most OI and the OI profile.
 
-use super::num::{StrikeMap, first_max, head, int_ratio, sorted_by_key, sorted_by_key_desc};
+use super::num::{StrikeMap, first_max, ratio};
 use super::{ChainError, ChainRow, add, diff, total};
 use crate::codes::codes;
-use crate::options::OptionKind;
 
 codes! {
     /// What the put-call ratio of open interest suggests.
@@ -62,10 +60,10 @@ pub fn pcr(rows: &[ChainRow]) -> Result<Pcr, ChainError> {
     let pe_oi = total(rows.iter().map(|r| r.pe_oi))?;
     let ce_vol = total(rows.iter().map(|r| r.ce_volume))?;
     let pe_vol = total(rows.iter().map(|r| r.pe_volume))?;
-    let pcr_oi = (ce_oi > 0).then(|| int_ratio(pe_oi, ce_oi));
+    let pcr_oi = (ce_oi > 0).then(|| ratio(pe_oi, ce_oi));
     Ok(Pcr {
         pcr_oi,
-        pcr_volume: (ce_vol > 0).then(|| int_ratio(pe_vol, ce_vol)),
+        pcr_volume: (ce_vol > 0).then(|| ratio(pe_vol, ce_vol)),
         total_ce_oi: ce_oi,
         total_pe_oi: pe_oi,
         total_ce_volume: ce_vol,
@@ -118,118 +116,10 @@ pub fn oi_change(current: &[ChainRow], previous: &[ChainRow]) -> Result<Vec<OiCh
         .collect()
 }
 
-/// Support and resistance from the strikes with the most open interest.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
-pub struct SupportResistance {
-    /// The strike with the most positive call OI (the first of equals).
-    pub resistance_strike: Option<f64>,
-    /// Its call OI.
-    pub resistance_oi: Option<i64>,
-    /// The strike with the most positive put OI.
-    pub support_strike: Option<f64>,
-    /// Its put OI.
-    pub support_oi: Option<i64>,
-}
-
 /// The first row with the most positive value of `oi`.
 pub(crate) fn most_positive(rows: &[ChainRow], oi: impl Fn(&ChainRow) -> i64) -> Option<&ChainRow> {
     let candidates: Vec<&ChainRow> = rows.iter().filter(|r| oi(r) > 0).collect();
     first_max(candidates.iter().map(|r| oi(r))).map(|i| candidates[i])
-}
-
-/// Resistance at the most call OI, support at the most put OI.
-#[must_use]
-pub fn support_resistance(rows: &[ChainRow]) -> SupportResistance {
-    let ce = most_positive(rows, |r| r.ce_oi);
-    let pe = most_positive(rows, |r| r.pe_oi);
-    SupportResistance {
-        resistance_strike: ce.map(|r| r.strike),
-        resistance_oi: ce.map(|r| r.ce_oi),
-        support_strike: pe.map(|r| r.strike),
-        support_oi: pe.map(|r| r.pe_oi),
-    }
-}
-
-/// A strike whose OI moved by at least the threshold percentage.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
-pub struct OiSpurt {
-    /// Strike price.
-    pub strike: f64,
-    /// Call or put.
-    pub option_type: OptionKind,
-    /// OI now.
-    pub oi: i64,
-    /// Change in OI.
-    pub oi_change: i64,
-    /// Change as a percentage of the earlier OI.
-    pub change_pct: f64,
-}
-
-/// Strikes whose call or put OI changed by at least `threshold_pct` percent
-/// of a positive earlier OI, largest change first (equal changes in chain
-/// order, calls before puts at a strike).
-///
-/// # Errors
-///
-/// [`ChainError::Overflow`] when a change does not fit 64 bits.
-pub fn oi_spurt(
-    current: &[ChainRow],
-    previous: &[ChainRow],
-    threshold_pct: f64,
-) -> Result<Vec<OiSpurt>, ChainError> {
-    let before = StrikeMap::new(previous.iter().map(|r| r.strike));
-    let mut spurts = Vec::new();
-    for s in current {
-        let Some(prev) = before.get(s.strike).map(|i| &previous[i]) else {
-            continue;
-        };
-        for (kind, now, then) in [
-            (OptionKind::Call, s.ce_oi, prev.ce_oi),
-            (OptionKind::Put, s.pe_oi, prev.pe_oi),
-        ] {
-            if then > 0 {
-                let change = diff(now, then)?;
-                let pct = int_ratio(change, then) * 100.0;
-                if pct.abs() >= threshold_pct {
-                    spurts.push(OiSpurt {
-                        strike: s.strike,
-                        option_type: kind,
-                        oi: now,
-                        oi_change: change,
-                        change_pct: pct,
-                    });
-                }
-            }
-        }
-    }
-    let keys: Vec<f64> = spurts.iter().map(|s| s.change_pct.abs()).collect();
-    Ok(sorted_by_key_desc(&keys)
-        .into_iter()
-        .map(|i| spurts[i])
-        .collect())
-}
-
-/// The positions of the strikes with the most call and put OI.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct TopOi {
-    /// Positions by call OI, most first; equal OI in chain order.
-    pub top_ce: Vec<usize>,
-    /// Positions by put OI, most first.
-    pub top_pe: Vec<usize>,
-}
-
-/// The first `n` strikes by call and by put OI, as Python's
-/// `sorted(..., reverse=True)[:n]` (a negative `n` drops from the end).
-#[must_use]
-pub fn top_oi_strikes(rows: &[ChainRow], n: i64) -> TopOi {
-    let pick = |oi: Vec<i64>| {
-        let order = sorted_by_key_desc(&oi);
-        order[head(order.len(), n)].to_vec()
-    };
-    TopOi {
-        top_ce: pick(rows.iter().map(|r| r.ce_oi).collect()),
-        top_pe: pick(rows.iter().map(|r| r.pe_oi).collect()),
-    }
 }
 
 /// One strike of the OI profile.
@@ -280,11 +170,8 @@ pub fn oi_profile(
 ) -> Result<OiProfile, ChainError> {
     let previous = previous.unwrap_or(&[]);
     let before = StrikeMap::new(previous.iter().map(|r| r.strike));
-    let strikes: Vec<f64> = current.iter().map(|r| r.strike).collect();
-    let sorted: Vec<ChainRow> = sorted_by_key(&strikes)
-        .into_iter()
-        .map(|i| current[i])
-        .collect();
+    let mut sorted = current.to_vec();
+    sorted.sort_by(|a, b| a.strike.total_cmp(&b.strike));
     let mut rows = Vec::with_capacity(sorted.len());
     let mut comparable = false;
     for s in &sorted {

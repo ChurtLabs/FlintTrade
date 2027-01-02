@@ -12,7 +12,7 @@ use flinttrade_core::safety::gate::{GATED_WRITE_VERBS, GatedOrder, Value};
 
 use crate::error::WriteError;
 
-/// Keys a cancel may carry for an adapter; the gateway forwards only these.
+/// Keys a cancel may carry for an adapter; only these are passed on.
 pub const CANCEL_EXTRA_KEYS: [&str; 4] = ["variety", "amo", "trading_symbol", "segment"];
 
 /// A place order's fields, as the gate signed them. Codes and numbers are
@@ -79,7 +79,7 @@ fn optional_text(
     }
 }
 
-/// An order id the gateway takes: non-empty printable ASCII, no spaces.
+/// An order id that is taken: non-empty printable ASCII, no spaces.
 #[must_use]
 pub fn is_canonical_order_id(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_graphic())
@@ -248,7 +248,7 @@ impl GatedCancel {
 
     /// Reads a verified cancel payload: `_op` is `cancel` and `order_id` is
     /// a canonical id. Of the other keys only [`CANCEL_EXTRA_KEYS`] reach the
-    /// adapter, as in the gateway.
+    /// adapter.
     ///
     /// # Errors
     ///

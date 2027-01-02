@@ -306,8 +306,7 @@ pub fn t3(values: &[f64], period: usize, vfactor: f64) -> IndicatorResult<Vec<f6
     let c3 = -6.0 * v2 - 3.0 * vfactor - 3.0 * v3;
     let c4 = 1.0 + 3.0 * vfactor + v3 + 3.0 * v2;
 
-    // A pass with too few valid values leaves the series as it was, as the
-    // Python does.
+    // A pass with too few valid values leaves the series as it was.
     let pass = |series: &Vec<f64>| -> Vec<f64> {
         if series.iter().filter(|v| !v.is_nan()).count() < period {
             series.clone()

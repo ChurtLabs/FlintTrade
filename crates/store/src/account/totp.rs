@@ -63,8 +63,7 @@ pub(super) fn provisioning_uri(secret: &str, email: &str) -> String {
     )
 }
 
-/// Python's `urllib.parse.quote`: everything but letters, digits and
-/// `_.-~/` is escaped.
+/// A URL's path text: everything but letters, digits and `_.-~/` is escaped.
 fn quote(text: &str) -> String {
     text.bytes()
         .map(|byte| {

@@ -156,9 +156,9 @@ impl CheckFault {
     }
 }
 
-/// The check `ScanCondition` makes: the indicator first, then the operator,
+/// Checks a condition when it is made: the indicator first, then the operator,
 /// then that `between` has a pair. `indicator` and `operator` are `None` when
-/// the caller's value is not text that can be read.
+/// what was given is not text.
 ///
 /// # Errors
 ///
@@ -180,7 +180,7 @@ pub fn check(
     Ok((indicator, operator))
 }
 
-/// Codes sorted by code point, as Python's `sorted` lists them.
+/// The codes in alphabetical order.
 #[must_use]
 pub fn sorted_codes<T: Copy>(all: &[T], code: fn(T) -> &'static str) -> Vec<&'static str> {
     let mut codes: Vec<&'static str> = all.iter().map(|&v| code(v)).collect();

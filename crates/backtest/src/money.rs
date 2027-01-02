@@ -1,9 +1,8 @@
-//! Money in the engine: exact decimals.
+//! Money in a backtest: exact decimals.
 //!
 //! Prices, fills, premiums, charges, P&L, capital and equity are
 //! [`Decimal`]s. A float a caller gives (a bar's price, a premium, a
-//! commission) is read once through its shortest decimal text, the digits
-//! Python prints for it, so `0.1` is one tenth and `101.35` is exactly
+//! commission) is read once through its shortest decimal text, so `0.1` is one tenth and `101.35` is exactly
 //! 101.35. From there every sum, difference and product is exact: one that
 //! would need more than 28 decimal places, or a whole number past 96 bits, is
 //! refused with an error, never rounded.
@@ -15,8 +14,6 @@
 use std::str::FromStr;
 
 use flinttrade_core::Decimal;
-
-use crate::errors::EngineError;
 
 /// A float's shortest text as an exact decimal; `None` when the float is not
 /// finite or that text does not fit a [`Decimal`] (28 places, 96 bits).
@@ -42,21 +39,7 @@ fn exact(value: Decimal, scale: u32) -> Decimal {
     }
 }
 
-/// [`from_f64`], or [`EngineError::InvalidInput`] naming `what`.
-///
-/// # Errors
-///
-/// When `value` is not finite or does not fit a decimal.
-pub fn read(value: f64, what: impl FnOnce() -> String) -> Result<Decimal, EngineError> {
-    from_f64(value).ok_or_else(|| {
-        EngineError::invalid_input(format!(
-            "{} must be a finite number that fits a decimal (at most 28 places)",
-            what()
-        ))
-    })
-}
-
-/// The double nearest `value`, as Python's `float(Decimal)` rounds it.
+/// The double nearest `value`.
 #[must_use]
 pub fn to_f64(value: Decimal) -> f64 {
     f64::from_str(&value.to_string()).unwrap_or(f64::NAN)

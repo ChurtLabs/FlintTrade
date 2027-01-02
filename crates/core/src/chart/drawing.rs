@@ -1,6 +1,6 @@
 //! Chart drawings and the saved-drawing format.
 //!
-//! The terminal saves a chart's drawings per instrument as a versioned
+//! A chart's drawings are saved per instrument as a versioned
 //! envelope, `{"version": 1, "drawings": [...]}` ([`DrawingSet`]). Each
 //! drawing is tagged by `kind` ([`DrawingKind`]) and anchored at points in
 //! time (whole Unix seconds) and price ([`Decimal`]). Its style is codes and
@@ -12,7 +12,7 @@
 //! - [`parse_set`] reads a saved envelope strictly: an unknown kind, colour,
 //!   width or style, or a version other than [`DRAWINGS_VERSION`], fails
 //!   closed with its [`Fault`] code.
-//! - [`normalise`] reads whatever is stored the way the terminal does today,
+//! - [`normalise`] reads whatever is stored leniently,
 //!   dropping each drawing it cannot read and filling a partial style from
 //!   the kind's defaults, and reports what it dropped.
 //! - [`validate`] checks the rules a drawing must keep once read: anchors in
@@ -614,8 +614,7 @@ fn version<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> 
     }
 }
 
-/// Reads a saved envelope strictly. A bare array, as the terminal wrote
-/// before the envelope, reads as version 1.
+/// Reads a saved envelope strictly. A bare array reads as version 1.
 ///
 /// # Errors
 ///
@@ -689,12 +688,10 @@ pub struct Normalised {
     pub dropped: Vec<(usize, Fault)>,
 }
 
-/// Reads stored drawings the way the terminal does: a bare array or an
-/// envelope, dropping each drawing it cannot read. Text that is not JSON or
-/// not a drawings payload reads as no drawings.
-///
-/// Two rules are stricter than the terminal's: anchor times must be whole
-/// Unix seconds, and an envelope must be version 1.
+/// Reads stored drawings leniently: a bare array or an envelope of version 1,
+/// dropping each drawing it cannot read, or whose anchor times are not whole
+/// Unix seconds. Text that is not JSON or not a drawings payload reads as no
+/// drawings.
 #[must_use]
 pub fn normalise(text: &str) -> Normalised {
     let refuse = |fault: Fault| Normalised {

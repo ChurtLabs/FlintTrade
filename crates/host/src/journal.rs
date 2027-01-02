@@ -8,13 +8,13 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_core::journal::notes;
+use flinttrade_core::journal::MOST_NOTE_CHARACTERS;
 use flinttrade_engine::session::Session;
 use flinttrade_engine::signin::scopes;
 use flinttrade_store::Workspace;
 use flinttrade_store::audit_chain::AuditChain;
 use flinttrade_store::broker_trades::{self, BrokerTradesDb};
-use flinttrade_store::journal::JournalDb;
+use flinttrade_store::journal::{self, JournalDb};
 use flinttrade_store::practice::{journal_fills, practice_path};
 use flinttrade_store::pyjson;
 use http::{Method, Request, Response, StatusCode};
@@ -190,7 +190,7 @@ fn unavailable(message: &str, error: &dyn std::fmt::Display) -> Refused {
 
 fn day(text: &str) -> Result<Date, Refused> {
     Some(text)
-        .filter(|text| notes::valid_date(text))
+        .filter(|text| text.len() == 10)
         .and_then(|text| Date::parse(text, format_description!("[year]-[month]-[day]")).ok())
         .ok_or_else(|| bad("Date must be in YYYY-MM-DD format"))
 }
@@ -233,20 +233,18 @@ fn page<T: Serialize>(mut fills: Vec<T>, limit: usize, shown: impl Fn(&T) -> boo
 }
 
 fn journal(root: &Path) -> Result<JournalDb, Refused> {
-    JournalDb::open(&root.join("journal.sqlite"))
-        .and_then(|journal| journal.initialise().map(|()| journal))
+    JournalDb::open(&root.join(journal::DB_NAME))
         .map_err(|error| unavailable("The journal can't be opened", &error))
 }
 
 /// One day's note, empty when there is none.
 fn note(root: &Path, text: &str) -> Result<Value, Refused> {
-    day(text)?;
     let note = journal(root)?
-        .daily_note(text)
+        .daily_note(day(text)?)
         .map_err(|error| unavailable("The note can't be read", &error))?;
     Ok(match note {
         Some(note) => {
-            json!({"date": note.date, "content": note.content, "updated_at": note.updated_at})
+            json!({"date": text, "content": note.content, "updated_at": note.updated_at})
         }
         None => json!({"date": text, "content": "", "updated_at": null}),
     })
@@ -254,7 +252,7 @@ fn note(root: &Path, text: &str) -> Result<Value, Refused> {
 
 /// Saves one day's note. An empty one is deleted.
 fn save_note(root: &Path, text: &str, body: &[u8]) -> Result<Value, Refused> {
-    day(text)?;
+    let day = day(text)?;
     let body: Value = serde_json::from_slice(body).unwrap_or_default();
     let body = body
         .as_object()
@@ -263,11 +261,11 @@ fn save_note(root: &Path, text: &str, body: &[u8]) -> Result<Value, Refused> {
         .get("content")
         .and_then(Value::as_str)
         .ok_or_else(|| bad("content must be a string"))?;
-    if !notes::content_fits(content) {
+    if content.chars().count() > MOST_NOTE_CHARACTERS {
         return Err(bad("content exceeds the 100,000-character limit"));
     }
     let updated_at = journal(root)?
-        .upsert_daily_note(text, content)
+        .save_daily_note(day, content)
         .map_err(|error| unavailable("The note can't be saved", &error))?;
     Ok(json!({"date": text, "content": content, "updated_at": updated_at}))
 }

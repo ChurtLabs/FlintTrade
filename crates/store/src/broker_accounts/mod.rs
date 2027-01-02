@@ -22,9 +22,7 @@
 //! [`deliver_audit`](BrokerAccounts::deliver_audit) writes to the audit log.
 //!
 //! This module never talks to a broker. Holding a [`WorkspaceLease`] is what
-//! allows a change, as the backend's own lease does in Python, whose files
-//! these are (`flinttrade_gateway.account_transaction_store`,
-//! `flinttrade_core.broker_account_workspace`).
+//! allows a change.
 
 mod contracts;
 mod ledger;
@@ -39,6 +37,8 @@ pub use contracts::{
     Witness,
 };
 pub(crate) use ledger::Ledger;
+#[cfg(feature = "backup")]
+pub(crate) use settings::FIRST;
 pub use settings::Settings;
 
 use crate::audit_chain::{AuditChain, AuditError};
@@ -56,7 +56,7 @@ use settings::{Held, Patch};
 const AUDIT_EVENT: &str = "BROKER_ACCOUNT_MUTATION_SETTLED";
 
 /// Gives a new workspace its settings, which every account change needs.
-/// Returns whether it had none. Python does this where it runs.
+/// Returns whether it had none.
 ///
 /// # Errors
 ///
@@ -65,8 +65,8 @@ pub fn begin_settings(lease: &WorkspaceLease) -> Result<bool> {
     settings::begin(lease.workspace().root())
 }
 
-/// Why an account change was refused. [`BrokerAccountsError::code`] gives the
-/// stable code Python raises.
+/// Why an account change was refused. [`BrokerAccountsError::code`] gives a
+/// stable code for it.
 #[derive(Debug, thiserror::Error)]
 pub enum BrokerAccountsError {
     /// A value is not one the ledger can keep.
@@ -162,7 +162,7 @@ impl<'a> BrokerAccounts<'a> {
         )?;
         let ledger = vault.transact(false, true, |connection| -> Result<Ledger> {
             let ledger = Ledger::open(vault, connection, vault.incarnation())?;
-            ledger.validate(connection, false)?;
+            ledger.validate(connection)?;
             Ok(ledger)
         })?;
         Ok(Self {
@@ -534,9 +534,9 @@ impl<'a> BrokerAccounts<'a> {
 
     fn transact<T>(&self, write: bool, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         self.vault.transact(write, true, |connection| {
-            self.ledger.validate(connection, false)?;
+            self.ledger.validate(connection)?;
             let value = work(connection)?;
-            self.ledger.validate(connection, false)?;
+            self.ledger.validate(connection)?;
             Ok(value)
         })
     }

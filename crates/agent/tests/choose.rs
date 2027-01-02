@@ -9,8 +9,8 @@ use flinttrade_agent::choose::{
 };
 use flinttrade_agent::forms::{Candidate, Forecast};
 use flinttrade_backtest::money::to_f64;
-use flinttrade_backtest::monte_carlo::Xoshiro256;
 use flinttrade_backtest::proof::FoldPlan;
+use flinttrade_backtest::random::Xoshiro256;
 use flinttrade_backtest::replay::{Candle, StrategyReplay, Trade};
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Side;

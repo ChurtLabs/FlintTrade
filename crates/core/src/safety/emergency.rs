@@ -2,8 +2,7 @@
 //! MTM circuit breaker may still send while they hold, and how their
 //! dispatch is judged.
 //!
-//! The rules of the engine's emergency write policy (`safety.py`): an
-//! emergency changes *when* a write may run, never how it reaches a broker.
+//! An emergency changes *when* a write may run, never how it reaches a broker.
 //! Every emergency write is still minted by the gate, with the intent source
 //! [`EMERGENCY_INTENT_SOURCE`], and dispatched by the broker router; the
 //! router admits it past the latches only for a verb in

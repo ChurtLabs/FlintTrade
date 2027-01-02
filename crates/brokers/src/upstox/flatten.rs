@@ -4,19 +4,17 @@
 
 use flinttrade_core::brokers::OrderStatus;
 use flinttrade_core::brokers::upstox::from_upstox_order_status;
-use flinttrade_core::brokers::upstox_reads::{from_upstox_order, from_upstox_position};
-use flinttrade_core::codes::Side;
+use flinttrade_core::codes::{Product, Side};
 use rust_decimal::Decimal;
-use rust_decimal::prelude::ToPrimitive;
 use serde_json::Value;
 
-use super::mapping::{is_gtt_order_id, item_text, rows};
+use super::book;
+use super::mapping::{is_gtt_order_id, rows};
 use crate::error::WriteError;
 use crate::flatten::{
     BookOrder, Contract, Position, Snapshot, Style, add_position, ids_are_distinct, waiting,
 };
 use crate::gated::is_canonical_order_id;
-use crate::number::parse_decimal;
 
 /// Upstox closes a commodity or a currency segment itself.
 static STYLE: Style = Style {
@@ -35,18 +33,6 @@ fn uncounted_segment(token: &str) -> Option<&str> {
         || segment.starts_with("NCDEX")
         || matches!(segment, "NSE_COM" | "NCD_FO" | "BCD_FO"))
     .then_some(segment)
-}
-
-fn units(dict: &Value, key: &str) -> Result<Option<i64>, WriteError> {
-    let text = item_text(dict, key);
-    if text.is_empty() {
-        return Ok(None);
-    }
-    parse_decimal(&text)
-        .filter(|units| units.fract() == Decimal::ZERO)
-        .and_then(|units| units.to_i64())
-        .map(Some)
-        .ok_or(WriteError::ReadInvalid)
 }
 
 fn named(text: String) -> Result<String, WriteError> {
@@ -72,31 +58,28 @@ fn standing(status: &str, quantity: i64, filled: i64) -> (bool, bool) {
 }
 
 fn order(row: &Value) -> Result<BookOrder, WriteError> {
-    let read = from_upstox_order(row).map_err(|_| WriteError::ReadInvalid)?;
-    let quantity = units(&read, "quantity")?.unwrap_or(0);
-    let filled = units(&read, "filled_quantity")?.unwrap_or(0);
-    let (live, refused) = standing(&item_text(&read, "status"), quantity, filled);
-    let id = item_text(&read, "orderid");
-    if live && !is_canonical_order_id(&id) {
+    let read = book::order(row)?;
+    let (live, refused) = standing(&read.status, read.quantity, read.filled);
+    if live && !is_canonical_order_id(&read.id) {
         return Err(WriteError::ReadInvalid);
     }
-    let buys = match item_text(&read, "action").to_uppercase().as_str() {
+    let buys = match read.side.to_uppercase().as_str() {
         "BUY" => true,
         "SELL" => false,
         _ => return Err(WriteError::ReadInvalid),
     };
     Ok(BookOrder {
-        id,
+        id: read.id,
         contract: Contract {
-            token: named(item_text(&read, "instrument_token"))?,
-            product: item_text(&read, "product").to_uppercase(),
+            token: named(read.token)?,
+            product: read.product.map_or("", Product::code).to_owned(),
         },
         buys,
-        quantity,
-        filled,
+        quantity: read.quantity,
+        filled: read.filled,
         live,
         refused,
-        tag: item_text(&read, "tag"),
+        tag: read.tag,
         variety: None,
     })
 }
@@ -115,17 +98,20 @@ fn irrelevant_order(row: &Value) -> bool {
 }
 
 fn position(row: &Value) -> Result<Position, WriteError> {
-    let read = from_upstox_position(row).map_err(|_| WriteError::ReadInvalid)?;
-    let day = units(&read, "day_buy_quantity")?.zip(units(&read, "day_sell_quantity")?);
+    let read = book::position(row)?;
     Ok(Position {
         contract: Contract {
-            token: named(item_text(&read, "instrument_token"))?,
-            product: named(item_text(&read, "product"))?.to_uppercase(),
+            token: named(read.token)?,
+            product: read
+                .product
+                .ok_or(WriteError::ReadInvalid)?
+                .code()
+                .to_owned(),
         },
-        symbol: named(item_text(&read, "symbol"))?,
-        exchange: named(item_text(&read, "exchange"))?.to_uppercase(),
-        net: units(&read, "quantity")?.ok_or(WriteError::ReadInvalid)?,
-        day,
+        symbol: named(read.symbol)?,
+        exchange: named(read.exchange)?.to_uppercase(),
+        net: read.quantity,
+        day: read.day,
         most: None,
     })
 }

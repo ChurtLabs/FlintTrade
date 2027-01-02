@@ -1,24 +1,22 @@
-//! JSON read and written the way Python's `json` module does.
+//! JSON as the stores keep it.
 //!
-//! The vault and other stores keep JSON text that Python's `json.dumps` wrote,
-//! and some of it is compared byte for byte or hashed. This module reads JSON
-//! into values that keep what Python keeps (object key order, integers apart
-//! from floats, integers of any size) and writes it back with Python's
-//! separators, escapes and float spellings, so text written here is the text
-//! Python would write for the same value.
+//! Some of it is compared byte for byte or hashed, so one value must always
+//! give the same text. This module reads JSON into values that keep the order
+//! of an object's keys, integers apart from floats, and integers of any size,
+//! and writes them back with fixed separators, escapes and float spellings:
+//! those of Python's `json` module.
 //!
-//! What Python reads but [`parse`] refuses: `NaN` and the infinities, lone
-//! UTF-16 surrogates in `\u` escapes, and floats too large to be finite. None
-//! of these can reach the stores, which Python writes with `allow_nan=False`.
-//! The audit log is written without that, so [`parse_any_float`] reads its
-//! lines with `NaN` and the infinities kept.
+//! [`parse`] refuses `NaN`, the infinities, floats too large to be finite and
+//! lone UTF-16 surrogates in `\u` escapes: none of these belong in a store.
+//! [`parse_any_float`] reads the audit log's lines, where `NaN` and the
+//! infinities are kept.
 
 use std::fmt::Write as _;
 
-/// One JSON value, as Python's `json.loads` would hold it.
+/// One JSON value.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
-    /// `null`, Python's `None`.
+    /// `null`.
     Null,
     /// `true` or `false`.
     Bool(bool),
@@ -30,7 +28,7 @@ pub enum Value {
     Str(String),
     /// An array.
     Array(Vec<Value>),
-    /// An object, in the order Python keeps: first appearance of each key,
+    /// An object, in the order of each key's first appearance,
     /// with the last value given for it.
     Object(Vec<(String, Value)>),
 }
@@ -98,28 +96,28 @@ impl Value {
 #[error("json_invalid")]
 pub struct JsonError;
 
-/// How to write JSON: Python's `json.dumps` options.
+/// How to write JSON.
 #[derive(Debug, Clone, Copy)]
 pub struct Style {
     /// The separator between items, `", "` by default and `","` when compact.
     pub item: &'static str,
     /// The separator between a key and its value, `": "` or `":"`.
     pub key: &'static str,
-    /// Escape every character outside printable ASCII, as `ensure_ascii=True`.
+    /// Escape every character outside printable ASCII.
     pub ensure_ascii: bool,
-    /// Sort object keys by code point, as `sort_keys=True`.
+    /// Sort object keys by code point.
     pub sort_keys: bool,
 }
 
 impl Style {
-    /// `json.dumps(value)`.
+    /// Spaces after separators, ASCII only.
     pub const DEFAULT: Style = Style {
         item: ", ",
         key: ": ",
         ensure_ascii: true,
         sort_keys: false,
     };
-    /// `json.dumps(value, separators=(",", ":"))`.
+    /// No spaces, ASCII only.
     pub const COMPACT: Style = Style {
         item: ",",
         key: ":",
@@ -128,21 +126,21 @@ impl Style {
     };
 }
 
-/// Read JSON text as Python's `json.loads` does.
+/// Read JSON text.
 ///
 /// # Errors
 ///
-/// [`JsonError`] for anything Python would refuse, and for the few values
-/// listed in the module notes.
+/// [`JsonError`] for anything that is not JSON, and for the few values listed
+/// in the module notes.
 pub fn parse(text: &str) -> Result<Value, JsonError> {
     read(text, false)
 }
 
-/// The same, keeping `NaN`, `Infinity` and `-Infinity` as Python does.
+/// The same, keeping `NaN`, `Infinity` and `-Infinity`.
 ///
 /// # Errors
 ///
-/// [`JsonError`] for anything Python would refuse, and for lone surrogates.
+/// [`JsonError`] for anything else that is not JSON, and for lone surrogates.
 pub fn parse_any_float(text: &str) -> Result<Value, JsonError> {
     read(text, true)
 }
@@ -163,7 +161,7 @@ fn read(text: &str, any_float: bool) -> Result<Value, JsonError> {
     Ok(value)
 }
 
-/// Write a value as Python's `json.dumps` would with these options.
+/// Write a value in this style.
 #[must_use]
 pub fn dumps(value: &Value, style: Style) -> String {
     let mut out = String::new();
@@ -286,8 +284,8 @@ impl Reader<'_> {
             self.at += 1;
             self.space();
             let value = self.value()?;
-            // A Python dict keeps a repeated key where it first appeared,
-            // holding the last value given for it.
+            // A repeated key stays where it first appeared, with the last
+            // value given for it.
             match entries.iter_mut().find(|(name, _)| *name == key) {
                 Some(entry) => entry.1 = value,
                 None => entries.push((key, value)),
@@ -365,7 +363,7 @@ impl Reader<'_> {
                         _ => return Err(JsonError),
                     }
                 }
-                // Python's strict reader refuses raw control characters.
+                // Raw control characters are not JSON.
                 _ => return Err(JsonError),
             }
         }
@@ -387,7 +385,7 @@ impl Reader<'_> {
         let int_start = self.at;
         let count = self.digits();
         if count == 0 || (count > 1 && self.bytes[int_start] == b'0') {
-            // Python reads "01" as 0 followed by junk; either way it fails.
+            // "01" is not a JSON number.
             return Err(JsonError);
         }
         let mut float = false;
@@ -445,7 +443,7 @@ fn write_value(out: &mut String, value: &Value, style: Style) {
         Value::Object(entries) => {
             let mut ordered: Vec<&(String, Value)> = entries.iter().collect();
             if style.sort_keys {
-                // Python sorts str keys by code point, which is UTF-8 byte order.
+                // UTF-8 byte order is the order of code points.
                 ordered.sort_by(|left, right| left.0.cmp(&right.0));
             }
             out.push('{');
@@ -524,10 +522,10 @@ fn write_string(out: &mut String, text: &str, ensure_ascii: bool) {
     out.push('"');
 }
 
-/// Python's `repr` of a finite float: the shortest digits that read back
+/// A float's text: the shortest digits that read back
 /// to the same float, in fixed notation from 1e-4 up to 1e16 and in
-/// exponent notation outside it. The others are spelt as `json.dumps` spells
-/// them: `NaN`, `Infinity` and `-Infinity`.
+/// exponent notation outside it. The others are
+/// spelt `NaN`, `Infinity` and `-Infinity`.
 #[must_use]
 pub fn float_repr(value: f64) -> String {
     if value.is_nan() {
@@ -536,7 +534,7 @@ pub fn float_repr(value: f64) -> String {
     if value.is_infinite() {
         return if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned();
     }
-    // Rust's `{:e}` gives the same shortest round-trip digits as Python.
+    // `{:e}` gives the shortest digits that read back.
     let shortest = format!("{value:e}");
     let (mantissa, exponent) = shortest.split_once('e').unwrap_or((&shortest, "0"));
     let exponent: i32 = exponent.parse().unwrap_or(0);
@@ -587,7 +585,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn floats_are_spelt_as_python_spells_them() {
+    fn floats_have_one_spelling() {
         let cases = [
             (1.0, "1.0"),
             (-0.0, "-0.0"),
@@ -607,7 +605,7 @@ mod tests {
     }
 
     #[test]
-    fn text_round_trips_with_python_separators_and_escapes() {
+    fn text_round_trips_with_its_separators_and_escapes() {
         let value =
             parse(r#"{"b": 1, "a": [1.0, -0, "é\u00e9😀", null, true], "b": 2}"#).expect("reads");
         assert_eq!(
@@ -637,7 +635,7 @@ mod tests {
     }
 
     #[test]
-    fn indented_text_is_laid_out_as_python_lays_it_out() {
+    fn indented_text_has_one_layout() {
         let value = parse(r#"{"b":[1,{"z":[],"a":{}}],"a":"é"}"#).expect("reads");
         assert_eq!(
             dumps_indented(&value),

@@ -19,7 +19,7 @@ const LONGEST_MASTER_PASSWORD: u64 = 4096;
 /// The fewest characters a new one has.
 const SHORTEST_MASTER_PASSWORD: usize = 8;
 /// What the file starts with when the password is in the keychain; the
-/// entry's name follows. Python refuses a file that starts like this.
+/// entry's name follows.
 const IN_KEYCHAIN: &str = "keychain:v1:";
 
 /// The system's store for passwords: Secret Service, Keychain or Credential

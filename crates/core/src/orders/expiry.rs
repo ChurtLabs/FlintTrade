@@ -3,8 +3,7 @@
 //! NSE derivatives expire on Tuesday and BSE derivatives on Thursday
 //! (`crates/core/data/orders/expiry_weekdays.json`). A monthly contract
 //! expires on the last such weekday of its month, and a trading holiday moves
-//! expiry to the previous trading day. This is a port of
-//! `flinttrade_core.index_expiry`; the holidays are an argument because the
+//! expiry to the previous trading day. The holidays are an argument because the
 //! market calendar lives with the sessions module.
 
 use std::collections::BTreeMap;
@@ -61,7 +60,7 @@ pub fn expiry_weekdays() -> Result<&'static BTreeMap<String, Weekday>, OrderErro
         .map_err(Clone::clone)
 }
 
-/// The weekday numbered from Monday = 0, as the table and Python count.
+/// The weekday numbered from Monday = 0, as the table counts.
 #[must_use]
 pub fn weekday_from_monday(day: u8) -> Option<Weekday> {
     let weekday = match day {

@@ -1,13 +1,10 @@
 //! The trade review: what the journal's recorded fills add up to.
 //!
 //! The engine records each fill it journals (time, symbol, side, quantity,
-//! price, charges, and on a closing leg its realised P&L). This module is
-//! the maths the terminal's Trade Review tool did in TypeScript
-//! (`lib/journalAnalytics.ts` and the Fills table's footer), so the desk's
-//! Journal screen and the web client read the same figures. It never sends
-//! an order and reads no file: the caller passes the fills in.
+//! price, charges, and on a closing leg its realised P&L), and the caller
+//! passes them in.
 //!
-//! The rules are the terminal's:
+//! The rules:
 //!
 //! - A fill is **closed** when it carries a realised P&L that is not zero.
 //!   Opening legs and manual fills with no P&L count in no figure but the
@@ -15,10 +12,8 @@
 //! - A fill restored from a Practice backup (strategy
 //!   [`RESTORED_FROM_BACKUP`]) counts in every P&L total, never in a win
 //!   rate, a streak or a strategy's track record.
-//! - Days, weeks, months and weekdays are the IST calendar's. The engine's
-//!   trade store keeps each fill time as UTC with no offset
-//!   (`flinttrade_data.storage`), and its journal route sends it that way,
-//!   so a time with no offset is read as UTC.
+//! - Days, weeks, months and weekdays are the IST calendar's. A fill time
+//!   with no offset is UTC.
 //!
 //! Money is exact: each amount arrives as a decimal, read from the wire
 //! through its float's shortest text ([`super::money::wire`]), so
@@ -27,9 +22,9 @@
 use std::collections::BTreeMap;
 
 use rust_decimal::Decimal;
-use time::{Date, Month, PrimitiveDateTime, Time, UtcOffset, Weekday};
+use time::format_description::well_known::Iso8601;
+use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Weekday};
 
-use super::isotime;
 use crate::ist::IstDateTime;
 
 /// The strategy the engine writes on a fill restored from a Practice backup.
@@ -44,8 +39,7 @@ pub const TOP_SYMBOLS: usize = 10;
 /// How many days the best and worst day lists keep.
 pub const TOP_DAYS: usize = 5;
 
-/// BUY or SELL. Anything that is not `SELL` reads as a buy, as the terminal
-/// read it.
+/// BUY or SELL. Anything that is not `SELL` reads as a buy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Side {
     /// A buy.
@@ -98,7 +92,7 @@ pub struct Fill {
 impl Fill {
     /// Builds a fill from the values the engine sends, its amounts already
     /// read exactly ([`super::money::wire`]). Prices and charges at or below
-    /// zero are left out, as the terminal left them out.
+    /// zero are left out.
     #[must_use]
     #[allow(clippy::too_many_arguments)] // one argument per recorded column
     pub fn read(
@@ -157,27 +151,17 @@ impl Fill {
     }
 }
 
-/// A fill time as the engine sends it, in IST: ISO 8601, with an offset, or
-/// UTC when it has none, as the trade store keeps it
-/// (`2026-12-14T04:35:12` is 10:05:12 IST).
+/// A fill time in IST: ISO 8601 with an offset, or UTC when it has none
+/// (`2026-12-14T04:35:12` is 10:05:12 IST). A space may stand for the `T`.
 #[must_use]
 pub fn fill_time(text: &str) -> Option<IstDateTime> {
-    let parsed = isotime::fromisoformat(text.trim())?;
-    let date =
-        Date::from_calendar_date(parsed.year, Month::try_from(parsed.month).ok()?, parsed.day)
-            .ok()?;
-    let time = Time::from_hms_micro(
-        parsed.hour,
-        parsed.minute,
-        parsed.second,
-        parsed.microsecond,
-    )
-    .ok()?;
-    let seconds = i32::try_from(parsed.offset_us.unwrap_or(0) / 1_000_000).ok()?;
-    let offset = UtcOffset::from_whole_seconds(seconds).ok()?;
-    Some(IstDateTime::from_offset(
-        PrimitiveDateTime::new(date, time).assume_offset(offset),
-    ))
+    let text = text.trim().replacen(' ', "T", 1);
+    OffsetDateTime::parse(&text, &Iso8601::DEFAULT)
+        .or_else(|_| {
+            PrimitiveDateTime::parse(&text, &Iso8601::DEFAULT).map(PrimitiveDateTime::assume_utc)
+        })
+        .ok()
+        .map(IstDateTime::from_offset)
 }
 
 fn sum(values: impl IntoIterator<Item = Decimal>) -> Decimal {
@@ -700,7 +684,7 @@ pub struct Holding {
     pub longest: Decimal,
 }
 
-/// Holding time, estimated as the terminal did: the closed fills of one
+/// Holding time, estimated: the closed fills of one
 /// symbol on one IST day are one position, held from the first to the last.
 /// A group of one fill, or with no time between, is not measured.
 #[must_use]
@@ -858,6 +842,7 @@ pub fn csv_field(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use time::Time;
     use time::macros::{date, time};
 
     fn at(day: Date, clock: Time) -> Option<IstDateTime> {
@@ -935,7 +920,7 @@ mod tests {
     }
 
     #[test]
-    fn the_summary_follows_the_terminal() {
+    fn the_summary_adds_up() {
         let monday = date!(2026 - 12 - 14);
         let tuesday = date!(2026 - 12 - 15);
         let mut restored = fill(at(tuesday, time!(11:00)), "BANKNIFTY", Some("500"));
