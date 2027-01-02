@@ -20,8 +20,8 @@
 //!   HTTP 429 `order_rule_blocked` with the engine's words, and
 //!   Practice spends its own budget.
 //! - [`bracket`]: one stop-loss or one target, each leg admitted; GTT,
-//!   broker-held varieties, both legs and a trailing stop are refused
-//!  . In Practice the engine holds them itself.
+//!   broker-held varieties, both legs and a trailing stop are refused.
+//!   In Practice the engine holds them itself.
 //! - [`position_exits`]: the stop, target and time at which one Practice
 //!   position, or a part of it, closes by itself.
 //! - `roll`: a Practice future or option closed and opened again at a later
